@@ -1,0 +1,288 @@
+/// Trips started from a car's screen: directions to a saved or recent place, from where
+/// you are, navigated as a trip started on the phone is.
+library;
+
+import 'dart:async';
+
+import 'package:collection/collection.dart';
+import 'package:flutter/foundation.dart';
+import 'package:routing/routing.dart';
+
+import '../directions/route_source.dart';
+import '../geocoder/address.dart';
+import '../l10n/app_localizations.dart';
+import '../map/location.dart' show LocationSource, locationAllowed;
+import '../navigation/navigation_controller.dart';
+import '../navigation/navigation_location.dart';
+import '../saved/saved_names.dart';
+import '../store/store.dart';
+import 'car_keys.dart';
+
+/// The most places of each kind the car is sent. The car's system shows fewer than
+/// this, as many as it allows (fewer while driving); this only bounds the message for
+/// someone with a great many saved.
+const carPlacesMost = 50;
+
+/// The saved places the car offers, in [tree]'s order with the pinned ones first, each
+/// place once, by the name and second line Saved gives its first copy.
+List<SavedPlace> carSavedPlaces(SavedTree tree) {
+  final seen = <String>{};
+  return [
+    for (final copy in [...tree.pinned, ...tree.inOrder])
+      if (seen.add(copy.id)) copy,
+  ].take(carPlacesMost).toList();
+}
+
+/// What the car offers to get directions to, with no trip under way, and what it does
+/// when one is chosen.
+///
+/// While [start]ed it sends, through [send]:
+///
+/// - `places`, now and whenever Saved or the recent searches change: what the car's
+///   Destinations panel shows, under its `title`: the saved places
+///   ([carSavedPlaces]), under the title of the row that opens them (`saved`:
+///   `{title, places}`), and the recent searches, newest first (`recent`). Each place
+///   has an ID, its name and a line under it.
+/// - `directions`, when a place chosen ([go]) couldn't be got to, with the status the
+///   trip screen shows for why (`{status}`), and null once that's no longer so: when
+///   another place is chosen, or a trip starts.
+///
+/// A place chosen gets driving directions from where you are, as the phone's directions
+/// do (the device's location, never asking for permission: a car can't), and its best
+/// route is navigated ([NavigationController.start]), which the car shows as any trip.
+/// Without your location it says why as a trip does once it's lost it; without a route,
+/// as a trip does when it can't find a new one.
+class CarDestinations {
+  CarDestinations({
+    required this.controller,
+    required this.saved,
+    required this.recents,
+    required this.routes,
+    required this.location,
+    required this._words,
+  });
+
+  final NavigationController controller;
+  final SavedStore saved;
+  final RecentSearchStore recents;
+  final RouteSource routes;
+  final LocationSource location;
+  final AppLocalizations Function() _words;
+
+  void Function(String method, Object? arguments)? _send;
+  StreamSubscription<SavedTree>? _watchSaved;
+  StreamSubscription<List<Place>>? _watchRecents;
+  List<SavedPlace> _saved = const [];
+  List<Place> _recents = const [];
+
+  /// The places last sent, by the ID they were sent under, with the name a trip to
+  /// one is given.
+  Map<String, ({String name, LngLat at})> _offered = const {};
+
+  /// Which run of [start] this is, so work for an earlier one that finishes late, as
+  /// directions asked for before the car went, is dropped.
+  int _run = 0;
+
+  /// Completes to give up the directions being found.
+  Completer<void>? _finding;
+  bool _problem = false;
+
+  static const _same = DeepCollectionEquality();
+  Map<String, Object?>? _sentPlaces;
+
+  /// Starts sending what the car offers, through [send].
+  void start(void Function(String method, Object? arguments) send) {
+    stop();
+    _send = send;
+    _run++;
+    _sentPlaces = null;
+    controller.addListener(_tripChanged);
+    _watchSaved = saved.watch().listen((tree) {
+      _saved = carSavedPlaces(tree);
+      _sendPlaces();
+    });
+    _watchRecents = recents.watch().listen((places) {
+      _recents = places.take(carPlacesMost).toList();
+      _sendPlaces();
+    });
+  }
+
+  /// Stops, as the car goes: directions being found are given up.
+  void stop() {
+    if (_send == null) return;
+    _run++;
+    _send = null;
+    controller.removeListener(_tripChanged);
+    unawaited(_watchSaved?.cancel());
+    unawaited(_watchRecents?.cancel());
+    _watchSaved = null;
+    _watchRecents = null;
+    _finding?.complete();
+    _finding = null;
+    _problem = false;
+    _offered = const {};
+  }
+
+  void _sendPlaces() {
+    final send = _send;
+    if (send == null) return;
+    final words = _words();
+    final offered = <String, ({String name, LngLat at})>{};
+    Map<String, Object?> row(
+      String id,
+      String name,
+      String? detail,
+      LngLat at,
+    ) {
+      offered[id] = (name: name, at: at);
+      return {
+        CarKeys.id: id,
+        CarKeys.name: name,
+        if (detail != null && detail.isNotEmpty) CarKeys.detail: detail,
+      };
+    }
+
+    final places = {
+      CarKeys.title: words.carDestinations,
+      CarKeys.recent: [
+        for (final place in _recents)
+          row(
+            'recent/${place.id}',
+            placeTitle(place),
+            placeSubtitle(place),
+            place.center,
+          ),
+      ],
+      CarKeys.saved: {
+        CarKeys.title: words.carSavedPlaces,
+        CarKeys.places: [
+          for (final copy in _saved)
+            row(
+              'saved/${copy.id}',
+              savedName(copy),
+              savedSubtitle(copy),
+              copy.place.center,
+            ),
+        ],
+      },
+    };
+    _offered = offered;
+    if (_same.equals(places, _sentPlaces)) return;
+    _sentPlaces = places;
+    send('places', places);
+  }
+
+  void _tripChanged() {
+    if (controller.state != NavigationState.idle) _setProblem(null);
+  }
+
+  void _setProblem(String? status) {
+    final send = _send;
+    if (send == null || (status == null && !_problem)) return;
+    _problem = status != null;
+    send('directions', status == null ? null : {CarKeys.status: status});
+  }
+
+  /// Gets directions to the place sent under [id], and navigates them. Does nothing
+  /// while a trip is under way or directions are being found, or for a place that
+  /// isn't offered.
+  Future<void> go(Object? id) async {
+    final place = _offered[id];
+    if (place == null ||
+        _finding != null ||
+        controller.state != NavigationState.idle) {
+      return;
+    }
+    final run = _run;
+    final finding = _finding = Completer<void>();
+    _setProblem(null);
+    try {
+      final words = _words();
+      final (:at, :problem) = await _whereYouAre();
+      if (run != _run) return;
+      final String? status = at == null
+          ? _locationWords(problem ?? LocationProblem.failed, words)
+          : await _navigate(at, place, finding.future, words);
+      if (run != _run) return;
+      if (status != null) _setProblem(status);
+    } finally {
+      if (identical(_finding, finding)) _finding = null;
+    }
+  }
+
+  /// Where you are, as the phone's directions start from it; or why that can't be had.
+  Future<({LngLat? at, LocationProblem? problem})> _whereYouAre() async {
+    try {
+      if (!locationAllowed(await location.checkPermission())) {
+        return (at: null, problem: LocationProblem.denied);
+      }
+      if (!await location.serviceEnabled()) {
+        return (at: null, problem: LocationProblem.off);
+      }
+      final fix = await location.current();
+      return fix == null
+          ? (at: null, problem: LocationProblem.failed)
+          : (at: LngLat(fix.lng, fix.lat), problem: null);
+    } on Object catch (e) {
+      debugPrint('car: location: $e');
+      return (at: null, problem: LocationProblem.failed);
+    }
+  }
+
+  /// Navigates the best route [from] to [place]; what the car shows for why not if
+  /// there's none.
+  Future<String?> _navigate(
+    LngLat from,
+    ({String name, LngLat at}) place,
+    Future<void> abort,
+    AppLocalizations words,
+  ) async {
+    final run = _run;
+    final List<DirectionsRoute> found;
+    try {
+      found = await routes.routes(
+        mode: TravelMode.driving,
+        wheelchair: false,
+        from: from,
+        to: place.at,
+        abort: abort,
+      );
+    } on Object catch (e) {
+      if (run != _run) return null;
+      debugPrint('car: directions: $e');
+      return _failureWords(RerouteFailure.of(e), words);
+    }
+    if (run != _run) return null;
+    final route = found.firstOrNull;
+    if (route == null) return words.navigationRerouteNoRoute;
+    // Started on the phone meanwhile.
+    if (controller.state != NavigationState.idle) return null;
+    controller.start(
+      route: route,
+      mode: TravelMode.driving,
+      wheelchair: false,
+      destinationName: place.name,
+    );
+    return null;
+  }
+
+  /// What the trip screen says for [problem] (as `navigationNoticeOf` words it).
+  static String _locationWords(
+    LocationProblem problem,
+    AppLocalizations words,
+  ) => switch (problem) {
+    LocationProblem.off => words.navigationLocationOff,
+    LocationProblem.denied => words.navigationLocationDenied,
+    LocationProblem.failed => words.navigationLocationFailed,
+  };
+
+  /// What the trip screen says when a new route can't be found for [failure], but for
+  /// the catch-all, which there says a *new* route.
+  static String _failureWords(RerouteFailure failure, AppLocalizations words) =>
+      switch (failure) {
+        RerouteFailure.noRoute => words.navigationRerouteNoRoute,
+        RerouteFailure.outsideOfflineArea => words.navigationRerouteOutsideArea,
+        RerouteFailure.noOfflineArea => words.navigationRerouteNoOfflineArea,
+        RerouteFailure.failed => words.carDirectionsFailed,
+      };
+}

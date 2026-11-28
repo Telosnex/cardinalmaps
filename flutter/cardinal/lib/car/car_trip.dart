@@ -1,6 +1,6 @@
-/// What the car's screen is told of a trip: one message a fix, read by the app's
-/// CarPlay code (`CarPlaySceneDelegate.swift`), which shows the maneuver, the distances
-/// and the status in CarPlay's own templates, and by the car's map (`car_map.dart`),
+/// What the car's screen is told of a trip: one message a fix, read by the app's car
+/// code (`CarPlaySceneDelegate.swift`, `CarTripScreen.kt`), which shows the maneuver,
+/// the distances and the status in the car system's own templates, and by the car's map (`car_map.dart`),
 /// which draws where you are.
 library;
 
@@ -24,7 +24,9 @@ import 'car_keys.dart';
 /// does ([navigationNoticeOf]):
 ///
 /// - on the route, the next maneuver: its instruction, its icon in the app's icon
-///   font, and how far and how long until it;
+///   font, what kind of maneuver it is and which side traffic keeps to (for
+///   instrument clusters that draw their own arrows from Android Auto's kinds), and
+///   how far and how long until it;
 /// - otherwise a status: the title of the phone's status card, such as "Finding a new
 ///   route…", "You've arrived" once there (with the arrival's icon), or "Navigating"
 ///   before the route has a maneuver to show.
@@ -35,7 +37,7 @@ import 'car_keys.dart';
 /// part of the line ends.
 ///
 /// Distances are rounded as the phone's are ([roundManeuverDistance]) and sent as a
-/// number and a unit, since CarPlay words them itself.
+/// number and a unit, since the car's system words them itself.
 Map<String, Object?>? carTripOf(
   NavigationController controller, {
   required AppLocalizations words,
@@ -64,6 +66,12 @@ Map<String, Object?>? carTripOf(
     } else ...{
       CarKeys.instruction: instruction.primary.text,
       CarKeys.step: update!.stepIndex,
+      CarKeys.maneuver: instruction.primary.maneuverType?.name,
+      CarKeys.modifier: instruction.primary.maneuverModifier?.name,
+      CarKeys.drivingSide: controller.steps
+          .elementAtOrNull(update.stepIndex)
+          ?.drivingSide
+          ?.name,
     },
     CarKeys.glyph: notice.glyph?.codePoint,
     if (progress != null) ...{
@@ -78,7 +86,7 @@ Map<String, Object?>? carTripOf(
   };
 }
 
-/// [meters] as CarPlay is given it: rounded as the phone shows it, in that unit.
+/// [meters] as the car's system is given it: rounded as the phone shows it, in that unit.
 Map<String, Object?> _distance(double meters, UnitSystem units) {
   final rounded = roundManeuverDistance(meters, units: units);
   return {

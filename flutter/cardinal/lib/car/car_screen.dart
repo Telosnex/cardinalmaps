@@ -1,10 +1,10 @@
-/// The map on a car's screen, under CarPlay's templates.
+/// The map on a car's screen, under CarPlay's or Android Auto's templates.
 ///
-/// It runs in a Flutter engine of its own, started by `CarPlaySceneDelegate.swift` at
-/// `carMain` when a car connects: Flutter on iOS shows one view an engine, and the
-/// phone's has the phone's screen. Nothing of the app is here but the map: no store,
+/// It runs in a Flutter engine of its own, started at `carMain` when a car connects, by
+/// `CarPlaySceneDelegate.swift` or `CarMapSurface.kt`: an engine draws one screen, and
+/// the phone's has the phone's. Nothing of the app is here but the map: no store,
 /// no plugins and no navigation. What it draws comes from the phone's engine
-/// (`car_link.dart`), by way of the app's CarPlay code, on `cardinal/car/screen`.
+/// (`car_link.dart`), by way of the app's car code, on `cardinal/car/screen`.
 library;
 
 import 'dart:async';
@@ -31,10 +31,11 @@ void runCarScreen() {
 /// The car's map: the app's driving style, light or dark as the car is, with the trip
 /// the phone is navigating drawn on it ([CarMap]).
 ///
-/// CarPlay draws its templates over it and takes every touch, so nothing here is
-/// tapped, and nothing but the map is drawn, as Apple asks of a navigation app's base
-/// view. The camera keeps the trip clear of what CarPlay says it covers (the view's
-/// safe area).
+/// The car's system draws its templates over it and takes every touch, so nothing
+/// here is tapped, and nothing but the map is drawn, as Apple and Google ask of a
+/// navigation app's map. The camera keeps the trip clear of what the system says it
+/// covers (the view's safe area on CarPlay, the surface's visible area on Android
+/// Auto, which `CarMapSurface.kt` sends as `covered`).
 class CarScreen extends StatefulWidget {
   const CarScreen({super.key});
 
@@ -59,6 +60,10 @@ class _CarScreenState extends State<CarScreen> {
   Future<void> _writing = Future.value();
 
   bool _dark = false;
+
+  /// What the car's templates cover of each edge, where the app's car code says
+  /// (Android Auto, whose map has no safe area of its own).
+  EdgeInsets _covered = EdgeInsets.zero;
   TravelMode? _mode;
 
   @override
@@ -78,7 +83,13 @@ class _CarScreenState extends State<CarScreen> {
     super.didChangeDependencies();
     _dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
     _restyle();
-    final covered = MediaQuery.paddingOf(context);
+    _pad();
+  }
+
+  /// Keeps the map's camera clear of what the car's system covers: the view's safe
+  /// area, and what the app's car code says on top of it ([_covered]).
+  void _pad() {
+    final covered = MediaQuery.paddingOf(context) + _covered;
     _map.setPadding(covered);
     _trip.padding = followPadding(
       size: MediaQuery.sizeOf(context),
@@ -101,6 +112,18 @@ class _CarScreenState extends State<CarScreen> {
         if (arguments is Map && _args == null && mounted) {
           setState(() => _args = _start(arguments));
         }
+      case 'covered':
+        if (arguments is Map && mounted) {
+          double edge(String name) =>
+              (arguments[name] as num?)?.toDouble() ?? 0;
+          _covered = EdgeInsets.fromLTRB(
+            edge('left'),
+            edge('top'),
+            edge('right'),
+            edge('bottom'),
+          );
+          _pad();
+        }
       case 'route':
         if (arguments is Map) {
           _trip.route(carRouteLine(arguments[CarKeys.line]));
@@ -110,6 +133,8 @@ class _CarScreenState extends State<CarScreen> {
         _mode = TravelMode.values.asNameMap()[trip?[CarKeys.mode]];
         _restyle();
         _trip.trip(trip);
+      case 'here':
+        _trip.here(arguments is Map ? arguments : null);
       case 'camera':
         if (arguments == 'overview') {
           _trip.overview();

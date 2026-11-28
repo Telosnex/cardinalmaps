@@ -77,4 +77,3 @@ in the three Runner configurations.
 - Lane guidance and the banner's secondary line and exit badges; the speed limit.
 - Panning the map from the car (`CPMapTemplate`'s pan buttons).
 - The map's attribution, which the phone shows and the car's screen doesn't.
-- Android Auto.

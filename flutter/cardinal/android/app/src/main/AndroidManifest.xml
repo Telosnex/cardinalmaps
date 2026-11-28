@@ -15,6 +15,10 @@
          first starts on Android 13 and later. Without it the service still runs, and the
          notification isn't shown. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Android Auto: the navigation template, and a surface for the map under it
+         (CardinalCarAppService). -->
+    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES"/>
+    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE"/>
     <application
         android:label="${appLabel}"
         android:name="${applicationName}"
@@ -54,6 +58,22 @@
             android:name=".NavigationService"
             android:exported="false"
             android:foregroundServiceType="location"/>
+        <!-- Android Auto shows the trip the phone is navigating. The map's buttons need
+             the car to be at API level 2 of the car app library. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="2" />
+        <service
+            android:name=".CardinalCarAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService"/>
+                <category android:name="androidx.car.app.category.NAVIGATION"/>
+            </intent-filter>
+        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
