@@ -15,7 +15,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sparkle/sparkle.dart';
 
-import '../directions/route_source.dart' show TravelMode;
 import '../map/layers.dart';
 import '../navigation/navigation_camera.dart';
 import 'car_keys.dart';
@@ -64,7 +63,6 @@ class _CarScreenState extends State<CarScreen> {
   /// What the car's templates cover of each edge, where the app's car code says
   /// (Android Auto, whose map has no safe area of its own).
   EdgeInsets _covered = EdgeInsets.zero;
-  TravelMode? _mode;
 
   @override
   void initState() {
@@ -130,8 +128,6 @@ class _CarScreenState extends State<CarScreen> {
         }
       case 'trip':
         final trip = arguments is Map ? arguments : null;
-        _mode = TravelMode.values.asNameMap()[trip?[CarKeys.mode]];
-        _restyle();
         _trip.trip(trip);
       case 'here':
         _trip.here(arguments is Map ? arguments : null);
@@ -145,9 +141,11 @@ class _CarScreenState extends State<CarScreen> {
     return null;
   }
 
-  /// The style for how the car looks now and how the trip travels: the simplified
-  /// driving style on a drive or a ride, as on the phone.
-  MapLayers get _wanted => MapLayers(dark: _dark).forNavigation(_mode);
+  /// The style for how the car looks now. A car's map is always in the simplified
+  /// driving style, whatever the trip and with none: it's read at a glance from the
+  /// driver's seat.
+  MapLayers get _wanted =>
+      MapLayers(dark: _dark).copyWith(navigationStyle: true);
 
   /// Writes the style again if what it's for changed; sparkle reloads the file.
   void _restyle() {
@@ -189,7 +187,7 @@ class _CarScreenState extends State<CarScreen> {
     await _writeStyle(dir, layers);
     _dir = dir;
     _layers = layers;
-    // The car's look or the trip may have changed while the files were written.
+    // The car's look may have changed while the files were written.
     _restyle();
     return [
       '--style',
