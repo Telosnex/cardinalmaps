@@ -68,7 +68,7 @@ void main() {
     routes: routes,
     location: simulateNavigation
         ? simulatedTrip = SimulatedTripLocation(
-            () => navigation.route!.navigable,
+            () => navigation.route?.navigable,
           )
         : deviceNavigationSource(),
     // flutter_tts has no Linux engine.

@@ -298,7 +298,9 @@ class SimulatedLocationSource implements NavigationLocationSource {
 /// [NavigationLocationSource] that simulates each trip along the route it starts with,
 /// for driving navigation on a desktop or an emulator without moving (see
 /// `simulateNavigation` in `config.dart`). [route] is the trip's route when its fixes
-/// are listened to: the controller's, as it starts.
+/// are listened to: the controller's, as it starts. Listened to with no trip, as free
+/// drive does (`NavigationController.setFreeDrive`), it gives no fixes: there's nowhere
+/// to simulate.
 ///
 /// A new route doesn't change where the fixes go: they keep following the route the trip
 /// started with, as a driver who ignores the new route would.
@@ -310,7 +312,7 @@ class SimulatedLocationSource implements NavigationLocationSource {
 class SimulatedTripLocation implements NavigationLocationSource {
   SimulatedTripLocation(this.route);
 
-  final NavigableRoute Function() route;
+  final NavigableRoute? Function() route;
 
   /// Whether fixes are held back: the simulation goes on, but none of its fixes come
   /// while this is set.
@@ -332,7 +334,9 @@ class SimulatedTripLocation implements NavigationLocationSource {
     out = StreamController<NavLocation>(
       onListen: () {
         _listened = out;
-        simulated = SimulatedLocationSource(route())
+        final route = this.route();
+        if (route == null) return;
+        simulated = SimulatedLocationSource(route)
             .fixes(mode)
             .listen(
               (fix) {
