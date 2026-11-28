@@ -1,4 +1,4 @@
-import 'package:cardinal/carplay/car_map.dart';
+import 'package:cardinal/car/car_map.dart';
 import 'package:cardinal/map/route_layer.dart';
 import 'package:cardinal/navigation/navigation_camera.dart';
 import 'package:flutter_test/flutter_test.dart';

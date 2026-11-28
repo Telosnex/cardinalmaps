@@ -33,9 +33,9 @@ abstract class CarChannel {
   set onCall(void Function(String method, Object? arguments)? onCall);
 }
 
-/// [CarChannel] on `cardinal/carplay`, which `CarPlayBridge.swift` serves.
+/// [CarChannel] on `cardinal/car`, which `CarPlayBridge.swift` serves.
 class PlatformCarChannel implements CarChannel {
-  static const _channel = MethodChannel('cardinal/carplay');
+  static const _channel = MethodChannel('cardinal/car');
 
   @override
   Future<T?> invoke<T>(String method, [Object? arguments]) =>
@@ -69,8 +69,8 @@ class PlatformCarChannel implements CarChannel {
 ///
 /// The car's End ends the trip ([NavigationController.end]) and its mute button sets
 /// [NavigationController.setMuted], as the phone's do, so both screens show the same.
-class CarPlayLink {
-  CarPlayLink({
+class CarLink {
+  CarLink({
     required this.controller,
     required this.settings,
     required this.tiles,
@@ -165,7 +165,7 @@ class CarPlayLink {
       });
     } on Object catch (e) {
       // The trip is still shown in the car's templates, over no map.
-      debugPrint('carplay: map: $e');
+      debugPrint('car: map: $e');
     }
   }
 
@@ -204,7 +204,7 @@ class CarPlayLink {
       return await call();
     } on Object catch (e) {
       // Navigation goes on without the car's screen.
-      debugPrint('carplay: $e');
+      debugPrint('car: $e');
       return null;
     }
   }

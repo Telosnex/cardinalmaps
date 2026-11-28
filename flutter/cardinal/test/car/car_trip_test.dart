@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cardinal/carplay/car_trip.dart';
+import 'package:cardinal/car/car_trip.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/l10n/app_localizations.dart';
 import 'package:cardinal/navigation/maneuver_icon.dart';

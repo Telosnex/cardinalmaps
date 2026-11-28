@@ -4,13 +4,13 @@ import Foundation
 /// Carries the trip from the phone's Flutter engine to a car's screen, and the car's
 /// buttons back.
 ///
-/// The phone's engine (`car_link.dart`, on `cardinal/carplay`) sends where the map's
+/// The phone's engine (`car_link.dart`, on `cardinal/car`) sends where the map's
 /// tiles come from (`map`), the trip's line (`route`) and where the trip stands
 /// (`trip`, null with no trip). The latest of each is kept and passed on to:
 ///
 /// - `CarPlaySceneDelegate`, which shows the trip in CarPlay's templates (`onTrip`);
 /// - the engine that draws the car's map (`car_screen.dart`, on
-///   `cardinal/carplay/screen`), once it says it's `ready`, since it starts after the
+///   `cardinal/car/screen`), once it says it's `ready`, since it starts after the
 ///   car connects and may start in the middle of a trip. Its `map` message also says
 ///   where to keep the map's files, as it has no plugins to ask.
 ///
@@ -38,7 +38,7 @@ final class CarPlayBridge {
 
   /// Listens to the phone's engine, from when it's made.
   func attachPhone(messenger: FlutterBinaryMessenger) {
-    let channel = FlutterMethodChannel(name: "cardinal/carplay", binaryMessenger: messenger)
+    let channel = FlutterMethodChannel(name: "cardinal/car", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { return result(nil) }
       switch call.method {
@@ -81,7 +81,7 @@ final class CarPlayBridge {
   /// it's ready.
   func attachScreen(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
-      name: "cardinal/carplay/screen", binaryMessenger: messenger)
+      name: "cardinal/car/screen", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self, call.method == "ready" else { return result(FlutterMethodNotImplemented) }
       result(nil)

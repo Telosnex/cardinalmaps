@@ -9,8 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart' show freeBytes, initRouting;
 import 'package:sparkle/sparkle.dart';
 
-import 'carplay/car_link.dart';
-import 'carplay/car_screen.dart';
+import 'car/car_link.dart';
+import 'car/car_screen.dart';
 import 'config.dart';
 import 'directions/route_source.dart';
 import 'geocoder/geocoder.dart';
@@ -44,7 +44,7 @@ SimulatedTripLocation? simulatedTrip;
 /// What the engine that draws a car's screen runs in [main]'s place (see
 /// `car_screen.dart`); `CarPlaySceneDelegate.swift` starts it by this name.
 @pragma('vm:entry-point')
-void carPlayMain() => runCarScreen();
+void carMain() => runCarScreen();
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -89,7 +89,7 @@ void main() {
   }
   // On iOS, a car's screen shows the trip too, when one's connected.
   if (defaultTargetPlatform == TargetPlatform.iOS) {
-    CarPlayLink(
+    CarLink(
       controller: navigation,
       settings: store.settings,
       tiles: offline.tiles,

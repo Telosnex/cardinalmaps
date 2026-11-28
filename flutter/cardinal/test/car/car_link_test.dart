@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cardinal/carplay/car_link.dart';
+import 'package:cardinal/car/car_link.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/l10n/app_localizations.dart';
 import 'package:cardinal/map/viewport.dart';
@@ -44,7 +44,7 @@ final words = lookupAppLocalizations(const Locale('en'));
 class Harness {
   Harness({bool connected = false}) {
     channel.connected = connected;
-    link = CarPlayLink(
+    link = CarLink(
       controller: controller,
       settings: SettingsStore.inMemory(),
       tiles: () async =>
@@ -63,7 +63,7 @@ class Harness {
     location: location,
     sessions: sessions,
   );
-  late final CarPlayLink link;
+  late final CarLink link;
 
   final route = fakeRoute([
     [1.52, 42.50],

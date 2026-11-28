@@ -1,10 +1,10 @@
 /// The map on a car's screen, under CarPlay's templates.
 ///
 /// It runs in a Flutter engine of its own, started by `CarPlaySceneDelegate.swift` at
-/// `carPlayMain` when a car connects: Flutter on iOS shows one view an engine, and the
+/// `carMain` when a car connects: Flutter on iOS shows one view an engine, and the
 /// phone's has the phone's screen. Nothing of the app is here but the map: no store,
 /// no plugins and no navigation. What it draws comes from the phone's engine
-/// (`car_link.dart`), by way of the app's CarPlay code, on `cardinal/carplay/screen`.
+/// (`car_link.dart`), by way of the app's CarPlay code, on `cardinal/car/screen`.
 library;
 
 import 'dart:async';
@@ -22,7 +22,7 @@ import 'car_keys.dart';
 import 'car_map.dart';
 import 'car_trip.dart';
 
-/// Shows the car's map. Called by `carPlayMain`, in the car's own engine.
+/// Shows the car's map. Called by `carMain`, in the car's own engine.
 void runCarScreen() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const CarScreen());
@@ -43,7 +43,7 @@ class CarScreen extends StatefulWidget {
 }
 
 class _CarScreenState extends State<CarScreen> {
-  static const _channel = MethodChannel('cardinal/carplay/screen');
+  static const _channel = MethodChannel('cardinal/car/screen');
 
   final _map = SparkleMapController();
   late final _trip = CarMap(_map)..start();
@@ -68,7 +68,7 @@ class _CarScreenState extends State<CarScreen> {
     // Now that there's someone to hear it, the car's code sends what it has.
     unawaited(
       _channel.invokeMethod<void>('ready').catchError((Object e) {
-        debugPrint('carplay: ready: $e');
+        debugPrint('car: ready: $e');
       }),
     );
   }
@@ -133,7 +133,7 @@ class _CarScreenState extends State<CarScreen> {
     _writing = _writing.then((_) => _writeStyle(dir, layers)).catchError((
       Object e,
     ) {
-      debugPrint('carplay: style: $e');
+      debugPrint('car: style: $e');
     });
   }
 
@@ -198,7 +198,7 @@ class _CarScreenState extends State<CarScreen> {
                 future: args,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
-                    debugPrint('carplay: map: ${snapshot.error}');
+                    debugPrint('car: map: ${snapshot.error}');
                   }
                   final data = snapshot.data;
                   if (data == null) return const SizedBox.expand();
@@ -207,7 +207,7 @@ class _CarScreenState extends State<CarScreen> {
                     controller: _map,
                     // The first frame drawn says the map is set up.
                     onStatus: (_) => _trip.ready(),
-                    onError: (e) => debugPrint('carplay: map: $e'),
+                    onError: (e) => debugPrint('car: map: $e'),
                   );
                 },
               ),
