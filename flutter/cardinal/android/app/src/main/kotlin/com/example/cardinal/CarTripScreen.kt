@@ -60,6 +60,13 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
     private var trip: Map<*, *>? = CarBridge.trip
     private var navigating = false
 
+    /**
+     * Whether the car has said to stop, and the trip hasn't ended yet. The phone still
+     * says where the trip stands until it has, and that mustn't start navigation with
+     * the car again.
+     */
+    private var stopping = false
+
     /** Whether the map shows the rest of the trip rather than following. */
     private var overview = false
 
@@ -91,7 +98,9 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
                 override fun onStopNavigation() {
                     // The car has already taken navigation away: there's nothing to end
                     // with it, only the trip.
+                    Log.i(TAG, "The car said to stop navigating")
                     navigating = false
+                    stopping = true
                     CarBridge.endTrip()
                 }
             },
@@ -135,9 +144,10 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
         this.trip = trip
         if (trip == null) {
             overview = false
+            stopping = false
             end()
         } else {
-            begin()
+            if (!stopping) begin()
             tellCar(trip)
         }
         val key = templateKey(trip)
@@ -154,6 +164,9 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
         try {
             navigation.navigationStarted()
             navigating = true
+            // Asked, not told: the car's library drops the call without a word if the
+            // car refuses it, as a real head unit does for an app that isn't from Play.
+            Log.i(TAG, "Asked the car to start navigation")
         } catch (e: RuntimeException) {
             Log.w(TAG, "Couldn't start navigation with the car", e)
         }
@@ -165,6 +178,7 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
         navigating = false
         try {
             navigation.navigationEnded()
+            Log.i(TAG, "Asked the car to end navigation")
         } catch (e: RuntimeException) {
             Log.w(TAG, "Couldn't end navigation with the car", e)
         }

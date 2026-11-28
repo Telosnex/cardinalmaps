@@ -162,6 +162,7 @@ class CarLink {
       case 'go':
         unawaited(destinations?.go(arguments));
       case 'end':
+        debugPrint('car: asked to end the trip (${controller.state.name})');
         unawaited(controller.end());
       case 'setMuted':
         if (arguments case final bool muted) controller.setMuted(muted);

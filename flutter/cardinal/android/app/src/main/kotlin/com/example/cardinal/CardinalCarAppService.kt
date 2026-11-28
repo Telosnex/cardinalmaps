@@ -3,6 +3,7 @@ package com.cardinalcarto.cardinal
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.util.Log
 import androidx.car.app.CarAppService
 import androidx.car.app.Screen
 import androidx.car.app.Session
@@ -34,6 +35,8 @@ class CardinalCarAppService : CarAppService() {
     override fun onCreateSession(sessionInfo: SessionInfo): Session = CarSession()
 }
 
+private const val TAG = "CardinalCar"
+
 /**
  * One car's connection: its map ([CarMapSurface]) under its one screen
  * ([CarTripScreen]), from when the car opens the app until it lets go of it. While it
@@ -48,6 +51,7 @@ class CarSession : Session(), DefaultLifecycleObserver {
     }
 
     override fun onCreateScreen(intent: Intent): Screen {
+        Log.i(TAG, "A car opened the app (car API level ${carContext.carAppApiLevel})")
         map = CarMapSurface(carContext).also { it.start() }
         val screen = CarTripScreen(carContext)
         this.screen = screen
@@ -67,6 +71,7 @@ class CarSession : Session(), DefaultLifecycleObserver {
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        Log.i(TAG, "The car let go of the app")
         screen?.close()
         screen = null
         CarBridge.setConnected(false)
