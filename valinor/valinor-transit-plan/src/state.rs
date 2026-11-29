@@ -423,7 +423,7 @@ pub struct TransitState {
 pub(crate) struct Writer {
     feeds: HashMap<(FeedId, FeedKind), FeedInput>,
     /// Most recently used first.
-    windows: Vec<Arc<WindowData>>,
+    pub(crate) windows: Vec<Arc<WindowData>>,
     /// Most recently used first.
     on_demand: Vec<Arc<TransitSnapshot>>,
 }
@@ -624,6 +624,38 @@ impl TransitState {
         // Inside the lock, so a rebuild reads feeds no older than the generation it records.
         self.feed_generation.fetch_add(1, Ordering::Release);
         Ok(outcome)
+    }
+
+    /// Materializes the window that will be current at `at`, if it isn't cached, and keeps it,
+    /// so the snapshot rebuild when the service dates roll over finds it ready. Returns whether
+    /// it built one.
+    ///
+    /// A planet's window takes about a minute; without this, the first query after each
+    /// rollover (about twice a day, as the time zones' service dates move) waits for it.
+    /// Call it from a background thread, for a time a little ahead.
+    ///
+    /// # Errors
+    ///
+    /// If building fails. A time outside the timetable's coverage builds nothing.
+    pub fn prepare_window(&self, at: i64) -> Result<bool, StateError> {
+        let center = dates_around(&self.data.set, at);
+        if center.is_empty() {
+            return Ok(false);
+        }
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        if writer.windows.iter().any(|window| window.dates == center) {
+            return Ok(false);
+        }
+        let window = Arc::new(WindowData::materialize(
+            &self.data.set,
+            center,
+            self.window_directory.get().map(std::path::PathBuf::as_path),
+        )?);
+        // Behind the current window, which stays first: queries still use it until the rollover.
+        let at = writer.windows.len().min(1);
+        writer.windows.insert(at, window);
+        writer.windows.truncate(WINDOW_CACHE_SIZE);
+        Ok(true)
     }
 
     /// Rebuilds and publishes a snapshot for `now` from the current feeds.

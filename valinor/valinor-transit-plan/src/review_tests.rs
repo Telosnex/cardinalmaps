@@ -872,3 +872,26 @@ fn review_raw_trip_vs_response() {
         }
     }
 }
+
+/// A window prepared ahead is the one the rollover uses, the current snapshot is untouched
+/// until then, and preparing what is cached builds nothing.
+#[test]
+fn a_window_prepared_ahead_is_used_at_the_rollover() {
+    use std::sync::Arc;
+    let state = synthetic_state();
+    let today = crate::testing::june_15(12, 0);
+    let tomorrow = today + 86_400;
+    let current = state.refresh(today).expect("today");
+    assert!(state.prepare_window(tomorrow).expect("prepare"));
+    assert!(!state.prepare_window(tomorrow).expect("cached"));
+    assert!(!state.prepare_window(today).expect("current"));
+    assert!(Arc::ptr_eq(&state.pin(today).expect("pin today"), &current));
+    let windows = state.writer.lock().expect("lock").windows.clone();
+    let after = state.pin(tomorrow).expect("pin tomorrow");
+    assert!(
+        windows.iter().any(|w| Arc::ptr_eq(w, &after.window)),
+        "the rollover reuses the prepared window"
+    );
+    // Far outside the feed: nothing to build, and no error.
+    assert!(!state.prepare_window(0).expect("uncovered"));
+}
