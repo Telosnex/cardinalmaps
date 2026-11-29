@@ -1070,12 +1070,13 @@ async fn reverse_finds_the_nearest_place_then_the_areas_containing_the_point() {
         .collect();
     let areas: Vec<&Value> = results.iter().filter(|r| r["kind"] == "admin").collect();
     assert!(!areas.is_empty(), "{results:#?}");
-    // Places nearest first, then areas, which contain the point.
+    // Places by 25 m band of distance, then areas, which contain the point.
     let first_area = results.iter().position(|r| r["kind"] == "admin").unwrap();
-    assert!(
-        distances[..first_area].windows(2).all(|w| w[0] <= w[1]),
-        "{distances:?}"
-    );
+    let bands: Vec<f64> = distances[..first_area]
+        .iter()
+        .map(|d| (d / 25.0).floor())
+        .collect();
+    assert!(bands.windows(2).all(|w| w[0] <= w[1]), "{distances:?}");
     assert!(areas.iter().all(|a| a["distance"] == 0.0));
     let ids: Vec<&str> = areas.iter().map(|a| a["id"].as_str().unwrap()).collect();
     assert!(ids.contains(&"wof:101730401"), "Seattle: {ids:?}");
