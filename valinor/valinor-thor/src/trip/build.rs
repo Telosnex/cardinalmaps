@@ -77,6 +77,7 @@ impl<P: GraphTileProvider> Thor<P> {
         let costing = self.costing(&proto)?;
         let ctx = LegContext {
             speed_profile: self.config().speed_profile.as_ref(),
+            control_scales: self.config().control_scales.as_ref(),
             provider: self.provider(),
             options,
             controller,

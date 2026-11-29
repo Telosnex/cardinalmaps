@@ -25,6 +25,7 @@ valinor-transit-plan = { path = "../valinor-transit-plan" }
 [dev-dependencies]
 prost = { workspace = true }
 tower = { workspace = true }
+valhalla-graphtile = { workspace = true }
 valinor-gtfs = { path = "../valinor-gtfs" }
 valinor-transit-plan = { path = "../valinor-transit-plan", features = ["test-support"] }
 

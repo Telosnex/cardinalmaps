@@ -820,3 +820,333 @@ fn takes_a_speed_profile_from_the_command_line() {
         "{error:#}"
     );
 }
+
+/// A control-scales file for the Andorra fixture: every controlled approach (cars or buses drive
+/// along it, not a shortcut) at `scale` in every slot.
+fn andorra_scales(scale: f32, build_id: u64) -> String {
+    use valhalla_graphtile::graph_tile::{GraphTile, NodeInfo};
+    use valhalla_graphtile::tile_provider::GraphTileProvider;
+    use valhalla_graphtile::{Access, GraphId};
+
+    let router = router_with(None);
+    let tiles = router.tiles();
+    let mut approaches = Vec::new();
+    let mut ids: Vec<GraphId> = tiles.tile_ids().collect();
+    ids.sort_unstable();
+    for tile_id in ids {
+        let edges = tiles
+            .with_tile_containing(tile_id, |t| {
+                t.directed_edges()
+                    .iter()
+                    .enumerate()
+                    .map(|(j, e)| (j, e.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        for (j, e) in edges {
+            if e.is_shortcut() || e.forward_access().is_disjoint(Access::Auto | Access::Bus) {
+                continue;
+            }
+            let end = e.end_node_id();
+            let signal = tiles
+                .with_tile_containing(end, |t| {
+                    t.get_node(end).is_ok_and(NodeInfo::is_traffic_signal)
+                })
+                .unwrap();
+            if signal || e.has_traffic_signal() || e.has_stop_sign() {
+                approaches.push(serde_json::json!({
+                    "edge_id": tile_id.with_feature_index(j as u64).unwrap().value(),
+                    "end_node_id": end.value(),
+                    "opposing_local_index": e.opposing_local_index(),
+                    "scales": vec![scale; 11],
+                }));
+            }
+        }
+    }
+    assert!(!approaches.is_empty());
+    serde_json::json!({
+        "format": "valinor_control_scales",
+        "version": 1,
+        "tile_build_id": build_id,
+        "slots": valinor_sif::control_scales::SLOT_NAMES,
+        "approaches": approaches,
+    })
+    .to_string()
+}
+
+fn andorra_build_id() -> u64 {
+    u64::from(router_with(None).tiles().build_id().value())
+}
+
+fn router_with_scales(scales: Option<Arc<ControlScales>>) -> Router {
+    router_with_profile_and_scales(None, scales)
+}
+
+fn router_with_profile_and_scales(
+    profile: Option<Arc<SpeedProfile>>,
+    scales: Option<Arc<ControlScales>>,
+) -> Router {
+    let mut config = RouterConfig {
+        workspaces: NonZeroUsize::new(1).unwrap(),
+        ..RouterConfig::default()
+    };
+    config.thor.speed_profile = profile;
+    config.thor.control_scales = scales;
+    Router::open(config, &[fixtures().join("andorra-tiles.tar")]).unwrap()
+}
+
+/// Raw response bodies through every kind of search (depart at, arrive by, untimed and
+/// recosted, map matching), with the given auto costing options.
+fn control_requests(router: &Router, options: &str) -> Vec<(String, Vec<u8>)> {
+    let with_options = |body: &str| {
+        let mut v: Value = serde_json::from_str(body).unwrap();
+        v["costing_options"] =
+            serde_json::json!({"auto": serde_json::from_str::<Value>(options).unwrap()});
+        v
+    };
+    let route = |date_time: Option<Value>| {
+        let mut body = with_options(ROUTE);
+        if let Some(t) = date_time {
+            body["date_time"] = t;
+        }
+        // Recost with the same costing, so recosting is covered too.
+        let mut recosting = serde_json::from_str::<Value>(options).unwrap();
+        recosting["costing"] = "auto".into();
+        recosting["name"] = "again".into();
+        body["recostings"] = serde_json::json!([recosting]);
+        let response = router.route(body.to_string().as_bytes());
+        assert_eq!(response.status, StatusCode::OK, "{body}");
+        response.body.clone()
+    };
+    let depart = route(Some(
+        serde_json::json!({"type": 1, "value": "2026-12-01T08:00"}),
+    ));
+    let arrive = route(Some(
+        serde_json::json!({"type": 2, "value": "2026-12-05T09:00"}),
+    ));
+    let untimed = route(None);
+    let shape = serde_json::from_slice::<Value>(&untimed).unwrap()["trip"]["legs"][0]["shape"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut trace = with_options("{}");
+    trace["encoded_polyline"] = shape.into();
+    trace["costing"] = "auto".into();
+    trace["shape_match"] = "map_snap".into();
+    trace["date_time"] = serde_json::json!({"type": 1, "value": "2026-12-01T17:00"});
+    trace["filters"] =
+        serde_json::json!({"attributes": ["edge.id", "node.elapsed_time"], "action": "include"});
+    let response = router.trace_attributes(trace.to_string().as_bytes());
+    assert_eq!(response.status, StatusCode::OK);
+    vec![
+        ("depart_at".to_owned(), depart),
+        ("arrive_by".to_owned(), arrive),
+        ("untimed".to_owned(), untimed),
+        ("trace_attributes".to_owned(), response.body.clone()),
+    ]
+}
+
+const BY_MOVEMENT: &str = r#"{"valinor_control_delays": "by_movement"}"#;
+const STRAIGHT_THROUGH: &str = r#"{"valinor_control_delays": "straight_through"}"#;
+
+#[test]
+fn control_scales_of_one_or_with_the_option_off_change_no_byte() {
+    let build = andorra_build_id();
+    let plain = router_with_scales(None);
+    let ones = Arc::new(ControlScales::from_json(&andorra_scales(1.0, build)).unwrap());
+    let zeros = Arc::new(ControlScales::from_json(&andorra_scales(0.0, build)).unwrap());
+    let (with_ones, with_zeros) = (
+        router_with_scales(Some(ones)),
+        router_with_scales(Some(zeros)),
+    );
+    for options in [BY_MOVEMENT, STRAIGHT_THROUGH] {
+        assert_eq!(
+            control_requests(&plain, options),
+            control_requests(&with_ones, options)
+        );
+    }
+    // Scales change nothing without the option, even scales of 0.
+    for options in ["{}", r#"{"valinor_control_delays": "off"}"#] {
+        assert_eq!(
+            control_requests(&plain, options),
+            control_requests(&with_zeros, options)
+        );
+    }
+}
+
+#[test]
+fn control_scales_of_zero_and_two_take_off_and_add_delay_in_every_search() {
+    let build = andorra_build_id();
+    let plain = router_with_scales(None);
+    let scaled = |s: f32| {
+        router_with_scales(Some(Arc::new(
+            ControlScales::from_json(&andorra_scales(s, build)).unwrap(),
+        )))
+    };
+    let (zero, two) = (scaled(0.0), scaled(2.0));
+    for options in [BY_MOVEMENT, STRAIGHT_THROUGH] {
+        let base = control_requests(&plain, options);
+        for ((kind, a), ((_, z), (_, t))) in base.iter().zip(
+            control_requests(&zero, options)
+                .iter()
+                .zip(&control_requests(&two, options)),
+        ) {
+            let d = |b: &[u8]| duration(&serde_json::from_slice::<Value>(b).unwrap());
+            let (a, z, t) = (d(a), d(z), d(t));
+            // The route may change, so only the order is certain.
+            assert!(
+                z < a && a < t,
+                "{options} {kind}: {z} s at 0, {a} s at 1, {t} s at 2"
+            );
+        }
+    }
+}
+
+/// A version 2 profile over all of Andorra that keeps every speed at its default and carries
+/// the compiled-in control delays, each mapped by `f` (none at all with `None`).
+fn control_delay_profile(f: Option<fn(f32) -> f32>) -> Arc<SpeedProfile> {
+    use valinor_sif::control_delay::CONTROL_DELAYS;
+    use valinor_sif::speed_profile::{CONTROL_DELAY_GROUPS, CONTROL_DELAY_SLOTS, Row};
+
+    let mut region = serde_json::json!({
+        "name": "andorra",
+        "area": {"type": "Polygon", "coordinates": [[
+            [0.0, 41.0], [3.0, 41.0], [3.0, 44.0], [0.0, 44.0], [0.0, 41.0]
+        ]]},
+        "taper_m": 10_000,
+        "classes": {},
+        "keep_default": Row::ALL.iter().map(|r| r.name()).collect::<Vec<_>>(),
+    });
+    if let Some(f) = f {
+        let mut slots = serde_json::Map::new();
+        for (slot, s) in CONTROL_DELAY_SLOTS.iter().zip(&CONTROL_DELAYS.slots) {
+            let cells = s
+                .signal
+                .iter()
+                .flatten()
+                .chain(s.stop_sign.iter().flatten());
+            let groups: serde_json::Map<String, Value> = CONTROL_DELAY_GROUPS
+                .iter()
+                .zip(cells)
+                .map(|(g, x)| {
+                    // The shortest decimal for the `f32`, as a converter writes it.
+                    let x: f64 = f(*x).to_string().parse().unwrap();
+                    ((*g).to_owned(), x.into())
+                })
+                .collect();
+            slots.insert((*slot).to_owned(), Value::Object(groups));
+        }
+        region["control_delays"] = Value::Object(slots);
+    }
+    let profile = serde_json::json!({
+        "format": "valinor_speed_profile",
+        "version": 2,
+        "regions": [region],
+    });
+    Arc::new(SpeedProfile::from_json(&profile.to_string()).unwrap())
+}
+
+#[test]
+fn a_profile_carrying_the_compiled_control_delays_changes_no_byte() {
+    let build = andorra_build_id();
+    let ones = Arc::new(ControlScales::from_json(&andorra_scales(1.0, build)).unwrap());
+    let halves = Arc::new(ControlScales::from_json(&andorra_scales(0.5, build)).unwrap());
+    for scales in [None, Some(ones), Some(halves)] {
+        let plain = router_with_profile_and_scales(None, scales.clone());
+        let same = router_with_profile_and_scales(
+            Some(control_delay_profile(Some(|x| x))),
+            scales.clone(),
+        );
+        let without = router_with_profile_and_scales(Some(control_delay_profile(None)), scales);
+        for options in ["{}", BY_MOVEMENT, STRAIGHT_THROUGH] {
+            let base = control_requests(&plain, options);
+            assert_eq!(base, control_requests(&same, options), "{options}");
+            assert_eq!(base, control_requests(&without, options), "{options}");
+        }
+    }
+}
+
+#[test]
+fn a_region_s_control_delays_apply_in_every_search_and_scales_multiply_them() {
+    let build = andorra_build_id();
+    let none: fn(f32) -> f32 = |_| 0.0;
+    let doubled: fn(f32) -> f32 = |x| 2.0 * x;
+    let plain = router_with_scales(None);
+    let (zero, two) = (
+        router_with_profile_and_scales(Some(control_delay_profile(Some(none))), None),
+        router_with_profile_and_scales(Some(control_delay_profile(Some(doubled))), None),
+    );
+    for options in [BY_MOVEMENT, STRAIGHT_THROUGH] {
+        let base = control_requests(&plain, options);
+        for ((kind, a), ((_, z), (_, t))) in base.iter().zip(
+            control_requests(&zero, options)
+                .iter()
+                .zip(&control_requests(&two, options)),
+        ) {
+            let d = |b: &[u8]| duration(&serde_json::from_slice::<Value>(b).unwrap());
+            let (a, z, t) = (d(a), d(z), d(t));
+            // The route may change, so only the order is certain.
+            assert!(
+                z < a && a < t,
+                "{options} {kind}: {z} s without delays, {a} s compiled, {t} s doubled"
+            );
+        }
+        // The regional table changes nothing with the option off.
+        assert_eq!(control_requests(&plain, "{}"), control_requests(&two, "{}"));
+    }
+    // Scales of 0 take off whatever table applies: the region's doubled one too.
+    let zeros = Arc::new(ControlScales::from_json(&andorra_scales(0.0, build)).unwrap());
+    let (plain_zero, two_zero) = (
+        router_with_profile_and_scales(None, Some(Arc::clone(&zeros))),
+        router_with_profile_and_scales(Some(control_delay_profile(Some(doubled))), Some(zeros)),
+    );
+    for options in [BY_MOVEMENT, STRAIGHT_THROUGH] {
+        assert_eq!(
+            control_requests(&plain_zero, options),
+            control_requests(&two_zero, options)
+        );
+    }
+}
+
+#[test]
+fn takes_control_scales_from_the_command_line_and_checks_them_against_the_tiles() {
+    let given = cli(&[
+        "--config",
+        "valhalla.json",
+        "--control-scales",
+        "scales.json",
+    ]);
+    assert_eq!(given.control_scales, Some(PathBuf::from("scales.json")));
+    assert_eq!(cli(&["--config", "valhalla.json"]).control_scales, None);
+    let config =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../valinor-loki/fixtures/valhalla.json");
+    let dir = std::env::temp_dir().join(format!("valinor-server-scales-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = |scales: &Path| {
+        open(&cli(&[
+            "--config",
+            config.to_str().unwrap(),
+            "--tiles",
+            fixtures().join("andorra-tiles.tar").to_str().unwrap(),
+            "--control-scales",
+            scales.to_str().unwrap(),
+        ]))
+    };
+    let good = dir.join("good.json");
+    std::fs::write(&good, andorra_scales(0.5, andorra_build_id())).unwrap();
+    start(&good).expect("scales for these tiles");
+    // Another build's scales, and a file that can't be read, fail start-up.
+    let other = dir.join("other.json");
+    std::fs::write(&other, andorra_scales(0.5, andorra_build_id() + 1)).unwrap();
+    let error = start(&other).err().expect("an error");
+    assert!(
+        format!("{error:#}").contains("check the control scales against the tiles"),
+        "{error:#}"
+    );
+    let error = start(&dir.join("missing.json")).err().expect("an error");
+    assert!(
+        format!("{error:#}").contains("load the control scales"),
+        "{error:#}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

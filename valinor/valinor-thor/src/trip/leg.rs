@@ -31,7 +31,8 @@ use valhalla_proto::trip_leg::{self, PathCost};
 use valhalla_proto::{BoundingBox, LatLng, LevelChange, Location, Options, Summary, TripLeg};
 use valinor_sif::datetime::time_zone_name;
 use valinor_sif::{
-    AnyCosting, Costing, PedestrianType, SpeedProfile, TimeInfo, TravelMode, recost_forward,
+    AnyCosting, ControlScales, Costing, PedestrianType, SpeedProfile, TimeInfo, TravelMode,
+    recost_forward,
 };
 
 use super::edge::{TripEdgeInput, add_intersecting_edges, add_trip_edge, set_elevation, tags};
@@ -57,6 +58,8 @@ pub(crate) struct LegContext<'a, P> {
     pub(crate) costing: &'a AnyCosting,
     /// The speed profile for the request's recostings, as path search uses it.
     pub(crate) speed_profile: Option<&'a Arc<SpeedProfile>>,
+    /// The control scales for the request's recostings, as path search uses them.
+    pub(crate) control_scales: Option<&'a Arc<ControlScales>>,
     /// The current time, for `current` times.
     pub(crate) now: Timestamp,
 }
@@ -874,6 +877,7 @@ fn accumulate_recostings<P: GraphTileProvider>(
     }
     for recosting in &ctx.options.recostings {
         let costing = AnyCosting::with_speed_profile(recosting, ctx.speed_profile)
+            .map(|c| c.with_control_scales(ctx.control_scales))
             .map_err(|e| ThorError::Options(e.to_string()))?;
         // The edges, read back from the trip as mainline does (an edge without an ID ends it).
         let mut edges = Vec::with_capacity(leg.node.len());

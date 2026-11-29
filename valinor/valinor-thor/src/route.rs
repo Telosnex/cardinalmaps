@@ -1200,8 +1200,9 @@ pub struct Thor<P> {
 impl<P: GraphTileProvider> Thor<P> {
     /// Thor over a tile set.
     pub fn new(config: ThorConfig, provider: P) -> Self {
-        let matcher_factory =
-            MapMatcherFactory::new(config.meili).with_speed_profile(config.speed_profile.clone());
+        let matcher_factory = MapMatcherFactory::new(config.meili)
+            .with_speed_profile(config.speed_profile.clone())
+            .with_control_scales(config.control_scales.clone());
         Self {
             config,
             provider,
@@ -1215,9 +1216,11 @@ impl<P: GraphTileProvider> Thor<P> {
     }
 
     /// A request's costing, with the configured speed profile (if any) for auto
-    /// (see [`ThorConfig::speed_profile`]).
+    /// and control scales (if any) for auto
+    /// (see [`ThorConfig::speed_profile`] and [`ThorConfig::control_scales`]).
     pub(crate) fn costing(&self, proto: &valhalla_proto::Costing) -> Result<AnyCosting, ThorError> {
         AnyCosting::with_speed_profile(proto, self.config.speed_profile.as_ref())
+            .map(|c| c.with_control_scales(self.config.control_scales.as_ref()))
             .map_err(|e| ThorError::Options(e.to_string()))
     }
 

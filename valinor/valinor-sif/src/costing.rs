@@ -16,6 +16,7 @@ use valhalla_proto::costing::Type as CostingType;
 
 use crate::auto::AutoCost;
 use crate::bicycle::BicycleCost;
+use crate::control_scales::ControlScales;
 use crate::cost::{Cost, InternalTurn};
 use crate::dynamic::{DisallowMask, DynamicCost, EdgeAccess, TimeContext};
 use crate::label::Label;
@@ -406,6 +407,24 @@ impl AnyCosting {
             auto.set_speed_profile(profile.cloned());
         }
         Ok(costing)
+    }
+
+    /// Scales auto costing's `valinor_control_delays` per approach
+    /// (see [`crate::control_scales`]), or, with `None`, charges the table as is.
+    /// Other costings ignore it.
+    #[inline]
+    pub fn set_control_scales(&mut self, scales: Option<&Arc<ControlScales>>) {
+        if let Self::Auto(auto) = self {
+            auto.set_control_scales(scales.cloned());
+        }
+    }
+
+    /// The costing, with [`AnyCosting::set_control_scales`] applied.
+    #[inline]
+    #[must_use]
+    pub fn with_control_scales(mut self, scales: Option<&Arc<ControlScales>>) -> Self {
+        self.set_control_scales(scales);
+        self
     }
 }
 

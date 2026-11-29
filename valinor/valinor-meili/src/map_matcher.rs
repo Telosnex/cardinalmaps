@@ -24,7 +24,7 @@ use valhalla_graphtile::midgard::{DistanceApproximator, PointLL, Projector, narr
 use valhalla_graphtile::tile_provider::GraphTileProvider;
 use valhalla_proto::costing::Type as CostingType;
 use valhalla_proto::{Costing as CostingProto, Options};
-use valinor_sif::{AnyCosting, Costing, SpeedProfile, TravelMode};
+use valinor_sif::{AnyCosting, ControlScales, Costing, SpeedProfile, TravelMode};
 
 use crate::candidate_search::{Candidate, CandidateGrids};
 use crate::config::{ConfigError, MeiliConfig};
@@ -51,6 +51,9 @@ pub struct MapMatcherFactory {
     /// The regional speed profile auto costing fills missing speeds from, and takes regional
     /// control delays from (a Valinor extension; see `valinor_sif::speed_profile`), if any.
     speed_profile: Option<Arc<SpeedProfile>>,
+    /// The scales on auto costing's control delays (a Valinor extension;
+    /// see `valinor_sif::control_scales`), if any.
+    control_scales: Option<Arc<ControlScales>>,
 }
 
 impl MapMatcherFactory {
@@ -60,6 +63,7 @@ impl MapMatcherFactory {
         Self {
             config,
             speed_profile: None,
+            control_scales: None,
         }
     }
 
@@ -70,6 +74,17 @@ impl MapMatcherFactory {
     pub fn with_speed_profile(self, speed_profile: Option<Arc<SpeedProfile>>) -> Self {
         Self {
             speed_profile,
+            ..self
+        }
+    }
+
+    /// The factory, with matchers' auto costing scaling control delays per approach
+    /// (a Valinor extension), as path search's does.
+    #[inline]
+    #[must_use]
+    pub fn with_control_scales(self, control_scales: Option<Arc<ControlScales>>) -> Self {
+        Self {
+            control_scales,
             ..self
         }
     }
@@ -113,7 +128,8 @@ impl MapMatcherFactory {
                 r#type: options.costing_type,
                 ..CostingProto::default()
             });
-        let costing = AnyCosting::with_speed_profile(&proto, self.speed_profile.as_ref())?;
+        let costing = AnyCosting::with_speed_profile(&proto, self.speed_profile.as_ref())?
+            .with_control_scales(self.control_scales.as_ref());
         MapMatcher::new(config, costing)
     }
 

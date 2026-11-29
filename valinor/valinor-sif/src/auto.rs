@@ -19,6 +19,7 @@ use crate::Costing;
 use crate::control_delay::{
     CONTROL_DELAYS, ControlDelayMode, ControlledMovement, DelaySlot, Movement, controlled_movement,
 };
+use crate::control_scales::ControlScales;
 use crate::cost::{
     Cost, DENSITY_FACTOR, DISABLE_FIXED_SPEED, InternalTurn, MAX_HIGHWAY_BIAS_FACTOR,
     TRANS_DENSITY_FACTOR, TravelMode, speed_factor,
@@ -97,6 +98,9 @@ pub struct AutoCost {
     control_delays: Option<ControlDelayMode>,
     /// Valinor's regional speed profile (see [`crate::speed_profile`]), if the server has one.
     speed_profile: Option<Arc<SpeedProfile>>,
+    /// Valinor's per-approach control-delay scales (see [`crate::control_scales`]),
+    /// if the server has them; they only matter with `control_delays` on.
+    control_scales: Option<Arc<ControlScales>>,
 }
 
 /// A controlled transition and its delay, in seconds.
@@ -167,6 +171,7 @@ impl AutoCost {
                 ValinorControlDelays::StraightThrough => Some(ControlDelayMode::StraightThrough),
             },
             speed_profile: None,
+            control_scales: None,
         };
         cost.base.include_hot = o.include_hot;
         cost.base.include_hov2 = o.include_hov2;
@@ -179,6 +184,14 @@ impl AutoCost {
     #[inline]
     pub fn set_speed_profile(&mut self, profile: Option<Arc<SpeedProfile>>) {
         self.speed_profile = profile;
+    }
+
+    /// Scales the control delays of `valinor_control_delays` per approach
+    /// (see [`crate::control_scales`]), or, with `None`, charges the table as is.
+    /// Without `valinor_control_delays` on, they change nothing.
+    #[inline]
+    pub fn set_control_scales(&mut self, scales: Option<Arc<ControlScales>>) {
+        self.control_scales = scales;
     }
 
     /// Whether HOV rules let the costing onto the edge (mainline's `IsHOVAllowed`).
@@ -569,6 +582,7 @@ impl Costing for AutoCost {
                     .map_err(|_| CostingError::MissingEdge(pred_id))?;
                 control_at_end(
                     mode,
+                    self.control_scales.as_deref(),
                     self.speed_profile.as_deref(),
                     node,
                     approach,
@@ -583,6 +597,7 @@ impl Costing for AutoCost {
                     .map_err(|_| CostingError::MissingEdge(pred_id))?;
                 control_at_end(
                     mode,
+                    self.control_scales.as_deref(),
                     self.speed_profile.as_deref(),
                     node,
                     &approach,
@@ -665,6 +680,7 @@ impl Costing for AutoCost {
         let control = if let Some(mode) = self.control_delays {
             control_at_end(
                 mode,
+                self.control_scales.as_deref(),
                 self.speed_profile.as_deref(),
                 node,
                 opp_edge,
@@ -725,7 +741,8 @@ impl Costing for AutoCost {
 }
 
 /// The control delay `mode` charges for leaving `approach`'s end node over local edge
-/// `out_idx`, if the node is controlled for the approach (see [`crate::control_delay`]).
+/// `out_idx`, if the node is controlled for the approach (see [`crate::control_delay`]),
+/// times the approach's scale where `scales` lists it (see [`crate::control_scales`]).
 /// The delay is the compiled-in table's, or where `profile` has a region with its own table
 /// at the node, the region's (blended with the compiled-in one across the region's taper;
 /// see "Control delays" in [`crate::speed_profile`]).
@@ -740,6 +757,7 @@ impl Costing for AutoCost {
 )]
 fn control_at_end<T: GraphTile, P: GraphTileProvider>(
     mode: ControlDelayMode,
+    scales: Option<&ControlScales>,
     profile: Option<&SpeedProfile>,
     node: &NodeInfo,
     approach: &DirectedEdge,
@@ -781,10 +799,12 @@ fn control_at_end<T: GraphTile, P: GraphTileProvider>(
             // Across the taper, blended by the weight speeds take there, so continuous.
             Some((table, w)) => default + w * (mode.delay(table, slot, m) - default),
         };
+        // Without scales the delay is the table's exactly (not times 1.0, which is the same).
+        let seconds = scales.map_or(delay, |s| delay * s.scale(approach, seconds_of_week));
         ControlDelay {
             mode,
             movement: m.movement,
-            seconds: delay,
+            seconds,
         }
     }))
 }

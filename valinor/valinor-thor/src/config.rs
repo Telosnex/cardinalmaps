@@ -20,7 +20,7 @@ use serde_json::Value;
 use thiserror::Error;
 use valhalla_proto::HierarchyLimits;
 use valinor_meili::MeiliConfig;
-use valinor_sif::{SpeedProfile, UNLIMITED_TRANSITIONS};
+use valinor_sif::{ControlScales, SpeedProfile, UNLIMITED_TRANSITIONS};
 
 use crate::search::{MAX_RESERVED_LABELS_BIDIRECTIONAL, MAX_RESERVED_LABELS_UNIDIRECTIONAL};
 
@@ -118,6 +118,12 @@ pub struct ThorConfig {
     /// and map matching alike. `None` (the default, and what a `valhalla.json` gives) is
     /// mainline's behaviour; the server loads one from a file it is given.
     pub speed_profile: Option<Arc<SpeedProfile>>,
+    /// Per-approach scales on auto costing's `valinor_control_delays` delays (a Valinor
+    /// extension: see `valinor_sif::control_scales`), in path search, recosting, and map
+    /// matching alike, on whichever table applies (the compiled-in one, or a region's from
+    /// `speed_profile`). `None` (the default, and what a `valhalla.json` gives) charges the table
+    /// as is; the server loads scales from a file it is given, and checks them against the tiles.
+    pub control_scales: Option<Arc<ControlScales>>,
 }
 
 impl Default for ThorConfig {
@@ -147,6 +153,7 @@ impl Default for ThorConfig {
             retention: Retention::default(),
             meili: MeiliConfig::default(),
             speed_profile: None,
+            control_scales: None,
         }
     }
 }
@@ -370,6 +377,7 @@ impl ThorConfig {
                 None => MeiliConfig::default(),
             },
             speed_profile: None,
+            control_scales: None,
         })
     }
 }

@@ -3320,6 +3320,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "valhalla-graphtile",
  "valinor-gtfs",
  "valinor-gtfs-rt",
  "valinor-router",
