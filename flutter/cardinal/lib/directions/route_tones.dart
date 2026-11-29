@@ -1,5 +1,6 @@
 /// The tones a route's graph is drawn in: one for each of the three kinds of way a
-/// route of its mode can be on, best first, and what they're called in the legend.
+/// route of its mode can be on, best first, and what they're called in the legend; and
+/// the tones traffic's slowdowns are marked in, on the graph and on the map.
 library;
 
 import 'dart:math' as math;
@@ -7,8 +8,84 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart';
 
-/// The tones of a route's graph, all of its primary color's hue but [ferry] and
-/// [ground].
+/// The tones traffic's slowdowns are marked in, wherever a route is drawn: its line on
+/// the map, in the directions and while navigating, and its graph. Light and unknown
+/// traffic, and a route without traffic data, are drawn as they'd be without them.
+///
+/// [light] is for light map styles and sheets, [dark] for dark ones: on a dark one the
+/// tones are lighter, so the darkest still stands out from the ground. Streets and Topo
+/// share them, since a route is drawn alike on both.
+@immutable
+class TrafficTones {
+  const TrafficTones({
+    required this.moderate,
+    required this.heavy,
+    required this.severe,
+  });
+
+  /// Amber: slower than usual.
+  final Color moderate;
+
+  /// Red: much slower.
+  final Color heavy;
+
+  /// A deeper red: about stopped.
+  final Color severe;
+
+  static const light = TrafficTones(
+    moderate: Color(0xfff08c00),
+    heavy: Color(0xffe03131),
+    severe: Color(0xffa61e1e),
+  );
+
+  static const dark = TrafficTones(
+    moderate: Color(0xffffa94d),
+    heavy: Color(0xffff6b6b),
+    severe: Color(0xffd63b3b),
+  );
+
+  /// [light] or [dark], for [brightness].
+  static TrafficTones forBrightness(Brightness brightness) =>
+      brightness == Brightness.dark ? dark : light;
+
+  /// The tone of [congestion], or null for one that doesn't slow the way down.
+  Color? of(DirectionsCongestion? congestion) => switch (congestion) {
+    DirectionsCongestion.moderate => moderate,
+    DirectionsCongestion.heavy => heavy,
+    DirectionsCongestion.severe => severe,
+    DirectionsCongestion.low || DirectionsCongestion.unknown || null => null,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is TrafficTones &&
+      moderate == other.moderate &&
+      heavy == other.heavy &&
+      severe == other.severe;
+
+  @override
+  int get hashCode => Object.hash(moderate, heavy, severe);
+}
+
+/// Whether [congestion] slows the way down: moderate, heavy or severe.
+bool isSlowdown(DirectionsCongestion? congestion) => switch (congestion) {
+  DirectionsCongestion.moderate ||
+  DirectionsCongestion.heavy ||
+  DirectionsCongestion.severe => true,
+  _ => false,
+};
+
+/// What the readout calls the traffic of a slowdown: "Heavy traffic"; null for one
+/// that isn't.
+String? trafficLabel(DirectionsCongestion? congestion) => switch (congestion) {
+  DirectionsCongestion.moderate => 'Moderate traffic',
+  DirectionsCongestion.heavy => 'Heavy traffic',
+  DirectionsCongestion.severe => 'Severe traffic',
+  _ => null,
+};
+
+/// The tones of a route's graph, all of its primary color's hue but [ferry], [ground]
+/// and [traffic]'s.
 ///
 /// [best], [middle] and [worst] are the mode's best kind of way to its worst: freeway,
 /// main road and street for a drive. On a light sheet they go from dark to light; on a
@@ -23,6 +100,7 @@ class ProfileTones {
     required this.worst,
     required this.ferry,
     required this.ground,
+    this.traffic = TrafficTones.light,
   });
 
   final Color best;
@@ -35,6 +113,9 @@ class ProfileTones {
   /// The silhouette of the ground a ride or a walk goes over.
   final Color ground;
 
+  /// What a stretch slowed by traffic is filled in, in place of its kind of way's tone.
+  final TrafficTones traffic;
+
   /// The tone of [rank], 0 for the best kind of way and 2 for the worst.
   Color ofRank(int rank) => switch (rank) {
     0 => best,
@@ -42,9 +123,11 @@ class ProfileTones {
     _ => worst,
   };
 
-  /// The tone [run] is drawn in. With [detailed], by its kind of way, or as a ferry;
-  /// otherwise [best] for a motorway and [worst] for anything else.
+  /// The tone [run] is drawn in: its traffic's, if traffic slows it down; else, with
+  /// [detailed], by its kind of way, or as a ferry; otherwise [best] for a motorway and
+  /// [worst] for anything else.
   Color of(DirectionsRun run, {required bool detailed}) {
+    if (traffic.of(run.congestion) case final slowed?) return slowed;
     if (!detailed) return run.motorway ? best : worst;
     final kind = run.kind;
     if (kind == null) return run.ferry ? ferry : worst;
@@ -58,10 +141,11 @@ class ProfileTones {
       middle == other.middle &&
       worst == other.worst &&
       ferry == other.ferry &&
-      ground == other.ground;
+      ground == other.ground &&
+      traffic == other.traffic;
 
   @override
-  int get hashCode => Object.hash(best, middle, worst, ferry, ground);
+  int get hashCode => Object.hash(best, middle, worst, ferry, ground, traffic);
 }
 
 /// The graph's tones for [scheme], well apart in lightness: 0.28, 0.48 and 0.68 on a
@@ -79,6 +163,7 @@ ProfileTones profileTones(ColorScheme scheme) {
     worst: tone(0.68, 0.44),
     ferry: scheme.onSurfaceVariant.withValues(alpha: 0.4),
     ground: scheme.onSurfaceVariant.withValues(alpha: 0.22),
+    traffic: TrafficTones.forBrightness(scheme.brightness),
   );
 }
 

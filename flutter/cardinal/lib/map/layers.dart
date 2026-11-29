@@ -154,7 +154,7 @@ Future<Map<String, Object?>> styleFor(MapLayers layers) async {
   setGlobalStateDefaults(style, {'units': layers.units.name});
   addSavedLayers(style, dark: layers.dark);
   addAreaLayers(style);
-  addRouteLayers(style);
+  addRouteLayers(style, dark: layers.dark);
   addSelectionLayers(style);
   addLocationLayers(style);
   return style;

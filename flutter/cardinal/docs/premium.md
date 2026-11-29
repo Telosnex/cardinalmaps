@@ -115,7 +115,13 @@ keeps and a toast for "No subscription found." or a failure.
 - Traffic: built. `PremiumRelay` (`lib/directions/premium_relay.dart`) asks the relay's
   `POST /route`; `TrafficRouteSource` (`lib/directions/traffic.dart`) sends driving
   routes and reroutes to it while `premium` is active and offline mode is off, and
-  falls back to the local router when it fails (`docs/offline-mode.md`).
+  falls back to the local router when it fails (`docs/offline-mode.md`). The relay's
+  routes carry their traffic (`annotation.congestion`, read into
+  `DirectionsRoute.congestion` and each run's `congestion`): moderate, heavy and severe
+  stretches are drawn in `TrafficTones` (`lib/directions/route_tones.dart`) on the
+  selected route's line, the line ahead while navigating, each row's speed profile, and
+  said in the scrub's readout ("Heavy traffic"). Light and unknown traffic, and the
+  device's routes, which have no traffic data, look as they did before.
 - Satellite: `PremiumFeature.satellite`. Whatever adds the layer gates on
   `unlockPremium(context, PremiumFeature.satellite)`, as the Topo row does.
 - Nearby from elsewhere: `NearbyOrigin` in `lib/transit/nearby_page.dart`; the origin

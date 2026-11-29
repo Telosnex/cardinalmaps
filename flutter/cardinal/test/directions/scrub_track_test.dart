@@ -151,6 +151,49 @@ void main() {
       );
     });
 
+    test('reads out a slowdown between the road and the speed', () {
+      final slowed = fakeRoute(
+        _north,
+        distance: 28000,
+        duration: 1320,
+        runs: [
+          fakeRun(3, 8, congestion: DirectionsCongestion.low),
+          fakeRun(15, 9, congestion: DirectionsCongestion.heavy),
+          fakeRun(4, 12, congestion: DirectionsCongestion.unknown),
+        ],
+        steps: route.steps,
+      );
+      String? said(double fraction) => streetReadout(
+        slowed,
+        fraction,
+        driving: true,
+        units: UnitSystem.imperial,
+      ).elementAtOrNull(2);
+      expect(
+        streetReadout(slowed, 0.5, driving: true, units: UnitSystem.imperial),
+        ['Mile 8.1', 'I-5 North', 'Heavy traffic', '20 mph'],
+      );
+      // Light, unknown or not said: nothing about the traffic.
+      expect(said(0.05), '18 mph');
+      expect(
+        streetReadout(slowed, 0.99, driving: true, units: UnitSystem.metric),
+        hasLength(2),
+      );
+      for (final (congestion, words) in [
+        (DirectionsCongestion.moderate, 'Moderate traffic'),
+        (DirectionsCongestion.severe, 'Severe traffic'),
+      ]) {
+        final one = fakeRoute(
+          _north,
+          runs: [fakeRun(10, 5, congestion: congestion)],
+        );
+        expect(
+          streetReadout(one, 0.5, driving: true, units: UnitSystem.metric),
+          ['km 0.5', words, '18 km/h'],
+        );
+      }
+    });
+
     test(
       'reads out for a ride or a walk: how far, the height and the grade',
       () {

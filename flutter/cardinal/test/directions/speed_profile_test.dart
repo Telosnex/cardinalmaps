@@ -276,6 +276,96 @@ void main() {
       );
     });
 
+    testWidgets('fills a stretch traffic slows in its traffic\'s tone, and a '
+        'light or unknown one as it would be without traffic', (tester) async {
+      const traffic = TrafficTones.light;
+      await tester.pumpWidget(
+        Center(
+          child: SizedBox(
+            width: 220,
+            child: SpeedProfile(
+              runs: [
+                fakeRun(3, 8, congestion: DirectionsCongestion.low),
+                fakeRun(
+                  4,
+                  9,
+                  motorway: true,
+                  congestion: DirectionsCongestion.moderate,
+                ),
+                fakeRun(
+                  4,
+                  5,
+                  motorway: true,
+                  congestion: DirectionsCongestion.heavy,
+                ),
+                fakeRun(
+                  3,
+                  2,
+                  motorway: true,
+                  congestion: DirectionsCongestion.severe,
+                ),
+                fakeRun(
+                  4,
+                  27,
+                  motorway: true,
+                  congestion: DirectionsCongestion.unknown,
+                ),
+                fakeRun(4, 12),
+              ],
+              topSpeed: 27,
+              tones: _tones,
+            ),
+          ),
+        ),
+      );
+      // 22 minutes in 220: ten a minute.
+      expect(
+        find.byType(SpeedProfile),
+        paints
+          ..clipPath()
+          ..rect(rect: const Rect.fromLTRB(0, 0, 30, 32), color: _tones.worst)
+          ..rect(
+            rect: const Rect.fromLTRB(30, 0, 70, 32),
+            color: traffic.moderate,
+          )
+          ..rect(
+            rect: const Rect.fromLTRB(70, 0, 110, 32),
+            color: traffic.heavy,
+          )
+          ..rect(
+            rect: const Rect.fromLTRB(110, 0, 140, 32),
+            color: traffic.severe,
+          )
+          ..rect(rect: const Rect.fromLTRB(140, 0, 180, 32), color: _tones.best)
+          ..rect(
+            rect: const Rect.fromLTRB(180, 0, 220, 32),
+            color: _tones.worst,
+          ),
+      );
+    });
+
+    test('traffic\'s tones are apart from each other and the route\'s, on a '
+        'light sheet and a dark one', () {
+      for (final brightness in Brightness.values) {
+        final tones = profileTones(appTheme(brightness).colorScheme);
+        expect(tones.traffic, TrafficTones.forBrightness(brightness));
+        final slowdowns = [
+          tones.traffic.moderate,
+          tones.traffic.heavy,
+          tones.traffic.severe,
+        ];
+        for (final (i, a) in slowdowns.indexed) {
+          for (final b in [...slowdowns.skip(i + 1)]) {
+            expect(a, isNot(b));
+          }
+          for (final own in [tones.best, tones.middle, tones.worst]) {
+            final hue = HSLColor.fromColor(own).hue;
+            expect((HSLColor.fromColor(a).hue - hue).abs(), greaterThan(90));
+          }
+        }
+      }
+    });
+
     testWidgets('with them, fills each run in its kind\'s tone of three', (
       tester,
     ) async {
