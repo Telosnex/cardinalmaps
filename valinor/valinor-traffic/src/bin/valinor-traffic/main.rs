@@ -22,9 +22,11 @@ mod control_facts;
 mod fit_separated;
 mod match_shapes;
 mod passages;
+mod profile_check;
 mod profile_feed;
 mod project_pings;
 mod ratios;
+mod stop_effects;
 mod tile_facts;
 mod travel_times;
 mod write_separated;
@@ -34,6 +36,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
+use valinor_traffic::predicted::StoreTolerance;
 
 #[derive(Parser)]
 #[command(about = "Traffic speeds from historical GTFS-realtime vehicle positions (prototype)")]
@@ -212,6 +215,13 @@ enum Command {
         /// `ratios`' `stretch_ratios.parquet`.
         #[arg(long)]
         stretches: PathBuf,
+        /// Fix the bus-stop terms at the `--stop-s-*` seconds per stop (by default the
+        /// cross-route measurement) instead of fitting them: they come off each stretch's
+        /// seconds, and the other terms are fitted on the rest.
+        #[arg(long)]
+        fixed_stop_seconds: bool,
+        #[command(flatten)]
+        stop_seconds: stop_effects::StopSecondsArgs,
         /// Where to write the regression table (CSV).
         #[arg(long)]
         out: PathBuf,
@@ -269,10 +279,35 @@ enum Command {
         /// car service roads are.
         #[arg(long, value_delimiter = ',', default_value = "ServiceOther")]
         default_classes: Vec<String>,
+        /// How closely each edge's stored profile must follow the speeds written, as a share
+        /// of the speed (at least half a km/h): where plain compression rings further from
+        /// them, or below 1 km/h, the stored coefficients are corrected
+        /// (`predicted::fit_for_storage`). 0 stores plain compression.
+        #[arg(long, default_value_t = StoreTolerance::DEFAULT.relative)]
+        store_tolerance: f64,
+        /// Make every hour's mean time, as routing decodes the profile, the hour's own:
+        /// buckets linear in pace between hours with each hour's mean pace its own, and
+        /// stored coefficients corrected for compression's smoothing. Off by default, which
+        /// interpolates speed between hour centers and compresses it as it is (biased fast in
+        /// time where an hour is slower than its neighbours).
+        #[arg(long)]
+        time_preserving_profiles: bool,
+        /// How the bus-stop effect comes off covered edges' bus times: `per-stop`, what the
+        /// scheduled stops of the shapes on each edge cost a bus (`--stop-effects`), or
+        /// `per-km`, the fit's `bus_stop_s_per_km` on every covered kilometer (as before).
+        #[arg(long, value_enum, default_value_t = write_separated::BusStopCorrection::PerStop)]
+        bus_stop_correction: write_separated::BusStopCorrection,
+        /// `stop-effects`' table, for `--bus-stop-correction per-stop`: it must come from the
+        /// stretches `--ratios`' bus speeds were pooled from.
+        #[arg(long)]
+        stop_effects: Option<PathBuf>,
         /// The new tile directory (must not exist).
         #[arg(long)]
         out: PathBuf,
     },
+    /// Per edge and time bin, the pace scheduled bus stops add to `ratios`' bus time, by the
+    /// shapes that stop there, for `write-separated --stop-effects`.
+    StopEffects(stop_effects::Args),
 }
 
 #[expect(clippy::too_many_lines, reason = "one match arm per subcommand")]
@@ -360,8 +395,17 @@ fn main() -> anyhow::Result<()> {
             shape_edges,
             stops,
             stretches,
+            fixed_stop_seconds,
+            stop_seconds,
             out,
-        } => fit_separated::run(&tiles, &shape_edges, &stops, &stretches, &out),
+        } => fit_separated::run(
+            &tiles,
+            &shape_edges,
+            &stops,
+            &stretches,
+            fixed_stop_seconds.then(|| stop_seconds.seconds()).as_ref(),
+            &out,
+        ),
         Command::ControlFacts {
             tiles,
             shape_edges,
@@ -378,6 +422,10 @@ fn main() -> anyhow::Result<()> {
             running_speed,
             priors_only,
             default_classes,
+            bus_stop_correction,
+            stop_effects,
+            store_tolerance,
+            time_preserving_profiles,
             out,
         } => write_separated::run(&write_separated::Options {
             tiles: &tiles,
@@ -390,7 +438,15 @@ fn main() -> anyhow::Result<()> {
             running_speed,
             priors_only,
             default_classes: &default_classes,
+            bus_stop_correction,
+            stop_effects: stop_effects.as_deref(),
+            store_tolerance: (store_tolerance > 0.0).then_some(StoreTolerance {
+                relative: store_tolerance,
+                ..StoreTolerance::DEFAULT
+            }),
+            time_preserving: time_preserving_profiles,
             out: &out,
         }),
+        Command::StopEffects(args) => stop_effects::run(&args),
     }
 }

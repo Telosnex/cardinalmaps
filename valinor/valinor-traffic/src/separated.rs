@@ -44,6 +44,9 @@ pub struct Coefficients {
     /// Seconds per stop sign.
     pub stop_sign_s: f64,
     /// What bus stops add to a bus's time, per kilometer of the class, beyond dwell.
+    ///
+    /// Only [`covered_seconds`] uses it; the per-stop correction
+    /// ([`crate::stop_effects`]) puts the effect where the stops are instead.
     pub bus_stop_s_per_km: f64,
 }
 
@@ -190,11 +193,22 @@ fn min_seconds(length_m: f64) -> f64 {
 }
 
 /// A car's seconds on an edge buses cover: the bus's time at `bus_kph`, less the class's
-/// bus-stop effect (never negative, never below the [`MAX_KPH`] floor).
+/// bus-stop effect per kilometer (never negative, never below the [`MAX_KPH`] floor).
+///
+/// The per-kilometer effect falls on every covered kilometer, stops or none; the per-stop
+/// correction ([`covered_seconds_per_stop`]) replaces it by default in `write-separated`.
 pub fn covered_seconds(length_m: f64, bus_kph: f64, c: Option<&Coefficients>) -> f64 {
     let bus = length_m * 3.6 / bus_kph;
     let stops = c.map_or(0.0, |c| c.bus_stop_s_per_km.max(0.0) * length_m / 1000.0);
     (bus - stops).max(min_seconds(length_m))
+}
+
+/// A car's seconds on an edge buses cover: the bus's time at `bus_kph`, less `stop_s_per_m`
+/// over the edge's length, the pace the scheduled stops of the shapes on it add
+/// ([`crate::stop_effects::EdgeStopPaces`]); never negative, never below the [`MAX_KPH`] floor.
+pub fn covered_seconds_per_stop(length_m: f64, bus_kph: f64, stop_s_per_m: f64) -> f64 {
+    let bus = length_m * 3.6 / bus_kph;
+    (bus - stop_s_per_m.max(0.0) * length_m).max(min_seconds(length_m))
 }
 
 /// A car's seconds on an edge buses don't cover: the class's running time for the edge's
@@ -255,6 +269,36 @@ pub fn costing_signal_seconds(edge: &EdgeFacts) -> f64 {
 /// so without this a routed time counts each light's penalty a second time.
 pub fn without_costing_signals(seconds: f64, edge: &EdgeFacts) -> f64 {
     (seconds - costing_signal_seconds(edge)).max(min_seconds(edge.length_m))
+}
+
+/// A covered edge's running time is never less than this share of its default (tile speed)
+/// time, once both the control delays and the stop seconds are out.
+///
+/// Mirrors `FLOOR` in `eval/stops/running_inputs.py` (and the original
+/// `kcm/priors/scripts/running_inputs.py`), which floors each stretch-bin's running time at it
+/// after taking out the control delays: where the table's delays exceed what buses take
+/// (coordinated lights, signal priority), the running time would otherwise fall to the
+/// [`MAX_KPH`] cap and draw routes. Change both together.
+pub const RUNNING_FLOOR_OVER_DEFAULT: f64 = 0.8;
+
+/// [`covered_seconds_per_stop`] for running speeds: also never below
+/// [`RUNNING_FLOOR_OVER_DEFAULT`] times the edge's default time at `base_kph` (no such floor
+/// without a default speed).
+///
+/// The running inputs floor the time after the control delays come out; the stop seconds come
+/// out after that, so the floor is applied again here, after both.
+pub fn covered_running_seconds_per_stop(
+    length_m: f64,
+    bus_kph: f64,
+    stop_s_per_m: f64,
+    base_kph: f64,
+) -> f64 {
+    let s = covered_seconds_per_stop(length_m, bus_kph, stop_s_per_m);
+    if base_kph > 0.0 {
+        s.max(RUNNING_FLOOR_OVER_DEFAULT * length_m * 3.6 / base_kph)
+    } else {
+        s
+    }
 }
 
 /// Below this bus congestion ratio, a car is taken to go at the bus's speed.
@@ -343,13 +387,17 @@ pub fn fill_with_level(
     out
 }
 
-/// Seconds as km/h over a length, at least 1 km/h.
+/// Seconds as km/h over a length, from 1 km/h to [`MAX_KPH`].
+///
+/// The cap holds here, not only on the seconds the model computes, because some paths scale
+/// capped seconds afterwards: [`fill_with_level`] takes the prior's seconds times an edge's
+/// level, which can be below 1, and the factor classes' blend can come out above the cap.
 #[inline]
 pub fn kph(length_m: f64, seconds: f64) -> f64 {
     if seconds <= 0.0 {
         return MAX_KPH;
     }
-    (length_m * 3.6 / seconds).max(1.0)
+    (length_m * 3.6 / seconds).clamp(1.0, MAX_KPH)
 }
 
 #[cfg(test)]
@@ -383,6 +431,15 @@ mod tests {
             stop_sign_at_end: stop,
             next_signal: None,
         }
+    }
+
+    #[test]
+    fn kph_is_between_one_and_the_cap() {
+        assert!((kph(100.0, 10.0) - 36.0).abs() < 1e-12);
+        // 100 m in 2 s would be 180 km/h, and a level below 1 on capped seconds can ask for it.
+        assert!((kph(100.0, 2.0) - MAX_KPH).abs() < 1e-12);
+        assert!((kph(100.0, 0.0) - MAX_KPH).abs() < 1e-12);
+        assert!((kph(1.0, 3600.0) - 1.0).abs() < 1e-12);
     }
 
     #[test]
@@ -445,6 +502,37 @@ mod tests {
             ..C
         };
         assert!((covered_seconds(200.0, 36.0, Some(&huge)) - min_seconds(200.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn covered_per_stop_takes_off_the_stop_pace() {
+        // 200 m at 36 km/h is 20 s; stops add 0.01 s/m, so 2 s.
+        assert!((covered_seconds_per_stop(200.0, 36.0, 0.01) - 18.0).abs() < 1e-9);
+        // No stops: the bus's time as it is, whatever the class's per-km term would say.
+        assert!((covered_seconds_per_stop(200.0, 36.0, 0.0) - 20.0).abs() < 1e-12);
+        // A negative pace adds nothing.
+        assert!((covered_seconds_per_stop(200.0, 36.0, -0.01) - 20.0).abs() < 1e-12);
+        // Never faster than the cap.
+        assert!((covered_seconds_per_stop(200.0, 36.0, 1.0) - min_seconds(200.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn running_per_stop_keeps_the_default_time_floor() {
+        // 200 m at a default 50 km/h is 14.4 s; the floor is 0.8 of it, 11.52 s.
+        let floor = 0.8 * 14.4;
+        // Bus 13 s (55.4 km/h) less 2 s of stops would be 11 s: held at the floor.
+        let v = 200.0 * 3.6 / 13.0;
+        assert!((covered_running_seconds_per_stop(200.0, v, 0.01, 50.0) - floor).abs() < 1e-9);
+        // Well above the floor, the same as without it.
+        assert!((covered_running_seconds_per_stop(200.0, 36.0, 0.01, 50.0) - 18.0).abs() < 1e-9);
+        // A bus time already under the floor (pooled over stretches) is raised to it.
+        let fast = 200.0 * 3.6 / 10.0;
+        assert!((covered_running_seconds_per_stop(200.0, fast, 0.0, 50.0) - floor).abs() < 1e-9);
+        // No default speed: only the cap.
+        assert!(
+            (covered_running_seconds_per_stop(200.0, 36.0, 1.0, 0.0) - min_seconds(200.0)).abs()
+                < 1e-9
+        );
     }
 
     #[test]

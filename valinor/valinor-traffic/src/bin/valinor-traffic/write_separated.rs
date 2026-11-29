@@ -3,6 +3,15 @@
 //! edge and bin, and the class's running time plus control delays elsewhere (the fit from
 //! `fit-separated`).
 //!
+//! The bus-stop effect on covered edges is, by default (`--bus-stop-correction per-stop`), what
+//! the scheduled stops of the shapes on the edge cost a bus, by class and only where they are
+//! (`--stop-effects`, from `stop-effects`; see `valinor_traffic::stop_effects`). The table must
+//! come from the same stretches as `--ratios`' bus speeds: every edge-bin of
+//! `edge_ratios.parquet` needs a row with the same passages, or the run fails.
+//! `--bus-stop-correction per-km` takes the fit's `bus_stop_s_per_km` off every covered
+//! kilometer instead, as before. Neither matters with `--priors-only`, which uses no bus times
+//! on edges.
+//!
 //! The same edges as `write-speeds` get speeds: drivable, not shortcuts, starting inside the
 //! agency's service area. Two passes over the tiles: the first measures, on edges buses
 //! cover, the default time over the bus time per class and bin (the plain factor for
@@ -24,6 +33,27 @@
 //! no row for take the fit interpolated from neighbouring hours
 //! (`SeparatedFit::get_interpolated`) rather than the day type's daytime-weighted row.
 //! Classes in `--default-classes` get no speeds at all, keeping the tile's default speed.
+//!
+//! Speeds are written from 1 km/h to `separated::MAX_KPH` (the motorway model has its own,
+//! higher cap), or the default speed where nothing applies. Hours become buckets as
+//! `predicted::storable_bucket_ratios` has them, and each edge's stored coefficients come from
+//! `predicted::fit_for_storage` (`--store-tolerance`; 0 for plain compression). After writing
+//! each tile, every written edge is decoded back from the file as routing reads it and compared
+//! with the speeds it was written from; the log has, per road class, the mean, 99th and 99.9th
+//! percentile, and worst deviation, and the buckets out of range. A bucket that decodes below
+//! 0 km/h fails the run. It also has the signed bias in time, per class, of what routing reads
+//! against the hours written, split into interpolation between hours, storage, and rounding to
+//! whole km/h, and the mean error of each hour's routed time (see `profile_check`).
+//!
+//! Speed interpolated between hours, and stored as its least-squares nearest in 200
+//! coefficients, is even in speed but not in time: in a slow hour between faster ones both lean
+//! fast. With `--time-preserving-profiles`, buckets are made so that every hour's mean time is
+//! the hour's own (`predicted::time_preserving_bucket_speeds`), and what is compressed is
+//! corrected so that the decoded profile keeps that (`predicted::time_preserving_storage_target`);
+//! `--store-tolerance` then applies around the corrected buckets. Where those decode below the
+//! floor (a few edges with hours of a few km/h), the uncorrected buckets are stored, or failing
+//! that speed interpolated between hours; the log counts each. Free flow and constrained flow
+//! are the same either way.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -38,15 +68,22 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde::Deserialize;
 use valhalla_graphtile::Access;
 use valhalla_graphtile::graph_tile::handles::OwnedGraphTileHandle;
+use valhalla_graphtile::graph_tile::predicted_speeds::{BUCKETS_PER_WEEK, compress_speed_buckets};
 use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, GraphTileBuilder};
 use valhalla_graphtile::tile_provider::DirectoryGraphTileProvider;
-use valinor_traffic::predicted::{bucket_ratios, bucket_speeds, daytime_ratio};
+use valinor_traffic::predicted::{
+    MIN_STORED_KPH, StoreTolerance, StoredProfile, bucket_speeds, daytime_ratio, decode_buckets,
+    fit_for_storage, hours_of_week, storable_bucket_ratios, time_preserving_bucket_speeds,
+    time_preserving_storage_target,
+};
 use valinor_traffic::separated::{
-    Coefficients, EdgeFacts, NextSignal, SeparatedFit, Signal, covered_seconds, fill_with_level,
+    Coefficients, EdgeFacts, MAX_KPH, NextSignal, SeparatedFit, Signal,
+    covered_running_seconds_per_stop, covered_seconds, covered_seconds_per_stop, fill_with_level,
     free_flow_blend, kph, prior_seconds, without_costing_signals,
 };
 use valinor_traffic::time_bin::{DayType, TimeBin};
 
+use crate::profile_check::{ProfileCheck, Written};
 use crate::tile_facts::{crosses_major, node_signal_at_end, signal_at_end, straight_next};
 use crate::write_speeds::{Bbox, bin_of, copy_tree, service_area};
 
@@ -100,6 +137,144 @@ fn read_bus_speeds(ratios: &Path) -> anyhow::Result<BusSpeeds> {
         }
     }
     Ok(out)
+}
+
+/// How the bus-stop effect comes off covered edges' bus times.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum BusStopCorrection {
+    /// What the scheduled stops of the shapes on an edge cost a bus, from `--stop-effects`.
+    PerStop,
+    /// The fit's `bus_stop_s_per_km` on every covered kilometer (the old behaviour).
+    PerKm,
+}
+
+/// Per edge, by bin: the passages and stop pace (s/m) of `stop-effects`' table.
+type StopEffects = HashMap<u64, [Option<(u64, f64)>; TimeBin::COUNT]>;
+
+fn read_stop_effects(path: &Path) -> anyhow::Result<StopEffects> {
+    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    let mut out: StopEffects = HashMap::new();
+    for batch in builder.build()? {
+        let batch = batch?;
+        let col = |name: &str| {
+            batch
+                .column_by_name(name)
+                .cloned()
+                .ok_or_else(|| anyhow!("{}: no column {name}", path.display()))
+        };
+        let wrong = |name: &str| anyhow!("{}: column {name} has the wrong type", path.display());
+        let (edge, day, hour, passages, pace) = (
+            col("edge_id")?,
+            col("day_type")?,
+            col("hour")?,
+            col("passages")?,
+            col("stop_s_per_m")?,
+        );
+        let edge = edge
+            .as_primitive_opt::<UInt64Type>()
+            .ok_or_else(|| wrong("edge_id"))?;
+        let day = day
+            .as_string_opt::<i32>()
+            .ok_or_else(|| wrong("day_type"))?;
+        let hour = hour
+            .as_primitive_opt::<UInt8Type>()
+            .ok_or_else(|| wrong("hour"))?;
+        let passages = passages
+            .as_primitive_opt::<UInt64Type>()
+            .ok_or_else(|| wrong("passages"))?;
+        let pace = pace
+            .as_primitive_opt::<Float64Type>()
+            .ok_or_else(|| wrong("stop_s_per_m"))?;
+        for i in 0..batch.num_rows() {
+            let bin = bin_of(day.value(i), hour.value(i))?;
+            let p = pace.value(i);
+            if !p.is_finite() {
+                bail!(
+                    "{}: edge {} has a stop pace of {p} s/m",
+                    path.display(),
+                    edge.value(i)
+                );
+            }
+            let slot = &mut out.entry(edge.value(i)).or_insert([None; TimeBin::COUNT])[bin.index()];
+            if slot.is_some() {
+                bail!(
+                    "{}: edge {} has two rows for bin {bin:?}",
+                    path.display(),
+                    edge.value(i)
+                );
+            }
+            *slot = Some((passages.value(i), p));
+        }
+    }
+    Ok(out)
+}
+
+/// Fails unless every edge-bin of `edge_ratios.parquet` in `ratios` has a stop pace pooled over
+/// the same passages: the table and the bus speeds come from the same stretches.
+fn check_stop_effects(ratios: &Path, effects: &StopEffects) -> anyhow::Result<()> {
+    let path = ratios.join("edge_ratios.parquet");
+    let file = File::open(&path).with_context(|| format!("opening {}", path.display()))?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    let mask = ProjectionMask::columns(
+        builder.parquet_schema(),
+        ["edge_id", "day_type", "hour", "passages"],
+    );
+    let (mut checked, mut missing, mut different) = (0u64, 0u64, 0u64);
+    for batch in builder.with_projection(mask).build()? {
+        let batch = batch?;
+        let col = |name: &str| {
+            batch
+                .column_by_name(name)
+                .cloned()
+                .ok_or_else(|| anyhow!("{}: no column {name}", path.display()))
+        };
+        let (edge, day, hour, passages) = (
+            col("edge_id")?,
+            col("day_type")?,
+            col("hour")?,
+            col("passages")?,
+        );
+        let wrong = |name: &str| anyhow!("{}: column {name} has the wrong type", path.display());
+        let edge = edge
+            .as_primitive_opt::<UInt64Type>()
+            .ok_or_else(|| wrong("edge_id"))?;
+        let day = day
+            .as_string_opt::<i32>()
+            .ok_or_else(|| wrong("day_type"))?;
+        let hour = hour
+            .as_primitive_opt::<UInt8Type>()
+            .ok_or_else(|| wrong("hour"))?;
+        let passages = passages
+            .as_primitive_opt::<UInt64Type>()
+            .ok_or_else(|| wrong("passages"))?;
+        for i in 0..batch.num_rows() {
+            let bin = bin_of(day.value(i), hour.value(i))?;
+            checked += 1;
+            match effects.get(&edge.value(i)).and_then(|e| e[bin.index()]) {
+                None => missing += 1,
+                Some((n, _)) if n != passages.value(i) => different += 1,
+                Some(_) => {}
+            }
+        }
+    }
+    let rows: usize = effects
+        .values()
+        .map(|e| e.iter().filter(|b| b.is_some()).count())
+        .sum();
+    if missing > 0 || different > 0 {
+        bail!(
+            "the stop effects don't match {}: of {checked} edge-bins, {missing} have no stop \
+             pace and {different} were pooled over different passages; run stop-effects on the \
+             stretches these bus speeds came from",
+            path.display()
+        );
+    }
+    tracing::info!(
+        "stop paces agree with the bus speeds' passages on all {checked} edge-bins ({rows} in \
+         the table)"
+    );
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -233,6 +408,10 @@ fn harmonic(speeds: &[f64; TimeBin::COUNT], bins: impl Iterator<Item = TimeBin>)
 }
 
 /// What `write-separated` reads and writes.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the command's flags, one each"
+)]
 pub(crate) struct Options<'a> {
     pub tiles: &'a Path,
     pub ratios: &'a Path,
@@ -244,6 +423,15 @@ pub(crate) struct Options<'a> {
     pub running_speed: bool,
     pub priors_only: bool,
     pub default_classes: &'a [String],
+    pub bus_stop_correction: BusStopCorrection,
+    /// `stop-effects`' table, for [`BusStopCorrection::PerStop`].
+    pub stop_effects: Option<&'a Path>,
+    /// How closely stored profiles must follow the written speeds; `None` for plain
+    /// compression.
+    pub store_tolerance: Option<StoreTolerance>,
+    /// Buckets and stored profiles that keep every hour's mean time
+    /// (`--time-preserving-profiles`).
+    pub time_preserving: bool,
     pub out: &'a Path,
 }
 
@@ -286,6 +474,10 @@ fn calibrate(
 }
 
 /// Everything an edge's speeds come from.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the command's flags, one each"
+)]
 struct Model<'a> {
     bus: BusSpeeds,
     class_ratios: HashMap<String, [Option<f64>; TimeBin::COUNT]>,
@@ -296,6 +488,11 @@ struct Model<'a> {
     running_speed: bool,
     priors_only: bool,
     default_classes: &'a [String],
+    /// Per covered edge and bin, the stop pace (s/m) to take off the bus time, with the
+    /// per-stop correction; `None` takes the fit's per-km effect off instead.
+    stop_paces: Option<HashMap<u64, [Option<f64>; TimeBin::COUNT]>>,
+    /// Make buckets that keep every hour's mean time ([`profile_from_speeds`]).
+    time_preserving: bool,
 }
 
 impl Model<'_> {
@@ -314,6 +511,23 @@ impl Model<'_> {
         } else {
             self.fit.get(class, bin).copied()
         }
+    }
+
+    /// What an edge gets written ([`profile_from_speeds`]), counting where each bin's speed
+    /// came from.
+    fn edge_profile(
+        &self,
+        edge_id: u64,
+        edge: &DirectedEdge,
+        input: &DirectoryGraphTileProvider,
+        counts: &mut HashMap<&'static str, u64>,
+    ) -> Profile {
+        let base_kph = f64::from(edge.speed());
+        profile_from_speeds(
+            base_kph,
+            &self.edge_speeds(edge_id, edge, input, counts),
+            self.time_preserving,
+        )
     }
 
     /// An edge's speed per bin, in km/h, counting where each bin's speed came from.
@@ -372,6 +586,13 @@ impl Model<'_> {
                     // own free speed in a busy hour is likely in an HOV lane.
                     let state = class_ratio(b).min(r);
                     facts.length_m * 3.6 / free_flow_blend(v, r, state, base_kph)
+                } else if let Some(paces) = &self.stop_paces {
+                    let pace = paces.get(&edge_id).and_then(|p| p[b]).unwrap_or(0.0);
+                    if self.running_speed {
+                        covered_running_seconds_per_stop(facts.length_m, v, pace, base_kph)
+                    } else {
+                        covered_seconds_per_stop(facts.length_m, v, pace)
+                    }
                 } else {
                     covered_seconds(facts.length_m, v, c)
                 }
@@ -415,6 +636,263 @@ impl Model<'_> {
     }
 }
 
+/// What an edge gets written.
+struct Profile {
+    /// Free-flow speed, km/h, as the tile keeps it.
+    free: u8,
+    /// Constrained-flow speed, km/h, as the tile keeps it.
+    constrained: u8,
+    /// Speed per bucket of the week, km/h.
+    buckets: Box<[f32; BUCKETS_PER_WEEK]>,
+    /// Speed per hour of the week from Sunday 00:00, km/h: the bins the buckets come from.
+    hours: Box<[f64; 168]>,
+    /// With `time_preserving`, the buckets speed interpolation would have made, to store
+    /// where the time-preserving ones can't be ([`store_profiles`]).
+    fallback: Option<Box<[f32; BUCKETS_PER_WEEK]>>,
+}
+
+/// What an edge with these speeds (km/h by bin) gets written: buckets interpolated in speed
+/// between hours (`predicted::storable_bucket_ratios`), or, with `time_preserving`, buckets
+/// whose mean time over every hour is the hour's own
+/// (`predicted::time_preserving_bucket_speeds`).
+fn profile_from_speeds(
+    base_kph: f64,
+    speeds: &[f64; TimeBin::COUNT],
+    time_preserving: bool,
+) -> Profile {
+    let ratios = speeds.map(|v| v / base_kph);
+    let night = harmonic(
+        speeds,
+        (0..5u8)
+            .chain(22..24)
+            .filter_map(|h| TimeBin::from_parts(DayType::Weekday, h)),
+    )
+    .unwrap_or(base_kph);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "km/h clamped to a u8"
+    )]
+    let (free, constrained) = (
+        night.round().clamp(1.0, 255.0) as u8,
+        (base_kph * daytime_ratio(&ratios))
+            .round()
+            .clamp(1.0, 255.0) as u8,
+    );
+    let hours = Box::new(hours_of_week(speeds));
+    let by_speed = Box::new(bucket_speeds(base_kph, &storable_bucket_ratios(&ratios)));
+    let (buckets, fallback) = if time_preserving {
+        (
+            Box::new(time_preserving_bucket_speeds(&hours)),
+            Some(by_speed),
+        )
+    } else {
+        (by_speed, None)
+    };
+    Profile {
+        free,
+        constrained,
+        buckets,
+        hours,
+        fallback,
+    }
+}
+
+/// Nothing is written faster than either model's cap (or the edge's own default speed): a
+/// stored bucket above this (and above the edge's fastest intended one) is out of range.
+#[expect(clippy::cast_possible_truncation, reason = "a speed in km/h")]
+const CHECK_CEILING_KPH: f32 = MAX_KPH as f32;
+
+/// Logs the stored profiles against the speeds written, failing if any decodes below 0 km/h.
+fn report_check(
+    check: &ProfileCheck,
+    fit_counts: &HashMap<&'static str, u64>,
+    o: &Options<'_>,
+) -> anyhow::Result<()> {
+    tracing::info!("stored profiles ({:?}): {fit_counts:?}", o.store_tolerance);
+    tracing::info!(
+        "predicted speeds as stored against as written (km/h; ceiling {CHECK_CEILING_KPH:.1}):\n{}",
+        check.report()
+    );
+    let negative = check.negative();
+    if negative > 0 {
+        bail!(
+            "{negative} stored predicted-speed buckets decode below 0 km/h (see the table above); \
+             the tiles in {} are not fit to route on",
+            o.out.display()
+        );
+    }
+    Ok(())
+}
+
+/// How a time-preserving profile was stored, and how close a corrected one's worst hour came,
+/// for the log.
+fn time_kind(t: TimeStorage) -> &'static str {
+    match t {
+        TimeStorage::Corrected(w) if w <= 0.001 => "corrected_within_0.1%",
+        TimeStorage::Corrected(w) if w <= 0.01 => "corrected_within_1%",
+        TimeStorage::Corrected(w) if w <= 0.05 => "corrected_within_5%",
+        TimeStorage::Corrected(_) => "corrected_beyond_5%",
+        TimeStorage::Uncorrected => "uncorrected_floor",
+        TimeStorage::SpeedInterpolated => "speed_interpolated_floor",
+    }
+}
+
+/// How a stored profile was found, for the log.
+const fn fit_kind(p: &StoredProfile) -> &'static str {
+    match (p.iterations, p.fits, p.plain) {
+        (0, _, _) => "plain",
+        (_, true, _) => "fitted",
+        (_, false, false) => "beyond_tolerance_fitted",
+        (_, false, true) => "beyond_tolerance_plain",
+    }
+}
+
+/// How a time-preserving profile was stored.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TimeStorage {
+    /// Corrected for compression's smoothing; the worst hour's remaining relative error in
+    /// mean time.
+    Corrected(f64),
+    /// The corrected profile decoded below the floor and the uncorrected one didn't.
+    Uncorrected,
+    /// Both decoded below the floor: stored from speed interpolated between hours instead,
+    /// as without `--time-preserving-profiles`.
+    SpeedInterpolated,
+}
+
+/// An edge's stored profile, and with `--time-preserving-profiles`, how.
+struct Stored {
+    profile: StoredProfile,
+    time: Option<TimeStorage>,
+}
+
+/// Stores `speeds` ([`fit_for_storage`] within `tolerance`, or plain compression).
+fn store(speeds: &[f32; BUCKETS_PER_WEEK], tolerance: Option<StoreTolerance>) -> StoredProfile {
+    match tolerance {
+        Some(t) => fit_for_storage(speeds, t),
+        None => StoredProfile {
+            coefficients: compress_speed_buckets(speeds),
+            iterations: 0,
+            fits: true,
+            plain: true,
+        },
+    }
+}
+
+/// Whether a stored profile decodes below the floor anywhere: below [`MIN_STORED_KPH`], or
+/// below the slowest of `intended` if that is slower.
+fn below_floor(p: &StoredProfile, intended: &[f32; BUCKETS_PER_WEEK]) -> bool {
+    let slowest = intended.iter().copied().fold(MIN_STORED_KPH, f32::min);
+    decode_buckets(&p.coefficients).iter().any(|&d| d < slowest)
+}
+
+/// Each written edge's stored profile ([`fit_for_storage`]), or plain compression without a
+/// tolerance, over up to `threads` threads.
+///
+/// With `time_preserving`, the profile stored is of the buckets corrected to keep every hour's
+/// mean time as decoded ([`time_preserving_storage_target`]). Time-preserving buckets are
+/// sharper than speed interpolated between hours, and on a few edges with hours of a few km/h
+/// they ring below the floor where speed interpolation doesn't: there the uncorrected buckets
+/// are stored if they don't, and otherwise speed interpolated between hours (`w.fallback`),
+/// which becomes the edge's written speeds (so the check compares against what was stored).
+fn store_profiles(
+    written: &mut [Written],
+    tolerance: Option<StoreTolerance>,
+    time_preserving: bool,
+    threads: usize,
+) -> anyhow::Result<Vec<Stored>> {
+    let one = |w: &mut Written| {
+        if !time_preserving {
+            return Stored {
+                profile: store(&w.speeds, tolerance),
+                time: None,
+            };
+        }
+        let (target, worst) = time_preserving_storage_target(&w.hours);
+        let corrected = store(&target, tolerance);
+        if !below_floor(&corrected, &w.speeds) {
+            return Stored {
+                profile: corrected,
+                time: Some(TimeStorage::Corrected(worst)),
+            };
+        }
+        let uncorrected = store(&w.speeds, tolerance);
+        if !below_floor(&uncorrected, &w.speeds) {
+            return Stored {
+                profile: uncorrected,
+                time: Some(TimeStorage::Uncorrected),
+            };
+        }
+        match w.fallback.take() {
+            Some(fallback) => {
+                w.speeds = fallback;
+                Stored {
+                    profile: store(&w.speeds, tolerance),
+                    time: Some(TimeStorage::SpeedInterpolated),
+                }
+            }
+            // Nothing else to store: the uncorrected profile, below the floor as it is (the
+            // check reports it).
+            None => Stored {
+                profile: uncorrected,
+                time: Some(TimeStorage::Uncorrected),
+            },
+        }
+    };
+    let chunk = written.len().div_ceil(threads.max(1)).max(1);
+    let parts = std::thread::scope(|scope| {
+        let workers: Vec<_> = written
+            .chunks_mut(chunk)
+            .map(|part| scope.spawn(move || part.iter_mut().map(one).collect::<Vec<_>>()))
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().map_err(|_| anyhow!("a profile worker panicked")))
+            .collect::<anyhow::Result<Vec<_>>>()
+    })?;
+    Ok(parts.into_iter().flatten().collect())
+}
+
+/// The per-stop correction's stop paces, checked against the bus speeds, or `None` where the
+/// run takes the per-km effect (or uses no bus times on edges, with `--priors-only`).
+fn stop_paces_for(
+    o: &Options<'_>,
+) -> anyhow::Result<Option<HashMap<u64, [Option<f64>; TimeBin::COUNT]>>> {
+    if o.priors_only {
+        return Ok(None);
+    }
+    match (o.bus_stop_correction, o.stop_effects) {
+        (BusStopCorrection::PerKm, None) => {
+            tracing::info!("bus-stop correction: the fit's bus_stop_s_per_km on every covered km");
+            Ok(None)
+        }
+        (BusStopCorrection::PerKm, Some(p)) => bail!(
+            "--stop-effects {} is for --bus-stop-correction per-stop",
+            p.display()
+        ),
+        (BusStopCorrection::PerStop, None) => bail!(
+            "--bus-stop-correction per-stop (the default) needs --stop-effects (stop-effects' \
+             table); --bus-stop-correction per-km takes the fit's per-km effect instead"
+        ),
+        (BusStopCorrection::PerStop, Some(path)) => {
+            let effects = read_stop_effects(path)?;
+            check_stop_effects(o.ratios, &effects)?;
+            tracing::info!(
+                "bus-stop correction: per stop, from {} ({} edges)",
+                path.display(),
+                effects.len()
+            );
+            Ok(Some(
+                effects
+                    .into_iter()
+                    .map(|(e, bins)| (e, bins.map(|b| b.map(|(_, p)| p))))
+                    .collect(),
+            ))
+        }
+    }
+}
+
 pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
     let bus = read_bus_speeds(o.ratios)?;
     let class_ratios = read_class_ratios(o.ratios)?;
@@ -424,6 +902,7 @@ pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
     let cache = NonZeroUsize::new(64).unwrap_or(NonZeroUsize::MIN);
     let input = DirectoryGraphTileProvider::new(o.tiles.to_owned(), cache);
     let cal = calibrate(&input, o.tiles, &area, &bus)?;
+    let stop_paces = stop_paces_for(o)?;
     let model = Model {
         bus,
         class_ratios,
@@ -434,6 +913,8 @@ pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
         running_speed: o.running_speed,
         priors_only: o.priors_only,
         default_classes: o.default_classes,
+        stop_paces,
+        time_preserving: o.time_preserving,
     };
 
     // Pass 2: write.
@@ -441,69 +922,76 @@ pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
     let provider = DirectoryGraphTileProvider::new(o.out.to_owned(), cache);
     let mut counts: HashMap<&'static str, u64> = HashMap::new();
     let (mut edges, mut tiles_written) = (0u64, 0u64);
+    let mut check = ProfileCheck::default();
+    let mut fit_counts: HashMap<&'static str, u64> = HashMap::new();
+    let mut time_counts: HashMap<&'static str, u64> = HashMap::new();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     for id in provider.tile_ids()? {
         let path = o.out.join(id.file_path("gph")?);
         let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         let handle = OwnedGraphTileHandle::try_from(bytes)
             .map_err(|e| anyhow!("decoding {}: {e}", path.display()))?;
         let mut updates = Vec::new();
+        let mut written = Vec::new();
         for_each_edge(&handle, id, &area, |i, edge_id, edge| {
             if model.keeps_default(edge) {
                 *counts.entry("default_class").or_default() += 1;
                 return Ok(());
             }
-            let base_kph = f64::from(edge.speed());
-            let speeds = model.edge_speeds(edge_id, edge, &input, &mut counts);
-            let ratios = speeds.map(|v| v / base_kph);
-            let night = harmonic(
-                &speeds,
-                (0..5u8)
-                    .chain(22..24)
-                    .filter_map(|h| TimeBin::from_parts(DayType::Weekday, h)),
-            )
-            .unwrap_or(base_kph);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "km/h clamped to a u8"
-            )]
-            let (free, constrained) = (
-                night.round().clamp(1.0, 255.0) as u8,
-                (base_kph * daytime_ratio(&ratios))
-                    .round()
-                    .clamp(1.0, 255.0) as u8,
-            );
-            updates.push((
-                i,
-                free,
-                constrained,
-                bucket_speeds(base_kph, &bucket_ratios(&ratios)),
-            ));
+            let p = model.edge_profile(edge_id, edge, &input, &mut counts);
+            updates.push((i, p.free, p.constrained));
+            written.push(Written {
+                index: i,
+                edge_id,
+                class: format!("{:?}", edge.classification()),
+                speeds: p.buckets,
+                hours: p.hours,
+                fallback: p.fallback,
+            });
             Ok(())
         })
         .with_context(|| format!("in {}", path.display()))?;
         if updates.is_empty() {
             continue;
         }
+        let stored = store_profiles(&mut written, o.store_tolerance, o.time_preserving, threads)?;
+        for s in &stored {
+            *fit_counts.entry(fit_kind(&s.profile)).or_default() += 1;
+            if let Some(t) = s.time {
+                *time_counts.entry(time_kind(t)).or_default() += 1;
+            }
+        }
         let mut builder = GraphTileBuilder::from(&handle);
-        for (i, free, constrained, speeds) in &updates {
+        for ((i, free, constrained), Stored { profile: p, .. }) in updates.iter().zip(&stored) {
             builder = builder
-                .with_predicted_speeds(*i, speeds)?
+                .with_predicted_speed_coefficients(*i, &p.coefficients)?
                 .with_average_speeds(*i, *free, *constrained)?;
         }
         provider.overwrite_tile(builder)?;
+        check
+            .check_tile(&path, &written, CHECK_CEILING_KPH, threads)
+            .with_context(|| format!("verifying {}", path.display()))?;
         edges += updates.len() as u64;
         tiles_written += 1;
     }
     tracing::info!(
         "set speeds on {edges} edges in {tiles_written} tiles; edge-bins by source: {counts:?}"
     );
-    Ok(())
+    if o.time_preserving {
+        tracing::info!(
+            "time-preserving profiles, by the worst hour's decoded mean time against the hour's \
+             own: {time_counts:?}"
+        );
+    }
+    report_check(&check, &fit_counts, o)
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use arrow_array::{ArrayRef, Float64Array, RecordBatch, StringArray, UInt8Array, UInt64Array};
 
     use valhalla_graphtile::RoadClass;
 
@@ -565,7 +1053,148 @@ mod tests {
             running_speed: true,
             priors_only,
             default_classes,
+            stop_paces: None,
+            time_preserving: false,
         }
+    }
+
+    /// A table of `(edge_id, day_type, hour, passages)` rows, plus `stop_s_per_m` if given.
+    fn edge_bins(rows: &[(u64, &str, u8, u64)], pace: Option<f64>) -> RecordBatch {
+        let mut columns: Vec<(&str, ArrayRef)> = vec![
+            (
+                "edge_id",
+                Arc::new(UInt64Array::from_iter_values(rows.iter().map(|r| r.0))),
+            ),
+            (
+                "day_type",
+                Arc::new(StringArray::from_iter_values(rows.iter().map(|r| r.1))),
+            ),
+            (
+                "hour",
+                Arc::new(UInt8Array::from_iter_values(rows.iter().map(|r| r.2))),
+            ),
+            (
+                "passages",
+                Arc::new(UInt64Array::from_iter_values(rows.iter().map(|r| r.3))),
+            ),
+        ];
+        if let Some(p) = pace {
+            columns.push((
+                "stop_s_per_m",
+                Arc::new(Float64Array::from_iter_values(rows.iter().map(|_| p))),
+            ));
+        }
+        RecordBatch::try_from_iter(columns).expect("batch")
+    }
+
+    #[test]
+    fn stop_effects_must_match_the_bus_speeds_passages() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ratios = dir.path().join("ratios");
+        std::fs::create_dir(&ratios).expect("mkdir");
+        let write = |path: &Path, b| crate::project_pings::write_parquet(path, &b).expect("write");
+        write(
+            &ratios.join("edge_ratios.parquet"),
+            edge_bins(&[(1, "weekday", 8, 40), (2, "sunday", 3, 12)], None),
+        );
+        let effects = |rows: &[(u64, &str, u8, u64)], name: &str| {
+            let p = dir.path().join(name);
+            write(&p, edge_bins(rows, Some(0.002)));
+            read_stop_effects(&p)
+        };
+        // The same edge-bins and passages (and one more the bus speeds don't have): fine.
+        let same = effects(
+            &[
+                (1, "weekday", 8, 40),
+                (2, "sunday", 3, 12),
+                (3, "weekday", 9, 5),
+            ],
+            "same.parquet",
+        )
+        .expect("read");
+        assert_eq!(
+            same[&1][TimeBin::from_parts(DayType::Weekday, 8)
+                .expect("bin")
+                .index()],
+            Some((40, 0.002))
+        );
+        assert!(check_stop_effects(&ratios, &same).is_ok());
+        // Different passages, or an edge-bin missing: the run fails.
+        let different = effects(
+            &[(1, "weekday", 8, 41), (2, "sunday", 3, 12)],
+            "different.parquet",
+        )
+        .expect("read");
+        assert!(check_stop_effects(&ratios, &different).is_err());
+        let missing = effects(&[(1, "weekday", 8, 40)], "missing.parquet").expect("read");
+        assert!(check_stop_effects(&ratios, &missing).is_err());
+        // A repeated edge-bin is refused when read.
+        assert!(
+            effects(
+                &[(1, "weekday", 8, 40), (1, "weekday", 8, 40)],
+                "twice.parquet"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn covered_edges_take_off_the_stop_pace_or_the_per_km_effect() {
+        let provider = andorra();
+        let (edge_id, edge) = first_edge(&provider, RoadClass::Secondary);
+        let class = format!("{:?}", edge.classification());
+        let length_m = f64::from(edge.length());
+        let mut fit = SeparatedFit::default();
+        // 5 s/km of bus-stop effect in the fit (see `coefficients`).
+        fit.insert(&class, None, None, coefficients(1.2));
+        // Buses at 20 km/h in every bin.
+        let mut bus = BusSpeeds::new();
+        bus.insert(edge_id, ([Some((20.0, 0.8)); TimeBin::COUNT], false));
+        let bus_s = length_m * 3.6 / 20.0;
+        let speeds = |stop_paces| {
+            let mut m = model(bus.clone(), fit.clone(), false, &[]);
+            m.stop_paces = stop_paces;
+            m.edge_speeds(edge_id, &edge, &provider, &mut HashMap::new())
+        };
+        let at = |s: f64| length_m * 3.6 / s;
+        // Per km: 5 s/km off every bin.
+        let per_km = speeds(None);
+        assert!(
+            per_km
+                .iter()
+                .all(|v| (v - at(bus_s - 5.0 * length_m / 1000.0)).abs() < 1e-9),
+            "{per_km:?}"
+        );
+        // Per stop: the edge's own stop pace, by bin; nothing where the shapes on it don't stop.
+        let mut paces = [Some(0.0); TimeBin::COUNT];
+        let eight = TimeBin::from_parts(DayType::Weekday, 8)
+            .expect("bin")
+            .index();
+        paces[eight] = Some(0.01);
+        let per_stop = speeds(Some(HashMap::from([(edge_id, paces)])));
+        assert!((per_stop[eight] - at(bus_s - 0.01 * length_m)).abs() < 1e-9);
+        let three = TimeBin::from_parts(DayType::Weekday, 3)
+            .expect("bin")
+            .index();
+        assert!((per_stop[three] - 20.0).abs() < 1e-9, "{per_stop:?}");
+        // An edge the table doesn't have takes nothing off.
+        let none = speeds(Some(HashMap::new()));
+        assert!(none.iter().all(|v| (v - 20.0).abs() < 1e-9), "{none:?}");
+        // With running speeds, never faster than the default speed over the running floor:
+        // buses at 1.2 times the default, less a large stop pace, stop at 1.25 times it.
+        let base_kph = f64::from(edge.speed());
+        let mut fast = BusSpeeds::new();
+        fast.insert(
+            edge_id,
+            ([Some((1.2 * base_kph, 1.0)); TimeBin::COUNT], false),
+        );
+        let mut m = model(fast, fit.clone(), false, &[]);
+        m.stop_paces = Some(HashMap::from([(edge_id, [Some(0.01); TimeBin::COUNT])]));
+        let floored = m.edge_speeds(edge_id, &edge, &provider, &mut HashMap::new());
+        assert!(
+            floored.iter().all(|v| (v - base_kph / 0.8).abs() < 1e-9),
+            "{floored:?}"
+        );
     }
 
     #[test]
@@ -619,5 +1248,35 @@ mod tests {
         // Only with priors only.
         let full = model(BusSpeeds::new(), SeparatedFit::default(), false, &classes);
         assert!(!full.keeps_default(&service));
+    }
+
+    #[test]
+    fn time_preserving_profiles_change_only_the_buckets() {
+        // A weekday 17:00 peak at half speed on a 50 km/h edge.
+        let mut speeds = [50.0; TimeBin::COUNT];
+        speeds[TimeBin::from_parts(DayType::Weekday, 17).unwrap().index()] = 25.0;
+        let off = profile_from_speeds(50.0, &speeds, false);
+        let on = profile_from_speeds(50.0, &speeds, true);
+        // Off: speed interpolated between hours, as before.
+        let ratios = speeds.map(|v| v / 50.0);
+        assert_eq!(
+            off.buckets[..],
+            bucket_speeds(50.0, &storable_bucket_ratios(&ratios))[..]
+        );
+        // Free and constrained flow and the hours are the same either way.
+        assert_eq!((off.free, off.constrained), (on.free, on.constrained));
+        assert_eq!(off.hours, on.hours);
+        let monday_17 = 24 + 17;
+        assert!((off.hours[monday_17] - 25.0).abs() < 1e-12);
+        // On: Monday's 17:00 hour takes its own time; off, it is fast.
+        let hour_time = |b: &[f32; BUCKETS_PER_WEEK]| {
+            b[monday_17 * 12..(monday_17 + 1) * 12]
+                .iter()
+                .map(|&v| 1.0 / f64::from(v))
+                .sum::<f64>()
+                / 12.0
+        };
+        assert!((hour_time(&on.buckets) * 25.0 - 1.0).abs() < 1e-5);
+        assert!(hour_time(&off.buckets) * 25.0 < 0.9);
     }
 }

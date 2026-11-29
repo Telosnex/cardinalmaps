@@ -16,6 +16,8 @@
 //! - [`road_units`] cuts the union of every shape's matched edges into links and segments of
 //!   the road, shared by every route along them, as an alternative to per-shape stretches
 //!   ([`ratios::stretches`]) for keying [`passages`].
+//! - [`stop_effects`] takes what scheduled stops cost a bus beyond dwell out of covered edges'
+//!   bus times, per stop and only for the shapes that stop ([`separated`]).
 
 pub mod dwell;
 pub mod feed_profile;
@@ -30,6 +32,7 @@ pub mod separated;
 pub mod separated_fit;
 pub mod shape_edges;
 pub mod shape_match;
+pub mod stop_effects;
 pub mod time_bin;
 pub mod travel_times;
 pub mod vehicle_positions;

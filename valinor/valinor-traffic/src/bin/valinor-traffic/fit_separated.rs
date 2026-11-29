@@ -13,6 +13,11 @@
 //!
 //! Stretches with an edge the tiles don't have (or give no speed) are left out and counted.
 //!
+//! With `--fixed-stop-seconds`, the bus stops aren't regressors: each stretch's stops cost the
+//! given seconds by class (the cross-route measurement by default; see
+//! `valinor_traffic::stop_effects`), which come off the response, and the other terms are
+//! fitted on the rest. `bus_stop_s_per_km` is then those seconds per passage-weighted km.
+//!
 //! Writes `road_class,day_type,hour,n,time_factor,sig_minor_s,sig_major_s,stopsign_s,
 //! bus_stop_s_per_km`, which `write-separated --fit` reads.
 
@@ -35,6 +40,8 @@ use valhalla_graphtile::tile_provider::{DirectoryGraphTileProvider, GraphTilePro
 use valinor_traffic::separated_fit::{
     Features, GroupKey, MIN_GROUP_ROWS, Observation, Scope, fit_groups,
 };
+use valinor_traffic::stop_effects::StopSeconds;
+use valinor_traffic::travel_times::StopClass;
 
 use crate::tile_facts::crosses_major;
 use crate::write_speeds::bin_of;
@@ -48,18 +55,18 @@ const MIN_PASSAGES: u32 = 10;
 /// parts and keeps only signals the path runs up to: the fit counts every flag on a
 /// stretch's rows, as the prototype did.
 #[derive(Deserialize)]
-struct EdgeRow {
+pub(crate) struct EdgeRow {
     shape_id: String,
-    seq: u32,
-    edge_id: u64,
-    shape_start_m: f64,
-    shape_end_m: f64,
-    signal_at_end: bool,
-    stop_sign_at_end: bool,
+    pub seq: u32,
+    pub edge_id: u64,
+    pub shape_start_m: f64,
+    pub shape_end_m: f64,
+    pub signal_at_end: bool,
+    pub stop_sign_at_end: bool,
 }
 
 /// Each shape's edge rows, in `seq` order.
-fn read_edges(path: &Path) -> anyhow::Result<HashMap<String, Vec<EdgeRow>>> {
+pub(crate) fn read_edges(path: &Path) -> anyhow::Result<HashMap<String, Vec<EdgeRow>>> {
     let mut out: HashMap<String, Vec<EdgeRow>> = HashMap::new();
     for row in csv::Reader::from_path(path)
         .with_context(|| format!("reading {}", path.display()))?
@@ -81,13 +88,14 @@ fn read_edges(path: &Path) -> anyhow::Result<HashMap<String, Vec<EdgeRow>>> {
     Ok(out)
 }
 
-/// The kinds of bus stop the regression separates.
+/// The kinds of bus stop in `stops.csv`. The regression separates four: `both` (near and far
+/// side at once) goes with `other`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum StopKind {
+pub(crate) enum StopKind {
     MidBlock,
     NearSide,
     FarSide,
-    /// `other`, and `both` (near and far side at once).
+    Both,
     Other,
 }
 
@@ -97,8 +105,19 @@ impl StopKind {
             "mid_block" => Some(Self::MidBlock),
             "near_side" => Some(Self::NearSide),
             "far_side" => Some(Self::FarSide),
-            "other" | "both" => Some(Self::Other),
+            "both" => Some(Self::Both),
+            "other" => Some(Self::Other),
             _ => None,
+        }
+    }
+
+    const fn class(self) -> StopClass {
+        match self {
+            Self::MidBlock => StopClass::MidBlock,
+            Self::NearSide => StopClass::NearSide,
+            Self::FarSide => StopClass::FarSide,
+            Self::Both => StopClass::Both,
+            Self::Other => StopClass::Other,
         }
     }
 }
@@ -112,7 +131,7 @@ struct StopRow {
 }
 
 /// Each shape's stops: meters along the shape and kind, sorted by meters.
-fn read_stops(path: &Path) -> anyhow::Result<HashMap<String, Vec<(f64, StopKind)>>> {
+pub(crate) fn read_stops(path: &Path) -> anyhow::Result<HashMap<String, Vec<(f64, StopKind)>>> {
     let mut out: HashMap<String, Vec<(f64, StopKind)>> = HashMap::new();
     for row in csv::Reader::from_path(path)
         .with_context(|| format!("reading {}", path.display()))?
@@ -139,13 +158,13 @@ fn read_stops(path: &Path) -> anyhow::Result<HashMap<String, Vec<(f64, StopKind)
 /// What the tiles say about an edge: its default speed, and whether a signal at its end
 /// crosses a major road.
 #[derive(Clone, Copy, Debug)]
-struct TileEdge {
-    kph: f64,
-    crosses_major: bool,
+pub(crate) struct TileEdge {
+    pub kph: f64,
+    pub crosses_major: bool,
 }
 
 /// Looks up an edge in the tiles; `None` if they don't have it or give it no speed.
-fn tile_edge(input: &DirectoryGraphTileProvider, edge_id: u64) -> Option<TileEdge> {
+pub(crate) fn tile_edge(input: &DirectoryGraphTileProvider, edge_id: u64) -> Option<TileEdge> {
     let id = GraphId::try_from_id(edge_id).ok()?;
     let tile = input.get_handle_for_tile_containing(id).ok()?;
     let edge = tile.get_directed_edge(id).ok()?;
@@ -157,7 +176,7 @@ fn tile_edge(input: &DirectoryGraphTileProvider, edge_id: u64) -> Option<TileEdg
 
 /// Why a stretch has no features.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Skip {
+pub(crate) enum Skip {
     /// Its shape has no edges in `first_seq..=last_seq`.
     NoEdges,
     /// An edge isn't in the tiles, or has no speed there.
@@ -166,13 +185,16 @@ enum Skip {
     UnplacedEdge,
 }
 
-/// A stretch's features from its edges, with edge lookups cached in `tiles_seen`.
+/// A stretch's features from its edges, with edge lookups cached in `tiles_seen`, and its fixed
+/// seconds: with `fixed`, its stops cost those seconds and its stop features are 0; without,
+/// the stops are features and nothing is fixed.
 fn features(
     edges: &[EdgeRow],
     stops: &[(f64, StopKind)],
     input: &DirectoryGraphTileProvider,
     tiles_seen: &mut HashMap<u64, Option<TileEdge>>,
-) -> Result<Features, Skip> {
+    fixed: Option<&StopSeconds>,
+) -> Result<(Features, f64), Skip> {
     if edges.is_empty() {
         return Err(Skip::NoEdges);
     }
@@ -204,16 +226,21 @@ fn features(
     }
     let first = stops.partition_point(|s| s.0 < from);
     let last = stops.partition_point(|s| s.0 < to);
+    let mut fixed_s = 0.0;
     for (_, kind) in stops.get(first..last).unwrap_or_default() {
+        if let Some(s) = fixed {
+            fixed_s += s.seconds(kind.class());
+            continue;
+        }
         let n = match kind {
             StopKind::MidBlock => &mut f.stops_mid_block,
             StopKind::NearSide => &mut f.stops_near_side,
             StopKind::FarSide => &mut f.stops_far_side,
-            StopKind::Other => &mut f.stops_other,
+            StopKind::Both | StopKind::Other => &mut f.stops_other,
         };
         *n += 1.0;
     }
-    Ok(f)
+    Ok((f, fixed_s))
 }
 
 /// A named column of a batch, or an error saying which is missing or of the wrong type.
@@ -230,7 +257,7 @@ fn column<'a, T: 'a>(
 
 /// Counts of what happened to stretch bins.
 #[derive(Debug, Default)]
-struct Counts {
+pub(crate) struct Counts {
     read: u64,
     few_passages: u64,
     bus_lane: u64,
@@ -239,13 +266,28 @@ struct Counts {
     kept: u64,
 }
 
-/// Reads `stretch_ratios.parquet` into rows, with each stretch's features.
-fn read_observations(
+/// A stretch: its shape, its number on the shape, and its first and last edge rows' `seq`.
+pub(crate) type StretchKey = (String, u32, u32, u32);
+
+/// The stretches' rows, the stretch of each row (in the same order), what happened to the
+/// stretch bins read, and how many stretches had no features, by why.
+pub(crate) type Observations = (
+    Vec<Observation>,
+    Vec<StretchKey>,
+    Counts,
+    HashMap<Skip, u64>,
+);
+
+/// Reads `stretch_ratios.parquet` into rows, with each stretch's features; with `fixed`, the
+/// bus stops' seconds are fixed at those (see [`features`]).
+#[expect(clippy::too_many_lines, reason = "one loop over the file's columns")]
+pub(crate) fn read_observations(
     path: &Path,
     edges: &HashMap<String, Vec<EdgeRow>>,
     stops: &HashMap<String, Vec<(f64, StopKind)>>,
     input: &DirectoryGraphTileProvider,
-) -> anyhow::Result<(Vec<Observation>, Counts, HashMap<Skip, u64>)> {
+    fixed: Option<&StopSeconds>,
+) -> anyhow::Result<Observations> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
     let mask = ProjectionMask::columns(
@@ -265,9 +307,10 @@ fn read_observations(
         ],
     );
     let mut tiles_seen: HashMap<u64, Option<TileEdge>> = HashMap::new();
-    let mut stretches: HashMap<(String, u32), Result<Features, Skip>> = HashMap::new();
+    let mut stretches: HashMap<(String, u32), Result<(Features, f64), Skip>> = HashMap::new();
     let mut counts = Counts::default();
     let mut out = Vec::new();
+    let mut keys = Vec::new();
     for batch in builder.with_projection(mask).build()? {
         let batch = batch?;
         let shape = column(&batch, "shape_id", |c| c.as_string_opt::<i32>())?;
@@ -305,9 +348,9 @@ fn read_observations(
                 let to = rows.partition_point(|e| e.seq <= b);
                 let span = rows.get(from..to).unwrap_or_default();
                 let on_shape = stops.get(shape_id).map_or(&[][..], Vec::as_slice);
-                features(span, on_shape, input, &mut tiles_seen)
+                features(span, on_shape, input, &mut tiles_seen, fixed)
             });
-            let features = match f {
+            let (features, fixed_s) = match f {
                 Ok(f) => *f,
                 Err(skip) => {
                     *counts.skipped.entry(*skip).or_default() += 1;
@@ -315,6 +358,12 @@ fn read_observations(
                 }
             };
             counts.kept += 1;
+            keys.push((
+                shape_id.to_owned(),
+                stretch.value(i),
+                first_seq.value(i),
+                last_seq.value(i),
+            ));
             out.push(Observation {
                 road_class: class.value(i).to_owned(),
                 bin: bin_of(day.value(i), hour.value(i))?,
@@ -322,6 +371,7 @@ fn read_observations(
                 seconds: length_m * 3.6 / v,
                 length_m,
                 features,
+                fixed_s,
             });
         }
     }
@@ -339,7 +389,7 @@ fn read_observations(
         tiles_seen.len(),
         tiles_seen.values().filter(|t| t.is_none()).count()
     );
-    Ok((out, counts, stretch_skips))
+    Ok((out, keys, counts, stretch_skips))
 }
 
 fn write_row(
@@ -369,6 +419,7 @@ pub(crate) fn run(
     shape_edges: &Path,
     stops: &Path,
     stretches: &Path,
+    fixed: Option<&StopSeconds>,
     out: &Path,
 ) -> anyhow::Result<()> {
     let edges = read_edges(shape_edges)?;
@@ -380,7 +431,11 @@ pub(crate) fn run(
     );
     let cache = NonZeroUsize::new(64).unwrap_or(NonZeroUsize::MIN);
     let input = DirectoryGraphTileProvider::new(tiles.to_owned(), cache);
-    let (rows, counts, stretch_skips) = read_observations(stretches, &edges, &stops, &input)?;
+    if let Some(s) = fixed {
+        tracing::info!("bus stops fixed at {s:?}");
+    }
+    let (rows, _, counts, stretch_skips) =
+        read_observations(stretches, &edges, &stops, &input, fixed)?;
     tracing::info!("stretch bins: {counts:?}; stretches without features: {stretch_skips:?}");
     let fits = fit_groups(&rows, MIN_GROUP_ROWS).context("fitting")?;
     let mut f =

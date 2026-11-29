@@ -6,6 +6,13 @@
 //! signs, and its bus stops by kind. A feature that is zero on every row of a group is left out
 //! of that group's fit, and gets a coefficient of 0.
 //!
+//! The bus-stop terms can instead be fixed at known per-stop seconds
+//! ([`crate::stop_effects::StopSeconds`]): a row's [`Observation::fixed_s`] then holds what its
+//! stops cost, which comes off the response before the fit, and its stop features are 0, so the
+//! other terms are fitted on the rest. The regression's free stop terms take time that goes with
+//! stopping streets (busier, slower ones) as well as the stops' own cost; fixed, the running
+//! time factor and control delays keep it.
+//!
 //! Groups are each road class's single bins (day type and hour), its day types over all hours,
 //! and all its bins together ([`GroupKey`]); [`fit_groups`] fits those with enough rows.
 //!
@@ -92,6 +99,9 @@ pub struct Observation {
     pub seconds: f64,
     pub length_m: f64,
     pub features: Features,
+    /// Seconds of the response taken as known and left out of the fit (fixed bus-stop terms);
+    /// 0 for a free fit.
+    pub fixed_s: f64,
 }
 
 /// One value of a grouping dimension, or all of them.
@@ -128,8 +138,9 @@ pub struct GroupKey {
 }
 
 impl GroupKey {
-    /// The three groups a row in `bin` of `road_class` belongs to.
-    fn of(road_class: &str, bin: TimeBin) -> [Self; 3] {
+    /// The three groups a row in `bin` of `road_class` belongs to, from the narrowest.
+    #[must_use]
+    pub fn of(road_class: &str, bin: TimeBin) -> [Self; 3] {
         let key = |day, hour| Self {
             road_class: road_class.to_owned(),
             day,
@@ -267,36 +278,55 @@ struct GroupSums {
     /// Per feature, the weighted sum over rows (for the bus-stop effect per kilometer).
     weighted_features: [f64; FEATURE_COUNT],
     weighted_km: f64,
+    /// The weighted sum of rows' fixed seconds (for the bus-stop effect per kilometer).
+    weighted_fixed_s: f64,
 }
 
 impl GroupSums {
     fn add(&mut self, o: &Observation) -> Result<(), FitError> {
         let x = o.features.as_array();
-        self.wls.add(o.passages, o.seconds, &x)?;
+        if !o.fixed_s.is_finite() {
+            return Err(FitError::InvalidRow {
+                weight: o.passages,
+                y: o.fixed_s,
+            });
+        }
+        // `seconds - 0.0` is `seconds`, so a free fit is unchanged by the subtraction.
+        self.wls.add(o.passages, o.seconds - o.fixed_s, &x)?;
         for (s, v) in self.weighted_features.iter_mut().zip(x) {
             *s += o.passages * v;
         }
         self.weighted_km += o.passages * o.length_m / 1000.0;
+        self.weighted_fixed_s += o.passages * o.fixed_s;
         Ok(())
     }
 
-    fn coefficients(&self) -> Result<Coefficients, FitError> {
+    /// The regression's coefficient per feature, and the model's coefficients from them.
+    fn coefficients(&self) -> Result<([f64; FEATURE_COUNT], Coefficients), FitError> {
         let coef = self.wls.solve()?;
         if self.weighted_km.is_nan() || self.weighted_km <= 0.0 {
             return Err(FitError::NoLength);
         }
         // The passage-weighted seconds the bus-stop terms predict, over the passage-weighted
         // kilometers: sum_r w_r (x_r . c) over the stop features is c . sum_r w_r x_r.
-        let stop_s: f64 = (FIRST_STOP_FEATURE..FEATURE_COUNT)
+        let mut stop_s: f64 = (FIRST_STOP_FEATURE..FEATURE_COUNT)
             .map(|i| coef[i] * self.weighted_features[i])
             .sum();
-        Ok(Coefficients {
-            time_factor: coef[0],
-            signal_minor_s: coef[1],
-            signal_major_s: coef[2],
-            stop_sign_s: coef[3],
-            bus_stop_s_per_km: stop_s / self.weighted_km,
-        })
+        // Fixed stop terms count as the bus-stop effect too. Only added when there are any,
+        // so that a free fit's -0.0 stays as it was.
+        if self.weighted_fixed_s != 0.0 {
+            stop_s += self.weighted_fixed_s;
+        }
+        Ok((
+            coef,
+            Coefficients {
+                time_factor: coef[0],
+                signal_minor_s: coef[1],
+                signal_major_s: coef[2],
+                stop_sign_s: coef[3],
+                bus_stop_s_per_km: stop_s / self.weighted_km,
+            },
+        ))
     }
 }
 
@@ -307,6 +337,10 @@ pub struct GroupFit {
     /// How many rows the group has.
     pub rows: usize,
     pub coefficients: Result<Coefficients, FitError>,
+    /// The regression's coefficient per feature ([`Features::as_array`]'s order), where
+    /// the fit succeeded: what predicts a stretch's seconds as `columns . features` (plus its
+    /// [`Observation::fixed_s`]).
+    pub columns: Option<[f64; FEATURE_COUNT]>,
 }
 
 /// Fits every group (see [`GroupKey`]) with at least `min_rows` rows, in [`GroupKey`] order.
@@ -328,10 +362,14 @@ pub fn fit_groups<'a>(
     Ok(groups
         .into_iter()
         .filter(|(_, s)| s.wls.rows() >= min_rows)
-        .map(|(key, s)| GroupFit {
-            key,
-            rows: s.wls.rows(),
-            coefficients: s.coefficients(),
+        .map(|(key, s)| {
+            let fitted = s.coefficients();
+            GroupFit {
+                key,
+                rows: s.wls.rows(),
+                columns: fitted.as_ref().ok().map(|(c, _)| *c),
+                coefficients: fitted.map(|(_, c)| c),
+            }
         })
         .collect())
 }
@@ -446,6 +484,7 @@ mod tests {
             seconds,
             length_m: 200.0,
             features: f,
+            fixed_s: 0.0,
         }
     }
 
@@ -557,6 +596,17 @@ mod tests {
             .sum();
         let km: f64 = rows.iter().map(|o| o.length_m / 1000.0).sum();
         assert!(close(c.bus_stop_s_per_km, stop_s / km), "{c:?}");
+        // The per-feature columns predict each row's seconds exactly.
+        let cols = fits[0].columns.unwrap();
+        assert!(close(cols[4], 5.0) && close(cols[5], 8.0) && close(cols[7], 4.0));
+        for o in &rows {
+            let p: f64 = cols
+                .iter()
+                .zip(o.features.as_array())
+                .map(|(a, b)| a * b)
+                .sum();
+            assert!(close(p, o.seconds), "{p} {}", o.seconds);
+        }
     }
 
     #[test]
@@ -574,6 +624,7 @@ mod tests {
                 stops_mid_block: mid,
                 ..Features::default()
             },
+            fixed_s: 0.0,
         };
         let rows = [mk(10.0, 200.0, 1.0, 20.0), mk(30.0, 400.0, 0.0, 40.0)];
         let fits = fit_groups(&rows, 1).unwrap();
@@ -583,6 +634,71 @@ mod tests {
             "{c:?}"
         );
         assert!(close(c.bus_stop_s_per_km, 50.0 / 14.0), "{c:?}");
+    }
+
+    #[test]
+    fn fixed_stop_seconds_come_off_before_the_fit() {
+        // Rows whose stops cost 5 s mid-block and so on (as `exact_rows`): with those seconds
+        // fixed and the stop features zeroed, the other terms come out the same, and the
+        // bus-stop effect per km is the fixed seconds over the kilometers.
+        let free = exact_rows("Primary", DayType::Weekday, 8, 80, &C);
+        let fixed: Vec<Observation> = free
+            .iter()
+            .map(|o| {
+                let f = o.features;
+                Observation {
+                    fixed_s: 5.0 * f.stops_mid_block
+                        + 8.0 * f.stops_near_side
+                        + 6.0 * f.stops_far_side
+                        + 4.0 * f.stops_other,
+                    features: Features {
+                        stops_mid_block: 0.0,
+                        stops_near_side: 0.0,
+                        stops_far_side: 0.0,
+                        stops_other: 0.0,
+                        ..f
+                    },
+                    ..o.clone()
+                }
+            })
+            .collect();
+        let a = fit_groups(&free, 1).unwrap()[0]
+            .coefficients
+            .clone()
+            .unwrap();
+        let b = fit_groups(&fixed, 1).unwrap()[0]
+            .coefficients
+            .clone()
+            .unwrap();
+        assert!(close(a.time_factor, b.time_factor), "{a:?} {b:?}");
+        assert!(close(a.signal_major_s, b.signal_major_s), "{a:?} {b:?}");
+        assert!(
+            close(a.bus_stop_s_per_km, b.bus_stop_s_per_km),
+            "{a:?} {b:?}"
+        );
+        // The effect per km is the fixed seconds as given: half of them, half of it.
+        let half: Vec<Observation> = fixed
+            .iter()
+            .map(|o| Observation {
+                fixed_s: 0.5 * o.fixed_s,
+                ..o.clone()
+            })
+            .collect();
+        let h = fit_groups(&half, 1).unwrap()[0]
+            .coefficients
+            .clone()
+            .unwrap();
+        assert!(
+            close(h.bus_stop_s_per_km, 0.5 * b.bus_stop_s_per_km),
+            "{h:?} {b:?}"
+        );
+        // A non-finite fixed term is an invalid row.
+        let mut bad = fixed.clone();
+        bad[0].fixed_s = f64::NAN;
+        assert!(matches!(
+            fit_groups(&bad, 1),
+            Err(FitError::InvalidRow { .. })
+        ));
     }
 
     #[test]
