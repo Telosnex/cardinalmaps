@@ -245,6 +245,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  DirectionsCongestion dco_decode_box_autoadd_directions_congestion(
+    dynamic raw,
+  );
+
+  @protected
   DirectionsElevation dco_decode_box_autoadd_directions_elevation(dynamic raw);
 
   @protected
@@ -308,6 +313,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_8(dynamic raw);
 
   @protected
+  DirectionsCongestion dco_decode_directions_congestion(dynamic raw);
+
+  @protected
   DirectionsElevation dco_decode_directions_elevation(dynamic raw);
 
   @protected
@@ -369,6 +377,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ArchiveTile> dco_decode_list_archive_tile(dynamic raw);
+
+  @protected
+  List<DirectionsCongestion> dco_decode_list_directions_congestion(dynamic raw);
 
   @protected
   List<DirectionsPoint> dco_decode_list_directions_point(dynamic raw);
@@ -481,6 +492,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  DirectionsCongestion? dco_decode_opt_box_autoadd_directions_congestion(
+    dynamic raw,
+  );
 
   @protected
   DirectionsElevation? dco_decode_opt_box_autoadd_directions_elevation(
@@ -801,6 +817,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  DirectionsCongestion sse_decode_box_autoadd_directions_congestion(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DirectionsElevation sse_decode_box_autoadd_directions_elevation(
     SseDeserializer deserializer,
   );
@@ -882,6 +903,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
 
   @protected
+  DirectionsCongestion sse_decode_directions_congestion(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DirectionsElevation sse_decode_directions_elevation(
     SseDeserializer deserializer,
   );
@@ -953,6 +979,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ArchiveTile> sse_decode_list_archive_tile(SseDeserializer deserializer);
+
+  @protected
+  List<DirectionsCongestion> sse_decode_list_directions_congestion(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DirectionsPoint> sse_decode_list_directions_point(
@@ -1083,6 +1114,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  DirectionsCongestion? sse_decode_opt_box_autoadd_directions_congestion(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DirectionsElevation? sse_decode_opt_box_autoadd_directions_elevation(
@@ -1451,6 +1487,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_directions_congestion(
+    DirectionsCongestion self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_directions_elevation(
     DirectionsElevation self,
     SseSerializer serializer,
@@ -1553,6 +1595,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_directions_congestion(
+    DirectionsCongestion self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_directions_elevation(
     DirectionsElevation self,
     SseSerializer serializer,
@@ -1648,6 +1696,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_archive_tile(
     List<ArchiveTile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_directions_congestion(
+    List<DirectionsCongestion> self,
     SseSerializer serializer,
   );
 
@@ -1821,6 +1875,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_directions_congestion(
+    DirectionsCongestion? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_directions_elevation(

@@ -14,6 +14,7 @@ import 'package:routing/routing.dart';
 
 import '../units.dart';
 import 'callouts.dart';
+import 'route_tones.dart';
 import 'transit_plan.dart';
 import 'transit_timeline.dart';
 
@@ -247,9 +248,9 @@ String formatGrade(double grade) {
 }
 
 /// What the readout says [fraction] of the way across [route]'s graph, most important
-/// first: how far along, then for a drive the road and the speed expected there, and
-/// for a ride or a walk the height and the grade, each left out when the route
-/// doesn't say.
+/// first: how far along, then for a drive the road, the traffic if it slows the way
+/// down there ("Heavy traffic"), and the speed expected there, and for a ride or a walk
+/// the height and the grade, each left out when the route doesn't say.
 List<String> streetReadout(
   DirectionsRoute route,
   double fraction, {
@@ -265,6 +266,7 @@ List<String> streetReadout(
     formatMilepost(spot.meters, units: units),
     if (driving) ...[
       ?spot.road,
+      ?trafficLabel(spot.run?.congestion),
       if (spot.run case final run? when run.speed > 0)
         formatSpeed(run.speed, units: units),
     ] else if (elevation != null && elevation.heights.isNotEmpty) ...[

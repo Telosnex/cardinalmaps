@@ -4,7 +4,9 @@
 //! All of it is worked out from the router's OSRM answer, which
 //! [`crate::api::directions`] reads and hands over as the plain values here.
 
-use crate::api::directions::{DirectionsElevation, DirectionsRun, DirectionsRunKind};
+use crate::api::directions::{
+    DirectionsCongestion, DirectionsElevation, DirectionsRun, DirectionsRunKind,
+};
 
 /// The kinds of road the app tells apart, of an intersection's `classes`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -229,6 +231,15 @@ pub(crate) struct ProfileLeg {
     pub(crate) distances: Vec<f64>,
     /// Every step's intersections, in order.
     pub(crate) intersections: Vec<ProfileIntersection>,
+    /// How heavy the traffic is on each segment of the leg's line, from a router that
+    /// knows; empty without traffic data.
+    pub(crate) congestion: Vec<DirectionsCongestion>,
+}
+
+/// How many points a line encoded as a polyline has, of any precision: each point is two
+/// values, and each value ends with a character under `_` (`0x5f`, which is 63 + 32).
+pub(crate) fn polyline_points(polyline: &str) -> usize {
+    polyline.bytes().filter(|&b| b < b'_').count() / 2
 }
 
 /// How far apart, in meters per second, a stretch of road's speed and a run's can be for
@@ -247,13 +258,19 @@ struct Run {
     classes: RoadClasses,
     /// What kind of way it's on, where the router said.
     kind: Option<DirectionsRunKind>,
+    /// How heavy the traffic is on it, where the router said (see
+    /// [`DirectionsRun::congestion`]).
+    congestion: Option<DirectionsCongestion>,
 }
 
 impl Run {
-    /// Whether it and `other` are on the same kind of road: of the same classes and the
-    /// same kind of way.
+    /// Whether it and `other` are on the same kind of road, in the same traffic: of the
+    /// same classes, the same kind of way, and slowed down by traffic alike (moderate,
+    /// heavy, severe, or not at all).
     fn alike(&self, other: &Run) -> bool {
-        self.classes == other.classes && self.kind == other.kind
+        self.classes == other.classes
+            && self.kind == other.kind
+            && slowdown(self.congestion) == slowdown(other.congestion)
     }
 
     /// Its speed in meters per second; zero if it takes no time.
@@ -265,15 +282,71 @@ impl Run {
         }
     }
 
-    /// Takes `other` in.
+    /// Takes `other` in. Their congestion is the same, unless `other` has no speed and
+    /// so is no stretch of road to speak of, which takes on this one's; or both are light,
+    /// which is [`Low`] if both are known to be, and else [`Unknown`].
+    ///
+    /// [`Low`]: DirectionsCongestion::Low
+    /// [`Unknown`]: DirectionsCongestion::Unknown
     fn absorb(&mut self, other: &Run) {
+        let has_speed = other.duration > 0.0 && other.distance > 0.0;
+        if has_speed && self.congestion != other.congestion {
+            self.congestion = merged(self.congestion, other.congestion);
+        }
         self.duration += other.duration;
         self.distance += other.distance;
     }
 }
 
+/// `congestion` if it slows the way down; none if it's light, unknown or not said.
+fn slowdown(congestion: Option<DirectionsCongestion>) -> Option<DirectionsCongestion> {
+    congestion.and_then(DirectionsCongestion::slowdown)
+}
+
+/// The congestion of a run made of two, `a` and `b`, that differ: the first's if either
+/// slows the way down (which only a stretch with no speed joins), else [`Unknown`], or
+/// none if neither says.
+///
+/// [`Unknown`]: DirectionsCongestion::Unknown
+fn merged(
+    a: Option<DirectionsCongestion>,
+    b: Option<DirectionsCongestion>,
+) -> Option<DirectionsCongestion> {
+    match (a, b) {
+        (None, None) => None,
+        _ if slowdown(a).is_some() || slowdown(b).is_some() => a.or(b),
+        _ => Some(DirectionsCongestion::Unknown),
+    }
+}
+
+/// The congestion of segments `from` to `to - 1` of `leg`, all alike as [`slowdown`]
+/// has it: their slowdown, or [`Low`] if every one is light, else [`Unknown`]. None if
+/// the leg has no congestion.
+///
+/// [`Low`]: DirectionsCongestion::Low
+/// [`Unknown`]: DirectionsCongestion::Unknown
+fn congestion_of(leg: &ProfileLeg, from: usize, to: usize) -> Option<DirectionsCongestion> {
+    let levels = leg.congestion.get(from..to)?;
+    let first = *levels.first()?;
+    if let Some(slowdown) = first.slowdown() {
+        return Some(slowdown);
+    }
+    Some(
+        if levels
+            .iter()
+            .all(|&level| level == DirectionsCongestion::Low)
+        {
+            DirectionsCongestion::Low
+        } else {
+            DirectionsCongestion::Unknown
+        },
+    )
+}
+
 /// The stretches of road between one intersection of `leg` and the next, each with the
-/// classes of the road leaving its intersection; none if the leg has no annotation.
+/// classes of the road leaving its intersection, split where the traffic slows them down
+/// or stops slowing them down if the leg has congestion; none if the leg has no
+/// annotation.
 ///
 /// The join is by position along the leg's line. The annotation has a duration and a
 /// distance for each segment of the line, segment `k` running from point `k` to point
@@ -289,18 +362,42 @@ impl Run {
 /// the annotation times and measures each segment along the line, while the leg's own
 /// duration and distance are of its roads, whose lengths the graph keeps to the whole
 /// meter. Over a route the two differ by a fraction of a percent.
+///
+/// The congestion is for each segment too. Where a stretch is split by it, the turn's time
+/// goes to its first part. A leg whose congestion isn't one for each segment is taken as
+/// having none.
 fn stretches(leg: &ProfileLeg) -> Option<Vec<Run>> {
     let segments = leg.durations.len().min(leg.distances.len());
     if segments == 0 {
         return None;
     }
-    let between = |from: usize, to: usize, classes: RoadClasses, turn_duration: f64| Run {
+    let congested = leg.congestion.len() >= segments;
+    let run = |from: usize, to: usize, classes: RoadClasses, turn_duration: f64| Run {
         duration: leg.durations[from..to].iter().sum::<f64>() + turn_duration,
         distance: leg.distances[from..to].iter().sum(),
         classes,
         kind: None,
+        congestion: if congested {
+            congestion_of(leg, from, to)
+        } else {
+            None
+        },
     };
     let mut stretches = Vec::with_capacity(leg.intersections.len());
+    let mut between = |from: usize, to: usize, classes: RoadClasses, turn_duration: f64| {
+        let mut start = from;
+        let mut turn = turn_duration;
+        if congested {
+            for k in from + 1..to {
+                if leg.congestion[k].slowdown() != leg.congestion[k - 1].slowdown() {
+                    stretches.push(run(start, k, classes, turn));
+                    start = k;
+                    turn = 0.0;
+                }
+            }
+        }
+        stretches.push(run(start, to, classes, turn));
+    };
     // The point the stretches so far reach.
     let mut reached = 0;
     let mut leaving: Option<&ProfileIntersection> = None;
@@ -314,16 +411,9 @@ fn stretches(leg: &ProfileLeg) -> Option<Vec<Run>> {
         // that keeps the stretches in order and on the line.
         let start = index.clamp(reached, segments);
         match leaving {
-            Some(leaving) => stretches.push(between(
-                reached,
-                start,
-                leaving.classes,
-                leaving.turn_duration,
-            )),
+            Some(leaving) => between(reached, start, leaving.classes, leaving.turn_duration),
             // Line before the first intersection has no classes to go by.
-            None if start > reached => {
-                stretches.push(between(reached, start, RoadClasses::default(), 0.0));
-            }
+            None if start > reached => between(reached, start, RoadClasses::default(), 0.0),
             None => {}
         }
         reached = start;
@@ -464,6 +554,7 @@ pub(crate) fn router_profile<'a>(
                     ferry: is_ferry(run.road_use),
                 },
                 kind: run_kind(&run),
+                congestion: None,
             })
             .collect(),
     )
@@ -484,8 +575,9 @@ pub(crate) fn router_profile<'a>(
 ///    until every run left is long enough or has no neighbor like it.
 ///
 /// Kinds of road never mix, except that a stretch with no speed has none that matters:
-/// a run is all motorway or not, all tolled or not, all ferry or not, and all one kind
-/// of way. Joining adds durations and distances, so the runs' add up to the stretches'.
+/// a run is all motorway or not, all tolled or not, all ferry or not, all one kind of
+/// way, and all slowed down by traffic alike or not at all. So a slowdown under a
+/// hundredth of the route stays a run of its own between runs that aren't slowed. Joining adds durations and distances, so the runs' add up to the stretches'.
 /// A run's speed is its distance over its duration.
 fn joined(stretches: Vec<Run>) -> Vec<DirectionsRun> {
     let mut runs: Vec<Run> = Vec::new();
@@ -534,6 +626,7 @@ fn joined(stretches: Vec<Run>) -> Vec<DirectionsRun> {
             toll: run.classes.toll,
             ferry: run.classes.ferry,
             kind: run.kind,
+            congestion: run.congestion,
         })
         .collect()
 }
@@ -1019,11 +1112,90 @@ mod tests {
             .collect()
     }
 
+    /// `runs`' durations and congestion.
+    fn traffic(runs: &[DirectionsRun]) -> Vec<(f64, Option<DirectionsCongestion>)> {
+        runs.iter()
+            .map(|run| (run.duration, run.congestion))
+            .collect()
+    }
+
+    #[test]
+    fn stretches_split_where_traffic_slows_them_and_keep_short_slowdowns() {
+        use DirectionsCongestion::{Heavy, Low, Moderate, Severe, Unknown};
+        // Ten segments of 10 s along one street, which a slowdown under a hundredth of
+        // the route would join if it weren't one.
+        let leg = |congestion: Vec<DirectionsCongestion>| ProfileLeg {
+            durations: vec![10.0; 10],
+            distances: vec![100.0; 10],
+            intersections: vec![at(0, STREET, 0.0), at(4, STREET, 2.0), at(10, STREET, 0.0)],
+            congestion,
+        };
+        let runs = speed_profile(&[leg(vec![
+            Low, Low, Moderate, Moderate, Heavy, Heavy, Severe, Low, Unknown, Low,
+        ])]);
+        // The turn at point 4 goes to the stretch it leads onto, which the heavy
+        // segments begin.
+        assert_eq!(
+            traffic(&runs),
+            [
+                (20.0, Some(Low)),
+                (20.0, Some(Moderate)),
+                (22.0, Some(Heavy)),
+                (10.0, Some(Severe)),
+                // Light, but not known all along to be.
+                (30.0, Some(Unknown)),
+            ]
+        );
+
+        // A light run known all along to be is low, and slowdowns of one level join
+        // across intersections.
+        let runs = speed_profile(&[leg(vec![Low; 10])]);
+        assert_eq!(traffic(&runs), [(102.0, Some(Low))]);
+        let runs = speed_profile(&[leg(vec![Heavy; 10])]);
+        assert_eq!(traffic(&runs), [(102.0, Some(Heavy))]);
+
+        // A slowdown much shorter than a hundredth of the route stays a run of its own.
+        let mut long = leg(vec![Low; 10]);
+        long.durations = vec![1000.0; 10];
+        long.durations[5] = 1.0;
+        long.congestion[5] = Moderate;
+        let runs = speed_profile(&[long]);
+        assert_eq!(
+            traffic(&runs).iter().map(|run| run.1).collect::<Vec<_>>(),
+            [Some(Low), Some(Moderate), Some(Low)]
+        );
+        assert_eq!(runs[1].duration, 1.0);
+    }
+
+    #[test]
+    fn without_congestion_for_each_segment_a_leg_has_none() {
+        // None at all, as from Valinor or Valhalla, and too few to place.
+        for congestion in [Vec::new(), vec![DirectionsCongestion::Heavy; 3]] {
+            let leg = ProfileLeg {
+                durations: vec![10.0; 4],
+                distances: vec![100.0; 4],
+                intersections: vec![at(0, STREET, 0.0), at(4, STREET, 0.0)],
+                congestion,
+            };
+            assert_eq!(traffic(&speed_profile(&[leg])), [(40.0, None)]);
+        }
+    }
+
+    #[test]
+    fn a_polylines_points_are_counted_at_any_precision() {
+        // Google's example, of three points.
+        assert_eq!(polyline_points("_p~iF~ps|U_ulLnnqC_mqNvxq`@"), 3);
+        assert_eq!(polyline_points(""), 0);
+        // One point at the origin is two zeros.
+        assert_eq!(polyline_points("??"), 1);
+    }
+
     #[test]
     fn segments_take_the_classes_of_the_intersection_before_them() {
         // Six segments at 10 m/s. The street's intersections are at points 0 and 2, the
         // motorway begins at point 3 and has another at 4, and the arrival is at point 6.
         let leg = ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![10.0; 6],
             distances: vec![100.0; 6],
             intersections: vec![
@@ -1045,6 +1217,7 @@ mod tests {
     #[test]
     fn a_turns_time_goes_to_the_stretch_it_leads_onto() {
         let leg = ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![10.0, 10.0, 5.0, 5.0],
             distances: vec![100.0; 4],
             intersections: vec![
@@ -1069,6 +1242,7 @@ mod tests {
                 .map(|index| at(index, STREET, 0.0))
                 .collect();
             speed_profile(&[ProfileLeg {
+                congestion: Vec::new(),
                 durations,
                 distances,
                 intersections,
@@ -1091,6 +1265,7 @@ mod tests {
     #[test]
     fn stretches_of_different_classes_never_join() {
         let leg = ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![10.0; 4],
             distances: vec![100.0; 4],
             intersections: vec![
@@ -1117,6 +1292,7 @@ mod tests {
         // 1000 s in all, so a run under 10 s is too short. The 5 s at 2 m/s sits between
         // 10 m/s and 20 m/s, and joins the nearer.
         let leg = ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![495.0, 5.0, 500.0],
             distances: vec![4950.0, 10.0, 10000.0],
             intersections: vec![
@@ -1152,6 +1328,7 @@ mod tests {
         // the long run on its other side, and the two together (6 s) are still too short,
         // so they join the long run nearer theirs.
         let leg = ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![494.0, 2.0, 4.0, 500.0],
             distances: vec![4940.0, 60.0, 100.0, 15000.0],
             intersections: (0..=4).map(|index| at(index, STREET, 0.0)).collect(),
@@ -1168,6 +1345,7 @@ mod tests {
         // It joins the run before it, though that one is a motorway and it is not. So
         // does a stretch whose segment's time rounded to nothing.
         let leg = ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![10.0, 0.0, 10.0],
             distances: vec![300.0, 0.5, 100.0],
             intersections: vec![
@@ -1184,6 +1362,7 @@ mod tests {
         );
         // At the route's start there's none before it, so it joins the first after.
         let leg = ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![10.0],
             distances: vec![100.0],
             intersections: vec![at(0, MOTORWAY, 3.0), at(0, STREET, 0.0), at(1, STREET, 0.0)],
@@ -1191,6 +1370,7 @@ mod tests {
         assert_eq!(summary(&speed_profile(&[leg])), [(13.0, 100.0, STREET)]);
         // A route that never moves is one run without a speed.
         let leg = ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![4.0],
             distances: vec![0.0],
             intersections: vec![at(0, STREET, 1.0), at(1, STREET, 0.0)],
@@ -1203,6 +1383,7 @@ mod tests {
     #[test]
     fn the_whole_line_is_covered_whatever_the_intersections_say() {
         let leg = |intersections: Vec<ProfileIntersection>| ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![10.0; 4],
             distances: vec![100.0; 4],
             intersections,
@@ -1234,6 +1415,7 @@ mod tests {
     #[test]
     fn legs_follow_one_another_and_a_leg_without_an_annotation_leaves_no_runs() {
         let leg = |classes: RoadClasses| ProfileLeg {
+            congestion: Vec::new(),
             durations: vec![10.0; 2],
             distances: vec![100.0; 2],
             intersections: vec![at(0, classes, 0.0), at(2, STREET, 0.0)],
@@ -1489,6 +1671,7 @@ mod tests {
             toll: false,
             ferry: kind.is_none(),
             kind,
+            congestion: None,
         }
     }
 

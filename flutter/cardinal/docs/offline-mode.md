@@ -1,0 +1,138 @@
+# Offline mode: states and what each surface does
+
+Status: built on `online-routing` (2026-11-28). One setting, `offlineMode`
+(`lib/offline/offline_mode.dart`), off by default, replaces search's Offline/Online
+choice (`search.online`). It's on the Offline tab, where that choice was, and mirrored
+as a row on the Settings page, in a General section of its own above Subscription.
+
+While it's on, the app makes no network request the user didn't start: no online
+search, no satellite, no GTFS-RT, and no map tiles beyond the downloaded regions and
+what the tile cache already holds. Downloads the user starts
+still run (planning and fetching a region, its Who's On First areas), and so do
+RevenueCat's checks.
+
+## The setting
+
+| Key | Stored | Reads as |
+| --- | --- | --- |
+| `offlineMode` | `true` / `false` once set (by the switch, or by the migration) | `false` until then |
+| `search.online` (old) | never written again | read once, by the migration |
+| `search.onlineFallback` (old) | never written again | not read: the remembered Always/Never is dropped |
+
+Migration (`migrateOfflineMode`, run once at start, before anything asks the mode):
+
+| `offlineMode` stored | `search.online` stored | Then |
+| --- | --- | --- |
+| yes | any | nothing |
+| no | `false` | `offlineMode` = `true` |
+| no | `true` | `offlineMode` = `false` |
+| no | no row (never touched, or a fresh install) | nothing: reads as `false` |
+
+`search.online`'s default was `false`, but a default is never stored: the settings
+table has a row only for a setting that was set, and the Offline tab's control was the
+only writer. So "stored `false`" (someone chose Offline after choosing Online) is told
+apart from "never chose" (no row), and only the first gets offline mode on.
+
+Until the first read of the setting (milliseconds after launch) the mode is unknown;
+everything that would go online waits for it, and search stays on the device.
+
+Toggling takes effect for the next request: each one asks the mode when it starts. A
+request already under way finishes. The map stops (or resumes) fetching tiles at once;
+tiles already being fetched finish.
+
+## States
+
+Axes: offline mode on/off; `premium` active, inactive (or still loading), or
+unavailable (no store in this build); the network up or down.
+
+Routing is always on the device for now, in every state: the local router for every
+mode, and outside the downloaded regions the existing "outside the offline area"
+message. In-house online routing (hosted Valinor) will come later, and will respect
+offline mode.
+
+### Offline mode on
+
+Every combination of premium and network is the same:
+
+| Surface | Does |
+| --- | --- |
+| Search | On the device only. When it finds nothing, the results say "Nothing offline. Try online?" with Search online, which searches that text online once (and, with the network down, fails as an online search does today: "Search failed: …"). The next text goes to the device again. |
+| Place details | From the device. |
+| Map tiles | Downloaded MBTiles, then tiles the HTTP tile cache already holds, never revalidated. Nothing is fetched, so a place in neither is blank exactly as an unreachable tile server leaves it today (the coarser tile stretched over it, or the background), with no error logged per tile. The TileJSON is read from the cache. |
+| Transit | Timetables only. No GTFS-RT fetch; messages already received are used until they expire, as when a fetch fails. |
+| Satellite | Its row in the style picker is disabled, "Needs internet", in every entitlement state, and its gate (`unlockPremium`) answers false without the paywall. If Satellite is the map's style, the map shows Streets until offline mode is off, then Satellite again; the stored choice stays Satellite (`MapLayers.offline`, `shownStyle`). |
+
+### Offline mode off
+
+| Surface | Network up | Network down |
+| --- | --- | --- |
+| Search | Online geocoder; the try-online row never appears | Online geocoder fails: "Search failed: …" (no automatic switch to the device) |
+| Place details | Online geocoder (the device for `local:` IDs) | fails; the page says it's missing, as today |
+| Map tiles | As before: downloaded tiles first, then the tile server, cached and revalidated | As before: downloaded and cached tiles; the rest retried with backoff |
+| Transit | GTFS-RT fetched for plans and Nearby | Fetch fails quietly; timetables only |
+| Satellite | As `docs/premium.md`: active allows, else the paywall. Imagery comes straight from the provider as the view needs it, cached only as long as its HTTP headers allow | Imagery in the tile cache and not yet expired shows; the rest is the dark ground, retried quietly (one log line, not one per tile); roads and labels, from the vector tiles, stay |
+
+## Satellite
+
+The Satellite style (`assets/map/cardinal-satellite.json`, made from the dark streets
+style by `tool/satellite_style.dart`) is a raster layer of imagery at the bottom, with
+the streets style's roads (thin, translucent, no casings), names, POIs and transit
+stops, shields and borders on top, its labels light on heavy dark halos. One look for
+light and dark mode: saved places and routes over it are in their dark versions; the
+app's chrome follows the theme.
+
+The imagery comes straight from the imagery provider, Stadia Maps today; nothing of
+ours is in between. The build's defines hold the provider's TileJSON URL, key included
+(`CARDINAL_SATELLITE_TILEJSON`, for Stadia
+`https://tiles.stadiamaps.com/data/imagery.json?api_key=…`), and the app passes it to
+sparkle as is: `--tiles-on-demand satellite=<CARDINAL_SATELLITE_TILEJSON>`, so another
+provider needs only another URL. Sparkle reads that TileJSON only once a layer draws
+from the source, so Streets and Topo never ask the provider anything; the zoom range
+and attribution come from it, and the tile size too when it says one. Stadia's doesn't,
+and its tiles are 512 pixels, so the Satellite style's source says `"tileSize": 512`
+(the style spec's default too, but the size decides how many tiles each view asks
+for, so it's stated); a TileJSON's own size would win.
+
+What that means:
+
+- **The key is in the app.** It ships in every build that has Satellite and can be
+  pulled out of the APK or IPA; that's accepted, and is Stadia's documented setup for
+  mobile apps (their terms forbid proxying the imagery). Sparkle never logs it: every
+  URL it logs or puts in an error has `api_key`, and any `key` or `token` parameter,
+  redacted (`redact` in `sparkle_view/src/remote.rs`).
+- **The Premium gate is the app's only.** The Satellite row and `unlockPremium` gate it
+  as they do Topo, but no server checks the entitlement: anyone with the key could ask
+  the provider for imagery.
+- **The provider sees who looks where.** Each imagery request goes from the phone to
+  the provider, with the user's IP address, the area and zoom viewed (the tiles asked
+  for), and the User-Agent `Cardinal/<version>`.
+
+While
+Satellite is shown, the attribution control shows the TileJSON's attribution ("©
+Stadia Maps © CNES, Distribution Airbus DS, …", as given, its "© Stadia Maps" linked
+to their attribution page) beside OpenStreetMap's. It opens again when it arrives and
+collapses to the ⓘ on the next touch, as on the other styles. A provider that can't be reached is tried again, backing off, without stopping
+the map.
+
+The imagery provider's terms forbid storing imagery for offline use and harvesting it:
+
+- Offline regions are cut from our own `planet.pmtiles` (`lib/offline/downloads/`);
+  nothing there reads style sources, so no download includes imagery.
+- Sparkle never loads raster imagery ahead of the view (`looks_ahead` in
+  `sparkle_view/src/map.rs`): no ancestors to stand in, no ring past the edges, no tiles
+  where a fling comes to rest. Only the tiles the view covers are asked for. Vector and
+  elevation tiles are still loaded ahead.
+- Caching is on the device only, and no longer than the provider's HTTP caching
+  headers allow, or 7 days when they say nothing, as Stadia's terms require. Sparkle's
+  tile cache keeps a raster source's responses (tiles and the TileJSON) only that long
+  (`Keeping::AsHttpAllows` in `sparkle_view/src/remote.rs`): the lifetime is
+  `Cache-Control: max-age` less `Age`, else `Expires` less `Date`, else 7 days. A
+  response marked `no-store`, `no-cache` or `max-age=0` isn't stored. A tile still
+  fresh but cached more than a day ago is drawn and revalidated with its ETag; a 304
+  sets its lifetime anew from the 304's headers. Once expired a response is never
+  drawn, online or off: online it's fetched again, offline (or with the network down)
+  that part of the map is the dark ground. Expired responses are deleted when they're
+  next looked up, when the map starts, and at most a minute apart while tiles are
+  stored. Vector and elevation tiles, ours, are kept until the cache evicts them, as
+  before.
+- Offline mode doesn't draw imagery at all: the map shows Streets instead (above).

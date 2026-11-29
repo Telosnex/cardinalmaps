@@ -12,9 +12,12 @@ import 'package:sparkle/sparkle.dart';
 import '../config.dart';
 import '../navigation/navigation_controller.dart';
 import '../navigation/navigation_scope.dart';
+import '../offline/offline_mode.dart';
+import '../premium/entitlements.dart';
 import '../routes.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
+import '../user_agent.dart';
 import 'layers.dart';
 import 'map_drawing.dart';
 import 'overlays.dart';
@@ -140,14 +143,31 @@ class _CardinalMapState extends State<CardinalMap> {
       ),
     )..start();
     final tiles = MapScope.tilesOf(context);
-    final stored = await MapLayers.read(settings);
+    final entitlements = PremiumScope.read(context);
+    final mode = OfflineModeScope.maybeRead(context);
+    // A premium style starts only if it's still allowed (see `launchLayers`).
+    final stored = await launchLayers(
+      await MapLayers.read(settings),
+      entitlements,
+      settings,
+    );
+    // Tiles beyond the downloaded ones are fetched only while offline mode is off, and
+    // Satellite shows as Streets meanwhile.
+    final offline = await mode?.current() ?? false;
+    _offline = offline;
     final layers = _currentAppearance(stored);
     final args = await _mapArgs(
       layers,
       openingView(await settings.get(savedViewport)),
       await tiles?.call() ?? (tileJson: tilesUrl, basemap: null),
+      userAgent: await userAgent(),
+      offline: offline,
     );
     if (!mounted) return args;
+    if (mode != null) {
+      _offlineMode = mode..addListener(_offlineModeChanged);
+      widget.controller.offline = mode.value ?? offline;
+    }
     _layers = layers;
     // The theme or navigation may have changed while the map files were prepared.
     _change(_currentAppearance);
@@ -178,10 +198,25 @@ class _CardinalMapState extends State<CardinalMap> {
   /// Whether the app is dark: the map has a dark style to match.
   bool _dark = false;
 
-  MapLayers _currentAppearance(MapLayers layers) =>
-      layers.copyWith(dark: _dark).forNavigation(_navigation?.mode);
+  /// Whether offline mode is on, as last heard.
+  bool _offline = false;
+
+  MapLayers _currentAppearance(MapLayers layers) => layers
+      .copyWith(dark: _dark, offline: _offline)
+      .forNavigation(_navigation?.mode);
 
   void _navigationChanged() => _change(_currentAppearance);
+
+  OfflineMode? _offlineMode;
+
+  void _offlineModeChanged() {
+    if (_offlineMode?.value case final offline?) {
+      widget.controller.offline = offline;
+      // Satellite steps aside for Streets while it's on, and comes back after.
+      _offline = offline;
+      _change(_currentAppearance);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -211,6 +246,7 @@ class _CardinalMapState extends State<CardinalMap> {
     _viewSaver?.cancel();
     _lifecycle.dispose();
     _navigation?.removeListener(_navigationChanged);
+    _offlineMode?.removeListener(_offlineModeChanged);
     _sheet?.removeListener(_updatePadding);
     for (final watching in _watching) {
       watching.cancel();
@@ -347,12 +383,15 @@ Future<void> _writeStyle(MapLayers layers) async {
 /// Arguments for sparkle (as `sparkle_harness` takes them): the style for [layers] and
 /// the bundled sprites, copied out to files, [tiles]' TileJSON, and the [view] to open.
 /// With a basemap, the downloaded tiles are read before the tile server's, once the
-/// first download creates the file (`--local-tiles`).
+/// first download creates the file (`--local-tiles`). The tile server is sent
+/// [userAgent], and with [offline] isn't asked at all until the map's controller says.
 Future<List<String>> _mapArgs(
   MapLayers layers,
   MapViewport view,
-  MapTiles tiles,
-) async {
+  MapTiles tiles, {
+  required String userAgent,
+  required bool offline,
+}) async {
   if (tiles.tileJson.isEmpty) {
     throw StateError(
       'no tiles: build with --dart-define=CARDINAL_TILES_URL=<tile server URL>',
@@ -381,11 +420,21 @@ Future<List<String>> _mapArgs(
     '500',
     '--view',
     view.arg,
+    '--user-agent',
+    userAgent,
+    if (offline) '--offline',
     '--tiles',
     'openmaptiles=${tiles.tileJson}',
     if (tiles.basemap case final basemap?) ...[
       '--local-tiles',
       'openmaptiles=$basemap',
+    ],
+    // The provider's TileJSON, key included, as given: read only once the Satellite
+    // style draws from it, so Streets and Topo never ask the provider anything. Sparkle
+    // redacts the key from what it logs.
+    if (satelliteBuilt) ...[
+      '--tiles-on-demand',
+      '$satelliteSource=$satelliteTileJson',
     ],
   ];
 }

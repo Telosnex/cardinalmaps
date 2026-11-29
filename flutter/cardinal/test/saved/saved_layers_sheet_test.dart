@@ -1,3 +1,5 @@
+import 'package:cardinal/premium/entitlements.dart';
+import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/map/layers.dart';
 import 'package:cardinal/saved/saved_layers_sheet.dart';
 import 'package:cardinal/store/store.dart';
@@ -44,10 +46,13 @@ void main() {
       ..devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      StoreScope(
-        store: store,
-        child: MaterialApp(
-          home: Scaffold(body: Builder(builder: home)),
+      PremiumScope(
+        entitlements: Entitlements(const NoPurchases()),
+        child: StoreScope(
+          store: store,
+          child: MaterialApp(
+            home: Scaffold(body: Builder(builder: home)),
+          ),
         ),
       ),
     );

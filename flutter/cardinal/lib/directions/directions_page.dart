@@ -25,6 +25,7 @@ import '../map/map.dart';
 import '../map/route_layer.dart';
 import '../map/selection.dart';
 import '../navigation/navigation_scope.dart';
+import '../offline/offline_mode.dart';
 import '../routes.dart';
 import '../saved/saved_feedback.dart';
 import '../saved/saved_names.dart';
@@ -449,7 +450,7 @@ class _DirectionsPageState extends State<DirectionsPage>
     _search = PlaceSearch(
       offline: geocoders.offline,
       online: geocoders.online,
-      settings: store.settings,
+      offlineMode: OfflineModeScope.maybeRead(context),
       lang: PlatformDispatcher.instance.locale.toLanguageTag(),
     );
     final directions = _directions = Directions(

@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPage;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sparkle/sparkle.dart';
@@ -20,10 +21,13 @@ import 'offline/offline_page.dart';
 import 'place/place_page.dart';
 import 'saved/saved_page.dart';
 import 'search/search_sheet.dart';
+import 'settings/settings_button.dart';
+import 'settings/settings_page.dart';
 import 'sheet/sheet.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_transit.dart' show NearbyRoute;
 import 'transit/route_detail_page.dart';
+import 'ui/adaptive.dart';
 import 'ui/glass.dart';
 
 /// Tells the sheet's pages when a page covers them and when it closes again, so the
@@ -117,7 +121,12 @@ GoRouter appRouter(SparkleMapController map) => GoRouter(
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    MapDrawingLayer(child: MapButtons()),
+                    MapDrawingLayer(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [MapButtons(), SettingsButton()],
+                      ),
+                    ),
                     MapAttribution(),
                   ],
                 ),
@@ -132,7 +141,25 @@ GoRouter appRouter(SparkleMapController map) => GoRouter(
       ),
       routes: sheetRoutes(),
     ),
+    settingsRoute(),
   ],
+);
+
+/// Settings, full screen over the map and its sheet: iOS's page on iOS, Material's
+/// elsewhere.
+GoRoute settingsRoute() => GoRoute(
+  path: settingsLocation,
+  pageBuilder: (context, state) => isCupertinoOf(context)
+      ? CupertinoPage(
+          key: state.pageKey,
+          restorationId: state.pageKey.value,
+          child: const SettingsPage(),
+        )
+      : MaterialPage(
+          key: state.pageKey,
+          restorationId: state.pageKey.value,
+          child: const SettingsPage(),
+        ),
 );
 
 /// The pages of the sheet.

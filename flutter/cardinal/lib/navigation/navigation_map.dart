@@ -246,7 +246,11 @@ class NavigationMap {
     if (newRoute || newUpdate) {
       map.setGeoJson(
         navigationSource,
-        navigationGeoJson(route.geometry, _traveled),
+        navigationGeoJson(
+          route.geometry,
+          _traveled,
+          congestion: route.congestion,
+        ),
       );
     }
   }

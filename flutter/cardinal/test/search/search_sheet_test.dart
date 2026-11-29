@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/geocoder/geocoder.dart';
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/map/map.dart';
 import 'package:cardinal/map/map_drawing.dart';
 import 'package:cardinal/map/overlays.dart';
@@ -47,8 +48,8 @@ Future<Store> _pumpApp(
     places: places,
     saved: FakeSavedStore(places),
   );
-  // These search the geocoder server; see the offline tests for the device's.
-  await store.settings.set(searchOnline, true);
+  // These search the geocoder server, with offline mode off; see the offline tests
+  // for the device's.
   final geocoder = OnlineGeocoder(
     Uri.parse('http://localhost:3000'),
     client: MockClient((request) async {
@@ -97,20 +98,23 @@ Future<Store> _pumpApp(
   );
   addTearDown(router.dispose);
   await tester.pumpWidget(
-    StoreScope(
-      store: store,
-      child: GeocoderScope(
-        online: geocoder,
-        offline: FakeGeocoder(),
-        child: DirectionsScope(
-          routes: FakeRoutes(),
-          transit: FakeTransit(),
-          location: FakeLocation(),
-          child: MapScope(
-            controller: map ?? FakeMap(),
-            overlays: MapOverlays(),
-            drawing: MapDrawing(),
-            child: MaterialApp.router(routerConfig: router),
+    OfflineModeScope(
+      mode: OfflineMode.fixed(false),
+      child: StoreScope(
+        store: store,
+        child: GeocoderScope(
+          online: geocoder,
+          offline: FakeGeocoder(),
+          child: DirectionsScope(
+            routes: FakeRoutes(),
+            transit: FakeTransit(),
+            location: FakeLocation(),
+            child: MapScope(
+              controller: map ?? FakeMap(),
+              overlays: MapOverlays(),
+              drawing: MapDrawing(),
+              child: MaterialApp.router(routerConfig: router),
+            ),
           ),
         ),
       ),

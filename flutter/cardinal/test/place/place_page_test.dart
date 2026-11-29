@@ -1,4 +1,4 @@
-import 'package:cardinal/geocoder/geocoder.dart';
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:flutter/foundation.dart';
@@ -19,13 +19,13 @@ void main() {
     "a place the store doesn't have comes from the device for its own IDs",
     (tester) async {
       final store = fakeStore();
-      // Even with search set to go online: only the device knows `local:` IDs.
-      await store.settings.set(searchOnline, true);
       final online = FakeGeocoder();
       final offline = FakeGeocoder([_street]);
       await pumpFakeApp(
         tester,
         store: store,
+        // Even with offline mode off: only the device knows `local:` IDs.
+        offlineMode: OfflineMode.fixed(false),
         online: online,
         offline: offline,
         location: placeLocation(_street.id),

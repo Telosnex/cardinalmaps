@@ -57,6 +57,20 @@ const topoStyle = 'cardinal-topo.json';
 /// [topoStyle] by `tool/dark_topo_style.dart`.
 const darkTopoStyle = 'cardinal-topo-dark.json';
 
+/// The bundled Satellite style, a file in `assets/map`, made from [darkMapStyle] by
+/// `tool/satellite_style.dart`: imagery, from [satelliteTileJson], under our roads and
+/// labels.
+/// One look for light and dark mode.
+const satelliteStyle = 'cardinal-satellite.json';
+
+/// The imagery provider's TileJSON URL, API key and all, for Satellite: the map asks the
+/// provider (Stadia Maps today, `https://tiles.stadiamaps.com/data/imagery.json?api_key=…`)
+/// directly for its tiles and shows its attribution, so another provider needs only
+/// another URL. The key ships in the app and can be pulled out of it, which is accepted;
+/// sparkle never logs it. Empty means a build without Satellite: its row in the layer
+/// picker is there but disabled. See `docs/offline-mode.md` (Satellite).
+const satelliteTileJson = String.fromEnvironment('CARDINAL_SATELLITE_TILEJSON');
+
 /// The simplified basemaps for driving and cycling navigation, in `assets/map`.
 const drivingStyle = 'cardinal-driving.json';
 const darkDrivingStyle = 'cardinal-driving-dark.json';
@@ -71,3 +85,8 @@ const initialView = String.fromEnvironment('CARDINAL_VIEW');
 /// `--dart-define=CARDINAL_SIMULATE_NAVIGATION=true`; it's read in any build mode,
 /// since the desktop is run in profile mode to see the map as it draws on a phone.
 const simulateNavigation = bool.fromEnvironment('CARDINAL_SIMULATE_NAVIGATION');
+
+/// Cardinal's public pages, linked from Settings and the paywall.
+const privacyPolicyUrl = 'https://cardinalcarto.com/privacy.html';
+const termsOfServiceUrl = 'https://cardinalcarto.com/terms.html';
+const sourceCodeUrl = 'https://github.com/cardinalcarto/cardinalmaps';

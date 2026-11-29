@@ -1,7 +1,8 @@
 //! Fetching tiles from tile servers on their own threads, so that the tile workers never
 //! wait on the network. A tile is only fetched while the view still wants it, the tiles it
 //! wants most first; one that fails is tried again later, backing off, for as long as it's
-//! wanted.
+//! wanted. While a server's asking is off ([`TileServer::set_offline`]), its jobs wait,
+//! without asking or backing off, until [`Fetcher::resume`].
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -92,6 +93,35 @@ impl Ord for Delayed {
 pub struct Fetcher {
     jobs: Arc<Queue<FetchJob>>,
     retries: Arc<Retries>,
+    parked: Arc<Parked>,
+}
+
+/// Jobs for servers whose asking is off, waiting for it to be on again: one per tile,
+/// and only tiles the view still wants.
+#[derive(Default)]
+struct Parked(Mutex<Vec<FetchJob>>);
+
+impl Parked {
+    /// Keeps `job` for later, and hands back the jobs to drop: those the view no longer
+    /// wants, and `job` itself if its tile is already waiting.
+    fn park(&self, job: FetchJob, wanted: &Wanted) -> Vec<FetchJob> {
+        let wanted = wanted.lock().unwrap();
+        let mut parked = self.0.lock().unwrap();
+        let (keep, mut drop): (Vec<_>, Vec<_>) = std::mem::take(&mut *parked)
+            .into_iter()
+            .partition(|j| wanted.contains_key(&j.tile));
+        *parked = keep;
+        if parked.iter().any(|j| j.tile == job.tile) {
+            drop.push(job);
+        } else {
+            parked.push(job);
+        }
+        drop
+    }
+
+    fn take(&self) -> Vec<FetchJob> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
 }
 
 impl Fetcher {
@@ -103,16 +133,18 @@ impl Fetcher {
     ) -> Result<Self> {
         let jobs = Arc::new(Queue::default());
         let retries = Arc::new(Retries::default());
+        let parked = Arc::new(Parked::default());
         let done = Arc::new(done);
         // Threads fetching tiles wanted for later.
         let predicting = Arc::new(AtomicUsize::new(0));
         for i in 0..THREADS {
-            let (queue, retries, wanted, done, predicting) = (
+            let (queue, retries, wanted, done, predicting, parked) = (
                 jobs.clone(),
                 retries.clone(),
                 wanted.clone(),
                 done.clone(),
                 predicting.clone(),
+                parked.clone(),
             );
             thread::Builder::new()
                 .name(format!("tile-fetch-{i}"))
@@ -127,6 +159,19 @@ impl Fetcher {
                                 job.server.end_revalidating(id);
                             }
                             done(job, None);
+                            continue;
+                        }
+                        if job.server.offline() {
+                            // A revalidation isn't needed: the cached tile stands. A
+                            // missing tile waits, as one the view still wants.
+                            if job.refresh {
+                                job.server.end_revalidating(id);
+                                done(job, None);
+                                continue;
+                            }
+                            for dropped in parked.park(job, &wanted) {
+                                done(dropped, None);
+                            }
                             continue;
                         }
                         match job.server.fetch(id, job.etag.as_deref()) {
@@ -160,11 +205,24 @@ impl Fetcher {
                     queue.push(job);
                 }
             })?;
-        Ok(Self { jobs, retries })
+        Ok(Self {
+            jobs,
+            retries,
+            parked,
+        })
     }
 
     pub fn fetch(&self, job: FetchJob) {
         self.jobs.push(job);
+    }
+
+    /// Asking a server was turned on again: the jobs waiting for it are fetched, the
+    /// view's most wanted first. Jobs for servers still off wait again.
+    pub fn resume(&self) {
+        for job in self.parked.take() {
+            self.jobs.push(job);
+        }
+        self.jobs.wake();
     }
 
     /// The view's wanted tiles changed: a job left waiting for a free thread may be

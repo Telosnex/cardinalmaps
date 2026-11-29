@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:cardinal/geocoder/geocoder.dart';
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/search/place_search.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:fake_async/fake_async.dart';
@@ -158,15 +159,11 @@ void main() {
       center: LngLat(-122.3, 47.6),
     );
 
-    test('searches the device by default', () {
+    test('searches the device without offline mode, and until it is known', () {
       fakeAsync((async) {
         final offline = FakeGeocoder([needle]);
         final online = FakeGeocoder([port]);
-        final search = PlaceSearch(
-          offline: offline,
-          online: online,
-          settings: SettingsStore.inMemory(),
-        );
+        final search = PlaceSearch(offline: offline, online: online);
         search.update('space');
         async.elapse(const Duration(milliseconds: 300));
         expect(offline.asked, ['space']);
@@ -176,26 +173,27 @@ void main() {
       });
     });
 
-    test('searches online while the setting says so, and again when it '
-        'changes', () {
+    test('searches online with offline mode off, and again on the device when '
+        'it turns on', () {
       fakeAsync((async) {
-        final settings = SettingsStore.inMemory();
-        settings.set(searchOnline, true);
+        final mode = OfflineMode(SettingsStore.inMemory());
+        async.flushMicrotasks();
+        expect(mode.value, isFalse);
         final offline = FakeGeocoder([needle]);
         final online = FakeGeocoder([port]);
         final search = PlaceSearch(
           offline: offline,
           online: online,
-          settings: settings,
+          offlineMode: mode,
         );
-        async.flushMicrotasks();
         search.update('space');
         async.elapse(const Duration(milliseconds: 300));
         expect(online.asked, ['space']);
         expect(offline.asked, isEmpty);
         expect(search.results, [port]);
+        expect(search.offersOnline, isFalse);
 
-        settings.set(searchOnline, false);
+        mode.set(true);
         async.flushMicrotasks();
         expect(search.loading, isTrue);
         async.elapse(const Duration(milliseconds: 300));

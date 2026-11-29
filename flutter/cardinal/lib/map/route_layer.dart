@@ -5,10 +5,12 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:material_ui/material_ui.dart' show Color;
 import 'package:routing/routing.dart';
 
 import '../directions/callouts.dart';
 import '../directions/format.dart';
+import '../directions/route_tones.dart';
 import '../directions/transit_plan.dart';
 import '../store/store.dart';
 
@@ -74,10 +76,46 @@ Map<String, Object?> _line(
   'paint': {'line-color': color, 'line-width': width},
 };
 
+/// `#rrggbb` for [color], whose alpha is left out.
+String _css(Color color) {
+  final rgb = color.toARGB32() & 0xffffff;
+  return '#${rgb.toRadixString(16).padLeft(6, '0')}';
+}
+
+/// What the `level` property of a slowdown's line is, and the tone it's drawn in.
+List<Object?> _trafficColor(TrafficTones tones) => [
+  'match',
+  ['get', 'level'],
+  'moderate',
+  _css(tones.moderate),
+  'heavy',
+  _css(tones.heavy),
+  _css(tones.severe),
+];
+
+/// The slowdowns along a route's line: drawn over its fill, as wide, from [source]'s
+/// features of [role], in [tones]. Butt-ended, so each begins and ends where the
+/// traffic changes, the fill's own round ends and joins showing at the route's.
+Map<String, Object?> _trafficLine(
+  String id,
+  String source,
+  String role,
+  TrafficTones tones,
+) => {
+  'id': id,
+  'type': 'line',
+  'source': source,
+  'filter': _roleFilter(role),
+  'layout': {'line-cap': 'butt', 'line-join': 'round'},
+  'paint': {'line-color': _trafficColor(tones), 'line-width': 6},
+};
+
 /// Adds the sources for routes and the layers that draw them to [style], a MapLibre
 /// style: the lines under the first symbol layer, so labels stay on top, with the selected
-/// route over the others; and the pin and callouts above everything.
-void addRouteLayers(Map<String, Object?> style) {
+/// route over the others and its slowdowns over it; and the pin and callouts above
+/// everything. [dark] is whether the style is dark, for the slowdowns' tones.
+void addRouteLayers(Map<String, Object?> style, {bool dark = false}) {
+  final traffic = dark ? TrafficTones.dark : TrafficTones.light;
   final sources = style['sources'] as Map<String, Object?>;
   sources[routeSource] = {'type': 'geojson', 'data': empty};
   sources[routeCalloutSource] = {'type': 'geojson', 'data': empty};
@@ -92,9 +130,10 @@ void addRouteLayers(Map<String, Object?> style) {
     _line('route-alternate', _alternateColor, 8, selected: false),
     _line('route-selected-casing', _selectedCasing, 9, selected: true),
     _line('route-selected', _selectedColor, 6, selected: true),
+    _trafficLine('route-selected-traffic', routeSource, 'traffic', traffic),
     ..._transitLayers,
     ..._nearbyRouteLines,
-    ..._navigationLayers,
+    ..._navigationLayers(traffic),
   ]);
   layers.addAll([
     ..._nearbyRouteMarkers,
@@ -175,9 +214,61 @@ void addRouteLayers(Map<String, Object?> style) {
   ]);
 }
 
-/// [routes]' lines, a marker at [start], and the pin at [destination], as GeoJSON.
+/// The stretches of [line] that traffic slows down, by [congestion], one for each
+/// segment of it ([DirectionsRoute.congestion]): each a run of segments of one level,
+/// moderate, heavy or severe, with its points from the first segment's start to the
+/// last's end. None if [congestion] doesn't have one for each segment, which is none
+/// without traffic data.
+List<({DirectionsCongestion level, List<DirectionsPoint> points})>
+trafficStretches(
+  List<DirectionsPoint> line,
+  List<DirectionsCongestion> congestion,
+) {
+  if (congestion.isEmpty || congestion.length + 1 != line.length) {
+    return const [];
+  }
+  final stretches =
+      <({DirectionsCongestion level, List<DirectionsPoint> points})>[];
+  var k = 0;
+  while (k < congestion.length) {
+    final level = congestion[k];
+    var end = k + 1;
+    while (end < congestion.length && congestion[end] == level) {
+      end++;
+    }
+    if (isSlowdown(level)) {
+      stretches.add((level: level, points: line.sublist(k, end + 1)));
+    }
+    k = end;
+  }
+  return stretches;
+}
+
+/// [line]'s slowdowns ([trafficStretches]) as GeoJSON features of [role].
+List<Map<String, Object?>> _trafficFeatures(
+  String role,
+  List<DirectionsPoint> line,
+  List<DirectionsCongestion> congestion,
+) => [
+  for (final stretch in trafficStretches(line, congestion))
+    {
+      'type': 'Feature',
+      'properties': {'role': role, 'level': stretch.level.name},
+      'geometry': {
+        'type': 'LineString',
+        'coordinates': [
+          for (final p in stretch.points) [p.lng, p.lat],
+        ],
+      },
+    },
+];
+
+/// [routes]' lines, the selected one's slowdowns, a marker at [start], and the pin at
+/// [destination], as GeoJSON.
 ///
 /// [start] is null when the trip starts where you are, which the map already marks.
+/// Only the selected route shows its traffic: the others are grey, quieter than it, and
+/// their rows' graphs show theirs.
 Map<String, Object?> routesGeoJson(
   List<DirectionsRoute> routes, {
   required int selected,
@@ -198,6 +289,12 @@ Map<String, Object?> routesGeoJson(
           ],
         },
       },
+    if (selected >= 0 && selected < routes.length)
+      ..._trafficFeatures(
+        'traffic',
+        routes[selected].geometry,
+        routes[selected].congestion,
+      ),
     if (start != null)
       {
         'type': 'Feature',
@@ -262,10 +359,10 @@ Map<String, Object?> calloutsGeoJson(
   ],
 };
 
-/// The route being navigated: the line ahead in the selected route's colors, and the
-/// part traveled over it in the alternate routes' grayer ones. Placeholders, until the
-/// navigation screen's colors are designed.
-final _navigationLayers = <Map<String, Object?>>[
+/// The route being navigated: the line ahead in the selected route's colors with its
+/// slowdowns in [traffic]'s tones, and the part traveled over them in the alternate
+/// routes' grayer ones. Placeholders, until the navigation screen's colors are designed.
+List<Map<String, Object?>> _navigationLayers(TrafficTones traffic) => [
   for (final (role, casing, color) in [
     ('ahead', _selectedCasing, _selectedColor),
     ('traveled', _alternateCasing, _alternateColor),
@@ -286,6 +383,13 @@ final _navigationLayers = <Map<String, Object?>>[
       'layout': {'line-cap': 'round', 'line-join': 'round'},
       'paint': {'line-color': color, 'line-width': 6},
     },
+    if (role == 'ahead')
+      _trafficLine(
+        'navigation-ahead-traffic',
+        navigationSource,
+        'traffic',
+        traffic,
+      ),
   ],
 ];
 
@@ -305,13 +409,16 @@ List<DirectionsPoint> traveledLine(
   return [...line.take(last + 1), at];
 }
 
-/// [line], the route being navigated, ahead, with [traveled] over it, as GeoJSON.
+/// [line], the route being navigated, ahead, with its slowdowns by [congestion] (one
+/// for each of its segments, or none), and [traveled] over them, as GeoJSON.
 Map<String, Object?> navigationGeoJson(
   List<DirectionsPoint> line,
-  List<DirectionsPoint> traveled,
-) => {
+  List<DirectionsPoint> traveled, {
+  List<DirectionsCongestion> congestion = const [],
+}) => {
   'type': 'FeatureCollection',
   'features': [
+    ..._trafficFeatures('traffic', line, congestion),
     for (final (role, points) in [('ahead', line), ('traveled', traveled)])
       if (points.length >= 2)
         {

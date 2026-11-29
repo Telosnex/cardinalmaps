@@ -107,9 +107,12 @@ class _CarScreenState extends State<CarScreen> {
     final arguments = call.arguments;
     switch (call.method) {
       case 'map':
-        if (arguments is Map && _args == null && mounted) {
-          setState(() => _args = _start(arguments));
+        if (arguments is! Map) break;
+        // Sent again when offline mode changes: the map follows it from then on.
+        if (arguments[CarKeys.offline] case final bool offline) {
+          _map.offline = offline;
         }
+        if (_args == null && mounted) setState(() => _args = _start(arguments));
       case 'covered':
         if (arguments is Map && mounted) {
           double edge(String name) =>
@@ -199,6 +202,11 @@ class _CarScreenState extends State<CarScreen> {
       '--cache-size',
       '100',
       if (config[CarKeys.view] case final String view) ...['--view', view],
+      if (config[CarKeys.userAgent] case final String agent) ...[
+        '--user-agent',
+        agent,
+      ],
+      if (config[CarKeys.offline] == true) '--offline',
       '--tiles',
       'openmaptiles=$tileJson',
       if (config[CarKeys.basemap] case final String basemap) ...[

@@ -22,8 +22,9 @@ use sparkle::style::{Source, StyleDiff};
 use sparkle::terrain::TerrainTiles;
 use sparkle::{ProcessedTile, Style, TileId};
 
-use crate::camera::{Camera, MAX_ZOOM, Placement};
+use crate::camera::{Camera, MAX_ZOOM, Placement, ZoomRounding};
 use crate::loader::{SourceTile, Tier, TileLoader, TileMessage};
+use crate::remote::{Keeping, TileJson};
 
 /// How many levels up to look for a loaded tile to show while a tile is loading.
 const MAX_FALLBACK_LEVELS: u8 = 8;
@@ -116,6 +117,63 @@ pub struct MapSource {
     /// `[west, south, east, north]`: tiles outside have nothing to draw and aren't
     /// requested.
     pub bounds: Option<[f64; 4]>,
+    /// Whether its tiles can be asked for. Not until an on-demand tile server's TileJSON
+    /// has been read, which a layer drawing from it starts (see
+    /// [`TileLoader::open_source`]); the zoom range and bounds are its, from then.
+    pub ready: bool,
+    /// What its TileJSON credits, for a source whose style entry doesn't say.
+    pub attribution: Option<String>,
+}
+
+impl MapSource {
+    /// Take what a tile server's TileJSON says, narrowed by what `style` says of the
+    /// source, as the setup does for servers read at once.
+    fn opened(&mut self, tile_json: &TileJson, style: &Style) {
+        let source = style.source(&self.id);
+        let (min_zoom, max_zoom, bounds) = crate::setup::narrowed(&tile_json.metadata, source);
+        self.min_zoom = min_zoom;
+        self.max_zoom = max_zoom;
+        self.bounds = bounds;
+        self.tile_size = tile_json
+            .tile_size
+            .unwrap_or_else(|| source.map_or(self.tile_size, Source::tile_size));
+        self.attribution.clone_from(&tile_json.attribution);
+        self.ready = true;
+    }
+}
+
+/// Whether the map loads tiles of `source` ahead of the view: ancestors to stand in,
+/// where a motion comes to rest, and a ring past the edges. Never for raster imagery,
+/// whose providers' terms allow showing tiles but not harvesting them: only the tiles
+/// the view covers are asked for. Vector tiles and elevation
+/// (`raster-dem`) are.
+pub fn looks_ahead(source: Option<&Source>) -> bool {
+    !matches!(source, Some(Source::Raster(_)))
+}
+
+/// How long the tile cache may keep the responses of `source`'s server. Raster imagery
+/// as long as HTTP allows, or a week if it doesn't say: providers' terms allow caching
+/// only that long (Stadia Maps', for one), and offline as well as online. Vector tiles
+/// and elevation, our own, until evicted, so that offline mode can draw what was seen.
+pub fn keeping(source: Option<&Source>) -> Keeping {
+    match source {
+        Some(Source::Raster(_)) => Keeping::AsHttpAllows,
+        _ => Keeping::UntilEvicted,
+    }
+}
+
+/// How the tile zoom of `source` follows the view's zoom. Raster imagery rounds, as in
+/// MapLibre (GL JS's `roundZoom`, Native's `coveringZoomLevel`), so it's never drawn at
+/// more than 1.41 times its size, where it would blur. Vector tiles round down: their
+/// lines and labels stay sharp magnified, and tiles half the size would mean four times
+/// the features to lay out. Elevation (`raster-dem`) rounds down too, as MapLibre Native
+/// does and GL JS does for terrain (its `usedForTerrain` source cache passes
+/// `roundZoom: false`); here one cache feeds both terrain and hillshade.
+pub fn zoom_rounding(source: Option<&Source>) -> ZoomRounding {
+    match source {
+        Some(Source::Raster(_)) => ZoomRounding::Round,
+        _ => ZoomRounding::Floor,
+    }
 }
 
 enum CacheEntry<T> {
@@ -164,6 +222,9 @@ pub struct MapState<T> {
     /// The loaded tiles of the style's terrain source, and that source's index.
     terrain: TerrainTiles,
     terrain_source: Option<usize>,
+    /// A source's TileJSON has been read since [`MapState::take_opened`] last said, so its
+    /// attribution may be new.
+    opened: bool,
 }
 
 /// What [`MapState::frame`] picked: per source, the tiles to draw.
@@ -204,6 +265,7 @@ impl<T> MapState<T> {
             drawn: Vec::new(),
             terrain: TerrainTiles::new(),
             terrain_source: None,
+            opened: false,
         };
         map.find_terrain_source();
         map
@@ -283,10 +345,18 @@ impl<T> MapState<T> {
             if !used.contains(source.id.as_str()) {
                 continue;
             }
+            if !source.ready {
+                // Its tiles are asked for once its TileJSON is in.
+                self.loader.open_source(s);
+                complete = false;
+                continue;
+            }
+            let rounding = zoom_rounding(self.style.source(&source.id));
             let mut covering = camera.covering_tiles_with(
                 source.min_zoom,
                 source.max_zoom,
                 source.tile_size,
+                rounding,
                 &range,
             );
             if let Some(bounds) = source.bounds {
@@ -295,7 +365,8 @@ impl<T> MapState<T> {
             // Past the source's max zoom its deepest tiles are drawn magnified. They're
             // processed with the style at the zoom the view would draw otherwise, as
             // MapLibre lays out overscaled tiles, so filters and layout follow the view.
-            let deepest = camera.tile_zoom(source.min_zoom, MAX_ZOOM as u8, source.tile_size);
+            let deepest =
+                camera.tile_zoom(source.min_zoom, MAX_ZOOM as u8, source.tile_size, rounding);
             let zoom_for = |id: TileId| {
                 if id.z == source.max_zoom {
                     deepest.max(id.z)
@@ -308,6 +379,7 @@ impl<T> MapState<T> {
                     source.min_zoom,
                     source.max_zoom,
                     source.tile_size,
+                    rounding,
                     &range,
                 );
                 if let Some(bounds) = source.bounds {
@@ -315,12 +387,14 @@ impl<T> MapState<T> {
                 }
                 covering
             });
-            ahead.extend(
-                predictions(&covering, destination.as_deref(), source.min_zoom)
-                    .into_iter()
-                    .filter(|&(_, id)| source.bounds.is_none_or(|b| intersects(id, b)))
-                    .map(|(tier, id)| (tier, s, id, zoom_for(id))),
-            );
+            if looks_ahead(self.style.source(&source.id)) {
+                ahead.extend(
+                    predictions(&covering, destination.as_deref(), source.min_zoom)
+                        .into_iter()
+                        .filter(|&(_, id)| source.bounds.is_none_or(|b| intersects(id, b)))
+                        .map(|(tier, id)| (tier, s, id, zoom_for(id))),
+                );
+            }
             wanted.extend(covering.iter().map(|p| ((s, p.id()), Tier::Visible)));
             // Tiles are loaded into the new data's tiles while it's cut, and drawn from the
             // old ones until it's all in.
@@ -516,8 +590,24 @@ impl<T> MapState<T> {
                 }
                 return false;
             }
+            TileMessage::Opened(s, tile_json) => {
+                self.sources[s].opened(&tile_json, &self.style);
+                self.opened = true;
+            }
         }
         true
+    }
+
+    /// Whether a source's TileJSON has been read since this was last asked, so its
+    /// attribution ([`MapState::attribution`]) may be new.
+    pub fn take_opened(&mut self) -> bool {
+        std::mem::take(&mut self.opened)
+    }
+
+    /// What source `id`'s TileJSON credits, if it has been read and says.
+    pub fn attribution(&self, id: &str) -> Option<&str> {
+        let source = self.sources.iter().find(|s| s.id == id)?;
+        source.attribution.as_deref()
     }
 
     /// Switch to `style`, which differs from the current one as `diff` says: tiles are
@@ -575,6 +665,11 @@ impl<T> MapState<T> {
         for s in reprocess {
             self.reprocess(s, generation);
         }
+    }
+
+    /// Turns asking tile servers off or on (see [`TileLoader::set_offline`]).
+    pub fn set_offline(&self, offline: bool) {
+        self.loader.set_offline(offline);
     }
 
     /// Process tiles from now on with `images`, which must have what the current ones
@@ -1416,5 +1511,119 @@ mod tests {
         let mut caches = vec![sized(&[(a, 1, 400), (b, 2, 400)])];
         assert!(evict(&mut caches, &[HashSet::new()], &HashMap::new(), 800).is_empty());
         assert_eq!(caches[0].len(), 2);
+    }
+
+    #[test]
+    fn an_imagery_tilejsons_tile_size_and_zoom_range_win_over_the_style() {
+        // As the Satellite style has it (no tileSize, which would mean 512), and with a
+        // stale 256 the TileJSON contradicts: either way the TileJSON says.
+        for source in [
+            serde_json::json!({"type": "raster"}),
+            serde_json::json!({"type": "raster", "tileSize": 256}),
+        ] {
+            let style = Style::from_json(&serde_json::json!({"version": 8,
+                "sources": {"satellite": source},
+                "layers": [{"id": "imagery", "type": "raster", "source": "satellite"}]}))
+            .unwrap();
+            let mut map_source = MapSource {
+                id: "satellite".into(),
+                min_zoom: 0,
+                max_zoom: 22,
+                tile_size: style.source("satellite").unwrap().tile_size(),
+                bounds: None,
+                ready: false,
+                attribution: None,
+            };
+            let tile_json = TileJson {
+                metadata: crate::mbtiles::Metadata {
+                    format: crate::mbtiles::TileFormat::Image,
+                    min_zoom: 0,
+                    max_zoom: 18,
+                    center: None,
+                    bounds: None,
+                },
+                attribution: Some("© Imagery".into()),
+                tile_size: Some(512),
+            };
+            map_source.opened(&tile_json, &style);
+            assert_eq!(map_source.tile_size, 512);
+            assert_eq!((map_source.min_zoom, map_source.max_zoom), (0, 18));
+            // 512 pixel tiles, rounded: zoom 15.8 takes z16 (where 256 would take z17,
+            // and flooring z15), and past z18 the deepest are magnified.
+            let rounding = zoom_rounding(style.source("satellite"));
+            assert_eq!(rounding, ZoomRounding::Round);
+            let mut camera = Camera::new([800.0, 600.0], 1.0);
+            for (zoom, z) in [(15.8, 16), (15.3, 15), (18.7, 18)] {
+                camera.look_at(-122.33, 47.6, zoom);
+                let tiles = camera.covering_tiles(
+                    map_source.min_zoom,
+                    map_source.max_zoom,
+                    map_source.tile_size,
+                    rounding,
+                );
+                assert!(tiles.iter().all(|t| t.z == z), "{zoom}: {tiles:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn stadias_imagery_without_a_tile_size_takes_512_pixel_tiles_rounded() {
+        // As Stadia Maps' imagery TileJSON is (key and host synthetic): no tileSize.
+        let tile_json = crate::remote::read_tile_json(
+            r#"{"tilejson":"3.0.0","tiles":["https://imagery.example.org/data/imagery/{z}/{x}/{y}.jpg?api_key=SYNTHETIC"],"attribution":"<a href=\"https://stadiamaps.com/attribution/\" target=\"_blank\">&copy; Stadia Maps</a> &copy; CNES, Distribution Airbus DS, &copy; Airbus DS, &copy; PlanetObserver (Contains Copernicus Data)","bounds":[-180,-85.05,180,85.05],"center":[0,0,0],"maxzoom":18,"minzoom":0,"name":"imagery","scheme":"xyz"}"#,
+        );
+        assert_eq!(tile_json.tile_size, None);
+        // The app's Satellite style, as `tool/satellite_style.dart` makes it, which says
+        // 512; and a style that doesn't, where the style spec's default does.
+        let satellite: serde_json::Value = serde_json::from_str(include_str!(
+            "../../sparkle_harness/styles/cardinal-satellite.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            satellite["sources"]["satellite"],
+            serde_json::json!({"type": "raster", "tileSize": 512})
+        );
+        for source in [
+            satellite["sources"]["satellite"].clone(),
+            serde_json::json!({"type": "raster"}),
+        ] {
+            let style = Style::from_json(&serde_json::json!({"version": 8,
+                "sources": {"satellite": source},
+                "layers": [{"id": "imagery", "type": "raster", "source": "satellite"}]}))
+            .unwrap();
+            let mut map_source = MapSource {
+                id: "satellite".into(),
+                min_zoom: 0,
+                max_zoom: 22,
+                tile_size: style.source("satellite").unwrap().tile_size(),
+                bounds: None,
+                ready: false,
+                attribution: None,
+            };
+            map_source.opened(&tile_json, &style);
+            assert_eq!(map_source.tile_size, 512);
+            assert_eq!((map_source.min_zoom, map_source.max_zoom), (0, 18));
+            assert_eq!(
+                map_source.attribution.as_deref(),
+                tile_json.attribution.as_deref()
+            );
+            let rounding = zoom_rounding(style.source("satellite"));
+            assert_eq!(rounding, ZoomRounding::Round);
+            assert_eq!(keeping(style.source("satellite")), Keeping::AsHttpAllows);
+            let mut camera = Camera::new([800.0, 600.0], 1.0);
+            // Rounded, at 512 pixels: zoom 15.8 takes z16 (256 would take z17, floored
+            // z15); past z18 the deepest are magnified.
+            for (zoom, z) in [(15.8, 16), (15.3, 15), (18.7, 18)] {
+                camera.look_at(-122.33, 47.6, zoom);
+                let tiles = camera.covering_tiles(
+                    map_source.min_zoom,
+                    map_source.max_zoom,
+                    map_source.tile_size,
+                    rounding,
+                );
+                assert!(!tiles.is_empty());
+                assert!(tiles.iter().all(|t| t.z == z), "{zoom}: {tiles:?}");
+            }
+        }
     }
 }

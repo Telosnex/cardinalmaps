@@ -25,6 +25,37 @@ pub const FOV: f64 = 0.643_501_108_793_284_4;
 /// Upper bound on covering tiles, for views that look far over the horizon.
 const MAX_COVERING_TILES: usize = 400;
 
+/// How a source's tile zoom follows the view's fractional zoom, as MapLibre's
+/// `roundZoom`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ZoomRounding {
+    /// Round down, so tiles are drawn at 1 to 2 times their size: vector tiles, whose
+    /// lines and labels stay sharp magnified, and elevation.
+    #[default]
+    Floor,
+    /// Round to the nearest, so tiles are drawn at 0.71 to 1.41 times their size: raster
+    /// imagery, which blurs when magnified.
+    Round,
+}
+
+impl ZoomRounding {
+    fn apply(self, zoom: f64) -> f64 {
+        match self {
+            Self::Floor => zoom.floor(),
+            Self::Round => zoom.round(),
+        }
+    }
+
+    /// The scale a tile may be drawn at before it is split into its children: the largest
+    /// it can be drawn at the view's own zoom.
+    fn split_scale(self) -> f64 {
+        match self {
+            Self::Floor => 2.0,
+            Self::Round => std::f64::consts::SQRT_2,
+        }
+    }
+}
+
 /// A column-major 4x4 matrix, as WGSL expects.
 pub type Mat4 = [[f64; 4]; 4];
 
@@ -723,18 +754,24 @@ impl Camera {
     }
 
     /// The tile zoom level to draw near the center for tiles of `tile_size` logical pixels:
-    /// the view's zoom rounded down, limited to what the source has. Past its max zoom, the
-    /// deepest tiles are drawn magnified.
-    pub fn tile_zoom(&self, min: u8, max: u8, tile_size: u32) -> u8 {
+    /// the view's zoom rounded as `rounding` says, limited to what the source has. Past its
+    /// max zoom, the deepest tiles are drawn magnified.
+    pub fn tile_zoom(&self, min: u8, max: u8, tile_size: u32, rounding: ZoomRounding) -> u8 {
         let zoom = self.zoom + (TILE_SIZE / f64::from(tile_size)).log2();
-        (zoom.floor().max(0.0) as u8).clamp(min, max)
+        (rounding.apply(zoom).max(0.0) as u8).clamp(min, max)
     }
 
     /// Tiles of zoom `min..=max` that cover the view, nearest the center first. Tiles far
     /// from the camera in pitched views are taken from lower zoom levels, so each tile
     /// covers roughly the same screen area.
-    pub fn covering_tiles(&self, min: u8, max: u8, tile_size: u32) -> Vec<Placement> {
-        self.covering_tiles_with(min, max, tile_size, &|_| None)
+    pub fn covering_tiles(
+        &self,
+        min: u8,
+        max: u8,
+        tile_size: u32,
+        rounding: ZoomRounding,
+    ) -> Vec<Placement> {
+        self.covering_tiles_with(min, max, tile_size, rounding, &|_| None)
     }
 
     /// [`Self::covering_tiles`] over terrain, whose tiles stand as high as `range` says
@@ -744,9 +781,10 @@ impl Camera {
         min: u8,
         max: u8,
         tile_size: u32,
+        rounding: ZoomRounding,
         range: ElevationRange<'_>,
     ) -> Vec<Placement> {
-        let max = self.tile_zoom(min, max, tile_size);
+        let max = self.tile_zoom(min, max, tile_size, rounding);
         let view = self.view_matrix();
         let distance = self.camera_to_center();
         let ppm = self.pixels_per_meter();
@@ -787,7 +825,8 @@ impl Camera {
                 continue;
             }
             // Clip w is the distance along the view direction, which sets how big the tile
-            // appears; split while the tile would be drawn at more than twice its size.
+            // appears; split while the tile would be drawn bigger than the view's own zoom
+            // draws its tiles: twice their size rounding down, 1.41 times rounding.
             let nearest = clip.iter().map(|c| c[3]).fold(f64::INFINITY, f64::min);
             let side = |a: usize, b: usize| {
                 let (p, q) = (points[a], points[b]);
@@ -806,7 +845,7 @@ impl Camera {
             } else {
                 size * distance / nearest
             };
-            let split = tile.z < min || projected >= 2.0 * f64::from(tile_size);
+            let split = tile.z < min || projected >= rounding.split_scale() * f64::from(tile_size);
             // On the globe, of the world copies overlapping the view, only the one whose
             // tile center is nearest the view's center is drawn.
             let copy = self.globe <= 0.0 || {
@@ -1306,13 +1345,13 @@ mod tests {
         let mut c = Camera::new([1024.0, 1024.0], 1.0);
         c.zoom = 1.0;
         let mut ids: Vec<_> = c
-            .covering_tiles(0, 14, 512)
+            .covering_tiles(0, 14, 512, ZoomRounding::Floor)
             .into_iter()
             .map(|t| (t.z, t.x, t.y))
             .collect();
         ids.sort();
         assert_eq!(ids, [(1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1)]);
-        let small = c.covering_tiles(0, 14, 256);
+        let small = c.covering_tiles(0, 14, 256, ZoomRounding::Floor);
         assert!(
             small.iter().all(|t| t.z == 2),
             "256 pixel tiles come from one zoom up"
@@ -1320,10 +1359,95 @@ mod tests {
     }
 
     #[test]
+    fn raster_rounds_the_tile_zoom_and_vector_floors_it() {
+        let mut c = camera();
+        // (view zoom, tile size, floored, rounded)
+        for (zoom, size, floor, round) in [
+            (14.3, 512, 14, 14),
+            (14.7, 512, 14, 15),
+            (14.3, 256, 15, 15),
+            (14.7, 256, 15, 16),
+        ] {
+            c.zoom = zoom;
+            assert_eq!(c.tile_zoom(0, 22, size, ZoomRounding::Floor), floor);
+            assert_eq!(c.tile_zoom(0, 22, size, ZoomRounding::Round), round);
+            for (rounding, z) in [(ZoomRounding::Floor, floor), (ZoomRounding::Round, round)] {
+                let tiles = c.covering_tiles(0, 22, size, rounding);
+                assert!(tiles.iter().all(|t| t.z == z), "{zoom} {size} {rounding:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rounding_still_stops_at_the_max_zoom() {
+        let mut c = camera();
+        c.zoom = 18.7;
+        // 256 pixel tiles want z20, but the source ends at z19: its tiles are magnified.
+        assert_eq!(c.tile_zoom(0, 19, 256, ZoomRounding::Round), 19);
+        let tiles = c.covering_tiles(0, 19, 256, ZoomRounding::Round);
+        assert!(!tiles.is_empty() && tiles.iter().all(|t| t.z == 19));
+        assert_eq!(c.tile_zoom(12, 19, 256, ZoomRounding::Round), 19);
+        c.zoom = 2.2;
+        assert_eq!(c.tile_zoom(5, 19, 256, ZoomRounding::Round), 5);
+    }
+
+    #[test]
+    fn raster_is_drawn_within_a_half_zoom_of_its_size() {
+        let mut c = camera();
+        for size in [256, 512] {
+            for i in 0..=200 {
+                c.zoom = 3.0 + f64::from(i) * 0.05;
+                for rounding in [ZoomRounding::Floor, ZoomRounding::Round] {
+                    let z = c.tile_zoom(0, 22, size, rounding);
+                    // A tile's side on screen over its own size in logical pixels.
+                    let scale = c.world_size() / f64::from(z).exp2() / f64::from(size);
+                    let (lo, hi) = match rounding {
+                        ZoomRounding::Floor => (1.0, 2.0),
+                        ZoomRounding::Round => (0.70, 1.42),
+                    };
+                    assert!(
+                        (lo - 1e-9..=hi).contains(&scale),
+                        "zoom {} size {size} {rounding:?}: {scale}",
+                        c.zoom
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pitched_raster_tiles_are_split_at_the_rounded_scale() {
+        let mut c = camera();
+        c.zoom = 14.7;
+        c.pitch = 70.0;
+        let tiles = c.covering_tiles(0, 22, 256, ZoomRounding::Round);
+        assert_eq!(tiles[0].z, 16, "nearest the center is at the rounded zoom");
+        assert!(tiles.iter().any(|t| t.z < 15), "far away from lower zooms");
+        // Short of the deepest, no tile is drawn bigger than 1.42 times its size where it's
+        // nearest the camera, as rounding draws the center.
+        let view = c.view_matrix();
+        let distance = c.camera_to_center();
+        for t in &tiles {
+            let n = f64::from(t.z).exp2();
+            let corners = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]
+                .map(|[i, j]| c.position([(t.x as f64 + i) / n, (f64::from(t.y) + j) / n], 0.0));
+            let nearest = corners
+                .iter()
+                .map(|p| transform(&view, [p[0], p[1], p[2], 1.0])[3])
+                .fold(f64::INFINITY, f64::min);
+            let side = c.world_size() / n;
+            let scale = side * distance / nearest / 256.0;
+            if t.z < 16 {
+                assert!(scale < 1.42, "{t:?} at {scale}");
+            }
+        }
+    }
+
+    #[test]
     fn pitched_cover_uses_lower_zoom_far_away() {
         let mut c = camera();
         c.pitch = 75.0;
-        let tiles = c.covering_tiles(0, 14, 512);
+        let tiles = c.covering_tiles(0, 14, 512, ZoomRounding::Floor);
         let zooms: Vec<_> = tiles.iter().map(|t| t.z).collect();
         assert_eq!(zooms[0], 12, "nearest the center is at the camera's zoom");
         assert!(zooms.iter().any(|&z| z < 11), "{zooms:?}");
@@ -1379,7 +1503,7 @@ mod tests {
         let mut c = Camera::new([1024.0, 1024.0], 1.0);
         c.zoom = 1.5;
         c.globe = 1.0;
-        let tiles = c.covering_tiles(0, 14, 512);
+        let tiles = c.covering_tiles(0, 14, 512, ZoomRounding::Floor);
         assert!(!tiles.is_empty());
         // Nothing on the far side (the antimeridian, half a world away) nor any second copy
         // of the world.

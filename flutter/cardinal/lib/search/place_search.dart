@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../geocoder/geocoder.dart';
+import '../offline/offline_mode.dart';
 import '../store/store.dart';
 
 /// Search as you type: results for the latest text, fetched once typing pauses.
@@ -11,54 +12,43 @@ import '../store/store.dart';
 /// Requests in flight keep going when the text changes, so results can be a few
 /// characters behind while typing; an answer never replaces a newer one's.
 ///
-/// Search goes to [offline], or to [online] while the [searchOnline] setting says so;
-/// when that changes, the text is searched again where it now goes.
+/// Search goes to [online], or to [offline] while [offlineMode] is on (and before it's
+/// known, and always without one); when that changes, the text is searched again where
+/// it now goes.
 ///
-/// When [offline] finds nothing, the [onlineFallback] setting says what's next:
-///
-/// | Fallback | Then |
-/// |---|---|
-/// | not chosen | [offersOnline]: the results ask whether to search online |
-/// | [OnlineFallback.always] | the same text is searched [online], and its results show |
-/// | [OnlineFallback.never] | no results |
-///
-/// [searchOnlineOnce] searches the text online once; the next text goes offline again.
+/// In offline mode, when [offline] finds nothing, [offersOnline] says the results should
+/// ask whether to search online, and [searchOnlineOnce] does: that text, once, and the
+/// next text goes to the device again. With offline mode off it's never offered.
 class PlaceSearch extends ChangeNotifier {
   PlaceSearch({
     required this.offline,
     required this.online,
-    SettingsStore? settings,
+    this.offlineMode,
     this.lang,
     this.debounce = const Duration(milliseconds: 300),
-  }) : _settings = settings {
-    _watchOnline = settings?.watch(searchOnline).listen((online) {
-      if (online == _online) return;
-      _online = online;
-      _searchAgain();
-    });
-    _watchFallback = settings?.watch(onlineFallback).listen((fallback) {
-      if (fallback == _fallback) return;
-      _fallback = fallback;
-      notifyListeners();
-    });
+  }) {
+    _online = offlineMode?.value == false;
+    offlineMode?.addListener(_modeChanged);
   }
 
-  final SettingsStore? _settings;
-  StreamSubscription<OnlineFallback?>? _watchFallback;
+  /// Offline mode, which says where search goes.
+  final OfflineMode? offlineMode;
 
-  /// What search does when [offline] finds nothing: the [onlineFallback] setting.
-  OnlineFallback? get fallback => _fallback;
-  OnlineFallback? _fallback;
+  void _modeChanged() {
+    final online = offlineMode?.value == false;
+    if (online == _online) return;
+    _online = online;
+    _searchAgain();
+  }
 
   /// Whether [results] came from [online].
   bool get resultsOnline => _resultsOnline;
   bool _resultsOnline = false;
 
-  /// Whether to ask if [text] should be searched online: the device found nothing for
-  /// it, and no [fallback] is chosen.
+  /// Whether to ask if [text] should be searched online: search is on the device, it
+  /// found nothing for it, and it hasn't been searched online already.
   bool get offersOnline =>
       !_online &&
-      _fallback == null &&
       !_loading &&
       _error == null &&
       !_resultsOnline &&
@@ -74,23 +64,10 @@ class PlaceSearch extends ChangeNotifier {
     unawaited(_search(_text, forceOnline: true));
   }
 
-  /// Chooses what search does when the device finds nothing, and stores it. Choosing
-  /// [OnlineFallback.always] searches [text] online now too.
-  void chooseFallback(OnlineFallback fallback) {
-    _fallback = fallback;
-    unawaited(_settings?.set(onlineFallback, fallback));
-    if (fallback == OnlineFallback.always) {
-      searchOnlineOnce();
-    } else {
-      notifyListeners();
-    }
-  }
-
   final Geocoder offline;
   final Geocoder online;
-  StreamSubscription<bool>? _watchOnline;
 
-  /// Whether search goes [online]: the [searchOnline] setting, offline until it's read.
+  /// Whether search goes [online]: offline mode is known to be off.
   bool get searchesOnline => _online;
   bool _online = false;
 
@@ -164,13 +141,12 @@ class PlaceSearch extends ChangeNotifier {
   /// Search for [text], leaving earlier requests running: for a fast typist, their
   /// answers are the only ones that arrive while typing, a few characters behind.
   ///
-  /// The device's search falls back to [online] if it finds nothing and [fallback] is
-  /// [OnlineFallback.always]; [forceOnline] searches online whatever the setting.
+  /// [forceOnline] searches online whatever offline mode says.
   Future<void> _search(String text, {bool forceOnline = false}) async {
     final number = ++_sent;
     List<Place>? results;
     Object? error;
-    var fromOnline = _online || forceOnline;
+    final fromOnline = _online || forceOnline;
     Future<List<Place>> find(Geocoder geocoder) => geocoder.search(
       text,
       focus: focus,
@@ -182,12 +158,6 @@ class PlaceSearch extends ChangeNotifier {
     );
     try {
       results = await find(fromOnline ? online : offline);
-      if (results.isEmpty &&
-          !fromOnline &&
-          _fallback == OnlineFallback.always) {
-        fromOnline = true;
-        results = await find(online);
-      }
     } on http.RequestAbortedException {
       return;
     } on Object catch (e) {
@@ -204,8 +174,7 @@ class PlaceSearch extends ChangeNotifier {
 
   @override
   void dispose() {
-    _watchOnline?.cancel();
-    _watchFallback?.cancel();
+    offlineMode?.removeListener(_modeChanged);
     _timer?.cancel();
     _closed.complete();
     super.dispose();

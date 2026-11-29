@@ -36,7 +36,7 @@ use sparkle::style::StyleLayer;
 use sparkle::symbol::placement::LabelAt;
 use sparkle::terrain::TerrainTiles;
 use sparkle::{Bucket, ProcessedTile, Style, TileId};
-use sparkle_view::camera::{Camera, Placement};
+use sparkle_view::camera::{Camera, Placement, ZoomRounding};
 use sparkle_view::map::{Terrain, TileUploader};
 
 use self::layers::{DrawContext, LayerDraw, LayerRenderer, PrepareContext, TileDraw};
@@ -421,7 +421,8 @@ impl Renderer {
                 let e = terrain?.exaggeration;
                 Some((f64::from(lo) * e, f64::from(hi) * e))
             };
-            let drape = camera.covering_tiles_with(0, MAX_DRAPE_ZOOM, 512, &range);
+            let drape =
+                camera.covering_tiles_with(0, MAX_DRAPE_ZOOM, 512, ZoomRounding::Floor, &range);
 
             if let Some(tiles) = tiles {
                 let wanted = drape

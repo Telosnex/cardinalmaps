@@ -22,6 +22,7 @@ import 'package:http/http.dart' as http;
 import 'package:sparkle/offline.dart' as sparkle;
 
 import '../offline/downloads/engine.dart';
+import '../user_agent.dart';
 
 /// The index search uses, and the basemap its pointers point into.
 @immutable
@@ -63,7 +64,7 @@ class SearchIndex implements RegionIndexer {
     http.Client? client,
     IndexBuildRunner? build,
     FutureOr<List<WofBox>> Function(GeoRectBox box)? boxes,
-  }) : _client = client ?? http.Client(),
+  }) : _client = cardinalHttpClient(client),
        _build = build ?? buildIndex,
        _boxes = boxes ?? _wofBoxes;
 

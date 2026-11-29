@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../user_agent.dart';
+
 /// A file to download in the background, to [path], with [headers] (a byte range and
 /// `If-Match` for map ranges).
 @immutable
@@ -128,12 +130,12 @@ class BackgroundTransfers implements Transfers {
     final tasks = [
       for (final job in jobs)
         DownloadTask(
+          headers: await withUserAgent(job.headers),
           taskId: job.id,
           url: job.url.toString(),
           filename: job.path.split(Platform.pathSeparator).last,
           directory: File(job.path).parent.path,
           baseDirectory: BaseDirectory.root,
-          headers: job.headers,
           group: group,
           updates: Updates.status,
           // A broken connection resumes where it stopped rather than starting over;

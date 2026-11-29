@@ -368,11 +368,15 @@ impl MapView {
     /// The attributions of the style's sources, in the order of their ids, each once.
     pub fn attributions(&self) -> Vec<String> {
         let mut seen = Vec::new();
-        for source in self.style.sources.values() {
-            let text = match source {
+        for (id, source) in &self.style.sources {
+            let own = match source {
                 Source::GeoJson(s) => s.attribution.as_deref(),
                 s => s.tiles().and_then(|t| t.attribution.as_deref()),
             };
+            // A tile server's TileJSON credits its tiles when the style doesn't.
+            let text = own
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| self.map.attribution(id));
             if let Some(text) = text.map(str::trim)
                 && !text.is_empty()
                 && !seen.iter().any(|s| s == text)
@@ -383,22 +387,31 @@ impl MapView {
         seen
     }
 
+    /// Turns asking tile servers off or on: off, only the downloaded tiles and the tile
+    /// cache answer, and missing tiles wait until it's on again.
+    pub fn set_offline(&self, offline: bool) {
+        self.map.set_offline(offline);
+    }
+
     /// Reload the `--style` file if it changed, transitioning to it. Returns whether it
-    /// did, so a frame should be drawn.
+    /// did, or an on-demand source's TileJSON has been read since (so the attributions
+    /// may have changed): either way a frame should be drawn.
     pub fn poll_style(&mut self) -> bool {
         let Some(path) = self.args.style.clone() else {
             return false;
         };
+        // A TileJSON read since may credit its tiles.
+        let opened = self.map.take_opened();
         let mtime = modified(&path);
         if mtime == self.style_mtime {
-            return false;
+            return opened;
         }
         self.style_mtime = mtime;
         let new = match load_style(Some(&path), &self.args) {
             Ok(style) => style,
             Err(err) => {
                 log::warn!("not reloading the style: {err:#}");
-                return false;
+                return opened;
             }
         };
         let diff: StyleDiff = self.map.style.diff(&new);

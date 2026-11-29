@@ -20,6 +20,15 @@ usage: sparkle_harness | sparkle_example [tiles.mbtiles | TileJSON URL] [options
                                  read before the server, which is asked only for the tiles
                                  it lacks; it needn't exist yet and may gain tiles while the
                                  map runs, as an offline download writes it
+  --tiles-on-demand source=URL   a tile server's TileJSON for a style source (repeatable), read
+                                 only once a layer draws from the source, as after a --style
+                                 reload: until then nothing is asked of it, and a server that
+                                 can't be reached is tried again later rather than stopping
+                                 the map. For sources that only some styles use
+  --user-agent text              the User-Agent tile servers are sent (default: sparkle/<version>)
+  --offline                      start with asking tile servers off: only their cache and
+                                 --local-tiles answer, and nothing is fetched until a
+                                 frontend turns it on
   --cache dir                    where tiles from servers are cached (default:
                                  $XDG_CACHE_HOME/sparkle or ~/.cache/sparkle, else in memory)
   --cache-size MB                the most the cache holds before dropping the least recently
@@ -69,6 +78,8 @@ pub struct Args {
     pub tiles: Vec<(Option<String>, PathBuf)>,
     /// `(source id, path)` of `--local-tiles`; `None` maps to the default vector source.
     pub local_tiles: Vec<(Option<String>, PathBuf)>,
+    /// `(source id, TileJSON URL)` of `--tiles-on-demand`.
+    pub tiles_on_demand: Vec<(Option<String>, PathBuf)>,
     pub style: Option<PathBuf>,
     pub source: Option<String>,
     /// `(sprite id, path prefix)`
@@ -94,6 +105,10 @@ pub struct Args {
     pub next_geojson: Option<(String, PathBuf)>,
     /// `[lng, lat, bearing]`
     pub puck: Option<[f64; 3]>,
+    /// Sent to tile servers as `User-Agent`; `None` for [`crate::remote::DEFAULT_USER_AGENT`].
+    pub user_agent: Option<String>,
+    /// Start with asking tile servers off.
+    pub offline: bool,
 }
 
 /// `--feature-state source[/layer]:id:{json}`
@@ -141,6 +156,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args> {
     let mut args = Args {
         tiles: Vec::new(),
         local_tiles: Vec::new(),
+        tiles_on_demand: Vec::new(),
         style: None,
         source: None,
         sprites: Vec::new(),
@@ -160,6 +176,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args> {
         transition_ms: 0.0,
         next_geojson: None,
         puck: None,
+        user_agent: None,
+        offline: false,
     };
     let mut it = arguments.into_iter();
     let value = |it: &mut dyn Iterator<Item = String>, flag: &str| {
@@ -172,6 +190,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args> {
             "--local-tiles" => args
                 .local_tiles
                 .push(keyed(value(&mut it, "--local-tiles")?)),
+            "--tiles-on-demand" => match keyed(value(&mut it, "--tiles-on-demand")?) {
+                (Some(id), url) => args.tiles_on_demand.push((Some(id), url)),
+                (None, _) => bail!("--tiles-on-demand needs source=URL"),
+            },
             "--style" => args.style = Some(value(&mut it, "--style")?.into()),
             "--source" => args.source = Some(value(&mut it, "--source")?),
             "--sprite" => args.sprites.push(keyed(value(&mut it, "--sprite")?)),
@@ -191,6 +213,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args> {
             }
             "--screenshot" => args.screenshot = Some(value(&mut it, "--screenshot")?.into()),
             "--headless" => args.headless = true,
+            "--user-agent" => args.user_agent = Some(value(&mut it, "--user-agent")?),
+            "--offline" => args.offline = true,
             "--view" => {
                 let v = value(&mut it, "--view")?;
                 let parts: Vec<f64> = v

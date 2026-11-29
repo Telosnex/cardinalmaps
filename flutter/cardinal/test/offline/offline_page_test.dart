@@ -1,9 +1,10 @@
-import 'package:cardinal/geocoder/geocoder.dart';
 import 'package:cardinal/map/map.dart';
 import 'package:cardinal/offline/download_page.dart';
 import 'package:cardinal/offline/downloads/database.dart';
 import 'package:cardinal/offline/downloads/geometry.dart';
 import 'package:cardinal/offline/drawing/area_layer.dart';
+import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSwitch;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -253,60 +254,49 @@ void main() {
     expect(find.text('Home'), findsNothing);
   });
 
-  group('search', () {
-    testWidgets('goes offline until switched online, which is kept', (
+  group('offline mode', () {
+    testWidgets('is off until switched on, which is kept, and off again', (
       tester,
     ) async {
       final store = fakeStore();
-      await pumpFakeApp(tester, store: store, location: '/offline');
-      final control = tester.widget<SegmentedButton<bool>>(
-        find.byType(SegmentedButton<bool>),
+      final mode = OfflineMode(store.settings);
+      await pumpFakeApp(
+        tester,
+        store: store,
+        location: '/offline',
+        offlineMode: mode,
       );
-      expect(control.selected, {false});
-      expect(await store.settings.get(searchOnline), isFalse);
+      Switch control() => tester.widget<Switch>(find.byType(Switch));
+      expect(find.text('Offline mode'), findsOneWidget);
+      expect(control().value, isFalse);
+      expect(await store.settings.get(offlineModeSetting), isFalse);
+      // Search's old choice is gone.
+      expect(find.byType(SegmentedButton<bool>), findsNothing);
 
-      await tester.tap(find.text('Online'));
+      await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
-      expect(await store.settings.get(searchOnline), isTrue);
-      expect(
-        tester
-            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-            .selected,
-        {true},
-      );
+      expect(control().value, isTrue);
+      expect(mode.value, isTrue);
+      expect(await store.settings.get(offlineModeSetting), isTrue);
 
-      await tester.tap(
-        find.descendant(
-          of: find.byType(SegmentedButton<bool>),
-          matching: find.text('Offline'),
-        ),
-      );
+      // The row flips it too.
+      await tester.tap(find.text('Offline mode'));
       await tester.pumpAndSettle();
-      expect(await store.settings.get(searchOnline), isFalse);
+      expect(control().value, isFalse);
+      expect(await store.settings.get(offlineModeSetting), isFalse);
     });
 
-    testWidgets('shows a fallback once chosen, and Reset asks again', (
-      tester,
-    ) async {
-      final store = fakeStore();
-      await pumpFakeApp(tester, store: store, location: '/offline');
-      expect(find.text('Reset'), findsNothing);
-
-      await store.settings.set(onlineFallback, OnlineFallback.never);
-      await tester.pumpAndSettle();
-      expect(find.text("When nothing's found offline"), findsOneWidget);
-      expect(find.text('Never offer online search'), findsOneWidget);
-
-      await store.settings.set(onlineFallback, OnlineFallback.always);
-      await tester.pumpAndSettle();
-      expect(find.text('Always search online'), findsOneWidget);
-
-      await tester.tap(find.text('Reset'));
-      await tester.pumpAndSettle();
-      expect(await store.settings.get(onlineFallback), isNull);
-      expect(find.text('Reset'), findsNothing);
-      // Switching search back online isn't Reset's to do.
-      expect(await store.settings.get(searchOnline), isFalse);
+    testWidgets('the switch is the iOS one on iOS', (tester) async {
+      await pumpFakeApp(
+        tester,
+        location: '/offline',
+        offlineMode: OfflineMode.fixed(true),
+        platform: TargetPlatform.iOS,
+      );
+      expect(
+        tester.widget<CupertinoSwitch>(find.byType(CupertinoSwitch)).value,
+        isTrue,
+      );
     });
   });
 }

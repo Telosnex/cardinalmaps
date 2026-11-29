@@ -115,8 +115,9 @@ class FakeDirectionsAdapter implements DirectionsAdapter {
 }
 
 /// A route along [points], given as `[lng, lat]`, navigated in [navigationSteps],
-/// called by [roadNames], with what it has along it, its speed profile ([runs]) and,
-/// as Valinor says them with its road details, its [elevation] and shares of ways.
+/// called by [roadNames], with what it has along it, its speed profile ([runs]),
+/// as Valinor says them with its road details, its [elevation] and shares of ways, and
+/// as a router that knows the traffic says, its [congestion].
 DirectionsRoute fakeRoute(
   List<List<double>> points, {
   double distance = 1000,
@@ -133,6 +134,7 @@ DirectionsRoute fakeRoute(
   double trailShare = 0,
   double bikeLaneShare = 0,
   bool stairs = false,
+  List<DirectionsCongestion> congestion = const [],
 }) => DirectionsRoute(
   geometry: [for (final p in points) DirectionsPoint(lat: p[1], lng: p[0])],
   distance: distance,
@@ -147,6 +149,7 @@ DirectionsRoute fakeRoute(
   trailShare: trailShare,
   bikeLaneShare: bikeLaneShare,
   hasStairs: stairs,
+  congestion: congestion,
   navigable: FakeNavigableRoute(
     navigationSteps: navigationSteps,
     locale: language,
@@ -154,7 +157,7 @@ DirectionsRoute fakeRoute(
 );
 
 /// A run of a route's speed profile, [minutes] long at [speed] meters a second, on
-/// [kind] of way if the router said.
+/// [kind] of way and in [congestion] if the router said.
 DirectionsRun fakeRun(
   double minutes,
   double speed, {
@@ -162,6 +165,7 @@ DirectionsRun fakeRun(
   bool toll = false,
   bool ferry = false,
   DirectionsRunKind? kind,
+  DirectionsCongestion? congestion,
 }) => DirectionsRun(
   duration: minutes * 60,
   distance: minutes * 60 * speed,
@@ -170,6 +174,7 @@ DirectionsRun fakeRun(
   toll: toll,
   ferry: ferry,
   kind: kind,
+  congestion: congestion,
 );
 
 /// A route's elevation: [heights] every [interval] meters, and the climb and descent

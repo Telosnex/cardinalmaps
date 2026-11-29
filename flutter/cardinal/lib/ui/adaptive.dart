@@ -4,6 +4,7 @@ library;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show
+        CupertinoActivityIndicator,
         CupertinoButton,
         CupertinoButtonSize,
         CupertinoDialogAction,
@@ -11,7 +12,8 @@ import 'package:cupertino_ui/cupertino_ui.dart'
         CupertinoListSection,
         CupertinoListTile,
         CupertinoListTileChevron,
-        CupertinoSlidingSegmentedControl;
+        CupertinoSlidingSegmentedControl,
+        CupertinoSwitch;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
@@ -41,6 +43,7 @@ class AppButton extends StatelessWidget {
     required this.onPressed,
     this.icon,
     this.kind = AppButtonKind.filled,
+    this.busy = false,
   });
 
   final String label;
@@ -50,11 +53,38 @@ class AppButton extends StatelessWidget {
   /// Null disables the button.
   final VoidCallback? onPressed;
 
+  /// Whether a spinner shows in place of the label, which keeps its room so the button
+  /// stays the same size.
+  final bool busy;
+
+  /// [label], or a spinner over its room while [busy].
+  Widget _label(BuildContext context, Widget label) {
+    if (!busy) return label;
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Visibility(
+          visible: false,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: label,
+        ),
+        isCupertinoOf(context)
+            ? const CupertinoActivityIndicator()
+            : const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (isCupertinoOf(context)) {
       final child = icon == null
-          ? Text(label)
+          ? _label(context, Text(label))
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -81,7 +111,7 @@ class AppButton extends StatelessWidget {
         ),
       };
     }
-    final text = Text(label);
+    final text = _label(context, Text(label));
     final glyph = icon == null ? null : Icon(icon);
     return switch (kind) {
       AppButtonKind.filled =>
@@ -253,6 +283,24 @@ class AppListTile extends StatelessWidget {
       onTap: onTap,
       contentPadding: padding,
     );
+  }
+}
+
+/// An on/off switch: iOS's or Material's.
+class AppSwitch extends StatelessWidget {
+  const AppSwitch({super.key, required this.value, required this.onChanged});
+
+  final bool value;
+
+  /// Null disables it.
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isCupertinoOf(context)) {
+      return CupertinoSwitch(value: value, onChanged: onChanged);
+    }
+    return Switch(value: value, onChanged: onChanged);
   }
 }
 

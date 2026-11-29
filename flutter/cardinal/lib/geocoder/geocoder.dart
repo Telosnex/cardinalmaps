@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 
 import '../store/store.dart';
+import '../user_agent.dart';
 
 /// A request to the geocoder failed.
 class GeocoderException implements Exception {
@@ -50,7 +51,7 @@ bool isLocalPlaceId(String id) => id.startsWith('local:');
 /// Cardinal's geocoder server (airmail's `/v1` API; see `airmail_service/openapi.yaml`).
 class OnlineGeocoder implements Geocoder {
   OnlineGeocoder(this.base, {http.Client? client})
-    : _client = client ?? http.Client();
+    : _client = cardinalHttpClient(client);
 
   /// Where the API is: requests go to `<base>/v1/...`.
   final Uri base;
@@ -178,8 +179,8 @@ Place placeFromResult(Map<String, Object?> result) {
 
 double _double(Object? n) => (n as num).toDouble();
 
-/// Provides the geocoders to the widgets below it: search goes to [offline] unless the
-/// [searchOnline] setting sends it to [online].
+/// Provides the geocoders to the widgets below it: search goes to [online] unless
+/// offline mode (`offline/offline_mode.dart`) keeps it on the device, at [offline].
 class GeocoderScope extends InheritedWidget {
   const GeocoderScope({
     super.key,
@@ -197,31 +198,10 @@ class GeocoderScope extends InheritedWidget {
   static GeocoderScope of(BuildContext context) =>
       context.getInheritedWidgetOfExactType<GeocoderScope>()!;
 
-  /// [online] if [searchOnline] is set to it, otherwise [offline].
+  /// [online] if [online] is what's asked for, otherwise [offline].
   Geocoder chosen({required bool online}) => online ? this.online : offline;
 
   @override
   bool updateShouldNotify(GeocoderScope oldWidget) =>
       online != oldWidget.online || offline != oldWidget.offline;
 }
-
-/// Whether search goes to the geocoder server rather than the device: the Offline tab's
-/// choice. Only search: the map and directions don't follow it.
-final searchOnline = Setting.flag('search.online', false);
-
-/// What search does when the device finds nothing, as chosen in the search results'
-/// "Nothing offline. Try online?" row; not set until then, and the row asks.
-enum OnlineFallback {
-  /// Search online instead, without asking.
-  always,
-
-  /// Say there are no results, without offering to search online.
-  never,
-}
-
-/// The choice of [OnlineFallback], or null if search should ask. Reset from the
-/// Offline tab.
-final onlineFallback = Setting.optionalChoice(
-  'search.onlineFallback',
-  OnlineFallback.values,
-);

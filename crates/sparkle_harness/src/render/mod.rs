@@ -35,7 +35,7 @@ use winit::window::Window;
 use self::gpu::{DEPTH_STENCIL_FORMAT, Gpu, ImageTexture, PipelineSpec, UniformArena, View};
 use self::layers::{DrawContext, LayerDraw, LayerRenderer, PrepareContext, TileDraw};
 use self::terrain::{DRAPE_POOL, TerrainRenderer};
-use crate::camera::{Camera, Placement};
+use crate::camera::{Camera, Placement, ZoomRounding};
 
 /// One tile's buckets on the GPU, sorted by style layer.
 pub struct GpuTile {
@@ -509,7 +509,8 @@ impl Renderer {
                 let e = terrain?.exaggeration;
                 Some((f64::from(lo) * e, f64::from(hi) * e))
             };
-            let drape = camera.covering_tiles_with(0, MAX_DRAPE_ZOOM, 512, &range);
+            let drape =
+                camera.covering_tiles_with(0, MAX_DRAPE_ZOOM, 512, ZoomRounding::Floor, &range);
 
             if let Some(tiles) = tiles {
                 let wanted = drape

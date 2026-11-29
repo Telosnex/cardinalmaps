@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_localizations.dart';
 import '../sheet/sheet.dart';
 import '../ui/adaptive.dart';
+import 'buttons.dart';
 import 'map.dart';
 import 'map_control.dart';
 
@@ -32,28 +33,18 @@ class MapAttribution extends StatelessWidget {
       ),
       builder: (context, sheet, child) {
         final docked = sheet.geometry.placement == SheetPlacement.docked;
-        final height = sheet.geometry.size.height;
-        // As the buttons fade: see `MapButtons`.
-        final opacity = docked
-            ? 1.0
-            : (1 - (sheet.extent - height * 0.45) / (height * 0.1)).clamp(
-                0.0,
-                1.0,
-              );
         return Stack(
           children: [
             PositionedDirectional(
               start: 16 + padding.left,
               end: 16 + buttons + 16 + padding.right,
               bottom: 16 + (docked ? padding.bottom : sheet.obscured.bottom),
-              child: IgnorePointer(
-                ignoring: opacity == 0,
-                child: Opacity(
-                  opacity: opacity,
-                  child: Align(
-                    alignment: AlignmentDirectional.bottomStart,
-                    child: child,
-                  ),
+              // As the buttons fade.
+              child: FadesWithSheet(
+                sheet: sheet,
+                child: Align(
+                  alignment: AlignmentDirectional.bottomStart,
+                  child: child,
                 ),
               ),
             ),
