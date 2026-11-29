@@ -50,14 +50,19 @@ pub struct SpriteSheet {
 
 impl SpriteSheet {
     /// Load `{prefix}@2x.json`/`.png` if `pixel_ratio` is above 1 and they exist, otherwise
-    /// `{prefix}.json`/`.png`.
+    /// `{prefix}.json`/`.png`; or the `@2x` pair again if that's all there is, as on a
+    /// low-density screen (a car's) with only the `@2x` sprite shipped. Each image says
+    /// what ratio it was drawn at, so either pair is drawn at the right size.
     pub fn load(prefix: &Path, pixel_ratio: f32) -> Result<Self, Error> {
         let with = |suffix: &str| {
             let mut path = prefix.as_os_str().to_owned();
             path.push(suffix);
             PathBuf::from(path)
         };
-        let base = if pixel_ratio > 1.0 && with("@2x.json").exists() && with("@2x.png").exists() {
+        let has = |base: &str| {
+            with(&format!("{base}.json")).exists() && with(&format!("{base}.png")).exists()
+        };
+        let base = if has("@2x") && (pixel_ratio > 1.0 || !has("")) {
             "@2x"
         } else {
             ""
@@ -538,6 +543,23 @@ pub(crate) mod tests {
         let two = SpriteSheet::load(&prefix, 2.0).unwrap();
         assert_eq!(two.images["square"].meta.pixel_ratio, 2.0);
         assert_eq!(two.images["square"].width, 8);
+    }
+
+    #[test]
+    fn load_uses_the_2x_pair_when_it_is_the_only_one() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sprite");
+        let dir = std::env::temp_dir().join(format!("sparkle-sprite-2x-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for ext in ["json", "png"] {
+            std::fs::copy(
+                fixtures.join(format!("sprite@2x.{ext}")),
+                dir.join(format!("sprite@2x.{ext}")),
+            )
+            .unwrap();
+        }
+        let one = SpriteSheet::load(&dir.join("sprite"), 1.0);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(one.unwrap().images["square"].meta.pixel_ratio, 2.0);
     }
 
     /// Regenerates `tests/fixtures/sprite`. Run with `--ignored` after changing

@@ -10,25 +10,25 @@ run through `dart format` and the tests.** The first build is the first check.
 ## How it fits together
 
 ```
-phone's engine (main)                     native                      car's engine (carPlayMain)
+phone's engine (main)                     native                      car's engine (carMain)
 ─────────────────────                     ──────                      ──────────────────────────
 NavigationController
-  └ CarPlayLink ── cardinal/carplay ──▶ CarPlayBridge ── cardinal/carplay/screen ──▶ CarScreen
+  └ CarLink ── cardinal/car ──▶ CarPlayBridge ── cardinal/car/screen ──▶ CarScreen
       map, route, trip                    │  keeps the latest of each                  └ CarMap
       ◀── connected, end, setMuted        ▼                                              (SparkleMap)
                                         CarPlaySceneDelegate
                                           CPMapTemplate, CPNavigationSession
 ```
 
-- `lib/carplay/car_trip.dart` says what the car is told of the trip, worded as the
+- `lib/car/car_trip.dart` says what the car is told of the trip, worded as the
   Android notification is (`navigationNoticeOf`) and rounded as the banner is
   (`roundManeuverDistance`, split out of `formatManeuverDistance`).
-- `lib/carplay/car_link.dart` sends it while a car is connected, and does what the car's
+- `lib/car/car_link.dart` sends it while a car is connected, and does what the car's
   End and mute ask.
 - `ios/Runner/CarPlayBridge.swift` passes it on, to the templates and to the car's map.
 - `ios/Runner/CarPlaySceneDelegate.swift` is the CarPlay scene: the map template, the
   navigation session, the buttons, and the engine for the map.
-- `lib/carplay/car_screen.dart` and `car_map.dart` are the car's map, in an engine of its
+- `lib/car/car_screen.dart` and `car_map.dart` are the car's map, in an engine of its
   own, since Flutter on iOS shows one view an engine. It has no plugins, no store and no
   navigation: it draws what it's sent.
 
@@ -77,4 +77,3 @@ in the three Runner configurations.
 - Lane guidance and the banner's secondary line and exit badges; the speed limit.
 - Panning the map from the car (`CPMapTemplate`'s pan buttons).
 - The map's attribution, which the phone shows and the car's screen doesn't.
-- Android Auto.

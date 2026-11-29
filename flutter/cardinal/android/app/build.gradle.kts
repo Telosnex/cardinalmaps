@@ -105,4 +105,7 @@ dependencies {
     // NotificationCompat, ServiceCompat and LocationManagerCompat for navigation's service
     // and fixes; the version the app's plugins already bring in.
     implementation("androidx.core:core-ktx:1.17.0")
+    // Android Auto: the car app library's templates and navigation (CardinalCarAppService).
+    implementation("androidx.car.app:app:1.7.0")
+    implementation("androidx.car.app:app-projected:1.7.0")
 }

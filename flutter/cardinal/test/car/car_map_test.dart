@@ -1,4 +1,4 @@
-import 'package:cardinal/carplay/car_map.dart';
+import 'package:cardinal/car/car_map.dart';
 import 'package:cardinal/map/route_layer.dart';
 import 'package:cardinal/navigation/navigation_camera.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -171,5 +171,53 @@ void main() {
     expect(map.puckVisible, isFalse);
     expect(map.following.value, isFalse);
     expect(map.geoJson[navigationSource], empty);
+  });
+
+  test('with no trip, the chevron goes where free drive puts you', () {
+    drawn
+      ..ready()
+      ..here({'lat': 0.0, 'lng': 1.0, 'bearing': 45.0, 'speed': 0.0});
+    expect(map.puckVisible, isTrue);
+    expect(map.pucks.single, (
+      lng: 1.0,
+      lat: 0.0,
+      bearing: 45.0,
+      duration: glideDuration(null),
+    ));
+    final camera = followCamera(NavigationMode.driving);
+    expect(map.follows.single.zoom, camera.zoomAt(0));
+    // Nothing is drawn but the chevron.
+    expect(map.geoJson[navigationSource], isNull);
+
+    now += const Duration(seconds: 1);
+    drawn.here({'lat': 0.0, 'lng': 1.1, 'speed': 0.0});
+    expect(map.pucks.last.bearing, 45, reason: 'kept without one');
+    expect(map.follows, hasLength(1), reason: 'already following');
+  });
+
+  test("free drive's chevron goes when it has nowhere to put you", () {
+    drawn
+      ..ready()
+      ..here({'lat': 0.0, 'lng': 1.0, 'bearing': 45.0})
+      ..here(null);
+    expect(map.puckVisible, isFalse);
+    expect(map.following.value, isFalse);
+  });
+
+  test('a trip takes the chevron from free drive, and gives it back', () {
+    drawn
+      ..ready()
+      ..here({'lat': 0.0, 'lng': 0.5, 'bearing': 90.0})
+      ..route(line)
+      ..trip(at(1.5, 1))
+      ..here(null)
+      ..here({'lat': 5.0, 'lng': 5.0, 'bearing': 0.0});
+    expect(map.puckVisible, isTrue);
+    expect(map.pucks.last.lng, 1.5, reason: "the trip's, not free drive's");
+    drawn
+      ..trip(null)
+      ..here({'lat': 0.0, 'lng': 3.0, 'bearing': 0.0});
+    expect(map.puckVisible, isTrue);
+    expect(map.pucks.last.lng, 3.0);
   });
 }

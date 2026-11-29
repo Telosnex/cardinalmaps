@@ -399,6 +399,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Hide map credits'**
   String get mapCreditsHide;
+
+  /// On a car's screen (Android Auto), with no trip under way: the title of the panel beside the map whose first row opens your saved places, followed by your recent searches; choosing any place gets directions there.
+  ///
+  /// In en, this message translates to:
+  /// **'Destinations'**
+  String get carDestinations;
+
+  /// On a car's screen (Android Auto), the first row of the Destinations panel, which opens the list of your saved places, and that list's title.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved places'**
+  String get carSavedPlaces;
+
+  /// On a car's screen (Android Auto), where the next maneuver goes, after you chose a place from Destinations and directions there couldn't be found, for a reason other than there being no route or no offline area.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t find a route'**
+  String get carDirectionsFailed;
 }
 
 class _AppLocalizationsDelegate

@@ -8,7 +8,7 @@ import UIKit
 /// the app's own map.
 ///
 /// The map is Flutter's, drawn by an engine of its own (`car_screen.dart`, started at
-/// `carPlayMain`) in the window CarPlay gives navigation apps: Flutter on iOS shows one
+/// `carMain`) in the window CarPlay gives navigation apps: Flutter on iOS shows one
 /// view an engine, and the phone's engine has the phone's screen. That engine gets no
 /// plugins: several of the app's keep one channel for the whole app, which a second
 /// registration would take from the phone's engine.
@@ -57,7 +57,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     self.window = window
 
     let engine = FlutterEngine(name: "cardinal.carplay")
-    engine.run(withEntrypoint: "carPlayMain")
+    engine.run(withEntrypoint: "carMain")
     bridge.attachScreen(messenger: engine.binaryMessenger)
     window.rootViewController = FlutterViewController(
       engine: engine, nibName: nil, bundle: nil)

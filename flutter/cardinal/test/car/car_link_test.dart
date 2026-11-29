@@ -1,8 +1,10 @@
 import 'dart:async';
 
-import 'package:cardinal/carplay/car_link.dart';
+import 'package:cardinal/car/car_destinations.dart';
+import 'package:cardinal/car/car_link.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/l10n/app_localizations.dart';
+import 'package:cardinal/map/location.dart' show Fix;
 import 'package:cardinal/map/viewport.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/store/store.dart';
@@ -11,8 +13,11 @@ import 'package:flutter/material.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:routing/routing.dart';
 
+import '../fakes/fake_location.dart';
 import '../fakes/fake_navigation.dart';
+import '../fakes/fake_place_store.dart';
 import '../fakes/fake_routes.dart';
+import '../fakes/fake_saved_store.dart';
 
 /// Writes down what the car is sent, and says what the test has the car say.
 class FakeCarChannel implements CarChannel {
@@ -42,10 +47,21 @@ class FakeCarChannel implements CarChannel {
 final words = lookupAppLocalizations(const Locale('en'));
 
 class Harness {
-  Harness({bool connected = false}) {
+  Harness({bool connected = false, bool freeDrive = false}) {
     channel.connected = connected;
-    link = CarPlayLink(
+    link = CarLink(
       controller: controller,
+      freeDrive: freeDrive,
+      destinations: CarDestinations(
+        controller: controller,
+        saved: FakeSavedStore(FakePlaceStore()),
+        recents: recents,
+        routes: routes,
+        location: FakeLocation(
+          now: const Fix(lng: 1.52, lat: 42.5, accuracy: 5),
+        ),
+        words: () => words,
+      ),
       settings: SettingsStore.inMemory(),
       tiles: () async =>
           (tileJson: 'https://tiles.example/planet.json', basemap: null),
@@ -59,11 +75,16 @@ class Harness {
   final channel = FakeCarChannel();
   final location = FakeNavigationLocation();
   final sessions = FakeSessions();
+  final matcher = FakeRoadMatcher();
+  final routes = FakeRoutes();
+  final recents = RecentSearchStore.inMemory(SettingsStore.inMemory());
   late final NavigationController controller = fakeNavigationController(
     location: location,
     sessions: sessions,
+    matcher: matcher,
+    routes: routes,
   );
-  late final CarPlayLink link;
+  late final CarLink link;
 
   final route = fakeRoute([
     [1.52, 42.50],
@@ -100,9 +121,10 @@ class Harness {
 void run(
   void Function(FakeAsync async, Harness h) body, {
   bool connected = false,
+  bool freeDrive = false,
 }) {
   FakeAsync().run((async) {
-    final h = Harness(connected: connected);
+    final h = Harness(connected: connected, freeDrive: freeDrive);
     async.flushMicrotasks();
     body(async, h);
     unawaited(h.controller.end());
@@ -207,6 +229,90 @@ void main() {
       h.car(async, 'setMuted', true);
       expect(h.controller.muted, isTrue);
       expect((h.channel.of('trip').last! as Map)['muted'], isTrue);
+    });
+  });
+
+  test('with free drive, a car is shown where you are with no trip', () {
+    run(freeDrive: true, (async, h) {
+      expect(h.location.listening, isFalse);
+      h.car(async, 'connected');
+      expect(h.location.listening, isTrue);
+      expect(h.location.modes, [NavigationMode.driving]);
+      h.matcher.answer = const MatchedPosition(
+        lat: 42.501,
+        lng: 1.521,
+        kind: MatchKind.matched,
+        heading: 80,
+      );
+      h.location.send(fakeFix(42.5, 1.52, speed: 12));
+      async.flushMicrotasks();
+      expect(h.channel.of('here'), [
+        null,
+        {'lat': 42.501, 'lng': 1.521, 'bearing': 80.0, 'speed': 12.0},
+      ]);
+      // A trip takes its place.
+      h.start(async);
+      expect(h.channel.of('here').last, isNull);
+    });
+  });
+
+  test('free drive stops taking fixes as the car goes', () {
+    run(freeDrive: true, (async, h) {
+      h.car(async, 'connected');
+      h.car(async, 'disconnected');
+      expect(h.location.listening, isFalse);
+      unawaited(h.controller.end());
+      async.flushMicrotasks();
+      expect(h.location.listening, isFalse);
+    });
+  });
+
+  test('without free drive, no fixes are taken for the car', () {
+    run((async, h) {
+      h.car(async, 'connected');
+      expect(h.location.listening, isFalse);
+      expect(h.channel.of('here'), isEmpty);
+    });
+  });
+
+  test("the car is offered places, and what it chooses is driven to", () {
+    run((async, h) {
+      unawaited(
+        h.recents.record(
+          const Place(
+            id: 'r1',
+            kind: 'poi',
+            name: 'Recent one',
+            center: LngLat(1.6, 42.5),
+          ),
+        ),
+      );
+      h.car(async, 'connected');
+      final places = h.channel.of('places').last! as Map;
+      expect((places['recent'] as List).single, {
+        'id': 'recent/r1',
+        'name': 'Recent one',
+      });
+      h.car(async, 'go', 'recent/r1');
+      h.routes.asked.single.answer.complete([h.route]);
+      async.flushMicrotasks();
+      expect(h.controller.state, NavigationState.acquiring);
+      expect(h.channel.of('trip').last, isNotNull);
+    });
+  });
+
+  test('places stop with the car', () {
+    run((async, h) {
+      h.car(async, 'connected');
+      h.car(async, 'disconnected');
+      final sent = h.channel.sent.length;
+      unawaited(
+        h.recents.record(
+          const Place(id: 'r1', kind: 'poi', center: LngLat(1.6, 42.5)),
+        ),
+      );
+      async.flushMicrotasks();
+      expect(h.channel.sent, hasLength(sent));
     });
   });
 }

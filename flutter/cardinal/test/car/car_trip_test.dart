@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cardinal/carplay/car_trip.dart';
+import 'package:cardinal/car/car_trip.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/l10n/app_localizations.dart';
 import 'package:cardinal/navigation/maneuver_icon.dart';
@@ -121,6 +121,9 @@ void main() {
       expect(trip['state'], 'onRoute');
       expect(trip['instruction'], 'Turn right onto Pine Street');
       expect(trip['step'], 3);
+      expect(trip['maneuver'], 'turn');
+      expect(trip['modifier'], 'right');
+      expect(trip.containsKey('drivingSide'), isTrue);
       expect(
         trip['glyph'],
         maneuverIcon(ManeuverType.turn, ManeuverModifier.right)!.codePoint,
