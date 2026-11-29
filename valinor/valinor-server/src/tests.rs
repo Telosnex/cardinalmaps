@@ -664,3 +664,29 @@ async fn serves_map_matching() {
     assert!(!response["edges"].as_array().unwrap().is_empty());
     assert!(response["matched_points"].is_array());
 }
+
+#[test]
+fn reads_the_feed_list_from_a_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("feeds.txt");
+    std::fs::write(&file, "us-a\n\n  us-b  \n").unwrap();
+    assert_eq!(super::feeds_from_file(&file).unwrap(), ["us-a", "us-b"]);
+    std::fs::write(&file, "\n \n").unwrap();
+    assert!(
+        super::feeds_from_file(&file).is_err(),
+        "an empty list is a mistake"
+    );
+    let given = cli(&["--config=c.json", "--transit-feeds-file=/x/feeds.txt"]);
+    assert_eq!(
+        given.transit_feeds_file.as_deref(),
+        Some(Path::new("/x/feeds.txt"))
+    );
+    let both = cli(&[
+        "--config=c.json",
+        "--transit-build=/nowhere",
+        "--transit-feeds=a",
+        "--transit-feeds-file=/x/feeds.txt",
+    ]);
+    let error = open_transit(&both, &[]).err().expect("both is an error");
+    assert!(error.to_string().contains("not both"), "{error}");
+}

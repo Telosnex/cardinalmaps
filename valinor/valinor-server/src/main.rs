@@ -72,6 +72,11 @@ struct Cli {
     #[arg(env, long, default_value = "")]
     transit_feeds: FeedList,
 
+    /// A file of feed IDs to load, one per line, instead of `--transit-feeds`
+    /// (a planet's list is too long for a command line).
+    #[arg(env, long)]
+    transit_feeds_file: Option<PathBuf>,
+
     /// A directory for transit windows' time grids, which are then mapped rather than on the
     /// heap: most of a planet's window. Use a fast local disk; the files are unlinked once mapped.
     #[arg(env, long)]
@@ -131,12 +136,38 @@ fn tile_sets(cli: &Cli, config: &RouterConfig) -> anyhow::Result<Vec<PathBuf>> {
     }
 }
 
+/// Feed IDs from a file, one per line; blank lines are skipped.
+fn feeds_from_file(file: &Path) -> anyhow::Result<Vec<String>> {
+    let text = std::fs::read_to_string(file)
+        .with_context(|| format!("read the feed list {}", file.display()))?;
+    let feeds: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if feeds.is_empty() {
+        bail!("the feed list {} names no feeds", file.display());
+    }
+    Ok(feeds)
+}
+
 /// Opens transit, if a build was given, over the same tile sets as the router.
 fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::Transit>> {
     let Some(path) = cli.transit_build.as_deref() else {
         return Ok(None);
     };
-    let feeds = (!cli.transit_feeds.is_empty()).then_some(cli.transit_feeds.as_slice());
+    if cli.transit_feeds_file.is_some() && !cli.transit_feeds.is_empty() {
+        bail!("give --transit-feeds or --transit-feeds-file, not both");
+    }
+    let from_file = match cli.transit_feeds_file.as_deref() {
+        Some(file) => Some(feeds_from_file(file)?),
+        None => None,
+    };
+    let feeds = match &from_file {
+        Some(list) => Some(list.as_slice()),
+        None => (!cli.transit_feeds.is_empty()).then_some(cli.transit_feeds.as_slice()),
+    };
     let build = TransitBuild::load(path, feeds)
         .with_context(|| format!("load the transit build {}", path.display()))?;
     // Absent tiles are expected for a device's partial download, not for a server.

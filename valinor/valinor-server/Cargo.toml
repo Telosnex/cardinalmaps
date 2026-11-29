@@ -23,6 +23,7 @@ valinor-transit-plan = { path = "../valinor-transit-plan" }
 
 [dev-dependencies]
 prost = { workspace = true }
+tempfile = { workspace = true }
 tower = { workspace = true }
 valinor-gtfs = { path = "../valinor-gtfs" }
 valinor-transit-plan = { path = "../valinor-transit-plan", features = ["test-support"] }
