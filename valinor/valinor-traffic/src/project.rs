@@ -5,15 +5,20 @@
 //! checked against the stop's position, and otherwise by projecting the stop's position forward
 //! from the previous stop.
 //!
-//! A report is projected only onto the part of the shape its `current_stop_sequence` allows.
-//! In King County Metro's feed that field names the *next* stop, including when the status is
-//! `STOPPED_AT`: a stopped bus is at the stop before the one named (a median of 13 m from it,
-//! against hundreds of meters from the named one). So a report naming stop `j` lies between
-//! stops `j - 1` and `j`, and a stopped one is at stop `j - 1`.
+//! A report is projected only onto the part of the shape its `current_stop_sequence` allows:
+//! a report naming stop `j` lies between stops `j - 1` and `j` (with slack), whether it is in
+//! transit to `j`, incoming at it, or stopped at it.
+//!
+//! Which stop a `STOPPED_AT` report is at depends on the feed ([`StoppedAtStop`], from its
+//! [profile](crate::feed_profile)). The spec says the named one, and Metro Transit
+//! (Minneapolis) follows it (a median of 16 m from it, against 296 m from the one before). King
+//! County Metro's sequence names the *next* stop even when stopped: a stopped bus there is at
+//! stop `j - 1` (a median of 13 m from it, against hundreds of meters from the named one).
 
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 
+use crate::feed_profile::StoppedAtStop;
 use crate::gtfs::{Shape, Trip};
 use crate::polyline::{Polyline, Projection, distance_m};
 use crate::vehicle_positions::Report;
@@ -110,8 +115,9 @@ pub struct PlacedReport {
     pub report: Report,
     /// The index (into the trip's stops) of the next stop: the one the report names.
     pub next_stop: Option<usize>,
-    /// The index of the stop the vehicle is stopped at (`STOPPED_AT`, corrected to the stop
-    /// before the one named). `None` when not stopped, or when stopped before the first stop.
+    /// The index of the stop the vehicle is stopped at (`STOPPED_AT`, the named stop or the
+    /// one before it as the feed's [`StoppedAtStop`] says). `None` when not stopped, or when
+    /// stopped before the first stop.
     pub at_stop: Option<usize>,
     /// Meters along the shape and from it, when placed.
     pub along_m: Option<f64>,
@@ -232,13 +238,14 @@ fn window(stops: &[PlacedStop], next: usize, line: &Polyline, slack: f64) -> (f6
 }
 
 /// Places one trip instance's reports (sorted by time) along its shape's line,
-/// given the trip's placed stops.
+/// given the trip's placed stops and which stop the feed's `STOPPED_AT` reports are at.
 pub fn place_reports(
     trip: &Trip,
     line: &Polyline,
     stops: &[PlacedStop],
     reports: &[Report],
     settings: &ProjectSettings,
+    stopped_at_stop: StoppedAtStop,
 ) -> Vec<PlacedReport> {
     let mut out = Vec::with_capacity(reports.len());
     let mut farthest: Option<f64> = None;
@@ -263,7 +270,10 @@ pub fn place_reports(
         };
         placed.next_stop = Some(next);
         if report.stopped {
-            placed.at_stop = next.checked_sub(1);
+            placed.at_stop = match stopped_at_stop {
+                StoppedAtStop::Named => Some(next),
+                StoppedAtStop::Previous => next.checked_sub(1),
+            };
         }
         let (lo, hi) = window(stops, next, line, settings.window_slack_m);
         // Near ties go to the pass closest to where the vehicle last was.
@@ -454,7 +464,14 @@ mod tests {
                 stopped: false,
             },
         ];
-        let placed = place_reports(&trip, &line, &stops, &reports, &settings);
+        let placed = place_reports(
+            &trip,
+            &line,
+            &stops,
+            &reports,
+            &settings,
+            StoppedAtStop::Previous,
+        );
         assert!((placed[0].along_m.unwrap() - half / 2.0).abs() < 0.5);
         assert_eq!(placed[0].at_stop, None);
         assert_eq!((placed[1].next_stop, placed[1].at_stop), (Some(2), Some(1)));
@@ -464,6 +481,30 @@ mod tests {
         assert_eq!(placed[4].reject, Some(Reject::UnknownStop));
         assert_eq!(placed[5].reject, Some(Reject::OffShape));
         assert!(placed[..4].iter().all(|p| p.reject.is_none()));
+    }
+
+    #[test]
+    fn stopped_at_follows_the_feeds_convention() {
+        let (shape, line, trip, positions) = out_and_back();
+        let settings = ProjectSettings::default();
+        let stops = place_stops(&trip, &shape, &line, &positions, &settings);
+        // Stopped at b, the north end; and stopped at a, the first stop.
+        let at_b_naming = |seq| report(10, 2.0 * STEP, Some(seq), true);
+        let place =
+            |reports: &[Report], c| place_reports(&trip, &line, &stops, reports, &settings, c);
+        // The spec: the sequence names b itself.
+        let spec = place(&[at_b_naming(2)], StoppedAtStop::Named);
+        assert_eq!((spec[0].next_stop, spec[0].at_stop), (Some(1), Some(1)));
+        assert_eq!(spec[0].reject, None);
+        // The first stop is a stop like any other here.
+        let first = place(&[report(0, 0.0, Some(1), true)], StoppedAtStop::Named);
+        assert_eq!((first[0].at_stop, first[0].reject), (Some(0), None));
+        // King County Metro: it names c, the next one.
+        let kcm = place(&[at_b_naming(3)], StoppedAtStop::Previous);
+        assert_eq!((kcm[0].next_stop, kcm[0].at_stop), (Some(2), Some(1)));
+        // Either way a report in transit is at no stop.
+        let moving = place(&[report(0, STEP, Some(2), false)], StoppedAtStop::Named);
+        assert_eq!(moving[0].at_stop, None);
     }
 
     #[test]
@@ -477,7 +518,14 @@ mod tests {
             report(10, STEP, Some(2), false),
             report(20, STEP * 1.9, Some(2), false),
         ];
-        let placed = place_reports(&trip, &line, &stops, &reports, &settings);
+        let placed = place_reports(
+            &trip,
+            &line,
+            &stops,
+            &reports,
+            &settings,
+            StoppedAtStop::Previous,
+        );
         assert_eq!(placed[1].reject, Some(Reject::Backwards));
         assert_eq!(placed[2].reject, None);
     }
@@ -493,6 +541,7 @@ mod tests {
             &stops,
             &[report(0, 0.0, Some(1), true)],
             &settings,
+            StoppedAtStop::Previous,
         );
         assert_eq!((placed[0].next_stop, placed[0].at_stop), (Some(0), None));
         assert_eq!(placed[0].reject, None);

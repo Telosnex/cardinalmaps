@@ -57,22 +57,29 @@ fn read_bus_lanes(path: &Path) -> anyhow::Result<HashMap<u64, LaneSide>> {
     Ok(lanes)
 }
 
+/// Whether an edge has a bus lane, by `bus-lane-ways.sh`'s list (none without one).
+pub(crate) fn bus_lane_predicate(
+    bus_lane_ways: Option<&Path>,
+) -> anyhow::Result<impl Fn(&EdgeSpan) -> bool + Sync> {
+    let lanes = bus_lane_ways
+        .map(read_bus_lanes)
+        .transpose()?
+        .unwrap_or_default();
+    Ok(move |e: &EdgeSpan| match lanes.get(&e.way_id) {
+        Some(LaneSide::Both) => true,
+        Some(LaneSide::Forward) => e.way_forward,
+        Some(LaneSide::Backward) => !e.way_forward,
+        None => false,
+    })
+}
+
 pub(crate) fn run(
     shape_edges: &Path,
     travel_times: &Path,
     bus_lane_ways: Option<&Path>,
     out: &Path,
 ) -> anyhow::Result<()> {
-    let lanes = bus_lane_ways
-        .map(read_bus_lanes)
-        .transpose()?
-        .unwrap_or_default();
-    let bus_lane = |e: &EdgeSpan| match lanes.get(&e.way_id) {
-        Some(LaneSide::Both) => true,
-        Some(LaneSide::Forward) => e.way_forward,
-        Some(LaneSide::Backward) => !e.way_forward,
-        None => false,
-    };
+    let bus_lane = bus_lane_predicate(bus_lane_ways)?;
     let edges = read_shape_edges(shape_edges).context("reading shape edges")?;
     let mut ids: Vec<String> = edges.keys().cloned().collect();
     ids.sort();

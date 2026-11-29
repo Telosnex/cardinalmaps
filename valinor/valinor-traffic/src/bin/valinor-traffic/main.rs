@@ -1,11 +1,15 @@
 //! Prototype pipeline for traffic speeds from historical GTFS-realtime vehicle positions.
 //!
+//! - `profile-feed` measures a feed's conventions, for the stages below that take
+//!   `--feed-profile` ([`profile_feed`]).
 //! - `match-shapes` matches each bus shape to the routing graph ([`match_shapes`]).
 //! - `project-pings` places stops and vehicle reports along their trip's shape
 //!   ([`project_pings`]).
 //! - `travel-times` turns placed reports into per-edge travel times by time bin, with dwell
 //!   taken out and near-side signal delay kept ([`travel_times`]).
 //! - `ratios` turns those into congestion ratios per 200 m stretch and time bin ([`ratios`]).
+//! - `passages` keeps every run's passage of every stretch instead, raw, one file per day, or
+//!   of every road segment shared by the shapes along it (`--units road`) ([`passages`]).
 //! - `write-speeds` writes a copy of a tile set with predicted speeds from them
 //!   ([`write_speeds`]).
 //! - `fit-separated` fits the separated model's regression on bus stretches
@@ -17,6 +21,8 @@
 mod control_facts;
 mod fit_separated;
 mod match_shapes;
+mod passages;
+mod profile_feed;
 mod project_pings;
 mod ratios;
 mod tile_facts;
@@ -38,11 +44,26 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Measure a vehicle-positions feed against its static feed, and infer the conventions
+    /// (stop sequence at a stop, where dwell comes from) the later stages follow.
+    ProfileFeed {
+        /// An unpacked static GTFS feed; repeat it for several versions of one agency's feed
+        /// (each realtime trip resolves to the version in force on its service date).
+        #[arg(long, required = true)]
+        gtfs: Vec<PathBuf>,
+        /// Where to write `feed_profile.json` and `feed_profile.txt`.
+        #[arg(long)]
+        out: PathBuf,
+        /// gtfsrt.io vehicle-positions Parquet files, one per day (a few days are enough).
+        #[arg(required = true)]
+        positions: Vec<PathBuf>,
+    },
     /// Match each bus shape to the routing graph.
     MatchShapes {
-        /// An unpacked static GTFS feed.
-        #[arg(long)]
-        gtfs: PathBuf,
+        /// An unpacked static GTFS feed; repeat it for several versions of one agency's feed
+        /// (each realtime trip resolves to the version in force on its service date).
+        #[arg(long, required = true)]
+        gtfs: Vec<PathBuf>,
         /// The tile set's `valhalla.json` (for its `meili` section).
         #[arg(long)]
         valhalla_json: PathBuf,
@@ -64,9 +85,13 @@ enum Command {
     },
     /// Place each trip's stops, and each vehicle report, along the trip's shape.
     ProjectPings {
-        /// An unpacked static GTFS feed.
+        /// An unpacked static GTFS feed; repeat it for several versions of one agency's feed
+        /// (each realtime trip resolves to the version in force on its service date).
+        #[arg(long, required = true)]
+        gtfs: Vec<PathBuf>,
+        /// `profile-feed`'s `feed_profile.json`, for the feed's conventions.
         #[arg(long)]
-        gtfs: PathBuf,
+        feed_profile: PathBuf,
         /// Where to write `stops.parquet` and `pings/<day>.parquet`.
         #[arg(long)]
         out: PathBuf,
@@ -82,6 +107,9 @@ enum Command {
         /// `project-pings`' output directory.
         #[arg(long)]
         projected: PathBuf,
+        /// `profile-feed`'s `feed_profile.json`, for the feed's conventions.
+        #[arg(long)]
+        feed_profile: PathBuf,
         /// The agency's time zone, for time bins.
         #[arg(long)]
         time_zone: String,
@@ -101,6 +129,36 @@ enum Command {
         /// their own.
         #[arg(long)]
         bus_lane_ways: Option<PathBuf>,
+        /// Where to write the outputs.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Every run's passage of every stretch it covers whole, raw, one file per day.
+    Passages {
+        /// `match-shapes`' `shape_edges.csv`.
+        #[arg(long)]
+        shape_edges: PathBuf,
+        /// `project-pings`' output directory.
+        #[arg(long)]
+        projected: PathBuf,
+        /// `profile-feed`'s `feed_profile.json`, for the feed's conventions.
+        #[arg(long)]
+        feed_profile: PathBuf,
+        /// The agency's time zone, for the passages' local weekday and hour.
+        #[arg(long)]
+        time_zone: String,
+        /// `scripts/bus-lane-ways.sh` output, to break stretches where buses have a lane of
+        /// their own (as `ratios` does; give it the same list).
+        #[arg(long)]
+        bus_lane_ways: Option<PathBuf>,
+        /// Days processed at once (default: the cores, at most 8; each holds a day's
+        /// passages in memory).
+        #[arg(long)]
+        threads: Option<NonZeroUsize>,
+        /// What passages are over: each shape's stretches, or road segments shared by every
+        /// shape along them.
+        #[arg(long, value_enum, default_value_t = passages::Units::Stretch)]
+        units: passages::Units,
         /// Where to write the outputs.
         #[arg(long)]
         out: PathBuf,
@@ -217,6 +275,7 @@ enum Command {
     },
 }
 
+#[expect(clippy::too_many_lines, reason = "one match arm per subcommand")]
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -225,6 +284,11 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
     match Cli::parse().command {
+        Command::ProfileFeed {
+            gtfs,
+            out,
+            positions,
+        } => profile_feed::run(&gtfs, &out, &positions),
         Command::MatchShapes {
             gtfs,
             valhalla_json,
@@ -236,21 +300,42 @@ fn main() -> anyhow::Result<()> {
         } => match_shapes::run(&gtfs, &valhalla_json, tiles, &out, &shapes, threads, worst),
         Command::ProjectPings {
             gtfs,
+            feed_profile,
             out,
             positions,
-        } => project_pings::run(&gtfs, &out, &positions),
+        } => project_pings::run(&gtfs, &feed_profile, &out, &positions),
         Command::TravelTimes {
             shape_edges,
             projected,
+            feed_profile,
             time_zone,
             out,
-        } => travel_times::run(&shape_edges, &projected, &time_zone, &out),
+        } => travel_times::run(&shape_edges, &projected, &feed_profile, &time_zone, &out),
         Command::Ratios {
             shape_edges,
             travel_times,
             bus_lane_ways,
             out,
         } => ratios::run(&shape_edges, &travel_times, bus_lane_ways.as_deref(), &out),
+        Command::Passages {
+            shape_edges,
+            projected,
+            feed_profile,
+            time_zone,
+            bus_lane_ways,
+            threads,
+            units,
+            out,
+        } => passages::run(
+            &shape_edges,
+            &projected,
+            &feed_profile,
+            &time_zone,
+            bus_lane_ways.as_deref(),
+            threads,
+            units,
+            &out,
+        ),
         Command::WriteSpeeds {
             tiles,
             ratios,

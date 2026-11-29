@@ -1,6 +1,7 @@
 //! `travel-times`: per-edge bus travel times by time bin, dwell and stop penalties taken out
 //! (see `valinor_traffic::travel_times`), from `project-pings` output and `match-shapes`'
-//! `shape_edges.csv`.
+//! `shape_edges.csv`. Dwell is the feed's `STOPPED_AT` flag or the stop-zone rule, as the feed
+//! profile says (`valinor_traffic::dwell`).
 //!
 //! Writes:
 //! - `edge_times.parquet`: per shape, matched edge, and time bin;
@@ -28,6 +29,8 @@ use arrow_array::{Array, ArrayRef, RecordBatch};
 use jiff::tz::TimeZone;
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use valinor_traffic::dwell::{self, Agreement};
+use valinor_traffic::feed_profile::{Dwell, read_conventions};
 use valinor_traffic::shape_edges::read_shape_edges;
 use valinor_traffic::travel_times::{
     Accumulator, MAX_GAP_S, PROFILE_BINS, RunReport, SIGNAL_CLASSES, ShapeModel, TravelTimes,
@@ -38,13 +41,129 @@ use crate::project_pings::write_parquet;
 /// A trip's first and last stops, in meters along its shape.
 type TripSpan = (f64, f64);
 
+/// Every shape's model, and what placing a day's reports on them needs.
+pub(crate) struct Shapes {
+    /// Shape IDs, sorted; a shape's index is its position here.
+    pub(crate) ids: Vec<String>,
+    pub(crate) models: Vec<ShapeModel>,
+    index: HashMap<String, usize>,
+    /// Each trip's shape ID and span.
+    trips: HashMap<String, (String, TripSpan)>,
+}
+
+/// Which trip instance and vehicle a run is of, as the reports name them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RunKey<'a> {
+    pub(crate) start_date: &'a str,
+    pub(crate) trip_id: &'a str,
+    pub(crate) vehicle_id: &'a str,
+}
+
 pub(crate) fn run(
     shape_edges: &Path,
     projected: &Path,
+    feed_profile: &Path,
     time_zone: &str,
     out: &Path,
 ) -> anyhow::Result<()> {
     let tz = TimeZone::get(time_zone).with_context(|| format!("time zone {time_zone}"))?;
+    let conventions = read_conventions(feed_profile)?;
+    tracing::info!("dwell: {:?}", conventions.dwell);
+    let Shapes {
+        ids,
+        models,
+        index,
+        trips,
+    } = read_shapes(shape_edges, projected)?;
+    let mut acc = Accumulator::new(models, tz);
+
+    let mut buf = Vec::new();
+    let mut agreement = Agreement::default();
+    for day in &day_files(projected)? {
+        for_each_run(day, &index, &trips, |shape, _, run| {
+            let stops = &acc.shapes()[shape].stops;
+            let run = dwell::apply(&conventions.dwell, run, stops, &mut buf, &mut agreement);
+            acc.add_run(shape, run);
+        })
+        .with_context(|| format!("reading {}", day.display()))?;
+        tracing::info!(
+            "{}: {} runs, {} reports so far",
+            day.display(),
+            acc.runs,
+            acc.reports
+        );
+    }
+    if acc.unbinned > 0 {
+        tracing::warn!("{} passages had no time bin", acc.unbinned);
+    }
+    log_agreement(&conventions.dwell, &agreement);
+
+    let result = acc.finish();
+    std::fs::create_dir_all(out)?;
+    write_calibration(&out.join("calibration.csv"), &result)?;
+    write_stops(&out.join("stops.csv"), &ids, &result)?;
+    write_signals(&out.join("signals.csv"), &result)?;
+    write_signal_passes(&out.join("signal_passes.csv"), &ids, &result)?;
+    write_parquet(
+        &out.join("edge_times.parquet"),
+        &edge_batch(&ids, acc.shapes(), &result)?,
+    )?;
+    let floored = result.edges.iter().filter(|e| e.floor_s > 0.0).count();
+    tracing::info!(
+        "{} edge-bin times, {floored} with near-side signal delay added back",
+        result.edges.len()
+    );
+    Ok(())
+}
+
+/// Logs how the stop-zone rule agreed with the feed's flags, when it was used.
+pub(crate) fn log_agreement(dwell: &Dwell, a: &Agreement) {
+    if matches!(dwell, Dwell::StopZone(_)) {
+        tracing::info!(
+            "stop-zone dwell: {} of {} run reports marked; the feed flagged {}, {} of them marked",
+            a.zoned,
+            a.reports,
+            a.flagged,
+            a.both
+        );
+    }
+}
+
+/// `project-pings`' day files, `pings/<day>.parquet`, in order.
+pub(crate) fn day_files(projected: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut days: Vec<PathBuf> = std::fs::read_dir(projected.join("pings"))?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<Result<_, _>>()?;
+    days.retain(|p| p.extension().is_some_and(|e| e == "parquet"));
+    days.sort();
+    Ok(days)
+}
+
+impl Shapes {
+    /// Calls `f` with every run of a day's reports, as [`for_each_run`] does.
+    pub(crate) fn for_each_run(
+        &self,
+        path: &Path,
+        f: impl FnMut(usize, RunKey<'_>, &[RunReport]),
+    ) -> anyhow::Result<()> {
+        for_each_run(path, &self.index, &self.trips, f)
+    }
+
+    /// How many trips use each shape (in `ids` order).
+    pub(crate) fn trips_per_shape(&self) -> Vec<u64> {
+        let mut n = vec![0u64; self.ids.len()];
+        for (shape_id, _) in self.trips.values() {
+            if let Some(&i) = self.index.get(shape_id) {
+                n[i] += 1;
+            }
+        }
+        n
+    }
+}
+
+/// The shapes' models (edges, and stops from `project-pings`' `stops.parquet`), and each
+/// trip's shape and span.
+pub(crate) fn read_shapes(shape_edges: &Path, projected: &Path) -> anyhow::Result<Shapes> {
     let mut edges = read_shape_edges(shape_edges).context("reading shape edges")?;
 
     // Stops per shape, and each trip's span, from project-pings' stops.
@@ -99,43 +218,12 @@ pub(crate) fn run(
             ShapeModel::new(edges.remove(id).unwrap_or_default(), stops_m)
         })
         .collect();
-    let mut acc = Accumulator::new(models, tz);
-
-    let mut days: Vec<PathBuf> = std::fs::read_dir(projected.join("pings"))?
-        .map(|e| e.map(|e| e.path()))
-        .collect::<Result<_, _>>()?;
-    days.retain(|p| p.extension().is_some_and(|e| e == "parquet"));
-    days.sort();
-    for day in &days {
-        add_day(&mut acc, day, &index, &trips)
-            .with_context(|| format!("reading {}", day.display()))?;
-        tracing::info!(
-            "{}: {} runs, {} reports so far",
-            day.display(),
-            acc.runs,
-            acc.reports
-        );
-    }
-    if acc.unbinned > 0 {
-        tracing::warn!("{} passages had no time bin", acc.unbinned);
-    }
-
-    let result = acc.finish();
-    std::fs::create_dir_all(out)?;
-    write_calibration(&out.join("calibration.csv"), &result)?;
-    write_stops(&out.join("stops.csv"), &ids, &result)?;
-    write_signals(&out.join("signals.csv"), &result)?;
-    write_signal_passes(&out.join("signal_passes.csv"), &ids, &result)?;
-    write_parquet(
-        &out.join("edge_times.parquet"),
-        &edge_batch(&ids, acc.shapes(), &result)?,
-    )?;
-    let floored = result.edges.iter().filter(|e| e.floor_s > 0.0).count();
-    tracing::info!(
-        "{} edge-bin times, {floored} with near-side signal delay added back",
-        result.edges.len()
-    );
-    Ok(())
+    Ok(Shapes {
+        ids,
+        models,
+        index,
+        trips,
+    })
 }
 
 fn column(batch: &RecordBatch, name: &str) -> anyhow::Result<ArrayRef> {
@@ -152,13 +240,16 @@ fn string_column(batch: &RecordBatch, name: &str) -> anyhow::Result<arrow_array:
         .ok_or_else(|| anyhow!("column {name} isn't a string"))
 }
 
-/// Adds a day's runs. Relies on `project-pings` writing each trip instance's reports together
-/// and in time order, and checks that it did.
-fn add_day(
-    acc: &mut Accumulator,
+/// Calls `f` with every run of a day's reports on a known shape: the shape's index, the trip
+/// instance and vehicle, and the run's reports. A run ends at a gap of more than [`MAX_GAP_S`],
+/// a rejected or unplaced report, or a report outside the trip's first and last stops. Relies
+/// on `project-pings` writing each trip instance's reports together and in time order, and
+/// checks that it did.
+fn for_each_run(
     path: &Path,
     index: &HashMap<String, usize>,
     trips: &HashMap<String, (String, TripSpan)>,
+    mut f: impl FnMut(usize, RunKey<'_>, &[RunReport]),
 ) -> anyhow::Result<()> {
     let file = File::open(path)?;
     let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
@@ -179,12 +270,18 @@ fn add_day(
     let mut shape: Option<usize> = None;
     let mut span: TripSpan = (0.0, 0.0);
     let mut last_ts: Option<i64> = None;
-    let flush = |acc: &mut Accumulator, run: &mut Vec<RunReport>, shape: Option<usize>| {
-        if let Some(s) = shape {
-            acc.add_run(s, run);
-        }
-        run.clear();
-    };
+    let mut flush =
+        |key: &Option<(String, String, String)>, run: &mut Vec<RunReport>, shape: Option<usize>| {
+            if let (Some(s), Some((d, t, v))) = (shape, key) {
+                let key = RunKey {
+                    start_date: d,
+                    trip_id: t,
+                    vehicle_id: v,
+                };
+                f(s, key, run);
+            }
+            run.clear();
+        };
     for batch in reader {
         let batch = batch?;
         let date = string_column(&batch, "start_date")?;
@@ -202,7 +299,7 @@ fn add_day(
                 d == date.value(i) && t == trip.value(i) && v == vehicle.value(i)
             });
             if !same {
-                flush(acc, &mut run, shape);
+                flush(&key, &mut run, shape);
                 key = Some((
                     date.value(i).to_owned(),
                     trip.value(i).to_owned(),
@@ -223,7 +320,7 @@ fn add_day(
             }
             // A gap ends a run.
             if last_ts.is_some_and(|l| t - l > MAX_GAP_S) {
-                flush(acc, &mut run, shape);
+                flush(&key, &mut run, shape);
             }
             last_ts = Some(t);
             let placed = !reject.is_valid(i) && along.is_valid(i);
@@ -231,7 +328,7 @@ fn add_day(
             // A rejected report ends a run; so does leaving the stretch between the trip's
             // first and last stops (layovers at either end aren't traffic).
             if !placed || a <= span.0 || a >= span.1 {
-                flush(acc, &mut run, shape);
+                flush(&key, &mut run, shape);
                 continue;
             }
             run.push(RunReport {
@@ -241,7 +338,7 @@ fn add_day(
             });
         }
     }
-    flush(acc, &mut run, shape);
+    flush(&key, &mut run, shape);
     Ok(())
 }
 

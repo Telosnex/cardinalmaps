@@ -5,6 +5,11 @@
 //! - `stops.parquet`: every bus trip's stops, placed along its shape;
 //! - `pings/<day>.parquet`: every deduplicated report of each day, placed (or with the reason
 //!   it wasn't), one file per input file, named after it.
+//!
+//! Given several versions of the static feed, trip IDs in both files are the version-qualified
+//! keys a trip instance resolved to on its service date (`valinor_traffic::gtfs::FeedSet`), so
+//! later stages join them to the right version's stops and shape; with one feed they are the
+//! feed's own.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
@@ -19,7 +24,8 @@ use arrow_array::{ArrayRef, RecordBatch};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::{Compression, ZstdLevel};
 use parquet::file::properties::WriterProperties;
-use valinor_traffic::gtfs::{Feed, read_feed};
+use valinor_traffic::feed_profile::{StoppedAtStop, read_conventions};
+use valinor_traffic::gtfs::{Feed, FeedSet, service_date};
 use valinor_traffic::polyline::Polyline;
 use valinor_traffic::project::{
     PlacedReport, PlacedStop, ProjectSettings, Reject, place_reports, place_stops,
@@ -27,10 +33,17 @@ use valinor_traffic::project::{
 use valinor_traffic::shape_match::MatchSettings;
 use valinor_traffic::vehicle_positions::{TripInstance, read_day};
 
-pub(crate) fn run(gtfs: &Path, out: &Path, positions: &[PathBuf]) -> anyhow::Result<()> {
-    let feed = read_feed(gtfs).context("reading the GTFS feed")?;
+pub(crate) fn run(
+    gtfs: &[PathBuf],
+    feed_profile: &Path,
+    out: &Path,
+    positions: &[PathBuf],
+) -> anyhow::Result<()> {
+    let stopped_at_stop: StoppedAtStop = read_conventions(feed_profile)?.stopped_at_stop;
+    let set = FeedSet::read(gtfs).context("reading the GTFS feed")?;
+    let feed = &set.feed;
     tracing::info!(
-        "{} bus shapes, {} bus trips",
+        "{} bus shapes, {} bus trips; STOPPED_AT is at the {stopped_at_stop:?} stop",
         feed.shapes.len(),
         feed.trips.len()
     );
@@ -59,7 +72,7 @@ pub(crate) fn run(gtfs: &Path, out: &Path, positions: &[PathBuf]) -> anyhow::Res
         .collect();
 
     std::fs::create_dir_all(out.join("pings"))?;
-    write_parquet(&out.join("stops.parquet"), &stops_batch(&feed, &stops)?)?;
+    write_parquet(&out.join("stops.parquet"), &stops_batch(&set, &stops)?)?;
 
     for path in positions {
         let name = path
@@ -71,13 +84,17 @@ pub(crate) fn run(gtfs: &Path, out: &Path, positions: &[PathBuf]) -> anyhow::Res
         let mut rejects: BTreeMap<&'static str, usize> = BTreeMap::new();
         let (mut reports, mut stopped) = (0usize, 0usize);
         for (instance, day_reports) in &day.instances {
-            let placed: Vec<PlacedReport> = match feed.trips.get(&instance.trip_id) {
-                Some(trip) => place_reports(
+            let date = service_date(&instance.start_date, name);
+            let key = set.trip_key(&instance.trip_id, &date);
+            let trip = key.as_deref().and_then(|k| feed.trips.get_key_value(k));
+            let placed: Vec<PlacedReport> = match trip {
+                Some((key, trip)) => place_reports(
                     trip,
                     &lines[trip.shape],
-                    &stops[instance.trip_id.as_str()],
+                    &stops[key.as_str()],
                     day_reports,
                     &settings,
+                    stopped_at_stop,
                 ),
                 None => day_reports
                     .iter()
@@ -100,7 +117,7 @@ pub(crate) fn run(gtfs: &Path, out: &Path, positions: &[PathBuf]) -> anyhow::Res
                     *rejects.entry(r.as_str()).or_default() += 1;
                 }
             }
-            table.push(&feed, instance, &placed)?;
+            table.push(feed, instance, trip.map(|(k, _)| k.as_str()), &placed)?;
         }
         tracing::info!(
             "{name}: {} rows, {} incomplete, {} duplicates; {reports} reports, \
@@ -133,7 +150,11 @@ pub(crate) fn write_parquet(path: &Path, batch: &RecordBatch) -> anyhow::Result<
     Ok(())
 }
 
-fn stops_batch(feed: &Feed, stops: &HashMap<&str, Vec<PlacedStop>>) -> anyhow::Result<RecordBatch> {
+fn stops_batch(
+    set: &FeedSet,
+    stops: &HashMap<&str, Vec<PlacedStop>>,
+) -> anyhow::Result<RecordBatch> {
+    let feed = &set.feed;
     let mut trip_id = StringBuilder::new();
     let mut route_id = StringBuilder::new();
     let mut shape_id = StringBuilder::new();
@@ -157,7 +178,7 @@ fn stops_batch(feed: &Feed, stops: &HashMap<&str, Vec<PlacedStop>>) -> anyhow::R
             shape_id.append_value(&feed.shapes[trip.shape].shape_id);
             stop_index.append_value(index(i)?);
             stop_sequence.append_value(stop.stop_sequence);
-            stop_id.append_value(&stop.stop_id);
+            stop_id.append_value(set.raw_id(&stop.stop_id));
             shape_m.append_option(placed.along_m);
             offset_m.append_option(placed.offset_m);
             placement.append_value(placed.placement.as_str());
@@ -207,18 +228,22 @@ struct PingTable {
 }
 
 impl PingTable {
+    /// Adds a trip instance's reports, under the key its trip resolved to (`None` if it
+    /// didn't, when the instance's own trip ID is written).
     fn push(
         &mut self,
         feed: &Feed,
         instance: &TripInstance,
+        key: Option<&str>,
         placed: &[PlacedReport],
     ) -> anyhow::Result<()> {
-        let trip = feed.trips.get(&instance.trip_id);
+        let trip = key.and_then(|k| feed.trips.get(k));
+        let trip_id = key.unwrap_or(&instance.trip_id);
         let route = trip.map(|t| t.route_id.as_str());
         let shape = trip.map(|t| feed.shapes[t.shape].shape_id.as_str());
         for p in placed {
             self.start_date.append_value(&instance.start_date);
-            self.trip_id.append_value(&instance.trip_id);
+            self.trip_id.append_value(trip_id);
             self.vehicle_id.append_value(&instance.vehicle_id);
             self.route_id.append_option(route);
             self.shape_id.append_option(shape);

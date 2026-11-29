@@ -13,7 +13,9 @@
 //!
 //! # Dwell
 //!
-//! Reports flagged `STOPPED_AT` are dwell, and their time is dropped. By the same sampling
+//! Reports marked as dwell have their time dropped: those flagged `STOPPED_AT` where the feed's
+//! flag stands for a bus standing at a stop, otherwise those the stop-zone rule marks from
+//! positions (the feed's profile says which: see [`crate::dwell`]). By the same sampling
 //! argument this removes the mean dwell without bias, short dwells included: a dwell that falls
 //! between reports on one trip is caught on another. A flagged report's weight also covers a few
 //! seconds either side of the dwell, so in aggregate the slowing into and out of the stop goes
@@ -305,7 +307,8 @@ impl ShapeModel {
 pub struct RunReport {
     pub timestamp: i64,
     pub along_m: f64,
-    /// `STOPPED_AT`.
+    /// Dwell: `STOPPED_AT` as the feed sent it, until [`crate::dwell`] marks the run by the
+    /// feed's convention.
     pub stopped: bool,
 }
 
@@ -462,6 +465,100 @@ pub struct Accumulator {
     pub unbinned: u64,
 }
 
+/// What every use of a run starts from: each report's weight, the run's reach, and the
+/// distance range it covers.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RunFrame {
+    /// The time each report stands for: half the time to each neighbour.
+    pub(crate) weights: Vec<f64>,
+    /// The running maximum of the reports' distances (reports may step back a little).
+    pub(crate) reach: Vec<f64>,
+    /// The first report's distance, and the last's (capped at the reach).
+    pub(crate) lo: f64,
+    pub(crate) hi: f64,
+}
+
+impl RunFrame {
+    /// The frame of a run, or `None` if it goes nowhere (its last report isn't past its
+    /// first) or is empty.
+    pub(crate) fn new(run: &[RunReport]) -> Option<Self> {
+        let (first, last) = (run.first()?, run.last()?);
+        #[expect(clippy::cast_precision_loss, reason = "seconds within a run")]
+        let weights: Vec<f64> = (0..run.len())
+            .map(|i| {
+                let before = i
+                    .checked_sub(1)
+                    .map_or(0, |j| run[i].timestamp - run[j].timestamp);
+                let after = run.get(i + 1).map_or(0, |n| n.timestamp - run[i].timestamp);
+                (before + after) as f64 / 2.0
+            })
+            .collect();
+        let mut reach = Vec::with_capacity(run.len());
+        let mut far = f64::NEG_INFINITY;
+        for r in run {
+            far = far.max(r.along_m);
+            reach.push(far);
+        }
+        let lo = first.along_m;
+        let hi = last.along_m.min(far);
+        (hi > lo).then_some(Self {
+            weights,
+            reach,
+            lo,
+            hi,
+        })
+    }
+
+    /// The time at a distance along the run, interpolated between reports.
+    #[inline]
+    pub(crate) fn time_at(&self, run: &[RunReport], along_m: f64) -> i64 {
+        time_at(run, &self.reach, along_m)
+    }
+}
+
+/// The sampled time a run spends on one edge it covers whole.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct EdgeSample {
+    /// Summed weights of the reports on it that aren't `STOPPED_AT`, and of those that are.
+    pub(crate) unflagged_s: f64,
+    pub(crate) flagged_s: f64,
+    /// How many reports are on it.
+    pub(crate) reports: u32,
+}
+
+/// The edges a run covers whole, as the index of the first, and each one's sampled time.
+///
+/// An edge is covered whole when it starts after the run's first report and ends before its
+/// last; a report is on the edge whose `[start_m, end_m)` holds it (the later one, where two
+/// overlap).
+pub(crate) fn covered_edges(
+    edges: &[EdgeSpan],
+    run: &[RunReport],
+    frame: &RunFrame,
+) -> (usize, Vec<EdgeSample>) {
+    let first = edges.partition_point(|e| e.start_m <= frame.lo);
+    let last = edges.partition_point(|e| e.end_m < frame.hi);
+    if first >= last {
+        return (first, Vec::new());
+    }
+    let mut sums = vec![EdgeSample::default(); last - first];
+    for (r, &w) in run.iter().zip(&frame.weights) {
+        let j = edges.partition_point(|e| e.start_m <= r.along_m);
+        let Some(j) = j.checked_sub(1) else { continue };
+        if j < first || j >= last || r.along_m >= edges[j].end_m {
+            continue;
+        }
+        let cell = &mut sums[j - first];
+        cell.reports += 1;
+        if r.stopped {
+            cell.flagged_s += w;
+        } else {
+            cell.unflagged_s += w;
+        }
+    }
+    (first, sums)
+}
+
 /// The time at a distance along a run, interpolated between reports.
 /// `reach` is the running maximum of the reports' distances (reports may step back a little).
 fn time_at(run: &[RunReport], reach: &[f64], along_m: f64) -> i64 {
@@ -546,28 +643,15 @@ impl Accumulator {
         let model = &self.shapes[shape];
         let acc = &mut self.acc[shape];
 
-        // The time each report stands for: half the time to each neighbour.
-        #[expect(clippy::cast_precision_loss, reason = "seconds within a run")]
-        let weights: Vec<f64> = (0..run.len())
-            .map(|i| {
-                let before = i
-                    .checked_sub(1)
-                    .map_or(0, |j| run[i].timestamp - run[j].timestamp);
-                let after = run.get(i + 1).map_or(0, |n| n.timestamp - run[i].timestamp);
-                (before + after) as f64 / 2.0
-            })
-            .collect();
-        let mut reach = Vec::with_capacity(run.len());
-        let mut far = f64::NEG_INFINITY;
-        for r in run {
-            far = far.max(r.along_m);
-            reach.push(far);
-        }
-        let lo = run[0].along_m;
-        let hi = run[run.len() - 1].along_m.min(far);
-        if hi <= lo {
+        let Some(frame) = RunFrame::new(run) else {
             return;
-        }
+        };
+        let RunFrame {
+            ref weights,
+            ref reach,
+            lo,
+            hi,
+        } = frame;
         // Reports by distance, for windows.
         let mut by_along: Vec<usize> = (0..run.len()).collect();
         by_along.sort_by(|&a, &b| run[a].along_m.total_cmp(&run[b].along_m));
@@ -579,40 +663,23 @@ impl Accumulator {
         let tz = &self.tz;
         let mut unbinned = 0;
         let mut bin_at = |along: f64| {
-            let b = TimeBin::of(time_at(run, &reach, along), tz);
+            let b = TimeBin::of(time_at(run, reach, along), tz);
             unbinned += u64::from(b.is_none());
             b
         };
 
         // Edges the run covers whole.
         let edges = &model.edges;
-        let first = edges.partition_point(|e| e.start_m <= lo);
-        let last = edges.partition_point(|e| e.end_m < hi);
-        if first < last {
-            let mut sums = vec![(0.0_f64, 0.0_f64); last - first];
-            for (r, &w) in run.iter().zip(&weights) {
-                let j = edges.partition_point(|e| e.start_m <= r.along_m);
-                let Some(j) = j.checked_sub(1) else { continue };
-                if j < first || j >= last || r.along_m >= edges[j].end_m {
-                    continue;
-                }
-                let cell = &mut sums[j - first];
-                if r.stopped {
-                    cell.1 += w;
-                } else {
-                    cell.0 += w;
-                }
-            }
-            for (k, (unflagged, flagged)) in sums.into_iter().enumerate() {
-                let e = &edges[first + k];
-                let Some(bin) = bin_at(f64::midpoint(e.start_m, e.end_m)) else {
-                    continue;
-                };
-                let cell = &mut acc.edges[(first + k) * TimeBin::COUNT + bin.index()];
-                cell.passages += 1;
-                cell.unflagged_s += unflagged;
-                cell.flagged_s += flagged;
-            }
+        let (first, sums) = covered_edges(edges, run, &frame);
+        for (k, sample) in sums.into_iter().enumerate() {
+            let e = &edges[first + k];
+            let Some(bin) = bin_at(f64::midpoint(e.start_m, e.end_m)) else {
+                continue;
+            };
+            let cell = &mut acc.edges[(first + k) * TimeBin::COUNT + bin.index()];
+            cell.passages += 1;
+            cell.unflagged_s += sample.unflagged_s;
+            cell.flagged_s += sample.flagged_s;
         }
 
         // Stops the run passes with its whole window.

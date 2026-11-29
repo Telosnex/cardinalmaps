@@ -1,5 +1,6 @@
-//! `match-shapes`: matches every bus shape of a static GTFS feed to a routing tile set,
-//! and writes:
+//! `match-shapes`: matches every bus shape of a static GTFS feed (or of several versions of
+//! one, under version-qualified shape IDs: see `valinor_traffic::gtfs::FeedSet`) to a routing
+//! tile set, and writes:
 //! - `shape_edges.csv`: each shape's matched edges in order, with path and shape distances;
 //! - `shape_quality.csv`: per-shape match figures and the problems they suggest;
 //! - `worst_shapes.geojson`: the shapes with problems (shape line, snapped points, and
@@ -19,7 +20,7 @@ use valhalla_proto::Costing as CostingProto;
 use valhalla_proto::costing::Type as CostingType;
 use valinor_meili::{MapMatcher, MapMatcherFactory, Workspace};
 use valinor_sif::{AnyCosting, AutoCost};
-use valinor_traffic::gtfs::{Shape, read_feed};
+use valinor_traffic::gtfs::{FeedSet, Shape};
 use valinor_traffic::polyline::Polyline;
 use valinor_traffic::shape_match::{MatchSettings, ShapeMatch, match_shape};
 
@@ -27,7 +28,7 @@ use valinor_traffic::shape_match::{MatchSettings, ShapeMatch, match_shape};
 type Outcome = Result<ShapeMatch, String>;
 
 pub(crate) fn run(
-    gtfs: &Path,
+    gtfs: &[PathBuf],
     valhalla_json: &Path,
     tiles: PathBuf,
     out: &Path,
@@ -35,7 +36,10 @@ pub(crate) fn run(
     threads: Option<NonZeroUsize>,
     worst: usize,
 ) -> anyhow::Result<()> {
-    let mut shapes = read_feed(gtfs).context("reading the GTFS feed")?.shapes;
+    let mut shapes = FeedSet::read(gtfs)
+        .context("reading the GTFS feed")?
+        .feed
+        .shapes;
     if !only.is_empty() {
         shapes.retain(|s| only.contains(&s.shape_id));
     }

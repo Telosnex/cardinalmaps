@@ -4,7 +4,8 @@
 //! Only buses on the road network are kept ([`is_road_bus`]); King County Metro's feed also
 //! has water taxis, and a ferry crossing is not road traffic.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -21,6 +22,12 @@ pub enum GtfsError {
     },
     #[error("parse a time of {value:?} in {path}")]
     Time { path: PathBuf, value: String },
+    #[error("read any feed (none given)")]
+    NoFeeds,
+    #[error("date feed version {dir}: no feed_info.txt feed_start_date and no calendar dates")]
+    NoStartDate { dir: PathBuf },
+    #[error("label feed versions apart: two directories are named {label:?}")]
+    DuplicateLabel { label: String },
 }
 
 /// Whether a GTFS `route_type` is a bus on the road network: bus (3), trolleybus (11), or
@@ -273,9 +280,600 @@ pub fn read_feed(dir: &Path) -> Result<Feed, GtfsError> {
     })
 }
 
+#[derive(Deserialize)]
+#[expect(clippy::struct_field_names, reason = "the GTFS column names")]
+struct ServiceTripRow {
+    route_id: String,
+    service_id: String,
+    trip_id: String,
+}
+
+#[derive(Deserialize)]
+struct CalendarRow {
+    service_id: String,
+    monday: u8,
+    tuesday: u8,
+    wednesday: u8,
+    thursday: u8,
+    friday: u8,
+    saturday: u8,
+    sunday: u8,
+    start_date: String,
+    end_date: String,
+}
+
+#[derive(Deserialize)]
+struct CalendarDateRow {
+    service_id: String,
+    date: String,
+    exception_type: u8,
+}
+
+/// A `calendar.txt` row: the weekdays a service runs (Monday first) between two dates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WeeklyService {
+    days: [bool; 7],
+    /// `YYYYMMDD`, inclusive; compared as strings, which orders them as dates.
+    start: String,
+    end: String,
+}
+
+/// Every trip of a feed (any mode) with its route type and service, and when each service runs:
+/// what checking realtime trip IDs against a feed needs.
+#[derive(Clone, Debug, Default)]
+pub struct TripIndex {
+    /// `route_type` and `service_id` by `trip_id`.
+    pub trips: HashMap<String, (u32, String)>,
+    /// Routes by `route_type`.
+    pub route_types: BTreeMap<u32, usize>,
+    weekly: HashMap<String, WeeklyService>,
+    /// `calendar_dates.txt`: (service, date) to whether it is added (`true`) or removed.
+    exceptions: HashMap<(String, String), bool>,
+    /// The earliest and latest dates any service runs, as the calendars state them.
+    pub first_date: Option<String>,
+    pub last_date: Option<String>,
+}
+
+impl TripIndex {
+    /// Whether `service_id` runs on `date` (`YYYYMMDD`): an exception decides, then the weekly
+    /// calendar. A malformed date runs nothing.
+    pub fn service_runs(&self, service_id: &str, date: &str) -> bool {
+        if let Some(&added) = self
+            .exceptions
+            .get(&(service_id.to_owned(), date.to_owned()))
+        {
+            return added;
+        }
+        let Some(week) = self.weekly.get(service_id) else {
+            return false;
+        };
+        let Ok(day) = jiff::civil::Date::strptime("%Y%m%d", date) else {
+            return false;
+        };
+        let weekday = usize::try_from(day.weekday().to_monday_zero_offset()).unwrap_or(0);
+        week.days[weekday] && week.start.as_str() <= date && date <= week.end.as_str()
+    }
+}
+
+/// Reads every trip of a feed with its route type and service, and the feed's calendars
+/// (`calendar.txt` and `calendar_dates.txt`, either of which may be missing).
+///
+/// # Errors
+///
+/// Fails if `routes.txt` or `trips.txt` can't be read, or a file has a malformed row.
+pub fn read_trip_index(dir: &Path) -> Result<TripIndex, GtfsError> {
+    let mut index = TripIndex::default();
+    let route_types: HashMap<String, u32> = rows::<RouteRow>(dir, "routes.txt")?
+        .into_iter()
+        .map(|r| (r.route_id, r.route_type))
+        .collect();
+    for &t in route_types.values() {
+        *index.route_types.entry(t).or_default() += 1;
+    }
+    for row in rows::<ServiceTripRow>(dir, "trips.txt")? {
+        // A trip on a route the feed doesn't list has no type; u32::MAX stands for that.
+        let t = route_types.get(&row.route_id).copied().unwrap_or(u32::MAX);
+        index.trips.insert(row.trip_id, (t, row.service_id));
+    }
+    let mut dates: Vec<String> = Vec::new();
+    if dir.join("calendar.txt").exists() {
+        for row in rows::<CalendarRow>(dir, "calendar.txt")? {
+            let days = [
+                row.monday,
+                row.tuesday,
+                row.wednesday,
+                row.thursday,
+                row.friday,
+                row.saturday,
+                row.sunday,
+            ]
+            .map(|d| d == 1);
+            dates.push(row.start_date.clone());
+            dates.push(row.end_date.clone());
+            index.weekly.insert(
+                row.service_id,
+                WeeklyService {
+                    days,
+                    start: row.start_date,
+                    end: row.end_date,
+                },
+            );
+        }
+    }
+    if dir.join("calendar_dates.txt").exists() {
+        for row in rows::<CalendarDateRow>(dir, "calendar_dates.txt")? {
+            if row.exception_type == 1 {
+                dates.push(row.date.clone());
+            }
+            index
+                .exceptions
+                .insert((row.service_id, row.date), row.exception_type == 1);
+        }
+    }
+    index.first_date = dates.iter().min().cloned();
+    index.last_date = dates.iter().max().cloned();
+    Ok(index)
+}
+
+#[derive(Deserialize)]
+struct FeedInfoRow {
+    feed_start_date: Option<String>,
+}
+
+/// One version's trip IDs, and the date it takes effect.
+#[derive(Clone, Debug)]
+struct VersionTrips {
+    label: String,
+    /// `YYYYMMDD`.
+    start: String,
+    trips: HashSet<String>,
+}
+
+/// One static feed, or several versions of an agency's feed, read as one.
+///
+/// Some agencies publish a new feed version every week or so and reissue trip IDs with it,
+/// reuse a trip ID with other stop times, or move a shape's points under the same shape ID
+/// (Metro Transit, Minneapolis, does all three within a service pick). No single version then
+/// covers weeks of realtime data, and versions can't be merged as they are. So with more than
+/// one version, IDs are qualified by the version they come from: trips as `<label>/<trip_id>`,
+/// stops as `<label>/<stop_id>`, services as `<label>/<service_id>`, and shapes as
+/// `<shape_id>@<label>`, where the label is the version's directory name and a shape whose
+/// geometry is the same in several versions keeps the label of the first (so its trips share
+/// one matched shape). A realtime trip resolves to the newest version that has taken effect on
+/// its service date and has the trip ([`FeedSet::trip_key`]).
+///
+/// With one feed nothing is qualified, and every trip ID resolves to itself whatever the date,
+/// exactly as reading that feed alone.
+#[derive(Clone, Debug)]
+pub struct FeedSet {
+    /// Bus shapes, trips, and stops of every version, under their qualified IDs.
+    pub feed: Feed,
+    /// Every trip of every version, under its qualified ID.
+    pub index: TripIndex,
+    /// Oldest first; empty with a single feed.
+    versions: Vec<VersionTrips>,
+}
+
+/// A version's effective date: `feed_info.txt`'s `feed_start_date`, else its first calendar
+/// date.
+fn version_start(dir: &Path, index: &TripIndex) -> Result<String, GtfsError> {
+    let from_info = if dir.join("feed_info.txt").exists() {
+        rows::<FeedInfoRow>(dir, "feed_info.txt")?
+            .into_iter()
+            .find_map(|r| r.feed_start_date.filter(|d| !d.trim().is_empty()))
+    } else {
+        None
+    };
+    from_info
+        .or_else(|| index.first_date.clone())
+        .ok_or_else(|| GtfsError::NoStartDate {
+            dir: dir.to_path_buf(),
+        })
+}
+
+/// A version's label: its directory's name.
+fn version_label(dir: &Path) -> String {
+    dir.file_name().map_or_else(
+        || dir.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// A shape's identity across versions: its ID and the exact bits of its points and distances.
+type ShapeIdentity = (String, Vec<(u64, u64)>, Option<Vec<u64>>);
+
+fn shape_identity(shape: &Shape) -> ShapeIdentity {
+    (
+        shape.shape_id.clone(),
+        shape
+            .points
+            .iter()
+            .map(|&(x, y)| (x.to_bits(), y.to_bits()))
+            .collect(),
+        shape
+            .dist_traveled
+            .as_ref()
+            .map(|d| d.iter().map(|v| v.to_bits()).collect()),
+    )
+}
+
+impl FeedSet {
+    /// Reads one static feed, or several versions of one (see [`FeedSet`]).
+    ///
+    /// # Errors
+    ///
+    /// Fails if no directory is given, a feed can't be read (as [`read_feed`] and
+    /// [`read_trip_index`]), a version has no effective date, or two directories share a name.
+    pub fn read(dirs: &[PathBuf]) -> Result<Self, GtfsError> {
+        match dirs {
+            [] => Err(GtfsError::NoFeeds),
+            [one] => Ok(Self {
+                feed: read_feed(one)?,
+                index: read_trip_index(one)?,
+                versions: Vec::new(),
+            }),
+            many => {
+                let mut parts = Vec::with_capacity(many.len());
+                for dir in many {
+                    let index = read_trip_index(dir)?;
+                    let start = version_start(dir, &index)?;
+                    parts.push((version_label(dir), start, read_feed(dir)?, index));
+                }
+                Self::merge(parts)
+            }
+        }
+    }
+
+    /// Merges versions given as (label, effective date, bus feed, trip index).
+    fn merge(mut parts: Vec<(String, String, Feed, TripIndex)>) -> Result<Self, GtfsError> {
+        parts.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+        let mut labels = BTreeSet::new();
+        for (label, ..) in &parts {
+            if !labels.insert(label.clone()) {
+                return Err(GtfsError::DuplicateLabel {
+                    label: label.clone(),
+                });
+            }
+        }
+        let mut feed = Feed::default();
+        let mut index = TripIndex::default();
+        let mut shape_keys: HashMap<ShapeIdentity, usize> = HashMap::new();
+        let mut versions = Vec::with_capacity(parts.len());
+        for (label, start, part, part_index) in parts {
+            // Each of this version's shapes, as an index into the merged shapes.
+            let mut remap = Vec::with_capacity(part.shapes.len());
+            for shape in part.shapes {
+                let identity = shape_identity(&shape);
+                let i = if let Some(&i) = shape_keys.get(&identity) {
+                    let merged: &mut Shape = &mut feed.shapes[i];
+                    merged.trip_count += shape.trip_count;
+                    let mut routes: BTreeSet<String> = merged.route_ids.drain(..).collect();
+                    routes.extend(shape.route_ids);
+                    merged.route_ids = routes.into_iter().collect();
+                    i
+                } else {
+                    let i = feed.shapes.len();
+                    shape_keys.insert(identity, i);
+                    feed.shapes.push(Shape {
+                        shape_id: format!("{}@{label}", shape.shape_id),
+                        ..shape
+                    });
+                    i
+                };
+                remap.push(i);
+            }
+            for (trip_id, mut trip) in part.trips {
+                trip.shape = remap[trip.shape];
+                for stop in &mut trip.stops {
+                    stop.stop_id = format!("{label}/{}", stop.stop_id);
+                }
+                feed.trips.insert(format!("{label}/{trip_id}"), trip);
+            }
+            for (stop_id, position) in part.stops {
+                feed.stops.insert(format!("{label}/{stop_id}"), position);
+            }
+            let trips: HashSet<String> = part_index.trips.keys().cloned().collect();
+            for (trip_id, (route_type, service)) in part_index.trips {
+                index.trips.insert(
+                    format!("{label}/{trip_id}"),
+                    (route_type, format!("{label}/{service}")),
+                );
+            }
+            // Routes are counted by the newest version (they're the same routes in all).
+            index.route_types = part_index.route_types;
+            for (service, week) in part_index.weekly {
+                index.weekly.insert(format!("{label}/{service}"), week);
+            }
+            for ((service, date), added) in part_index.exceptions {
+                index
+                    .exceptions
+                    .insert((format!("{label}/{service}"), date), added);
+            }
+            index.first_date = index
+                .first_date
+                .into_iter()
+                .chain(part_index.first_date)
+                .min();
+            index.last_date = index
+                .last_date
+                .into_iter()
+                .chain(part_index.last_date)
+                .max();
+            versions.push(VersionTrips {
+                label,
+                start,
+                trips,
+            });
+        }
+        // Shapes in ID order, as a single feed has them, so outputs are stable.
+        let mut order: Vec<usize> = (0..feed.shapes.len()).collect();
+        order.sort_by(|&a, &b| feed.shapes[a].shape_id.cmp(&feed.shapes[b].shape_id));
+        let mut new_index = vec![0; order.len()];
+        for (new, &old) in order.iter().enumerate() {
+            new_index[old] = new;
+        }
+        let mut shapes: Vec<Option<Shape>> = feed.shapes.into_iter().map(Some).collect();
+        feed.shapes = order.iter().filter_map(|&old| shapes[old].take()).collect();
+        for trip in feed.trips.values_mut() {
+            trip.shape = new_index[trip.shape];
+        }
+        Ok(Self {
+            feed,
+            index,
+            versions,
+        })
+    }
+
+    /// Whether IDs are qualified by version (more than one feed was read).
+    #[inline]
+    pub fn is_versioned(&self) -> bool {
+        !self.versions.is_empty()
+    }
+
+    /// The key a realtime trip ID has in [`FeedSet::feed`] and [`FeedSet::index`] on a service
+    /// date (`YYYYMMDD`): itself with a single feed; otherwise qualified by the newest version
+    /// that took effect on or before the date and has the trip, or `None` if no such version
+    /// does (a version published later may reuse the ID for another trip, so it never counts).
+    pub fn trip_key<'a>(&self, trip_id: &'a str, service_date: &str) -> Option<Cow<'a, str>> {
+        if self.versions.is_empty() {
+            return Some(Cow::Borrowed(trip_id));
+        }
+        self.versions
+            .iter()
+            .rev()
+            .filter(|v| v.start.as_str() <= service_date)
+            .find(|v| v.trips.contains(trip_id))
+            .map(|v| Cow::Owned(format!("{}/{trip_id}", v.label)))
+    }
+
+    /// An ID without its version qualifier (`<label>/` in front), as the feed gives it.
+    #[inline]
+    pub fn raw_id<'a>(&self, key: &'a str) -> &'a str {
+        if self.versions.is_empty() {
+            return key;
+        }
+        // Labels are directory names, so they hold no `/`; the ID after it may.
+        key.split_once('/').map_or(key, |(_, id)| id)
+    }
+}
+
+/// The service date (`YYYYMMDD`) to resolve a trip on: its `start_date` if it has one,
+/// otherwise the day a positions file is named after (`YYYY-MM-DD`, or anything else, used as
+/// it is with dashes taken out).
+pub fn service_date(start_date: &str, file_day: &str) -> String {
+    if start_date.is_empty() {
+        file_day.replace('-', "")
+    } else {
+        start_date.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
+
+    /// A version of a feed in `dir`: route `bus`, trips `(trip_id, shape_id, stop ids)`, and
+    /// shapes `(shape_id, longitude)` running north from the equator, effective `start`.
+    fn write_version(
+        dir: &Path,
+        start: Option<&str>,
+        trips: &[(&str, &str, &[&str])],
+        shapes: &[(&str, f64)],
+    ) {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut trips_txt = "route_id,service_id,trip_id,shape_id\n".to_owned();
+        let mut stop_times =
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n".to_owned();
+        for (trip, shape, stops) in trips {
+            writeln!(trips_txt, "bus,wk,{trip},{shape}").unwrap();
+            for (i, stop) in stops.iter().enumerate() {
+                writeln!(stop_times, "{trip},08:00:00,08:00:00,{stop},{}", i + 1).unwrap();
+            }
+        }
+        let mut shapes_txt = "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n".to_owned();
+        for (shape, lng) in shapes {
+            write!(shapes_txt, "{shape},0,{lng},1\n{shape},0.01,{lng},2\n").unwrap();
+        }
+        let files = [
+            ("routes.txt", "route_id,route_type\nbus,3\n".to_owned()),
+            ("trips.txt", trips_txt),
+            ("stop_times.txt", stop_times),
+            ("shapes.txt", shapes_txt),
+            (
+                "stops.txt",
+                "stop_id,stop_lat,stop_lon\na,0,0\nb,0.005,0\nc,0.01,0\n".to_owned(),
+            ),
+            (
+                "calendar.txt",
+                "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,\
+                 start_date,end_date\nwk,1,1,1,1,1,1,1,20260901,20261231\n"
+                    .to_owned(),
+            ),
+        ];
+        for (name, body) in files {
+            std::fs::write(dir.join(name), body).unwrap();
+        }
+        if let Some(start) = start {
+            std::fs::write(
+                dir.join("feed_info.txt"),
+                format!("feed_publisher_name,feed_start_date\nx,{start}\n"),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_single_feed_is_read_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = dir.path().join("only");
+        write_version(&v, None, &[("t1", "s1", &["a", "b"])], &[("s1", 0.0)]);
+        let set = FeedSet::read(&[v]).unwrap();
+        assert!(!set.is_versioned());
+        assert_eq!(set.feed.shapes[0].shape_id, "s1");
+        assert!(set.feed.trips.contains_key("t1"));
+        assert_eq!(set.feed.trips["t1"].stops[0].stop_id, "a");
+        assert!(set.feed.stops.contains_key("a"));
+        // Any date, and trips the feed doesn't have, resolve to themselves.
+        assert_eq!(set.trip_key("t1", "19700101").as_deref(), Some("t1"));
+        assert_eq!(set.trip_key("zz", "").as_deref(), Some("zz"));
+        assert_eq!(set.raw_id("x/y"), "x/y");
+        assert!(matches!(FeedSet::read(&[]), Err(GtfsError::NoFeeds)));
+    }
+
+    #[test]
+    fn versions_resolve_by_service_date_and_share_identical_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (v1, v2) = (dir.path().join("v1"), dir.path().join("v2"));
+        // v1: t1 and t2 on s1 and s2. v2, a week later: t1 reissued with another stop list,
+        // t3 new, t2 gone; s1 unchanged, s2 moved east.
+        write_version(
+            &v1,
+            Some("20261001"),
+            &[("t1", "s1", &["a", "b"]), ("t2", "s2", &["a", "c"])],
+            &[("s1", 0.0), ("s2", 0.001)],
+        );
+        write_version(
+            &v2,
+            Some("20261008"),
+            &[("t1", "s1", &["a", "b", "c"]), ("t3", "s2", &["b", "c"])],
+            &[("s1", 0.0), ("s2", 0.002)],
+        );
+        // Given newest first: versions are ordered by date, not argument order.
+        let set = FeedSet::read(&[v2, v1]).unwrap();
+        assert!(set.is_versioned());
+        let ids: Vec<&str> = set
+            .feed
+            .shapes
+            .iter()
+            .map(|s| s.shape_id.as_str())
+            .collect();
+        assert_eq!(ids, ["s1@v1", "s2@v1", "s2@v2"]);
+        assert_eq!(set.feed.shapes[0].trip_count, 2, "t1 in both versions");
+        let key = |t, d| set.trip_key(t, d).map(Cow::into_owned);
+        assert_eq!(key("t1", "20261005").as_deref(), Some("v1/t1"));
+        assert_eq!(key("t1", "20261008").as_deref(), Some("v2/t1"));
+        // A trip the newest version dropped falls back to the version that has it.
+        assert_eq!(key("t2", "20261010").as_deref(), Some("v1/t2"));
+        // A version published after the date never counts.
+        assert_eq!(key("t3", "20261005"), None);
+        assert_eq!(key("t1", "20260930"), None);
+        assert_eq!(key("t1", ""), None);
+        let t1 = &set.feed.trips["v2/t1"];
+        assert_eq!(set.feed.shapes[t1.shape].shape_id, "s1@v1");
+        assert_eq!(t1.stops.len(), 3);
+        assert_eq!(t1.stops[0].stop_id, "v2/a");
+        let t3 = &set.feed.trips["v2/t3"];
+        assert_eq!(set.feed.shapes[t3.shape].shape_id, "s2@v2");
+        assert!(set.feed.stops.contains_key("v1/c") && set.feed.stops.contains_key("v2/c"));
+        assert_eq!(set.raw_id("v2/a/b"), "a/b");
+        assert_eq!(set.index.trips["v1/t2"], (3, "v1/wk".to_owned()));
+        assert!(set.index.service_runs("v2/wk", "20261010"));
+    }
+
+    #[test]
+    fn versions_need_a_date_and_distinct_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a/v"), dir.path().join("b/v"));
+        write_version(
+            &a,
+            Some("20261001"),
+            &[("t1", "s1", &["a"])],
+            &[("s1", 0.0)],
+        );
+        write_version(
+            &b,
+            Some("20261008"),
+            &[("t1", "s1", &["a"])],
+            &[("s1", 0.0)],
+        );
+        assert!(matches!(
+            FeedSet::read(&[a.clone(), b]),
+            Err(GtfsError::DuplicateLabel { .. })
+        ));
+        // No feed_info.txt: the calendars' first date stands in.
+        let c = dir.path().join("c");
+        write_version(&c, None, &[("t1", "s1", &["a"])], &[("s1", 0.0)]);
+        let set = FeedSet::read(&[a, c.clone()]).unwrap();
+        assert_eq!(set.trip_key("t1", "20260905").as_deref(), Some("c/t1"));
+        let d = dir.path().join("d");
+        write_version(&d, None, &[("t1", "s1", &["a"])], &[("s1", 0.0)]);
+        std::fs::remove_file(d.join("calendar.txt")).unwrap();
+        assert!(matches!(
+            FeedSet::read(&[c.clone(), d]),
+            Err(GtfsError::NoStartDate { .. })
+        ));
+    }
+
+    #[test]
+    fn service_dates_fall_back_to_the_file_day() {
+        assert_eq!(service_date("20261103", "2026-11-04"), "20261103");
+        assert_eq!(service_date("", "2026-11-04"), "20261104");
+    }
+
+    #[test]
+    fn services_run_by_calendar_and_exceptions() {
+        let dir = tempfile::tempdir().unwrap();
+        write_feed(dir.path());
+        std::fs::write(
+            dir.path().join("trips.txt"),
+            "route_id,service_id,trip_id\nbus,wk,t1\nboat,we,t2\nghost,wk,t3\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("calendar.txt"),
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n\
+             wk,1,1,1,1,1,0,0,20261001,20261130\nwe,0,0,0,0,0,1,1,20261001,20261130\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("calendar_dates.txt"),
+            "service_id,date,exception_type\nwk,20261111,2\nwe,20261111,1\nwk,20261205,1\n",
+        )
+        .unwrap();
+        let index = read_trip_index(dir.path()).unwrap();
+        assert_eq!(index.trips["t1"], (3, "wk".to_owned()));
+        assert_eq!(index.trips["t2"].0, 4);
+        assert_eq!(
+            index.trips["t3"].0,
+            u32::MAX,
+            "a route the feed doesn't list"
+        );
+        assert_eq!(index.route_types.get(&3), Some(&1));
+        // 2026-11-10 is a Tuesday, 2026-11-14 a Saturday, 2026-11-11 a Wednesday.
+        assert!(index.service_runs("wk", "20261110"));
+        assert!(!index.service_runs("wk", "20261114"));
+        assert!(index.service_runs("we", "20261114"));
+        assert!(!index.service_runs("wk", "20261111"), "removed");
+        assert!(index.service_runs("we", "20261111"), "added");
+        assert!(!index.service_runs("wk", "20261201"), "past the end");
+        assert!(index.service_runs("wk", "20261205"), "added past the end");
+        assert!(!index.service_runs("wk", "junk"));
+        assert!(!index.service_runs("none", "20261110"));
+        assert_eq!(index.first_date.as_deref(), Some("20261001"));
+        assert_eq!(index.last_date.as_deref(), Some("20261205"));
+    }
 
     #[test]
     fn times_parse_past_midnight_and_reject_junk() {
