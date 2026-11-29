@@ -1,0 +1,13 @@
+[package]
+name = "graph-dump"
+description = "Throwaway: dumps the road graph of Valhalla tiles (edges, nodes, level transitions) in a bounding box to CSV, for eval/propagation."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own workspace: not a member of the valinor workspace, and it changes none of its crates.
+[workspace]
+
+[dependencies]
+valhalla-graphtile = { path = "../../../../valhalla-graphtile" }
+enumset = "1.1.15"

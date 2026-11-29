@@ -1,5 +1,6 @@
 //! Auto costing (mainline's `AutoCost` in `src/sif/autocost.cc`).
 
+use alloc::sync::Arc;
 use std::sync::LazyLock;
 
 use enumset::{EnumSet, enum_set};
@@ -11,9 +12,14 @@ use valhalla_graphtile::{Access, GraphId, RoadUse, Surface};
 use valhalla_proto::Costing as CostingProto;
 use valhalla_proto::costing::options::{
     HasAlleyFactor, HasHeight, HasLength, HasUseHighways, HasUseTolls, HasWeight, HasWidth,
+    ValinorControlDelays,
 };
 
 use crate::Costing;
+use crate::control_delay::{
+    CONTROL_DELAYS, ControlDelayMode, ControlledMovement, DelaySlot, Movement, controlled_movement,
+};
+use crate::control_scales::ControlScales;
 use crate::cost::{
     Cost, DENSITY_FACTOR, DISABLE_FIXED_SPEED, InternalTurn, MAX_HIGHWAY_BIAS_FACTOR,
     TRANS_DENSITY_FACTOR, TravelMode, speed_factor,
@@ -24,6 +30,7 @@ use crate::dynamic::{
     TransitionPred, get, has_bit, options_of, road_use, stop_impact, turn_type,
 };
 use crate::label::Label;
+use crate::speed_profile::SpeedProfile;
 
 // Turn costs (`kTC*` in autocost.cc).
 const TC_STRAIGHT: f32 = 0.5;
@@ -87,12 +94,35 @@ pub struct AutoCost {
     width: f32,
     length: f32,
     weight: f32,
+    /// Valinor's `valinor_control_delays` (see [`crate::control_delay`]), if on.
+    control_delays: Option<ControlDelayMode>,
+    /// Valinor's regional speed profile (see [`crate::speed_profile`]), if the server has one.
+    speed_profile: Option<Arc<SpeedProfile>>,
+    /// Valinor's per-approach control-delay scales (see [`crate::control_scales`]),
+    /// if the server has them; they only matter with `control_delays` on.
+    control_scales: Option<Arc<ControlScales>>,
+}
+
+/// A controlled transition and its delay, in seconds.
+#[derive(Clone, Copy, Debug)]
+struct ControlDelay {
+    mode: ControlDelayMode,
+    movement: Movement,
+    seconds: f32,
 }
 
 impl AutoCost {
     /// Auto costing from a request's options (mainline's `CreateAutoCost`).
     pub fn new(costing: &CostingProto) -> Self {
         Self::with_access(costing, enum_set!(Access::Auto | Access::HOV))
+    }
+
+    /// Bus costing: auto costing with bus access, as mainline's `BusCost` builds it.
+    ///
+    /// Requests can't ask for `bus` yet ([`crate::AnyCosting::new`] doesn't build it);
+    /// `valinor-traffic` uses this to map-match GTFS shapes, which follow bus-only streets.
+    pub fn bus(costing: &CostingProto) -> Self {
+        Self::with_access(costing, enum_set!(Access::Bus))
     }
 
     /// Auto costing with a different access mask (mainline's second constructor argument,
@@ -134,11 +164,34 @@ impl AutoCost {
             width: get!(o, has_width, HasWidth::Width),
             length: get!(o, has_length, HasLength::Length),
             weight: get!(o, has_weight, HasWeight::Weight),
+            // An unknown value (from a newer peer) reads as off, as mainline would read it.
+            control_delays: match o.valinor_control_delays() {
+                ValinorControlDelays::Off => None,
+                ValinorControlDelays::ByMovement => Some(ControlDelayMode::ByMovement),
+                ValinorControlDelays::StraightThrough => Some(ControlDelayMode::StraightThrough),
+            },
+            speed_profile: None,
+            control_scales: None,
         };
         cost.base.include_hot = o.include_hot;
         cost.base.include_hov2 = o.include_hov2;
         cost.base.include_hov3 = o.include_hov3;
         cost
+    }
+
+    /// Takes speeds the tiles lack from a regional speed profile (see [`crate::speed_profile`]),
+    /// or, with `None`, only from the tiles, as mainline does.
+    #[inline]
+    pub fn set_speed_profile(&mut self, profile: Option<Arc<SpeedProfile>>) {
+        self.speed_profile = profile;
+    }
+
+    /// Scales the control delays of `valinor_control_delays` per approach
+    /// (see [`crate::control_scales`]), or, with `None`, charges the table as is.
+    /// Without `valinor_control_delays` on, they change nothing.
+    #[inline]
+    pub fn set_control_scales(&mut self, scales: Option<Arc<ControlScales>>) {
+        self.control_scales = scales;
     }
 
     /// Whether HOV rules let the costing onto the edge (mainline's `IsHOVAllowed`).
@@ -208,7 +261,15 @@ impl AutoCost {
     ) -> Result<EdgeCostResult, CostingError> {
         let b = &self.base;
         let (edge_speed, flow_sources) = if b.fixed_speed == DISABLE_FIXED_SPEED {
-            edge_speed(tile, edge, edge_id, b.flow_mask, seconds_of_week, false)?
+            edge_speed(
+                tile,
+                edge,
+                edge_id,
+                b.flow_mask,
+                seconds_of_week,
+                false,
+                self.speed_profile.as_deref(),
+            )?
         } else {
             (b.fixed_speed, EnumSet::empty())
         };
@@ -283,9 +344,42 @@ impl AutoCost {
         pred_opp_local_idx: u8,
         has_measured_speed: bool,
         internal_turn: InternalTurn,
+        control: Option<ControlDelay>,
     ) -> Cost {
         let b = &self.base;
-        c.secs += osrm_car_turn_duration(edge, node, pred_opp_local_idx);
+        match control {
+            None => c.secs += osrm_car_turn_duration(edge, node, pred_opp_local_idx),
+            // By movement, a controlled movement other than a U-turn: the control's delay
+            // replaces the light penalty, the turn-angle time, and the turn costs by turn type
+            // (which depend on the tile's driving side).
+            // Shortest routes count only distance in their cost.
+            Some(ControlDelay {
+                mode: ControlDelayMode::ByMovement,
+                movement,
+                seconds,
+            }) if movement != Movement::Reverse => {
+                c.secs += seconds;
+                if !b.shortest {
+                    c.cost += seconds;
+                }
+                c.cost *= b.inv_distance_factor;
+                return c;
+            }
+            // A U-turn by movement, and every movement straight through: the turn-angle time
+            // and the turn costs stay, with the control's delay in place of the light penalty.
+            Some(ControlDelay { seconds, .. }) => {
+                #[expect(clippy::cast_possible_truncation, reason = "a small constant")]
+                let light = if node.is_traffic_signal() {
+                    TRAFFIC_LIGHT_PENALTY as f32
+                } else {
+                    0.0
+                };
+                c.secs += osrm_car_turn_duration(edge, node, pred_opp_local_idx) - light + seconds;
+                if !b.shortest {
+                    c.cost += seconds;
+                }
+            }
+        }
 
         let stopimpact = stop_impact(edge, idx);
         let turntype = turn_type(edge, idx);
@@ -453,17 +547,69 @@ impl Costing for AutoCost {
     fn transition_cost<T: GraphTile, L: Label, P: GraphTileProvider>(
         &self,
         edge: &DirectedEdge,
-        _tile: &T,
+        tile: &T,
         node: &NodeInfo,
         pred: &L,
-        _provider: &P,
+        provider: &P,
         edge_destonly: bool,
+    ) -> Result<Cost, CostingError> {
+        self.transition_cost_at(edge, tile, node, pred, provider, edge_destonly, None)
+    }
+
+    #[inline]
+    fn transition_cost_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        edge: &DirectedEdge,
+        tile: &T,
+        node: &NodeInfo,
+        pred: &L,
+        provider: &P,
+        edge_destonly: bool,
+        seconds_of_week: Option<u32>,
     ) -> Result<Cost, CostingError> {
         let idx = pred.opp_local_idx();
         let pred_view = LabelPred(pred);
         let c = self
             .base
             .base_transition_cost(node, edge, &pred_view, idx, edge_destonly, false);
+        let control = if let Some(mode) = self.control_delays {
+            let pred_id = pred.edge_id();
+            let out_idx = edge.local_edge_index();
+            // `tile` holds `edge`, so the node it leaves; the predecessor is usually there too.
+            if tile.may_contain_id(pred_id) {
+                let approach = tile
+                    .get_directed_edge(pred_id)
+                    .map_err(|_| CostingError::MissingEdge(pred_id))?;
+                control_at_end(
+                    mode,
+                    self.control_scales.as_deref(),
+                    self.speed_profile.as_deref(),
+                    node,
+                    approach,
+                    out_idx,
+                    tile,
+                    provider,
+                    seconds_of_week,
+                )?
+            } else {
+                let approach = provider
+                    .with_tile_containing(pred_id, |t| t.get_directed_edge(pred_id).cloned())?
+                    .map_err(|_| CostingError::MissingEdge(pred_id))?;
+                control_at_end(
+                    mode,
+                    self.control_scales.as_deref(),
+                    self.speed_profile.as_deref(),
+                    node,
+                    &approach,
+                    out_idx,
+                    tile,
+                    provider,
+                    seconds_of_week,
+                )?
+            }
+        } else {
+            None
+        };
         Ok(self.turn_cost(
             c,
             idx,
@@ -473,6 +619,7 @@ impl Costing for AutoCost {
             idx,
             pred.has_measured_speed(),
             pred.internal_turn(),
+            control,
         ))
     }
 
@@ -484,11 +631,41 @@ impl Costing for AutoCost {
         opp_edge: &DirectedEdge,
         opp_pred_edge: &DirectedEdge,
         pred: &L,
-        _tile: &T,
-        _provider: &P,
+        tile: &T,
+        provider: &P,
         has_measured_speed: bool,
         internal_turn: InternalTurn,
         opp_edge_destonly: bool,
+    ) -> Result<Cost, CostingError> {
+        self.transition_cost_reverse_at(
+            idx,
+            node,
+            opp_edge,
+            opp_pred_edge,
+            pred,
+            tile,
+            provider,
+            has_measured_speed,
+            internal_turn,
+            opp_edge_destonly,
+            None,
+        )
+    }
+
+    #[inline]
+    fn transition_cost_reverse_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        idx: u8,
+        node: &NodeInfo,
+        opp_edge: &DirectedEdge,
+        opp_pred_edge: &DirectedEdge,
+        pred: &L,
+        tile: &T,
+        provider: &P,
+        has_measured_speed: bool,
+        internal_turn: InternalTurn,
+        opp_edge_destonly: bool,
+        seconds_of_week: Option<u32>,
     ) -> Result<Cost, CostingError> {
         // Mainline names `opp_edge` "pred" and `opp_pred_edge` "edge" here.
         let c = self.base.base_transition_cost(
@@ -499,6 +676,22 @@ impl Costing for AutoCost {
             pred.destonly(),
             opp_edge_destonly,
         );
+        // In the direction of travel, `opp_edge` is the approach and `opp_pred_edge` leaves.
+        let control = if let Some(mode) = self.control_delays {
+            control_at_end(
+                mode,
+                self.control_scales.as_deref(),
+                self.speed_profile.as_deref(),
+                node,
+                opp_edge,
+                opp_pred_edge.local_edge_index(),
+                tile,
+                provider,
+                seconds_of_week,
+            )?
+        } else {
+            None
+        };
         Ok(self.turn_cost(
             c,
             idx,
@@ -508,6 +701,7 @@ impl Costing for AutoCost {
             opp_edge.opposing_local_index(),
             has_measured_speed,
             internal_turn,
+            control,
         ))
     }
 
@@ -546,12 +740,103 @@ impl Costing for AutoCost {
     }
 }
 
+/// The control delay `mode` charges for leaving `approach`'s end node over local edge
+/// `out_idx`, if the node is controlled for the approach (see [`crate::control_delay`]),
+/// times the approach's scale where `scales` lists it (see [`crate::control_scales`]).
+/// The delay is the compiled-in table's, or where `profile` has a region with its own table
+/// at the node, the region's (blended with the compiled-in one across the region's taper;
+/// see "Control delays" in [`crate::speed_profile`]).
+///
+/// `node` is the same intersection on the level the search is at;
+/// its signal flag and the approach's flags rule out most nodes before any lookup.
+/// The approach's end node is read from `tile` when it is there, otherwise through `provider`.
+#[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the transition's inputs, as costing has them"
+)]
+fn control_at_end<T: GraphTile, P: GraphTileProvider>(
+    mode: ControlDelayMode,
+    scales: Option<&ControlScales>,
+    profile: Option<&SpeedProfile>,
+    node: &NodeInfo,
+    approach: &DirectedEdge,
+    out_idx: u8,
+    tile: &T,
+    provider: &P,
+    seconds_of_week: Option<u32>,
+) -> Result<Option<ControlDelay>, CostingError> {
+    if !(node.is_traffic_signal() || approach.has_traffic_signal() || approach.has_stop_sign()) {
+        return Ok(None);
+    }
+    let end = approach.end_node_id();
+    // The movement, and where the node is if a regional table may apply.
+    let (classified, at): (Option<ControlledMovement>, Option<NodePlace>) =
+        if tile.may_contain_id(end) {
+            let end_node = tile
+                .get_node(end)
+                .map_err(|_| CostingError::MissingNode(end))?;
+            let m = controlled_movement(provider, tile, end_node, approach, out_idx)?;
+            (m, m.and_then(|_| node_place(profile, tile, end_node)))
+        } else {
+            provider.with_tile_containing(end, |t| match t.get_node(end) {
+                Ok(end_node) => controlled_movement(provider, t, end_node, approach, out_idx)
+                    .map(|m| (m, m.and_then(|_| node_place(profile, t, end_node))))
+                    .map_err(CostingError::from),
+                Err(_) => Err(CostingError::MissingNode(end)),
+            })??
+        };
+    let slot = DelaySlot::of_seconds_of_week(seconds_of_week);
+    // The region's table at the node, if one applies, and its weight.
+    let regional = at.and_then(|(tile_id, (lon, lat))| {
+        profile.and_then(|p| p.control_delays_in_tile(tile_id, lon, lat))
+    });
+    Ok(classified.map(|m| {
+        let default = mode.delay(&CONTROL_DELAYS, slot, m);
+        let delay = match regional {
+            None => default,
+            Some((table, w)) if w >= 1.0 => mode.delay(table, slot, m),
+            // Across the taper, blended by the weight speeds take there, so continuous.
+            Some((table, w)) => default + w * (mode.delay(table, slot, m) - default),
+        };
+        // Without scales the delay is the table's exactly (not times 1.0, which is the same).
+        let seconds = scales.map_or(delay, |s| delay * s.scale(approach, seconds_of_week));
+        ControlDelay {
+            mode,
+            movement: m.movement,
+            seconds,
+        }
+    }))
+}
+
+/// A node's tile, and its longitude and latitude.
+type NodePlace = (GraphId, (f64, f64));
+
+/// Where a controlled node is, when `profile` may give it a regional control-delay table;
+/// `None` otherwise, without reading the node's place.
+#[inline]
+fn node_place<T: GraphTile>(
+    profile: Option<&SpeedProfile>,
+    tile: &T,
+    node: &NodeInfo,
+) -> Option<NodePlace> {
+    profile.filter(|p| p.has_control_delays()).map(|_| {
+        let c = node.coordinate_f64(tile.header().sw_corner());
+        (tile.graph_id(), (c.x, c.y))
+    })
+}
+
 // OSRM's car turn durations (mainline's `sif/osrm_car_duration.h`).
 const TURN_PENALTY: f64 = 7.5;
 const UTURN_PENALTY: f64 = 20.0;
 const TURN_BIAS: f64 = 1.075;
 const TURN_BIAS_INV: f64 = 1.0 / TURN_BIAS;
-const TRAFFIC_LIGHT_PENALTY: f64 = 2.0;
+/// The seconds auto costing adds for passing through a node with a traffic signal,
+/// whatever the turn (mainline's `traffic_light_penalty`).
+///
+/// Public so that speed data with signal delay already in it
+/// can take this off rather than count the light twice.
+pub const TRAFFIC_LIGHT_PENALTY: f64 = 2.0;
 
 /// Turn durations by turn degree (mainline's `lookup_table`).
 fn turn_duration_table(right: bool) -> [f64; 360] {

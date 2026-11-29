@@ -15,6 +15,7 @@
 )]
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use valhalla_graphtile::GraphId;
 use valhalla_graphtile::graph_reader::GraphReadError;
 use valhalla_graphtile::graph_reader::{GraphReader, edge, node, shape};
@@ -23,7 +24,7 @@ use valhalla_graphtile::midgard::{DistanceApproximator, PointLL, Projector, narr
 use valhalla_graphtile::tile_provider::GraphTileProvider;
 use valhalla_proto::costing::Type as CostingType;
 use valhalla_proto::{Costing as CostingProto, Options};
-use valinor_sif::{AnyCosting, Costing, TravelMode};
+use valinor_sif::{AnyCosting, ControlScales, Costing, SpeedProfile, TravelMode};
 
 use crate::candidate_search::{Candidate, CandidateGrids};
 use crate::config::{ConfigError, MeiliConfig};
@@ -47,13 +48,45 @@ const MAX_ACCUMULATED_COST: f32 = 99_999_999.0;
 #[derive(Clone, Debug)]
 pub struct MapMatcherFactory {
     config: MeiliConfig,
+    /// The regional speed profile auto costing fills missing speeds from, and takes regional
+    /// control delays from (a Valinor extension; see `valinor_sif::speed_profile`), if any.
+    speed_profile: Option<Arc<SpeedProfile>>,
+    /// The scales on auto costing's control delays (a Valinor extension;
+    /// see `valinor_sif::control_scales`), if any.
+    control_scales: Option<Arc<ControlScales>>,
 }
 
 impl MapMatcherFactory {
     /// A factory with this config.
     #[inline]
     pub const fn new(config: MeiliConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            speed_profile: None,
+            control_scales: None,
+        }
+    }
+
+    /// The factory, with matchers' auto costing taking the speeds tiles lack from a regional
+    /// speed profile (a Valinor extension), as path search's does.
+    #[inline]
+    #[must_use]
+    pub fn with_speed_profile(self, speed_profile: Option<Arc<SpeedProfile>>) -> Self {
+        Self {
+            speed_profile,
+            ..self
+        }
+    }
+
+    /// The factory, with matchers' auto costing scaling control delays per approach
+    /// (a Valinor extension), as path search's does.
+    #[inline]
+    #[must_use]
+    pub fn with_control_scales(self, control_scales: Option<Arc<ControlScales>>) -> Self {
+        Self {
+            control_scales,
+            ..self
+        }
     }
 
     /// A factory with the `meili` section of a `valhalla.json`.
@@ -95,7 +128,8 @@ impl MapMatcherFactory {
                 r#type: options.costing_type,
                 ..CostingProto::default()
             });
-        let costing = AnyCosting::new(&proto)?;
+        let costing = AnyCosting::with_speed_profile(&proto, self.speed_profile.as_ref())?
+            .with_control_scales(self.control_scales.as_ref());
         MapMatcher::new(config, costing)
     }
 

@@ -529,11 +529,58 @@ pub fn select_speed<E>(
     is_truck: bool,
     predicted_speed: impl FnOnce(u32) -> Result<f32, E>,
 ) -> Result<SelectedSpeed, E> {
+    let speed = edge.speed();
+    let default_kph = if is_truck && edge.truck_speed() > 0 {
+        edge.truck_speed().min(speed)
+    } else {
+        speed
+    };
+    select_speed_from(
+        EdgeSpeeds {
+            predicted: edge.has_predicted_speed().then_some(predicted_speed),
+            constrained_flow_kph: u32::from(edge.constrained_flow_speed()),
+            free_flow_kph: u32::from(edge.free_flow_speed()),
+            default_kph: u32::from(default_kph),
+        },
+        flow_mask,
+        seconds_of_week,
+    )
+}
+
+/// The speeds an edge offers [`select_speed_from`], by source.
+///
+/// For a tile's edge, these are the edge's own fields ([`select_speed`] reads them).
+/// A Valinor extension (`valinor-sif`'s regional speed profiles) fills in the fields an edge
+/// lacks from elsewhere, so that one set of selection rules serves both.
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeSpeeds<F> {
+    /// Decodes the speed (kph) at a time of week (in seconds, already wrapped to less than a
+    /// week), if the edge has a profile ([`DirectedEdge::has_predicted_speed`]).
+    pub predicted: Option<F>,
+    /// The constrained flow speed in kph, or 0 for none.
+    pub constrained_flow_kph: u32,
+    /// The free flow speed in kph, or 0 for none.
+    pub free_flow_kph: u32,
+    /// The speed to use when no source applies (the edge's speed, capped for trucks).
+    pub default_kph: u32,
+}
+
+/// [`select_speed`]'s rules over speeds from any source (see [`EdgeSpeeds`]).
+///
+/// # Errors
+///
+/// Passes on any error from the predicted speed.
+#[inline]
+pub fn select_speed_from<E, F: FnOnce(u32) -> Result<f32, E>>(
+    speeds: EdgeSpeeds<F>,
+    flow_mask: EnumSet<FlowSource>,
+    seconds_of_week: Option<u64>,
+) -> Result<SelectedSpeed, E> {
     let time = seconds_of_week.filter(|&seconds| seconds != INVALID_SECONDS_OF_WEEK);
 
     if let Some(seconds) = time
         && flow_mask.contains(FlowSource::Predicted)
-        && edge.has_predicted_speed()
+        && let Some(predicted_speed) = speeds.predicted
     {
         #[expect(
             clippy::cast_possible_truncation,
@@ -554,32 +601,26 @@ pub fn select_speed<E>(
 
     if (time.is_none() || is_daytime)
         && flow_mask.contains(FlowSource::ConstrainedFlow)
-        && edge.constrained_flow_speed() >= MIN_VALID_SPEED_KPH
+        && speeds.constrained_flow_kph >= u32::from(MIN_VALID_SPEED_KPH)
     {
         return Ok(SelectedSpeed {
-            kph: u32::from(edge.constrained_flow_speed()),
+            kph: speeds.constrained_flow_kph,
             flow_sources: FlowSource::ConstrainedFlow.into(),
         });
     }
 
     if (time.is_none() || !is_daytime)
         && flow_mask.contains(FlowSource::FreeFlow)
-        && edge.free_flow_speed() >= MIN_VALID_SPEED_KPH
+        && speeds.free_flow_kph >= u32::from(MIN_VALID_SPEED_KPH)
     {
         return Ok(SelectedSpeed {
-            kph: u32::from(edge.free_flow_speed()),
+            kph: speeds.free_flow_kph,
             flow_sources: FlowSource::FreeFlow.into(),
         });
     }
 
-    let speed = edge.speed();
-    let kph = if is_truck && edge.truck_speed() > 0 {
-        edge.truck_speed().min(speed)
-    } else {
-        speed
-    };
     Ok(SelectedSpeed {
-        kph: u32::from(kph),
+        kph: speeds.default_kph,
         flow_sources: EnumSet::empty(),
     })
 }

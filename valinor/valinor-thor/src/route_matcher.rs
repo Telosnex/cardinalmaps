@@ -534,13 +534,14 @@ impl<P: GraphTileProvider> Walk<'_, P> {
                             let node = &frame.node;
                             let offset_time_info =
                                 self.time_info.forward(elapsed.secs, tz_of(node));
-                            let transition_cost = self.costing.transition_cost(
+                            let transition_cost = self.costing.transition_cost_at(
                                 &de,
                                 &frame.tile,
                                 node,
                                 &*prev_label,
                                 self.provider,
                                 false,
+                                offset_time_info.seconds_of_week(),
                             )?;
                             let edge_cost = self.costing.edge_cost(
                                 &de,
@@ -829,13 +830,14 @@ pub(crate) fn form_path<P: GraphTileProvider>(
                     let end_de = graph::edge(&end_tile, end_id)?.clone();
                     // The end edge starts at the node the walk ended at, in the edge's tile.
                     let node = graph::node(&end_tile, end_distance_node)?.clone();
-                    let transition_cost = costing.transition_cost(
+                    let transition_cost = costing.transition_cost_at(
                         &end_de,
                         &end_tile,
                         &node,
                         &prev_label,
                         provider,
                         false,
+                        offset_time_info.seconds_of_week(),
                     )?;
                     #[expect(clippy::cast_possible_truncation, reason = "mainline's float")]
                     let end_pct = end_edge.percent_along as f32;

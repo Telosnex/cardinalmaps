@@ -5648,6 +5648,8 @@ version = "0.1.0"
 dependencies = [
  "enumset",
  "jiff",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "valhalla-graphtile",
  "valhalla-proto",

@@ -1,6 +1,8 @@
 //! The costing interface Loki and Thor call (mainline's virtual `DynamicCost` methods),
 //! and building a costing from a request's options (mainline's `CostFactory`).
 
+use alloc::sync::Arc;
+
 use enumset::EnumSet;
 use thiserror::Error;
 use valhalla_graphtile::GraphId;
@@ -14,11 +16,13 @@ use valhalla_proto::costing::Type as CostingType;
 
 use crate::auto::AutoCost;
 use crate::bicycle::BicycleCost;
+use crate::control_scales::ControlScales;
 use crate::cost::{Cost, InternalTurn};
 use crate::dynamic::{DisallowMask, DynamicCost, EdgeAccess, TimeContext};
 use crate::label::Label;
 use crate::nocost::NoCost;
 use crate::pedestrian::PedestrianCost;
+use crate::speed_profile::SpeedProfile;
 
 /// An error from a costing.
 #[derive(Debug, Error)]
@@ -44,6 +48,9 @@ pub enum CostingError {
     /// An edge costing needs isn't where its graph ID says.
     #[error("find edge {0}")]
     MissingEdge(GraphId),
+    /// A node costing needs isn't where its graph ID says.
+    #[error("find node {0}")]
+    MissingNode(GraphId),
 }
 
 /// An edge's cost and where its speed came from.
@@ -179,6 +186,76 @@ pub trait Costing {
         opp_edge_destonly: bool,
     ) -> Result<Cost, CostingError>;
 
+    /// [`transition_cost`](Self::transition_cost) at a local time of week
+    /// (`seconds_of_week`, as for [`edge_cost`](Self::edge_cost)), a Valinor extension.
+    ///
+    /// Mainline's transition costs don't depend on the time, and neither do any here
+    /// unless a Valinor costing option asks for it (auto's `valinor_control_delays`),
+    /// so by default this ignores the time.
+    /// Callers that know the time should call this rather than `transition_cost`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`transition_cost`](Self::transition_cost).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mainline's signature, and the time"
+    )]
+    #[inline]
+    fn transition_cost_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        edge: &DirectedEdge,
+        tile: &T,
+        node: &NodeInfo,
+        pred: &L,
+        provider: &P,
+        edge_destonly: bool,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Cost, CostingError> {
+        let _ = seconds_of_week;
+        self.transition_cost(edge, tile, node, pred, provider, edge_destonly)
+    }
+
+    /// [`transition_cost_reverse`](Self::transition_cost_reverse) at a local time of week,
+    /// as [`transition_cost_at`](Self::transition_cost_at) is to `transition_cost`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`transition_cost`](Self::transition_cost).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mainline's signature, and the time"
+    )]
+    #[inline]
+    fn transition_cost_reverse_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        idx: u8,
+        node: &NodeInfo,
+        opp_edge: &DirectedEdge,
+        opp_pred_edge: &DirectedEdge,
+        pred: &L,
+        tile: &T,
+        provider: &P,
+        has_measured_speed: bool,
+        internal_turn: InternalTurn,
+        opp_edge_destonly: bool,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Cost, CostingError> {
+        let _ = seconds_of_week;
+        self.transition_cost_reverse(
+            idx,
+            node,
+            opp_edge,
+            opp_pred_edge,
+            pred,
+            tile,
+            provider,
+            has_measured_speed,
+            internal_turn,
+            opp_edge_destonly,
+        )
+    }
+
     /// Loki's edge filter: whether a location may correlate to the edge
     /// (mainline's `Allowed(edge, tile, disallow_mask)`).
     fn edge_filter<T: GraphTile>(
@@ -245,7 +322,9 @@ pub trait Costing {
     ) -> Result<EdgeCostResult, CostingError>;
 }
 
-/// Picks an edge's speed as mainline's `GraphTile::GetSpeed` does, with no live traffic.
+/// Picks an edge's speed as mainline's `GraphTile::GetSpeed` does, with no live traffic,
+/// or with a [`SpeedProfile`] filling in the speeds the edge lacks (Valinor's; auto only,
+/// so never for trucks).
 ///
 /// # Errors
 ///
@@ -258,19 +337,26 @@ pub(crate) fn edge_speed<T: GraphTile>(
     flow_mask: u8,
     seconds_of_week: Option<u32>,
     is_truck: bool,
+    profile: Option<&SpeedProfile>,
 ) -> Result<(u32, EnumSet<FlowSource>), CostingError> {
     let mask = EnumSet::<FlowSource>::from_repr_truncated(flow_mask);
     let index = usize::try_from(edge_id.feature_index()).unwrap_or(usize::MAX);
-    let selected = select_speed(
-        edge,
-        mask,
-        seconds_of_week.map(u64::from),
-        is_truck,
-        |seconds| {
-            tile.get_predicted_speed(index, seconds)
-                .ok_or(CostingError::MissingSpeedProfile(edge_id))
-        },
-    )?;
+    let predicted = |seconds| {
+        tile.get_predicted_speed(index, seconds)
+            .ok_or(CostingError::MissingSpeedProfile(edge_id))
+    };
+    let selected = match profile {
+        Some(profile) if !is_truck => {
+            profile.select_speed(tile, edge, edge_id, mask, seconds_of_week, predicted)?
+        }
+        _ => select_speed(
+            edge,
+            mask,
+            seconds_of_week.map(u64::from),
+            is_truck,
+            predicted,
+        )?,
+    };
     Ok((selected.kph, selected.flow_sources))
 }
 
@@ -304,6 +390,41 @@ impl AnyCosting {
             CostingType::None => Self::None(NoCost::new(costing)),
             other => return Err(CostingError::NotImplemented(other)),
         })
+    }
+
+    /// [`AnyCosting::new`], with auto costing taking speeds the tiles lack from a regional
+    /// speed profile (see [`crate::speed_profile`]), if one is given. Other costings ignore it.
+    ///
+    /// # Errors
+    ///
+    /// As for [`AnyCosting::new`].
+    pub fn with_speed_profile(
+        costing: &CostingProto,
+        profile: Option<&Arc<SpeedProfile>>,
+    ) -> Result<Self, CostingError> {
+        let mut costing = Self::new(costing)?;
+        if let Self::Auto(auto) = &mut costing {
+            auto.set_speed_profile(profile.cloned());
+        }
+        Ok(costing)
+    }
+
+    /// Scales auto costing's `valinor_control_delays` per approach
+    /// (see [`crate::control_scales`]), or, with `None`, charges the table as is.
+    /// Other costings ignore it.
+    #[inline]
+    pub fn set_control_scales(&mut self, scales: Option<&Arc<ControlScales>>) {
+        if let Self::Auto(auto) = self {
+            auto.set_control_scales(scales.cloned());
+        }
+    }
+
+    /// The costing, with [`AnyCosting::set_control_scales`] applied.
+    #[inline]
+    #[must_use]
+    pub fn with_control_scales(mut self, scales: Option<&Arc<ControlScales>>) -> Self {
+        self.set_control_scales(scales);
+        self
     }
 }
 
@@ -398,6 +519,43 @@ impl Costing for AnyCosting {
         dispatch!(self, c => c.transition_cost_reverse(
             idx, node, opp_edge, opp_pred_edge, pred, tile, provider, has_measured_speed,
             internal_turn, opp_edge_destonly,
+        ))
+    }
+
+    #[inline]
+    fn transition_cost_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        edge: &DirectedEdge,
+        tile: &T,
+        node: &NodeInfo,
+        pred: &L,
+        provider: &P,
+        edge_destonly: bool,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Cost, CostingError> {
+        dispatch!(self, c => c.transition_cost_at(
+            edge, tile, node, pred, provider, edge_destonly, seconds_of_week,
+        ))
+    }
+
+    #[inline]
+    fn transition_cost_reverse_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        idx: u8,
+        node: &NodeInfo,
+        opp_edge: &DirectedEdge,
+        opp_pred_edge: &DirectedEdge,
+        pred: &L,
+        tile: &T,
+        provider: &P,
+        has_measured_speed: bool,
+        internal_turn: InternalTurn,
+        opp_edge_destonly: bool,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Cost, CostingError> {
+        dispatch!(self, c => c.transition_cost_reverse_at(
+            idx, node, opp_edge, opp_pred_edge, pred, tile, provider, has_measured_speed,
+            internal_turn, opp_edge_destonly, seconds_of_week,
         ))
     }
 

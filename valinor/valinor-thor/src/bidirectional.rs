@@ -1001,19 +1001,20 @@ impl BidirectionalAStar {
         let has_measured_speed = !edge_cost.flow_sources.is_empty();
         let mut newcost = pred.cost + edge_cost.cost;
         let transition_cost = match opp_edge {
-            None => ctx.costing.transition_cost(
+            None => ctx.costing.transition_cost_at(
                 meta.edge,
                 tile,
                 nodeinfo,
                 pred,
                 ctx.provider,
                 access.edge_destonly,
+                time_info.seconds_of_week(),
             )?,
             Some((t2, _, opp_edge)) => {
                 let Some(opp_pred_edge) = opp_pred_edge else {
                     return Ok(false);
                 };
-                ctx.costing.transition_cost_reverse(
+                ctx.costing.transition_cost_reverse_at(
                     meta.edge.local_edge_index(),
                     nodeinfo,
                     opp_edge,
@@ -1024,6 +1025,7 @@ impl BidirectionalAStar {
                     has_measured_speed,
                     pred.internal_turn(),
                     access.edge_destonly,
+                    time_info.seconds_of_week(),
                 )?
             }
         };

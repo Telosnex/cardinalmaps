@@ -14,6 +14,10 @@
 //!   which Thor's edge labels provide (see [`label`] for the contract).
 //! - [`datetime`] resolves time zones and evaluates timed restrictions.
 //! - [`json`] is the rapidjson-like document requests are read from.
+//! - [`speed_profile`] is a Valinor extension: regional speed profiles that give auto costing
+//!   speeds by road class and time where tiles have none (off unless a server loads one).
+//! - [`control_scales`] is a Valinor extension: per-approach scales on the control delays of
+//!   auto's `valinor_control_delays` (off unless a server loads them).
 //!
 //! Live traffic is out of scope: no edge is ever closed, and live speeds are never used.
 //! Predicted speeds are used when a route has a time.
@@ -27,6 +31,8 @@ extern crate alloc;
 
 mod auto;
 mod bicycle;
+pub mod control_delay;
+pub mod control_scales;
 mod cost;
 mod costing;
 pub mod costing_options;
@@ -37,17 +43,27 @@ pub mod label;
 mod nocost;
 mod pedestrian;
 pub mod recost;
+pub mod speed_profile;
 pub mod time_info;
 
 #[cfg(test)]
 mod bench_tests;
 #[cfg(test)]
+mod control_delay_tests;
+#[cfg(test)]
+mod control_scales_tests;
+#[cfg(test)]
 mod oracle_tests;
+#[cfg(test)]
+mod regional_control_delay_tests;
+#[cfg(test)]
+mod speed_profile_tests;
 #[cfg(test)]
 mod trip_tests;
 
-pub use auto::AutoCost;
+pub use auto::{AutoCost, TRAFFIC_LIGHT_PENALTY};
 pub use bicycle::{BicycleCost, BicycleType};
+pub use control_scales::{ControlScales, ControlScalesError};
 pub use cost::{Cost, InternalTurn, SHORT_INTERNAL_LENGTH, TravelMode};
 pub use costing::{AnyCosting, Costing, CostingError, EdgeCostResult};
 pub use dynamic::{
@@ -58,4 +74,5 @@ pub use label::{EdgeLabel, Label, LabelState, LabelStore};
 pub use nocost::NoCost;
 pub use pedestrian::{PedestrianCost, PedestrianType};
 pub use recost::{RecostError, RecostedEdge, recost_forward};
+pub use speed_profile::{SpeedProfile, SpeedProfileError};
 pub use time_info::TimeInfo;

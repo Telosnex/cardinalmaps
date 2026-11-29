@@ -351,8 +351,15 @@ impl PedestrianCost {
 
         // Ferries use the ferry's speed.
         if edge_use == RoadUse::Ferry {
-            let (speed, flow_sources) =
-                edge_speed(tile, edge, edge_id, b.flow_mask, seconds_of_week, false)?;
+            let (speed, flow_sources) = edge_speed(
+                tile,
+                edge,
+                edge_id,
+                b.flow_mask,
+                seconds_of_week,
+                false,
+                None,
+            )?;
             #[expect(clippy::cast_precision_loss, reason = "speeds are small")]
             let sec = length * (SEC_PER_HOUR * 0.001) / speed as f32;
             return Ok(EdgeCostResult {

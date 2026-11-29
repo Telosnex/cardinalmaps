@@ -36,7 +36,7 @@ Writing map rendering from scratch was motivated primarily by a need for tighter
 
 ## Licensing
 
-The source code for this project is released under the GPLv3. This means you are free to use, distribute and modify this software, but you are not free to incorporate it into a product with proprietary components that you distribute binaries of. This means that if you fork this project, compile it linked to Apple's proprietary SDKs and put it on the App Store, you're in violation of the license. As the copyright holder, Cardinal Cartography gets to do this by essentially dual-licensing the code to itself.
+The source code for this project is released under the AGPLv3. This means you are free to use, distribute and modify this software, but you are not free to incorporate it into a product with proprietary components that you distribute binaries of. This means that if you fork this project, compile it linked to Apple's proprietary SDKs and put it on the App Store, you're in violation of the license. As the copyright holder, Cardinal Cartography gets to do this by essentially dual-licensing the code to itself.
 
 Art assets for this project are released under CC BY-NC-SA 4.0.
 

@@ -207,13 +207,14 @@ pub fn recost_forward<C: Costing, P: GraphTileProvider>(
         }
 
         let transition_cost = match &node {
-            Some((_, node_info)) => costing.transition_cost(
+            Some((_, node_info)) => costing.transition_cost_at(
                 &edge,
                 &tile,
                 node_info,
                 &label,
                 provider,
                 access.edge_destonly,
+                offset_time.seconds_of_week(),
             )?,
             None => Cost::ZERO,
         };

@@ -18,6 +18,8 @@
     reason = "a port of mainline's arithmetic, which compares levels and fractions exactly"
 )]
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, IntersectionType};
 use valhalla_graphtile::tile_provider::GraphTileProvider;
@@ -28,7 +30,10 @@ use valhalla_proto::search_filter::HasLevel;
 use valhalla_proto::trip_leg::{self, PathCost};
 use valhalla_proto::{BoundingBox, LatLng, LevelChange, Location, Options, Summary, TripLeg};
 use valinor_sif::datetime::time_zone_name;
-use valinor_sif::{AnyCosting, Costing, PedestrianType, TimeInfo, TravelMode, recost_forward};
+use valinor_sif::{
+    AnyCosting, ControlScales, Costing, PedestrianType, SpeedProfile, TimeInfo, TravelMode,
+    recost_forward,
+};
 
 use super::edge::{TripEdgeInput, add_intersecting_edges, add_trip_edge, set_elevation, tags};
 use super::shape::{
@@ -51,6 +56,10 @@ pub(crate) struct LegContext<'a, P> {
     pub(crate) options: &'a Options,
     pub(crate) controller: &'a AttributesController,
     pub(crate) costing: &'a AnyCosting,
+    /// The speed profile for the request's recostings, as path search uses it.
+    pub(crate) speed_profile: Option<&'a Arc<SpeedProfile>>,
+    /// The control scales for the request's recostings, as path search uses them.
+    pub(crate) control_scales: Option<&'a Arc<ControlScales>>,
     /// The current time, for `current` times.
     pub(crate) now: Timestamp,
 }
@@ -867,7 +876,9 @@ fn accumulate_recostings<P: GraphTileProvider>(
         return Ok(());
     }
     for recosting in &ctx.options.recostings {
-        let costing = AnyCosting::new(recosting).map_err(|e| ThorError::Options(e.to_string()))?;
+        let costing = AnyCosting::with_speed_profile(recosting, ctx.speed_profile)
+            .map(|c| c.with_control_scales(ctx.control_scales))
+            .map_err(|e| ThorError::Options(e.to_string()))?;
         // The edges, read back from the trip as mainline does (an edge without an ID ends it).
         let mut edges = Vec::with_capacity(leg.node.len());
         for node in &leg.node {

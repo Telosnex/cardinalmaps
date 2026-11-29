@@ -19,11 +19,13 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 valinor-gtfs-rt = { path = "../valinor-gtfs-rt" }
 valinor-router = { workspace = true }
+valinor-sif = { workspace = true }
 valinor-transit-plan = { path = "../valinor-transit-plan" }
 
 [dev-dependencies]
 prost = { workspace = true }
 tower = { workspace = true }
+valhalla-graphtile = { workspace = true }
 valinor-gtfs = { path = "../valinor-gtfs" }
 valinor-transit-plan = { path = "../valinor-transit-plan", features = ["test-support"] }
 

@@ -14,11 +14,13 @@
 //! [`ThorConfig::from_valhalla_json`] reads a config file, keeping defaults for missing keys
 //! (mainline's `config.get(key, default)`).
 
+use std::sync::Arc;
+
 use serde_json::Value;
 use thiserror::Error;
 use valhalla_proto::HierarchyLimits;
 use valinor_meili::MeiliConfig;
-use valinor_sif::UNLIMITED_TRANSITIONS;
+use valinor_sif::{ControlScales, SpeedProfile, UNLIMITED_TRANSITIONS};
 
 use crate::search::{MAX_RESERVED_LABELS_BIDIRECTIONAL, MAX_RESERVED_LABELS_UNIDIRECTIONAL};
 
@@ -110,6 +112,18 @@ pub struct ThorConfig {
     /// The map matcher's parameters (the `meili` section; mainline's built-in defaults
     /// without one).
     pub meili: MeiliConfig,
+    /// A regional speed profile for auto costing to take the speeds tiles lack from, and
+    /// regional control delays for `valinor_control_delays` where it has them
+    /// (a Valinor extension: see `valinor_sif::speed_profile`), in path search, recosting,
+    /// and map matching alike. `None` (the default, and what a `valhalla.json` gives) is
+    /// mainline's behaviour; the server loads one from a file it is given.
+    pub speed_profile: Option<Arc<SpeedProfile>>,
+    /// Per-approach scales on auto costing's `valinor_control_delays` delays (a Valinor
+    /// extension: see `valinor_sif::control_scales`), in path search, recosting, and map
+    /// matching alike, on whichever table applies (the compiled-in one, or a region's from
+    /// `speed_profile`). `None` (the default, and what a `valhalla.json` gives) charges the table
+    /// as is; the server loads scales from a file it is given, and checks them against the tiles.
+    pub control_scales: Option<Arc<ControlScales>>,
 }
 
 impl Default for ThorConfig {
@@ -138,6 +152,8 @@ impl Default for ThorConfig {
             hierarchy_limits_unidirectional: limits(DEFAULT_EXPANSION_WITHIN_DIST),
             retention: Retention::default(),
             meili: MeiliConfig::default(),
+            speed_profile: None,
+            control_scales: None,
         }
     }
 }
@@ -360,6 +376,8 @@ impl ThorConfig {
                 Some(meili) => MeiliConfig::from_meili_json(meili)?,
                 None => MeiliConfig::default(),
             },
+            speed_profile: None,
+            control_scales: None,
         })
     }
 }

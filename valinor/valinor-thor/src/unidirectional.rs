@@ -485,19 +485,20 @@ impl<const FORWARD: bool> UnidirectionalAStar<FORWARD> {
                     return Ok(None);
                 }
                 let transition_cost = match opp {
-                    None => ctx.costing.transition_cost(
+                    None => ctx.costing.transition_cost_at(
                         edge,
                         tile,
                         nodeinfo,
                         pred,
                         ctx.provider,
                         access.edge_destonly,
+                        time_info.seconds_of_week(),
                     )?,
                     Some((_, opp_edge)) => {
                         let Some(opp_pred_edge) = opp_pred_edge else {
                             return Ok(None);
                         };
-                        ctx.costing.transition_cost_reverse(
+                        ctx.costing.transition_cost_reverse_at(
                             edge.local_edge_index(),
                             nodeinfo,
                             opp_edge,
@@ -508,6 +509,7 @@ impl<const FORWARD: bool> UnidirectionalAStar<FORWARD> {
                             has_measured_speed,
                             pred.internal_turn(),
                             access.edge_destonly,
+                            time_info.seconds_of_week(),
                         )?
                     }
                 };

@@ -6,7 +6,6 @@ use jiff::Timestamp;
 use valhalla_graphtile::tile_provider::GraphTileProvider;
 use valhalla_proto::{Api, Options, Trip, TripRoute};
 use valhalla_response::ValhallaError;
-use valinor_sif::AnyCosting;
 
 use super::leg::{LegContext, build_leg};
 use crate::error::ThorError;
@@ -75,8 +74,10 @@ impl<P: GraphTileProvider> Thor<P> {
             });
         // Trip building only asks the costing for edge speeds and travel types,
         // which path search's adjustments (passes and hierarchy limits) don't change.
-        let costing = AnyCosting::new(&proto).map_err(|e| ThorError::Options(e.to_string()))?;
+        let costing = self.costing(&proto)?;
         let ctx = LegContext {
+            speed_profile: self.config().speed_profile.as_ref(),
+            control_scales: self.config().control_scales.as_ref(),
             provider: self.provider(),
             options,
             controller,

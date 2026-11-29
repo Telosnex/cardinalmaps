@@ -9,6 +9,12 @@
 //! `GET /status` is the health check. Logging follows `RUST_LOG`.
 //! It writes no files.
 //! With `--transit-build`, it also plans public transit at `/transit/...`; see [`transit`].
+//! With `--speed-profile`, auto costing takes the speeds tiles lack from a regional speed
+//! profile, and `valinor_control_delays` takes a region's own control delays where the profile
+//! has them (a Valinor extension; see `valinor_sif::speed_profile`).
+//! With `--control-scales`, auto costing's `valinor_control_delays` scales its delays per
+//! approach (a Valinor extension; see `valinor_sif::control_scales`); the file must belong to
+//! the tiles, which start-up checks.
 
 use anyhow::{Context, bail};
 use clap::Parser;
@@ -24,6 +30,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use valinor_router::{Router, RouterConfig};
+use valinor_sif::{ControlScales, SpeedProfile};
 use valinor_transit_plan::{ServiceLimits, StreetConfig, StreetPlanner, TransitBuild};
 
 mod app;
@@ -44,6 +51,19 @@ struct Cli {
     /// relative to the config file's directory.
     #[arg(long, num_args = 1..)]
     tiles: Vec<PathBuf>,
+
+    /// A regional speed profile (`valinor_sif::speed_profile`'s JSON), for auto costing to take
+    /// the speeds tiles lack from, by road class and time of week, and where a region carries
+    /// them, the control delays of `valinor_control_delays` (a Valinor extension).
+    /// Without one, speeds are mainline's and control delays the compiled-in table's.
+    #[arg(env, long)]
+    speed_profile: Option<PathBuf>,
+
+    /// Per-approach scales on the control delays of auto's `valinor_control_delays`
+    /// (`valinor_sif::control_scales`' JSON, a Valinor extension), written for these tiles:
+    /// start-up fails if they don't match. Without them, the delays are the table's.
+    #[arg(env, long)]
+    control_scales: Option<PathBuf>,
 
     /// The address to listen on.
     #[arg(env, long, default_value = "0.0.0.0:8002")]
@@ -175,8 +195,65 @@ fn open(cli: &Cli) -> anyhow::Result<(Router, usize, Vec<PathBuf>)> {
         config.workspaces = workers;
     }
     let workers = config.workspaces.get();
+    if let Some(path) = &cli.speed_profile {
+        let started = std::time::Instant::now();
+        let profile = SpeedProfile::read(path).context("load the speed profile")?;
+        let delays: Vec<&str> = profile.regions_with_control_delays().collect();
+        info!(
+            "speed profile {} (version {}): regions {}; control delays from {} (loaded in \
+             {:.1} ms)",
+            path.display(),
+            profile.version(),
+            profile.region_names().collect::<Vec<_>>().join(", "),
+            if delays.is_empty() {
+                "the compiled-in table everywhere".to_owned()
+            } else {
+                format!(
+                    "regions {} (the compiled-in table elsewhere)",
+                    delays.join(", ")
+                )
+            },
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        config.thor.speed_profile = Some(Arc::new(profile));
+    }
+    let scales = match &cli.control_scales {
+        Some(path) => {
+            let started = std::time::Instant::now();
+            let scales = Arc::new(ControlScales::read(path).context("load the control scales")?);
+            info!(
+                "control scales {}: {} approaches for tile build {} (loaded in {:.1} ms)",
+                path.display(),
+                scales.len(),
+                scales.tile_build_id(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            config.thor.control_scales = Some(Arc::clone(&scales));
+            Some(scales)
+        }
+        None => None,
+    };
     let tiles = tile_sets(cli, &config)?;
     let router = Router::open(config, &tiles).context("open the tiles")?;
+    if let Some(scales) = scales {
+        let started = std::time::Instant::now();
+        scales
+            .verify(
+                &router.tiles(),
+                u64::from(router.tiles().build_id().value()),
+            )
+            .context("check the control scales against the tiles")?;
+        info!(
+            "control scales match the tiles (checked in {:.1} ms)",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        if !scales.has_tile_hashes() {
+            warn!(
+                "the control scales list no tile hashes, so nothing checks that these tiles' \
+                 speeds were written with them (valinor-traffic stamp-control-scales)"
+            );
+        }
+    }
     info!(
         "opened {} tiles of build {} from {}",
         router.tiles().tile_ids().count(),
