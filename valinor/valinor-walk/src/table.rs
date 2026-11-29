@@ -120,7 +120,7 @@ pub struct AccessLeg {
     pub secs: f32,
 }
 
-const NONE: u32 = u32::MAX;
+pub(crate) const NONE: u32 = u32::MAX;
 
 /// How often to check for an interrupt, in labels settled.
 const INTERRUPT_INTERVAL: u32 = 2048;
@@ -174,12 +174,12 @@ impl Label for TableLabel {
 
 /// Where a stop is attached to a directed edge.
 #[derive(Clone, Copy, Debug)]
-struct EdgeStop {
-    stop: u32,
-    percent: f32,
-    next: u32,
+pub(crate) struct EdgeStop {
+    pub(crate) stop: u32,
+    pub(crate) percent: f32,
+    pub(crate) next: u32,
     /// Which of the stop's two directed edges this is, as one bit of a visit mask.
-    side: u8,
+    pub(crate) side: u8,
 }
 
 /// The bit of a stop's visit mask for the directed edge it was snapped along.
@@ -289,6 +289,14 @@ impl EdgeStates {
     }
 }
 
+/// Where an edge's probe starts in an open-addressed table of `len` slots (a power of two).
+#[inline]
+pub(crate) fn slot_of(edge: u64, len: usize) -> usize {
+    // Fibonacci hashing: graph IDs are clustered, so spread them over the table.
+    let hashed = (edge.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize;
+    hashed & (len - 1)
+}
+
 /// The first of a directed edge's attached stops, sized by the edges with stops.
 ///
 /// Keyed by the edge's raw graph ID, so one index can serve every worker of a large build
@@ -296,7 +304,7 @@ impl EdgeStates {
 #[derive(Debug, Default)]
 struct AttachedEdges {
     /// `(raw graph ID, first attachment)`, open addressed; a power of two long, or empty.
-    slots: Vec<(u64, u32)>,
+    pub(crate) slots: Vec<(u64, u32)>,
     len: usize,
 }
 
@@ -310,9 +318,7 @@ impl AttachedEdges {
 
     #[inline]
     fn start(&self, edge: u64) -> usize {
-        // Fibonacci hashing: graph IDs are clustered, so spread them over the table.
-        let hashed = (edge.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize;
-        hashed & (self.slots.len() - 1)
+        slot_of(edge, self.slots.len())
     }
 
     /// The first attachment of `edge`, or [`NONE`].
@@ -377,6 +383,9 @@ pub struct StopAttachments {
     edges: AttachedEdges,
     edge_stops: Vec<EdgeStop>,
     attached_stops: usize,
+    /// When loaded from a file: the index and attachments, mapped. `edges` and `edge_stops`
+    /// are then empty.
+    mapped: Option<crate::attach_file::MappedAttachments>,
 }
 
 impl StopAttachments {
@@ -403,6 +412,7 @@ impl StopAttachments {
             edges: AttachedEdges::default(),
             edge_stops: Vec::new(),
             attached_stops: 0,
+            mapped: None,
         };
         let snaps = Arc::clone(&attachments.snaps);
         for stop in 0..snaps.stop_count() {
@@ -458,9 +468,95 @@ impl StopAttachments {
         &self.snaps
     }
 
-    /// Bytes held.
+    /// Bytes held on the heap; a mapped file's pages aren't counted.
     pub fn bytes(&self) -> usize {
         self.edges.bytes() + self.edge_stops.capacity() * size_of::<EdgeStop>()
+    }
+
+    /// How many stops are attached to an edge.
+    pub fn attached_stops(&self) -> usize {
+        self.attached_stops
+    }
+
+    /// Whether these attachments are read from a mapped file.
+    pub fn is_mapped(&self) -> bool {
+        self.mapped.is_some()
+    }
+
+    /// The first attachment of a directed edge, or [`NONE`].
+    #[inline]
+    fn first(&self, edge: u64) -> u32 {
+        match &self.mapped {
+            Some(mapped) => mapped.first(edge),
+            None => self.edges.get(edge),
+        }
+    }
+
+    /// An attachment by index.
+    #[inline]
+    fn entry(&self, at: u32) -> Option<EdgeStop> {
+        match &self.mapped {
+            Some(mapped) => mapped
+                .entry(at)
+                .map(|(stop, percent, next, side)| EdgeStop {
+                    stop,
+                    percent,
+                    next,
+                    side,
+                }),
+            None => self.edge_stops.get(at as usize).copied(),
+        }
+    }
+
+    /// The attachments of `snaps`, from `directory` if a file there was made from the same snaps,
+    /// or else built over `provider` and written there for the next time.
+    ///
+    /// Building reads the street tile of every snapped stop. For a planet of stops that is most
+    /// of the network, so a server builds them once, at install, and maps the file after.
+    /// A file is named by `label` and a hash of the snaps, so any change of feeds, snaps,
+    /// or street build makes a new one. It is published by renaming over it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`], or if the file can't be written.
+    pub fn load_or_build<P: GraphTileProvider, C: Costing>(
+        directory: &std::path::Path,
+        label: &str,
+        provider: P,
+        costing: C,
+        snaps: Arc<StopSnaps>,
+    ) -> Result<(Self, bool), WalkError> {
+        let key = crate::attach_file::snaps_key(&snaps);
+        let path = directory.join(crate::attach_file::file_name(label, &key));
+        // SAFETY: the file is only ever replaced by renaming over it, never modified in place.
+        if let Ok(mapped) = unsafe { crate::attach_file::map(&path, &key, snaps.stop_count()) } {
+            return Ok((Self::from_mapped(snaps, mapped), false));
+        }
+        let built = Self::new(provider, costing, Arc::clone(&snaps))?;
+        crate::attach_file::write(
+            &path,
+            &key,
+            snaps.stop_count(),
+            built.attached_stops,
+            &built.edges.slots,
+            &built.edge_stops,
+        )
+        .map_err(|e| WalkError::AttachmentsFile(path.clone(), e.to_string()))?;
+        drop(built);
+        // SAFETY: as above.
+        let mapped = unsafe { crate::attach_file::map(&path, &key, snaps.stop_count()) }
+            .map_err(|e| WalkError::AttachmentsFile(path.clone(), e.to_string()))?;
+        Ok((Self::from_mapped(snaps, mapped), true))
+    }
+
+    fn from_mapped(snaps: Arc<StopSnaps>, mapped: crate::attach_file::MappedAttachments) -> Self {
+        Self {
+            snaps,
+            edges: AttachedEdges::default(),
+            edge_stops: Vec::new(),
+            attached_stops: mapped.attached_stops(),
+            mapped: Some(mapped),
+        }
     }
 }
 
@@ -1439,7 +1535,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
         let Some(attachments) = self.attachments.as_ref() else {
             return Ok(());
         };
-        let mut at = attachments.edges.get(label.real_edge.value());
+        let mut at = attachments.first(label.real_edge.value());
         if at == NONE {
             return Ok(());
         }
@@ -1471,7 +1567,7 @@ impl<P: GraphTileProvider, C: Costing> StopTables<P, C> {
                 .cost
         };
         while at != NONE {
-            let Some(entry) = attachments.edge_stops.get(at as usize).copied() else {
+            let Some(entry) = attachments.entry(at) else {
                 break;
             };
             at = entry.next;

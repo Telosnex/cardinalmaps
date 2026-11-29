@@ -26,6 +26,7 @@ mod snap;
 mod snap_file;
 mod table;
 
+mod attach_file;
 mod flat_table;
 pub mod paths;
 pub mod transfer_tile;

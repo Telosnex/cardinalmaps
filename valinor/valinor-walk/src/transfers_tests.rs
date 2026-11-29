@@ -628,6 +628,75 @@ fn shared_attachments_and_forgotten_tiles_change_no_walk() {
     }
 }
 
+/// Attachments saved to a file and mapped back find exactly the walks built ones find,
+/// a second load maps the file rather than building, and other snaps don't match it.
+#[test]
+fn mapped_attachments_change_no_walk() {
+    let sets = andorra();
+    let provider = &sets;
+    let directory = tempfile::tempdir().expect("temp dir");
+    for name in ["pedestrian", "bicycle"] {
+        let costing = costing_named(name);
+        let points = random_stops(&provider, &TILES, 120, 41);
+        let snaps = snaps_of(&provider, &points);
+        let expected = pairs(&built(&provider, &costing, &snaps, 2));
+        let (first, built_now) = StopAttachments::load_or_build(
+            directory.path(),
+            name,
+            provider,
+            costing.clone(),
+            Arc::clone(&snaps),
+        )
+        .expect("build and save");
+        assert!(built_now, "{name}: nothing was saved yet");
+        assert!(first.is_mapped());
+        let (again, built_again) = StopAttachments::load_or_build(
+            directory.path(),
+            name,
+            provider,
+            costing.clone(),
+            Arc::clone(&snaps),
+        )
+        .expect("map");
+        assert!(!built_again, "{name}: the saved file should be mapped");
+        let in_memory =
+            StopAttachments::new(provider, costing.clone(), Arc::clone(&snaps)).expect("attach");
+        assert_eq!(again.attached_stops(), in_memory.attached_stops());
+
+        let mut tables = StopTables::new(provider, costing.clone());
+        tables.bind_shared(Arc::new(again));
+        let mut found = Vec::new();
+        for from in 0..snaps.stop_count() as u32 {
+            let from_id = StopId::new(from);
+            let seeds = tables.stop_seeds(from_id).expect("seeds");
+            if seeds.is_empty() {
+                continue;
+            }
+            assert!(
+                tables
+                    .search(&TableRequest {
+                        side: AccessSide::Access,
+                        seeds: &seeds,
+                        max_seconds: RADIUS,
+                        interrupt: &|| false,
+                    })
+                    .expect("search")
+            );
+            for Hop { stop, seconds } in sorted_walks_from(&tables, from_id) {
+                found.push((from, stop, seconds));
+            }
+        }
+        assert_eq!(found, expected, "{name}");
+
+        // Different stops make a different file, never a stale match.
+        let other = snaps_of(&provider, &random_stops(&provider, &TILES, 120, 43));
+        let (_, built_other) =
+            StopAttachments::load_or_build(directory.path(), name, provider, costing, other)
+                .expect("build other");
+        assert!(built_other, "{name}: other snaps must not map this file");
+    }
+}
+
 /// A table loaded from sorted walks is the built table, in every field.
 #[test]
 fn a_table_from_sorted_walks_equals_the_built_table() {
