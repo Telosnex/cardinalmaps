@@ -12,17 +12,13 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import io.flutter.FlutterInjector
 
 /**
  * The foreground service that keeps navigation going with the screen off, and its
@@ -58,12 +54,15 @@ class NavigationService : Service() {
         private const val NOTIFICATION_ID = 7300
         private const val CHANNEL_ID = "navigation"
         private const val ACTION_END = "com.cardinalcarto.cardinal.navigation.END"
-        private const val FONT = "assets/fonts/CardinalIcons.ttf"
 
         /** Called on End; null while no engine is there to hear it. */
         var onEnd: (() -> Unit)? = null
 
         private var notice: Notice? = null
+
+        /** Whether a trip's notice is showing, or about to: a trip is under way. */
+        val showing: Boolean
+            get() = notice != null
         private var running: NavigationService? = null
         private var starting = false
 
@@ -105,7 +104,7 @@ class NavigationService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
-    private var glyphs: Pair<Typeface?, MutableMap<Pair<Int, Boolean>, Bitmap>>? = null
+    private val glyphs = mutableMapOf<Pair<Int, Boolean>, Bitmap>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -228,36 +227,11 @@ class NavigationService : Service() {
      * otherwise. Null if the font can't be loaded.
      */
     private fun glyph(codePoint: Int): Bitmap? {
-        val cache = glyphs ?: run {
-            val typeface = try {
-                val key = FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(FONT)
-                Typeface.createFromAsset(assets, key)
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "Couldn't load the icon font", e)
-                null
-            }
-            (typeface to mutableMapOf<Pair<Int, Boolean>, Bitmap>()).also { glyphs = it }
-        }
-        val typeface = cache.first ?: return null
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES
-        return cache.second.getOrPut(codePoint to night) {
-            val size = resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.typeface = typeface
-                textSize = size * 0.9f
-                textAlign = Paint.Align.CENTER
-                color = if (night) Color.WHITE else Color.argb(0xDE, 0, 0, 0)
-            }
-            val metrics = paint.fontMetrics
-            Canvas(bitmap).drawText(
-                String(Character.toChars(codePoint)),
-                size / 2f,
-                size / 2f - (metrics.ascent + metrics.descent) / 2f,
-                paint,
-            )
-            bitmap
-        }
+        glyphs[codePoint to night]?.let { return it }
+        val size = resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
+        val color = if (night) Color.WHITE else Color.argb(0xDE, 0, 0, 0)
+        return IconFont.draw(this, codePoint, size, color)?.also { glyphs[codePoint to night] = it }
     }
 }

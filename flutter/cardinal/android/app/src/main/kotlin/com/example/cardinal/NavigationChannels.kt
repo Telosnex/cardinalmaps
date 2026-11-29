@@ -2,6 +2,7 @@ package com.cardinalcarto.cardinal
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import io.flutter.plugin.common.BinaryMessenger
@@ -29,13 +30,19 @@ import io.flutter.plugin.common.MethodChannel
  * And to Dart: `end`, when the notification's End is tapped.
  */
 class NavigationChannels(
-    private val activity: Activity,
+    private val context: Context,
     messenger: BinaryMessenger,
 ) : MethodChannel.MethodCallHandler {
+    /**
+     * The activity showing the app, which permissions are asked through; null while the
+     * engine runs without one, for a car (see [AppEngine]).
+     */
+    var activity: Activity? = null
+
     private val methods = MethodChannel(messenger, "cardinal/navigation")
     private val fixes = EventChannel(messenger, "cardinal/navigation/fixes")
-    private val fixHandler = NavigationFixes(activity.applicationContext)
-    private val speechFocus = SpeechFocus(activity.applicationContext)
+    private val fixHandler = NavigationFixes(context)
+    private val speechFocus = SpeechFocus(context)
     private var permissionResult: MethodChannel.Result? = null
 
     init {
@@ -46,7 +53,7 @@ class NavigationChannels(
 
     fun dispose() {
         NavigationService.onEnd = null
-        NavigationService.hide(activity.applicationContext)
+        NavigationService.hide(context)
         fixHandler.onCancel(null)
         speechFocus.abandon()
         methods.setMethodCallHandler(null)
@@ -59,7 +66,7 @@ class NavigationChannels(
         when (call.method) {
             "show" -> {
                 NavigationService.show(
-                    activity.applicationContext,
+                    context,
                     NavigationService.Notice(
                         title = call.argument<String>("title") ?: "",
                         text = call.argument<String>("text"),
@@ -71,8 +78,9 @@ class NavigationChannels(
                 result.success(null)
             }
             "hide" -> {
-                NavigationService.hide(activity.applicationContext)
+                NavigationService.hide(context)
                 result.success(null)
+                AppEngine.tripEnded()
             }
             "requestNotificationPermission" -> requestNotificationPermission(result)
             "requestSpeechFocus" -> result.success(speechFocus.request())
@@ -86,14 +94,16 @@ class NavigationChannels(
 
     private fun requestNotificationPermission(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         ) {
             result.success(true)
             return
         }
-        // One request at a time; a second waits on nothing and is told no.
-        if (permissionResult != null) {
+        // One request at a time; a second waits on nothing and is told no. So is one
+        // with no activity to ask through.
+        val activity = activity
+        if (permissionResult != null || activity == null) {
             result.success(false)
             return
         }

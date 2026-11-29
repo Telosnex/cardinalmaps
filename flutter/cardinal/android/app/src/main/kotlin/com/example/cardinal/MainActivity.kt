@@ -1,22 +1,44 @@
 package com.cardinalcarto.cardinal
 
+import android.content.Context
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
+/**
+ * The app on the phone's screen. It shows the app's one engine ([AppEngine]), which a
+ * car's screen may have started first and may keep after this is gone.
+ */
 class MainActivity : FlutterActivity() {
-    private var navigation: NavigationChannels? = null
+    /** Whether the engine had its restored state before this activity was made. */
+    private var alreadyRestored = false
+    private var creating = false
 
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-        navigation = NavigationChannels(this, flutterEngine.dartExecutor.binaryMessenger)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        creating = true
+        super.onCreate(savedInstanceState)
+        creating = false
+        AppEngine.markRestored()
     }
 
-    // The engine goes with the activity, and the trip with the engine: nothing is left
-    // to update the notification, or to end the trip from it.
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        navigation?.dispose()
-        navigation = null
-        super.cleanUpFlutterEngine(flutterEngine)
+    override fun provideFlutterEngine(context: Context): FlutterEngine {
+        alreadyRestored = AppEngine.restored
+        return AppEngine.get(context).also { AppEngine.attach(this) }
+    }
+
+    /**
+     * The app's state is saved as ever, and restored into an engine that's new or was
+     * waiting for it. An engine that's already showing the app, as when a car kept it
+     * while the phone's screen was closed, is left as it is: restoring into it would
+     * rebuild its pages.
+     */
+    override fun shouldRestoreAndSaveState(): Boolean =
+        !(creating && alreadyRestored) && super.shouldRestoreAndSaveState()
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // After the activity has let go of the engine, which this may end.
+        AppEngine.detach(this)
     }
 
     override fun onRequestPermissionsResult(
@@ -25,6 +47,6 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        navigation?.onRequestPermissionsResult(requestCode, grantResults)
+        AppEngine.navigation?.onRequestPermissionsResult(requestCode, grantResults)
     }
 }

@@ -9,13 +9,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart' show freeBytes, initRouting;
 import 'package:sparkle/sparkle.dart';
 
-import 'carplay/car_link.dart';
-import 'carplay/car_screen.dart';
+import 'car/car_destinations.dart';
+import 'car/car_link.dart';
+import 'car/car_screen.dart';
 import 'config.dart';
 import 'directions/route_source.dart';
 import 'geocoder/geocoder.dart';
 import 'geocoder/offline_geocoder.dart';
 import 'l10n/app_localizations.dart';
+import 'l10n/lookup.dart';
 import 'map/location.dart';
 import 'map/map.dart';
 import 'map/map_drawing.dart';
@@ -42,14 +44,21 @@ import 'ui/theme.dart';
 SimulatedTripLocation? simulatedTrip;
 
 /// What the engine that draws a car's screen runs in [main]'s place (see
-/// `car_screen.dart`); `CarPlaySceneDelegate.swift` starts it by this name.
+/// `car_screen.dart`); `CarPlaySceneDelegate.swift` and `CarMapSurface.kt` start it by
+/// this name.
 @pragma('vm:entry-point')
-void carPlayMain() => runCarScreen();
+void carMain() => runCarScreen();
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // Draw under the system bars; the sheet keeps its content clear of them.
+  // Draw under the system bars; the sheet keeps its content clear of them. Asked again
+  // each time the app comes to the screen: on Android this may have started for a car,
+  // with no screen of the phone's to ask it of yet (see `AppEngine.kt`).
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  AppLifecycleListener(
+    onResume: () =>
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge),
+  );
   final store = Store.open();
   unawaited(store.prune());
   final map = SparkleMapController();
@@ -68,7 +77,7 @@ void main() {
     routes: routes,
     location: simulateNavigation
         ? simulatedTrip = SimulatedTripLocation(
-            () => navigation.route!.navigable,
+            () => navigation.route?.navigable,
           )
         : deviceNavigationSource(),
     // flutter_tts has no Linux engine.
@@ -87,15 +96,31 @@ void main() {
       settings: store.settings,
     ).start();
   }
-  // On iOS, a car's screen shows the trip too, when one's connected.
-  if (defaultTargetPlatform == TargetPlatform.iOS) {
-    CarPlayLink(
+  // A car's screen shows the trip too, when one's connected: CarPlay or Android Auto.
+  // Android Auto also shows where you are with no trip, and starts trips to saved and
+  // recent places; CarPlay's code doesn't yet. All of it runs here, not in the
+  // widgets: a car can start this engine without the phone's screen.
+  if (defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.android) {
+    final android = defaultTargetPlatform == TargetPlatform.android;
+    CarLink(
       controller: navigation,
       settings: store.settings,
       tiles: offline.tiles,
       view: () async =>
           MapViewport.of(map) ??
           openingView(await store.settings.get(savedViewport)),
+      freeDrive: android,
+      destinations: android
+          ? CarDestinations(
+              controller: navigation,
+              saved: store.saved,
+              recents: store.recentSearches,
+              routes: routes,
+              location: const GeolocatorSource(),
+              words: deviceLocalizations,
+            )
+          : null,
     ).start();
   }
   // Directions and nearby transit share each area's real-time messages.

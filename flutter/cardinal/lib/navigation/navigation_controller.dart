@@ -157,6 +157,17 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// where it isn't (see `NavigationSession.updateLocation` in the routing library). A new
 /// route starts from the session's [TripSession.rerouteOrigin], the latest match when
 /// there was one.
+///
+/// ## Free drive
+///
+/// With no trip, [setFreeDrive] can have it take fixes anyway, to show where you are on
+/// a car's screen: each is matched to the roads as a trip's are, driving, and
+/// [freeDrive] says where that puts you. It's here rather than beside the controller
+/// because both take the same fixes, and the platform's location channel serves one
+/// listener at a time: a trip that starts stops free drive's fixes before listening
+/// for its own, and free drive listens again once the trip ends. The trip's matches
+/// start from free drive's recent fixes. Free drive changes nothing else: it isn't a
+/// state, and it tells [freeDrive]'s listeners, not this one's.
 class NavigationController extends ChangeNotifier {
   NavigationController({
     required this._routes,
@@ -300,6 +311,95 @@ class NavigationController extends ChangeNotifier {
   /// The last of the session calls made so far, which the next waits for.
   Future<void> _calls = Future.value();
 
+  /// Where free drive last put you; null while it isn't taking fixes, or before its
+  /// first (see [setFreeDrive]).
+  ValueListenable<FreeDrivePosition?> get freeDrive => _freeDrive;
+  final _freeDrive = ValueNotifier<FreeDrivePosition?>(null);
+
+  /// Whether free drive is wanted, which it's done whenever there's no trip.
+  bool _freeDriveWanted = false;
+
+  /// Which run of free drive's fixes this is: each start and stop moves it on, so a
+  /// match that finishes late is dropped.
+  int _freeRun = 0;
+  StreamSubscription<NavLocation>? _freeFixes;
+  NavLocation? _freePending;
+  bool _freeHandling = false;
+
+  /// Takes fixes with no trip, matched to the roads, for [freeDrive], or stops. While a
+  /// trip is under way it waits, and starts as the trip ends.
+  void setFreeDrive(bool on) {
+    if (on == _freeDriveWanted) return;
+    _freeDriveWanted = on;
+    if (!on) {
+      _stopFreeDrive();
+    } else if (_state == NavigationState.idle) {
+      _listenFreeDrive();
+    }
+  }
+
+  void _listenFreeDrive() {
+    if (_freeFixes != null) return;
+    final run = ++_freeRun;
+    _freeFixes = _location
+        .fixes(NavigationMode.driving)
+        .listen(
+          (fix) => _onFreeFix(fix, run),
+          onError: (Object error) {
+            // Nothing to show for it: the chevron stays where it was, and fixes come
+            // again if the stream goes on.
+            if (run == _freeRun) debugPrint('navigation: free drive: $error');
+          },
+          onDone: () {
+            if (run == _freeRun) _freeFixes = null;
+          },
+        );
+  }
+
+  /// Stops free drive's fixes, if it's taking them, and forgets where it put you.
+  void _stopFreeDrive() {
+    _freeRun++;
+    final fixes = _freeFixes;
+    _freeFixes = null;
+    _freePending = null;
+    _freeHandling = false;
+    // Cancelled now, not awaited: the location channel is told to stop before anyone
+    // listens again.
+    if (fixes != null) unawaited(fixes.cancel());
+    _freeDrive.value = null;
+  }
+
+  void _onFreeFix(NavLocation fix, int run) {
+    if (run != _freeRun) return;
+    _window.add(fix);
+    _freePending = fix;
+    if (!_freeHandling) unawaited(_handleFreeFixes(run));
+  }
+
+  Future<void> _handleFreeFixes(int run) async {
+    _freeHandling = true;
+    try {
+      while (run == _freeRun) {
+        final fix = _freePending;
+        if (fix == null) break;
+        _freePending = null;
+        final matched = await _matcher.match(
+          NavigationMode.driving,
+          _window.fixes,
+          wheelchair: false,
+        );
+        if (run != _freeRun) return;
+        _freeDrive.value = FreeDrivePosition.of(
+          fix,
+          matched,
+          before: _freeDrive.value,
+        );
+      }
+    } finally {
+      if (run == _freeRun) _freeHandling = false;
+    }
+  }
+
   /// Starts navigating [route], traveling by [mode], which can't be transit, and by
   /// wheelchair if [mode] is walking and [wheelchair] is set, as [route] was found, to
   /// the place called [destinationName], if it has a name. Fixes start coming, the
@@ -332,6 +432,8 @@ class NavigationController extends ChangeNotifier {
     _state = NavigationState.acquiring;
     unawaited(_speaker.prepare(_language!));
     unawaited(_screen.keepOn());
+    // Before the trip listens: the location channel has one listener at a time.
+    _stopFreeDrive();
     _listen();
     notifyListeners();
   }
@@ -631,16 +733,73 @@ class NavigationController extends ChangeNotifier {
     _rerouteError = null;
     _destination = null;
     _spoken.clear();
-    return Future.wait([
+    final stopped = Future.wait([
       if (fixes != null) fixes.cancel(),
       _speaker.stop(),
       _screen.release(),
     ]);
+    // After the trip's fixes are cancelled, which tells the location channel to stop
+    // before free drive listens.
+    if (_freeDriveWanted) _listenFreeDrive();
+    return stopped;
   }
 
   @override
   void dispose() {
+    _freeDriveWanted = false;
+    _stopFreeDrive();
     if (_state != NavigationState.idle) unawaited(_stop());
+    _freeDrive.dispose();
     super.dispose();
   }
+}
+
+/// Where free drive puts you ([NavigationController.freeDrive]): on the road a fix was
+/// matched to, heading the way the road goes, or at the fix itself, heading its course,
+/// when it couldn't be matched.
+@immutable
+class FreeDrivePosition {
+  const FreeDrivePosition({
+    required this.lat,
+    required this.lng,
+    required this.bearing,
+    this.speed,
+  });
+
+  /// Where [fix], [matched] to the roads or not, puts you. The bearing is the matched
+  /// road's, else the fix's course, else the one [before] had, since a fix standing
+  /// still has no course.
+  factory FreeDrivePosition.of(
+    NavLocation fix,
+    MatchedPosition? matched, {
+    FreeDrivePosition? before,
+  }) => FreeDrivePosition(
+    lat: matched?.lat ?? fix.lat,
+    lng: matched?.lng ?? fix.lng,
+    bearing: matched?.heading ?? fix.course ?? before?.bearing ?? 0,
+    speed: fix.speed,
+  );
+
+  final double lat;
+  final double lng;
+
+  /// In degrees clockwise from north.
+  final double bearing;
+
+  /// In meters per second, as the fix measured it; null if it didn't.
+  final double? speed;
+
+  @override
+  bool operator ==(Object other) =>
+      other is FreeDrivePosition &&
+      other.lat == lat &&
+      other.lng == lng &&
+      other.bearing == bearing &&
+      other.speed == speed;
+
+  @override
+  int get hashCode => Object.hash(lat, lng, bearing, speed);
+
+  @override
+  String toString() => 'FreeDrivePosition($lat, $lng, $bearing, $speed)';
 }

@@ -201,4 +201,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mapCreditsHide => 'Hide map credits';
+
+  @override
+  String get carDestinations => 'Destinations';
+
+  @override
+  String get carSavedPlaces => 'Saved places';
+
+  @override
+  String get carDirectionsFailed => 'Couldn\'t find a route';
 }

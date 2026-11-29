@@ -1,5 +1,7 @@
-/// The keys of the messages the car's screen is sent (see `car_trip.dart`), which
-/// `CarPlaySceneDelegate.swift` reads by the same names.
+/// The keys of the messages the car's screen is sent (see `car_trip.dart` and
+/// `car_destinations.dart`), which the
+/// app's car code reads by the same names: `CarPlaySceneDelegate.swift` for CarPlay,
+/// `CarTripScreen.kt` for Android Auto.
 abstract final class CarKeys {
   static const state = 'state';
   static const mode = 'mode';
@@ -12,6 +14,9 @@ abstract final class CarKeys {
   static const instruction = 'instruction';
   static const step = 'step';
   static const glyph = 'glyph';
+  static const maneuver = 'maneuver';
+  static const modifier = 'modifier';
+  static const drivingSide = 'drivingSide';
   static const toManeuver = 'toManeuver';
   static const toManeuverSeconds = 'toManeuverSeconds';
   static const remaining = 'remaining';
@@ -28,8 +33,16 @@ abstract final class CarKeys {
   static const id = 'id';
   static const line = 'line';
 
+  /// Of what the car offers to get directions to (`car_destinations.dart`).
+  static const saved = 'saved';
+  static const recent = 'recent';
+  static const title = 'title';
+  static const places = 'places';
+  static const name = 'name';
+  static const detail = 'detail';
+
   /// Of the map's own message: where its tiles come from, where it opens, and, added
-  /// by the app's CarPlay code, the folders its files go in.
+  /// by the app's car code, the folders its files go in.
   static const tileJson = 'tileJson';
   static const basemap = 'basemap';
   static const view = 'view';
