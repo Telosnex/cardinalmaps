@@ -6,13 +6,13 @@ void main() {
       '<a href="https://openmaptiles.org/">&copy; OpenMapTiles</a> '
       '<a href="https://www.openstreetmap.org/copyright">'
       '&copy; OpenStreetMap contributors</a>';
-  const imagery = 'Powered by Esri | Source: Esri, Maxar';
+  const imagery = '© Stadia Maps © CNES, Distribution Airbus DS';
 
   test("Satellite's line is OpenStreetMap's, short, then the imagery's", () {
     expect(
       satelliteCredits([map, imagery]),
       '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>'
-      ' · Powered by Esri | Source: Esri, Maxar',
+      ' · © Stadia Maps © CNES, Distribution Airbus DS',
     );
   });
 

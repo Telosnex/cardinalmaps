@@ -13,7 +13,7 @@ import 'map_control.dart';
 /// The map's credits (see [SparkleAttribution]), in the bottom start corner, riding the
 /// top of the sheet across from [MapButtons] and fading as they do. Its links open in
 /// the browser. Over Satellite they collapse to one line, [satelliteCredits], instead of
-/// the ⓘ: Esri requires its credit to stay visible, and OpenStreetMap's goes with it.
+/// the ⓘ: the imagery's credit must stay visible, and OpenStreetMap's goes with it.
 class MapAttribution extends StatelessWidget {
   const MapAttribution({super.key});
 
@@ -66,7 +66,8 @@ class MapAttribution extends StatelessWidget {
 }
 
 /// The one line the credits collapse to over Satellite: OpenStreetMap's, short, then
-/// the others (the imagery's: "Powered by Esri | Source: …"), so what must show comes
+/// the others (the imagery's: "© Stadia Maps © CNES, Distribution Airbus DS, …"), so
+/// what must show comes
 /// before the line is cut off.
 String? satelliteCredits(List<String> credits) {
   final others = [

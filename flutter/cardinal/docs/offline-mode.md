@@ -85,14 +85,14 @@ The imagery comes from the premium relay: the app passes sparkle
 `--tiles-on-demand satellite=<CARDINAL_SATELLITE_URL>/satellite.json`. Sparkle reads
 that TileJSON only once a layer draws from the source, so Streets and Topo never ask
 the relay anything; the zoom range, tile size and attribution come from it. While
-Satellite is shown, the attribution control shows the TileJSON's attribution ("Powered
-by Esri | Source: …", as given) beside OpenStreetMap's, opens again when it
-arrives, and while Satellite is shown collapses to one line rather than the ⓘ:
-"© OpenStreetMap · Powered by Esri | Source: …", cut off at its end, since Esri
-requires its credit to stay visible. Tapping the line opens the full credits. A relay that can't be reached is tried again, backing off, without stopping
+Satellite is shown, the attribution control shows the TileJSON's attribution ("©
+Stadia Maps © CNES, Distribution Airbus DS, …", as given) beside OpenStreetMap's, opens
+again when it arrives, and while Satellite is shown collapses to one line rather than
+the ⓘ: "© OpenStreetMap · © Stadia Maps © CNES, …", cut off at its end, since the
+imagery's credit must stay visible. Tapping the line opens the full credits. A relay that can't be reached is tried again, backing off, without stopping
 the map.
 
-Esri's terms forbid storing imagery for offline use and harvesting it:
+The imagery provider's terms forbid storing imagery for offline use and harvesting it:
 
 - Offline regions are cut from our own `planet.pmtiles` (`lib/offline/downloads/`);
   nothing there reads style sources, so no download includes imagery.

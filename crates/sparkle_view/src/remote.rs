@@ -558,9 +558,9 @@ mod tests {
     fn relay() -> MockServer {
         MockServer::start(|base| {
             let tile_json = serde_json::json!({
-                "tilejson": "3.0.0", "scheme": "xyz", "tileSize": 256,
-                "minzoom": 0, "maxzoom": 19,
-                "attribution": "Powered by Esri | Source: Synthetic",
+                "tilejson": "3.0.0", "scheme": "xyz", "tileSize": 512,
+                "minzoom": 0, "maxzoom": 18,
+                "attribution": "© Stadia Maps © Synthetic",
                 "tiles": [format!("{base}/satellite/{{z}}/{{x}}/{{y}}")],
             });
             let tile = vec![0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
@@ -611,12 +611,12 @@ mod tests {
         let tile_json = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(
             tile_json.attribution.as_deref(),
-            Some("Powered by Esri | Source: Synthetic")
+            Some("© Stadia Maps © Synthetic")
         );
-        assert_eq!(tile_json.tile_size, Some(256));
+        assert_eq!(tile_json.tile_size, Some(512));
         assert_eq!(
             (tile_json.metadata.min_zoom, tile_json.metadata.max_zoom),
-            (0, 19)
+            (0, 18)
         );
         // Opened once: asking again does nothing.
         server.open_in_background(|_| panic!("opened twice"));
@@ -678,7 +678,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         again.open_in_background(move |t| tx.send(t.clone()).unwrap());
         let tile_json = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert_eq!(tile_json.tile_size, Some(256));
+        assert_eq!(tile_json.tile_size, Some(512));
         settle();
         assert_eq!(relay.paths().len(), before);
     }

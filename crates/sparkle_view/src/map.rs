@@ -144,8 +144,8 @@ impl MapSource {
 
 /// Whether the map loads tiles of `source` ahead of the view: ancestors to stand in,
 /// where a motion comes to rest, and a ring past the edges. Never for raster imagery,
-/// whose providers' terms (Esri's among them) allow showing tiles but not harvesting
-/// them: only the tiles the view covers are asked for. Vector tiles and elevation
+/// whose providers' terms allow showing tiles but not harvesting them: only the tiles
+/// the view covers are asked for. Vector tiles and elevation
 /// (`raster-dem`) are.
 pub fn looks_ahead(source: Option<&Source>) -> bool {
     !matches!(source, Some(Source::Raster(_)))

@@ -631,8 +631,7 @@ fn an_on_demand_server_is_asked_nothing_until_a_layer_draws_from_it() {
 
 #[test]
 fn raster_imagery_is_never_loaded_ahead_of_the_view() {
-    // Esri's terms (and other imagery providers') allow showing tiles, not harvesting
-    // them: no ancestors to stand in, no ring past the edges, no tiles where a motion
+    // Imagery providers' terms allow showing tiles, not harvesting them: no ancestors to stand in, no ring past the edges, no tiles where a motion
     // comes to rest. Only what the view covers is asked for.
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../sparkle/tests/fixtures/raster/raster.mbtiles");

@@ -10,10 +10,9 @@ void main() {
   });
 
   test("a TileJSON's plain credit is kept as given, separators and all", () {
-    // The premium relay's, from Esri.
-    const esri =
-        'Powered by Esri | Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community';
-    expect(parseAttribution(esri), [const AttributionSpan(esri)]);
+    // The premium relay's, from Stadia Maps.
+    const imagery = '© Stadia Maps © CNES, Distribution Airbus DS';
+    expect(parseAttribution(imagery), [const AttributionSpan(imagery)]);
   });
 
   test('links among text', () {
@@ -60,10 +59,8 @@ void main() {
         'Map style &copy; Headway authors <a href="https://openmaptiles.org/">'
         '&copy; OpenMapTiles</a> <a href="https://www.openstreetmap.org/copyright">'
         '&copy; OpenStreetMap contributors</a>';
-    const imagery =
-        'Powered by Esri | Source: Esri, Maxar, Earthstar Geographics, and the GIS '
-        'User Community';
-    const line = '© OpenStreetMap · Powered by Esri';
+    const imagery = '© Stadia Maps © CNES, Distribution Airbus DS';
+    const line = '© OpenStreetMap · © Stadia Maps';
 
     String? summary(List<String> credits) =>
         '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>'
@@ -85,7 +82,7 @@ void main() {
       controller.debugTouch();
       await tester.pumpAndSettle();
       expect(find.textContaining('OpenMapTiles'), findsNothing);
-      expect(find.textContaining('Esri'), findsNothing);
+      expect(find.textContaining('Stadia'), findsNothing);
       // And the ⓘ opens them again.
       await tester.tap(find.byType(GestureDetector));
       await tester.pumpAndSettle();
@@ -119,7 +116,7 @@ void main() {
       final controller = await show(tester, summarize: (_) => null);
       controller.debugTouch();
       await tester.pumpAndSettle();
-      expect(find.textContaining('Esri'), findsNothing);
+      expect(find.textContaining('Stadia'), findsNothing);
     });
 
     testWidgets('a summary given while collapsed shows at once', (
