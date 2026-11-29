@@ -1,10 +1,10 @@
-/// The map on a car's screen, under CarPlay's templates.
+/// The map on a car's screen, under CarPlay's or Android Auto's templates.
 ///
-/// It runs in a Flutter engine of its own, started by `CarPlaySceneDelegate.swift` at
-/// `carPlayMain` when a car connects: Flutter on iOS shows one view an engine, and the
-/// phone's has the phone's screen. Nothing of the app is here but the map: no store,
+/// It runs in a Flutter engine of its own, started at `carMain` when a car connects, by
+/// `CarPlaySceneDelegate.swift` or `CarMapSurface.kt`: an engine draws one screen, and
+/// the phone's has the phone's. Nothing of the app is here but the map: no store,
 /// no plugins and no navigation. What it draws comes from the phone's engine
-/// (`car_link.dart`), by way of the app's CarPlay code, on `cardinal/carplay/screen`.
+/// (`car_link.dart`), by way of the app's car code, on `cardinal/car/screen`.
 library;
 
 import 'dart:async';
@@ -15,14 +15,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sparkle/sparkle.dart';
 
-import '../directions/route_source.dart' show TravelMode;
 import '../map/layers.dart';
 import '../navigation/navigation_camera.dart';
 import 'car_keys.dart';
 import 'car_map.dart';
 import 'car_trip.dart';
 
-/// Shows the car's map. Called by `carPlayMain`, in the car's own engine.
+/// Shows the car's map. Called by `carMain`, in the car's own engine.
 void runCarScreen() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const CarScreen());
@@ -31,10 +30,11 @@ void runCarScreen() {
 /// The car's map: the app's driving style, light or dark as the car is, with the trip
 /// the phone is navigating drawn on it ([CarMap]).
 ///
-/// CarPlay draws its templates over it and takes every touch, so nothing here is
-/// tapped, and nothing but the map is drawn, as Apple asks of a navigation app's base
-/// view. The camera keeps the trip clear of what CarPlay says it covers (the view's
-/// safe area).
+/// The car's system draws its templates over it and takes every touch, so nothing
+/// here is tapped, and nothing but the map is drawn, as Apple and Google ask of a
+/// navigation app's map. The camera keeps the trip clear of what the system says it
+/// covers (the view's safe area on CarPlay, the surface's visible area on Android
+/// Auto, which `CarMapSurface.kt` sends as `covered`).
 class CarScreen extends StatefulWidget {
   const CarScreen({super.key});
 
@@ -43,7 +43,7 @@ class CarScreen extends StatefulWidget {
 }
 
 class _CarScreenState extends State<CarScreen> {
-  static const _channel = MethodChannel('cardinal/carplay/screen');
+  static const _channel = MethodChannel('cardinal/car/screen');
 
   final _map = SparkleMapController();
   late final _trip = CarMap(_map)..start();
@@ -59,7 +59,10 @@ class _CarScreenState extends State<CarScreen> {
   Future<void> _writing = Future.value();
 
   bool _dark = false;
-  TravelMode? _mode;
+
+  /// What the car's templates cover of each edge, where the app's car code says
+  /// (Android Auto, whose map has no safe area of its own).
+  EdgeInsets _covered = EdgeInsets.zero;
 
   @override
   void initState() {
@@ -68,7 +71,7 @@ class _CarScreenState extends State<CarScreen> {
     // Now that there's someone to hear it, the car's code sends what it has.
     unawaited(
       _channel.invokeMethod<void>('ready').catchError((Object e) {
-        debugPrint('carplay: ready: $e');
+        debugPrint('car: ready: $e');
       }),
     );
   }
@@ -78,7 +81,13 @@ class _CarScreenState extends State<CarScreen> {
     super.didChangeDependencies();
     _dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
     _restyle();
-    final covered = MediaQuery.paddingOf(context);
+    _pad();
+  }
+
+  /// Keeps the map's camera clear of what the car's system covers: the view's safe
+  /// area, and what the app's car code says on top of it ([_covered]).
+  void _pad() {
+    final covered = MediaQuery.paddingOf(context) + _covered;
     _map.setPadding(covered);
     _trip.padding = followPadding(
       size: MediaQuery.sizeOf(context),
@@ -104,15 +113,27 @@ class _CarScreenState extends State<CarScreen> {
           _map.offline = offline;
         }
         if (_args == null && mounted) setState(() => _args = _start(arguments));
+      case 'covered':
+        if (arguments is Map && mounted) {
+          double edge(String name) =>
+              (arguments[name] as num?)?.toDouble() ?? 0;
+          _covered = EdgeInsets.fromLTRB(
+            edge('left'),
+            edge('top'),
+            edge('right'),
+            edge('bottom'),
+          );
+          _pad();
+        }
       case 'route':
         if (arguments is Map) {
           _trip.route(carRouteLine(arguments[CarKeys.line]));
         }
       case 'trip':
         final trip = arguments is Map ? arguments : null;
-        _mode = TravelMode.values.asNameMap()[trip?[CarKeys.mode]];
-        _restyle();
         _trip.trip(trip);
+      case 'here':
+        _trip.here(arguments is Map ? arguments : null);
       case 'camera':
         if (arguments == 'overview') {
           _trip.overview();
@@ -123,9 +144,11 @@ class _CarScreenState extends State<CarScreen> {
     return null;
   }
 
-  /// The style for how the car looks now and how the trip travels: the simplified
-  /// driving style on a drive or a ride, as on the phone.
-  MapLayers get _wanted => MapLayers(dark: _dark).forNavigation(_mode);
+  /// The style for how the car looks now. A car's map is always in the simplified
+  /// driving style, whatever the trip and with none: it's read at a glance from the
+  /// driver's seat.
+  MapLayers get _wanted =>
+      MapLayers(dark: _dark).copyWith(navigationStyle: true);
 
   /// Writes the style again if what it's for changed; sparkle reloads the file.
   void _restyle() {
@@ -136,7 +159,7 @@ class _CarScreenState extends State<CarScreen> {
     _writing = _writing.then((_) => _writeStyle(dir, layers)).catchError((
       Object e,
     ) {
-      debugPrint('carplay: style: $e');
+      debugPrint('car: style: $e');
     });
   }
 
@@ -167,7 +190,7 @@ class _CarScreenState extends State<CarScreen> {
     await _writeStyle(dir, layers);
     _dir = dir;
     _layers = layers;
-    // The car's look or the trip may have changed while the files were written.
+    // The car's look may have changed while the files were written.
     _restyle();
     return [
       '--style',
@@ -206,7 +229,7 @@ class _CarScreenState extends State<CarScreen> {
                 future: args,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
-                    debugPrint('carplay: map: ${snapshot.error}');
+                    debugPrint('car: map: ${snapshot.error}');
                   }
                   final data = snapshot.data;
                   if (data == null) return const SizedBox.expand();
@@ -215,7 +238,7 @@ class _CarScreenState extends State<CarScreen> {
                     controller: _map,
                     // The first frame drawn says the map is set up.
                     onStatus: (_) => _trip.ready(),
-                    onError: (e) => debugPrint('carplay: map: $e'),
+                    onError: (e) => debugPrint('car: map: $e'),
                   );
                 },
               ),

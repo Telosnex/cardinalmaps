@@ -2,4 +2,8 @@
 # See docs/checks.md for setup and the checks this runs.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# In a worktree git hands hooks an absolute GIT_DIR, and every git the checks run
+# (Flutter's version lookup, the Go file list) would inherit it. Let git find
+# the repo from the working directory instead.
+unset GIT_DIR GIT_WORK_TREE
 exec scripts/check --format-only

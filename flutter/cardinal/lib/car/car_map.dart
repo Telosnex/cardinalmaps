@@ -18,10 +18,13 @@ const carPuckStyle = PuckStyle(size: 40, diskRadius: 28);
 /// with the part traveled over it, and the camera following the chevron at the mode's
 /// zoom for your speed.
 ///
-/// Nobody can move a car's map by hand (CarPlay keeps touches for its own buttons), so
+/// Nobody can move a car's map by hand (the car's system keeps touches for its own buttons), so
 /// the camera follows until [overview] shows the rest of the trip, and again from
 /// [recenter]. Once the trip has arrived it shows the destination, without the
 /// chevron, as the phone does.
+///
+/// With no trip it shows where you are, as free drive puts you ([here]): the chevron,
+/// with the camera following it as a drive's does, and nothing else.
 ///
 /// The map takes a moment to set up after the car connects, and the camera can't be
 /// moved before: [ready] says when it is, and the camera goes where it should then.
@@ -40,6 +43,9 @@ class CarMap {
   }
 
   bool _ready = false;
+
+  /// Whether a trip is shown, from its first message until it's over.
+  bool _trip = false;
   List<DirectionsPoint> _line = const [];
   List<DirectionsPoint> _traveled = const [];
   NavigationMode? _mode;
@@ -94,6 +100,7 @@ class CarMap {
       _clear();
       return;
     }
+    _trip = true;
     final mode = NavigationMode.values.asNameMap()[trip[CarKeys.mode]];
     final arrived = trip[CarKeys.state] == 'arrived';
     final newlyArrived = arrived && !_arrived;
@@ -108,6 +115,42 @@ class CarMap {
     } else if (moved && !arrived && (first || !_overview)) {
       _aim(moved: !first);
     }
+  }
+
+  /// Where free drive puts you with no trip (`{lat, lng, bearing, speed}`), or null
+  /// when it has nowhere: the chevron goes there, and the camera follows it at the
+  /// driving zoom for your speed. A trip's own position takes its place while there's
+  /// one.
+  void here(Map<Object?, Object?>? here) {
+    if (_trip) return;
+    final lng = _number(here?[CarKeys.lng]);
+    final lat = _number(here?[CarKeys.lat]);
+    if (here == null || lng == null || lat == null) {
+      _at = null;
+      _movedAt = null;
+      _speed = null;
+      _followZoom = null;
+      map
+        ..stopFollowing()
+        ..setPuckVisible(false);
+      return;
+    }
+    final first = _at == null;
+    final now = _elapsed();
+    final movedAt = _movedAt;
+    _movedAt = now;
+    _at = (lng: lng, lat: lat);
+    _bearing = _number(here[CarKeys.bearing]) ?? _bearing;
+    _speed = _number(here[CarKeys.speed]);
+    map
+      ..setPuck(
+        lng: lng,
+        lat: lat,
+        bearing: _bearing,
+        duration: glideDuration(movedAt == null ? null : now - movedAt),
+      )
+      ..setPuckVisible(true);
+    _aim(moved: !first);
   }
 
   /// Shows the rest of the trip, flat and north up, until [recenter].
@@ -216,6 +259,7 @@ class CarMap {
 
   /// The trip is over: the chevron and the line go, and the camera stays where it is.
   void _clear() {
+    _trip = false;
     _line = const [];
     _traveled = const [];
     _mode = null;

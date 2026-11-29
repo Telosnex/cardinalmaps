@@ -49,7 +49,7 @@ String formatManeuverDistance(
 enum DistanceUnit { meters, kilometers, feet, miles }
 
 /// [meters] in the unit and round steps [formatManeuverDistance] shows it in, for what
-/// shows the number its own way, as CarPlay does: [value] of [unit], already at its
+/// shows the number its own way, as a car's screen does: [value] of [unit], already at its
 /// step in feet and meters, and to be shown to a tenth if [tenths] and whole otherwise
 /// in miles and kilometers.
 ({double value, DistanceUnit unit, bool tenths}) roundManeuverDistance(

@@ -1,4 +1,4 @@
-/// The phone's end of CarPlay: tells the car's screen about the trip, and does what
+/// The phone's end of CarPlay and Android Auto: tells the car's screen about the trip, and does what
 /// the car's buttons ask.
 library;
 
@@ -18,6 +18,7 @@ import '../offline/offline_mode.dart';
 import '../store/store.dart';
 import '../units.dart';
 import '../user_agent.dart';
+import 'car_destinations.dart';
 import 'car_keys.dart';
 import 'car_trip.dart';
 
@@ -25,7 +26,7 @@ import 'car_trip.dart';
 /// it shows the town around where the phone's map was looking.
 const carOpeningMaxZoom = 14.0;
 
-/// What carries messages to and from the app's CarPlay code: the platform's, or a fake
+/// What carries messages to and from the app's car code: the platform's, or a fake
 /// in tests.
 abstract class CarChannel {
   /// Sends [method] with [arguments], for its answer.
@@ -35,9 +36,10 @@ abstract class CarChannel {
   set onCall(void Function(String method, Object? arguments)? onCall);
 }
 
-/// [CarChannel] on `cardinal/carplay`, which `CarPlayBridge.swift` serves.
+/// [CarChannel] on `cardinal/car`, which `CarPlayBridge.swift` serves on iOS and
+/// `CarBridge.kt` on Android.
 class PlatformCarChannel implements CarChannel {
-  static const _channel = MethodChannel('cardinal/carplay');
+  static const _channel = MethodChannel('cardinal/car');
 
   @override
   Future<T?> invoke<T>(String method, [Object? arguments]) =>
@@ -52,10 +54,10 @@ class PlatformCarChannel implements CarChannel {
       );
 }
 
-/// Keeps the car's screen in step with [controller]'s trip, through the app's CarPlay
-/// code ([CarChannel]).
+/// Keeps the car's screen in step with [controller]'s trip, through the app's car code
+/// ([CarChannel]).
 ///
-/// The car's screen is drawn by CarPlay's templates and, under them, by a map in a
+/// The car's screen is drawn by the car system's templates and, under them, by a map in a
 /// Flutter engine of its own, which shares nothing with this one: what either shows is
 /// what's sent from here. While a car is connected, it's sent:
 ///
@@ -67,25 +69,45 @@ class PlatformCarChannel implements CarChannel {
 /// - `trip`, when what [carTripOf] says of the trip changes, which is at each fix, and
 ///   null when the trip ends.
 ///
+/// With [freeDrive], it's also sent `here` while there's no trip: where free drive puts
+/// you ([NavigationController.freeDrive]), as `{lat, lng, bearing, speed}`, and null
+/// when it has nowhere. Free drive takes fixes only while a car is connected.
+///
+/// With [destinations], the car is offered places to get directions to
+/// ([CarDestinations]): it's sent `places` and `directions`, and says which it chose
+/// with `go`.
+///
 /// Nothing is sent with no car connected, so the phone alone does no more work than
-/// before. The car's code says when one connects (`connected`), which sends all three
+/// before. The car's code says when one connects (`connected`), which sends it all
 /// again, and when it's gone (`disconnected`).
 ///
 /// The car's End ends the trip ([NavigationController.end]) and its mute button sets
 /// [NavigationController.setMuted], as the phone's do, so both screens show the same.
-class CarPlayLink {
-  CarPlayLink({
+///
+/// [freeDrive] and [destinations] are for the car code that shows them: Android Auto's
+/// for now. CarPlay's would take them by handling `here`, `places` and `directions`,
+/// and sending `go`.
+class CarLink {
+  CarLink({
     required this.controller,
     required this.settings,
     required this.tiles,
     required this.view,
     this.offlineMode,
+    this.freeDrive = false,
+    this.destinations,
     CarChannel? channel,
     AppLocalizations Function()? words,
   }) : _channel = channel ?? PlatformCarChannel(),
        _words = words ?? deviceLocalizations;
 
   final NavigationController controller;
+
+  /// Whether the car is shown where you are with no trip (see `here` above).
+  final bool freeDrive;
+
+  /// What the car offers to get directions to, if it offers any.
+  final CarDestinations? destinations;
   final SettingsStore settings;
 
   /// Where the map's tiles come from.
@@ -118,6 +140,7 @@ class CarPlayLink {
     _channel.onCall = _called;
     controller.addListener(_changed);
     offlineMode?.addListener(_offlineModeChanged);
+    if (freeDrive) controller.freeDrive.addListener(_sendHere);
     _watchUnits = settings.watch(unitSystem).listen((units) {
       if (units == _units) return;
       _units = units;
@@ -136,6 +159,8 @@ class CarPlayLink {
     controller.removeListener(_changed);
     offlineMode?.removeListener(_offlineModeChanged);
     unawaited(_watchUnits?.cancel());
+    _disconnect();
+    if (freeDrive) controller.freeDrive.removeListener(_sendHere);
   }
 
   void _called(String method, Object? arguments) {
@@ -143,8 +168,11 @@ class CarPlayLink {
       case 'connected':
         _connect();
       case 'disconnected':
-        _connected = false;
+        _disconnect();
+      case 'go':
+        unawaited(destinations?.go(arguments));
       case 'end':
+        debugPrint('car: asked to end the trip (${controller.state.name})');
         unawaited(controller.end());
       case 'setMuted':
         if (arguments case final bool muted) controller.setMuted(muted);
@@ -153,11 +181,50 @@ class CarPlayLink {
 
   /// Sends everything again: the car's screen starts knowing nothing.
   void _connect() {
+    // Told twice when a car's there as this starts: by the car, and by `hello`.
+    if (_connected) return;
     _connected = true;
     _route = null;
     _sent = null;
     unawaited(_sendMap());
     _changed(force: true);
+    destinations?.start(
+      (method, arguments) =>
+          unawaited(_quietly(() => _channel.invoke<void>(method, arguments))),
+    );
+    if (freeDrive) {
+      _sendHere();
+      // Fixes from now until the car goes.
+      controller.setFreeDrive(true);
+    }
+  }
+
+  void _disconnect() {
+    if (!_connected) return;
+    _connected = false;
+    destinations?.stop();
+    if (freeDrive) controller.setFreeDrive(false);
+  }
+
+  /// Tells the car where free drive puts you.
+  void _sendHere() {
+    if (!_connected) return;
+    final here = controller.freeDrive.value;
+    unawaited(
+      _quietly(
+        () => _channel.invoke<void>(
+          'here',
+          here == null
+              ? null
+              : {
+                  CarKeys.lat: here.lat,
+                  CarKeys.lng: here.lng,
+                  CarKeys.bearing: here.bearing,
+                  CarKeys.speed: here.speed,
+                },
+        ),
+      ),
+    );
   }
 
   /// Whether the car's map was last sent offline mode on.
@@ -190,7 +257,7 @@ class CarPlayLink {
       });
     } on Object catch (e) {
       // The trip is still shown in the car's templates, over no map.
-      debugPrint('carplay: map: $e');
+      debugPrint('car: map: $e');
     }
   }
 
@@ -229,7 +296,7 @@ class CarPlayLink {
       return await call();
     } on Object catch (e) {
       // Navigation goes on without the car's screen.
-      debugPrint('carplay: $e');
+      debugPrint('car: $e');
       return null;
     }
   }

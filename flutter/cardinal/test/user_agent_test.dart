@@ -74,7 +74,7 @@ void main() {
 
   test("the map's tile client is told the User-Agent", () {
     // sparkle's own default is `sparkle/<version>`, which the app never sends.
-    for (final path in ['lib/map/map.dart', 'lib/carplay/car_screen.dart']) {
+    for (final path in ['lib/map/map.dart', 'lib/car/car_screen.dart']) {
       expect(
         File(path).readAsStringSync(),
         contains("'--user-agent'"),
