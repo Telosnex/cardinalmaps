@@ -85,7 +85,6 @@ nothing in the sheet moves when the offer, an error or a spinner arrives.
 | Topo's ft/m control | as the row: it chooses Topo, so it opens the paywall | as the row | as the row | sets units |
 | Map style at launch, stored Topo | Streets, stored | waits for the first answer before the map starts (up to 2 s; usually RevenueCat's cache, in milliseconds); still `loading` → Topo kept this session | Streets, stored | Topo |
 | Map style mid-session | never changed by entitlement changes | — | — | — |
-| Traffic-aware driving routes | local router | local router | local router | the relay (`CARDINAL_PREMIUM_RELAY_URL`), falling back to the local router as `docs/offline-mode.md` says; local router without a relay or in offline mode |
 | Satellite (stub, gate hook only) | `unlockPremium` opens paywall | same | same | allowed; in offline mode the gate answers false without the paywall, in every state |
 | Nearby Transit from elsewhere (stub; GPS stays free) | `unlockPremium` opens paywall | same | same | allowed |
 | Settings: status line (subtitle of "Cardinal Premium", always one line) | "Not available in this build" | "Checking…" | "Not subscribed" | "Subscribed" |
@@ -112,16 +111,11 @@ keeps and a toast for "No subscription found." or a failure.
 
 ## Seams left for later
 
-- Traffic: built. `PremiumRelay` (`lib/directions/premium_relay.dart`) asks the relay's
-  `POST /route`; `TrafficRouteSource` (`lib/directions/traffic.dart`) sends driving
-  routes and reroutes to it while `premium` is active and offline mode is off, and
-  falls back to the local router when it fails (`docs/offline-mode.md`). The relay's
-  routes carry their traffic (`annotation.congestion`, read into
-  `DirectionsRoute.congestion` and each run's `congestion`): moderate, heavy and severe
-  stretches are drawn in `TrafficTones` (`lib/directions/route_tones.dart`) on the
-  selected route's line, the line ahead while navigating, each row's speed profile, and
-  said in the scrub's readout ("Heavy traffic"). Light and unknown traffic, and the
-  device's routes, which have no traffic data, look as they did before.
+- Traffic: removed for now. Every route comes from the device's router; traffic will
+  come from GTFS-RT through our own Valinor router. The route model keeps
+  congestion (`DirectionsRoute.congestion`, each run's `congestion`) and its drawing
+  (`TrafficTones` in `lib/directions/route_tones.dart`), for routes whose router reports
+  it; none does yet, so every route looks as it did before.
 - Satellite: `PremiumFeature.satellite`. Whatever adds the layer gates on
   `unlockPremium(context, PremiumFeature.satellite)`, as the Topo row does.
 - Nearby from elsewhere: `NearbyOrigin` in `lib/transit/nearby_page.dart`; the origin

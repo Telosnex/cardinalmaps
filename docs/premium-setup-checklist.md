@@ -133,29 +133,28 @@ Names the app relies on:
 
 ## 5. Data safety form (Play) and privacy policy
 
-The new data is (a) the route's start, end and stops, sent through our relay to Stadia
-Maps for traffic-aware driving routes, for subscribers, once the relay exists; and (b)
-purchase history and an app-scoped anonymous ID through RevenueCat and Google Play. Both
-Stadia (through our relay) and RevenueCat process the data on our behalf and on our
-instructions, so under Play's definitions they're service providers: the data is
-**collected**, not **shared**.
+The privacy page in the cardinalcarto.com repo (`privacy.html`, at
+https://cardinalcarto.com/privacy.html) is the source of truth; the drafts here follow it,
+and where they differ, it wins.
+
+The new data is purchase history and an app-scoped anonymous ID, through RevenueCat and
+Google Play. RevenueCat processes it on our behalf and on our instructions, so under Play's
+definitions it's a service provider: the data is **collected**, not **shared**. Routing
+stays on the device, so no location is collected for it.
 
 Draft answers (add to what the form already declares):
 
 | Data type | Collected | Shared | Ephemeral | Required? | Purposes |
 | --- | --- | --- | --- | --- | --- |
-| Location → Precise location | Yes | No | **No.** The relay keeps no route points, but Stadia may keep requests under its own policy. Change to Yes only if Stadia confirms in writing that it keeps nothing beyond the request | Optional (only when a subscriber asks for driving directions with traffic) | App functionality |
 | Financial info → Purchase history | Yes | No | No | Optional (only when subscribing) | App functionality, Account management |
 | Device or other IDs | Yes (RevenueCat's anonymous app user ID) | No | No | Optional (only in builds with a store) | App functionality, Account management |
 
-- Precise rather than approximate: a route's ends are exact addresses or the device's own
-  fix, well under 3 km².
-- Is all user data encrypted in transit? **Yes**, if the relay is HTTPS-only (it must be).
+- Precise location: **not collected** while routing stays on the device. In-house online
+  routing (hosted Valinor) will come later; revisit this row before it ships.
+- Is all user data encrypted in transit? **Yes**: RevenueCat and the stores are HTTPS-only.
 - Can users request deletion? **Yes** only once there's a way: a contact address for
-  RevenueCat deletion (RevenueCat supports deleting a customer by app user ID) and a relay
-  that keeps no route points. Confirm before ticking.
-- "Ephemeral" stays **No** until Stadia confirms its retention in writing. The privacy page
-  says Stadia "may keep them under their own privacy policies", so Yes would contradict it.
+  RevenueCat deletion (RevenueCat supports deleting a customer by app user ID). Confirm
+  before ticking.
 
 Privacy policy paragraph (draft):
 
@@ -166,14 +165,7 @@ Privacy policy paragraph (draft):
 > the app version and platform, so the app can tell whether your subscription is active. If
 > you buy through our web checkout, Stripe and RevenueCat also keep the email address you
 > enter, to send receipts and a link to manage your subscription. We don't receive your
-> payment details. When you ask a subscriber feature for driving directions that account
-> for traffic, the app sends the trip's start, end and any stops to our routing relay, which
-> forwards them to Stadia Maps to compute the route. Our relay doesn't store them; Stadia
-> may keep them under its own privacy policy. Directions without traffic are computed on
-> your device and nothing about them leaves it.
-
-This draft is superseded by the privacy page in the cardinalcarto.com repo (`privacy.html`),
-which is the source of truth.
+> payment details.
 
 ## 6. Open testing track (Play)
 

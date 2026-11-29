@@ -6,8 +6,8 @@ choice (`search.online`). It's on the Offline tab, where that choice was, and mi
 as a row on the Settings page, in a General section of its own above Subscription.
 
 While it's on, the app makes no network request the user didn't start: no online
-search, no relay routes, no satellite, no GTFS-RT, and no map tiles beyond the
-downloaded regions and what the tile cache already holds. Downloads the user starts
+search, no satellite, no GTFS-RT, and no map tiles beyond the downloaded regions and
+what the tile cache already holds. Downloads the user starts
 still run (planning and fetching a region, its Who's On First areas), and so do
 RevenueCat's checks.
 
@@ -43,25 +43,26 @@ tiles already being fetched finish.
 ## States
 
 Axes: offline mode on/off; `premium` active, inactive (or still loading), or
-unavailable (no store in this build); the relay configured (`CARDINAL_PREMIUM_RELAY_URL`)
-or not; the network up or down.
+unavailable (no store in this build); the network up or down.
+
+Routing is always on the device for now, in every state: the local router for every
+mode, and outside the downloaded regions the existing "outside the offline area"
+message. In-house online routing (hosted Valinor) will come later, and will respect
+offline mode.
 
 ### Offline mode on
 
-Every combination of premium, relay and network is the same:
+Every combination of premium and network is the same:
 
 | Surface | Does |
 | --- | --- |
 | Search | On the device only. When it finds nothing, the results say "Nothing offline. Try online?" with Search online, which searches that text online once (and, with the network down, fails as an online search does today: "Search failed: …"). The next text goes to the device again. |
 | Place details | From the device. |
-| Routing | The local router only, for every mode. No "Without traffic" note: there's nothing it's without that the user didn't choose. Outside the downloaded regions: the existing "outside the offline area" message. |
 | Map tiles | Downloaded MBTiles, then tiles the HTTP tile cache already holds, never revalidated. Nothing is fetched, so a place in neither is blank exactly as an unreachable tile server leaves it today (the coarser tile stretched over it, or the background), with no error logged per tile. The TileJSON is read from the cache. |
 | Transit | Timetables only. No GTFS-RT fetch; messages already received are used until they expire, as when a fetch fails. |
 | Satellite | Its gate (`unlockPremium(context, PremiumFeature.satellite)`) answers false without opening the paywall. |
 
 ### Offline mode off
-
-Search, tiles, transit and satellite don't depend on the relay:
 
 | Surface | Network up | Network down |
 | --- | --- | --- |
@@ -70,27 +71,3 @@ Search, tiles, transit and satellite don't depend on the relay:
 | Map tiles | As before: downloaded tiles first, then the tile server, cached and revalidated | As before: downloaded and cached tiles; the rest retried with backoff |
 | Transit | GTFS-RT fetched for plans and Nearby | Fetch fails quietly; timetables only |
 | Satellite | Gate as `docs/premium.md`: active allows, else the paywall | same (the layer itself isn't built) |
-
-Routing, offline mode off:
-
-| Premium | Relay | Network | New driving route | Driving reroute | Walking, cycling |
-| --- | --- | --- | --- | --- | --- |
-| active | configured | up | The relay's traffic-aware routes | The relay's | local |
-| active | configured | down, or the relay fails | Local routes with "Without traffic" in each row's caption (after Fastest/slower and Shortest, before Ferry, No freeways and Tolls; the caption line's height is fixed, so nothing reflows), if the downloaded regions cover the trip; else the existing outside-area or no-area message | Local, silently | local |
-| active | configured | relay answers "no route" (`NoRoute`, `NoSegment`, `DistanceExceeded`) | "No route found": a real answer, no fallback | Navigation's existing reroute failure | local |
-| active | not configured | any | local, no note | local | local |
-| inactive or loading | any | any | local, no note | local | local |
-| unavailable | any | any | local, no note | local | local |
-
-Every request to the relay is `POST <relay>/route` with Ferrostar's Valhalla body
-(the local router's options: 3 alternates when planning, none when rerouting; the
-device's language; the app's units), `User-Agent: Cardinal/<version>`, and no
-`Origin`, `Referer` or `Sec-*` header.
-
-"The relay fails" is: no connection, a timeout (10 s for a new route, 5 s for a
-reroute), any 5xx, 429, any refusal of the relay's own (`{"error", "message"}`, such
-as 400 `option` or 403 `user_agent`), a body that isn't JSON, and any answer from the
-upstream router that Ferrostar reads as a failure rather than as no route. An abort is
-none of these: it ends the request, and nothing falls back.
-
-Transit routing never goes to the relay, in any state.
