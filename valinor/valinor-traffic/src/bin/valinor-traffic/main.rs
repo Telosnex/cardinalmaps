@@ -30,6 +30,7 @@ mod profile_feed;
 mod project_pings;
 mod ramp_caps;
 mod ratios;
+mod speed_profile;
 mod stop_effects;
 mod tile_facts;
 mod travel_times;
@@ -311,6 +312,9 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Write the priors-only model as a regional speed profile for costing
+    /// (`valinor_sif::speed_profile`) instead of baking it into tiles.
+    SpeedProfile(speed_profile::Args),
     /// Per edge and time bin, the pace scheduled bus stops add to `ratios`' bus time, by the
     /// shapes that stop there, for `write-separated --stop-effects`.
     StopEffects(stop_effects::Args),
@@ -458,6 +462,7 @@ fn main() -> anyhow::Result<()> {
             time_preserving: time_preserving_profiles,
             out: &out,
         }),
+        Command::SpeedProfile(args) => speed_profile::run(&args),
         Command::StopEffects(args) => stop_effects::run(&args),
         Command::MotorwaySpeeds(args) => motorway_speeds::run(&args),
     }
