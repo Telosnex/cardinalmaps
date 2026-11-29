@@ -3,7 +3,10 @@
 //! These mirror equivalent concepts from `prime_server`'s `http_protocol.hpp`.
 
 use bitfield_struct::bitfield;
-use zerocopy::{FromBytes, LE, U16, U32};
+// The trait only, for its methods: with zerocopy's `derive` feature on (as other crates in
+// the workspace can turn it on), `zerocopy::FromBytes` is also the derive macro,
+// which would clash with `zerocopy_derive`'s.
+use zerocopy::{FromBytes as _, LE, U16, U32};
 use zerocopy_derive::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 /// HTTP request info (`prime_server`'s `http_request_info_t`).

@@ -1,0 +1,24 @@
+//! Prototype: traffic speeds for routing tiles from historical GTFS-realtime vehicle positions.
+//!
+//! Buses report sparse positions (about every 16 s for King County Metro), and only on the
+//! streets they serve. Rather than map-match those pings, this matches each GTFS shape to the
+//! graph once ([`shape_match`]); pings are later placed by their distance along their trip's
+//! shape, which turns every trip into a distance-time curve over known edges.
+//!
+//! Stages so far:
+//! - [`gtfs`] reads the static feed's shapes and how many trips use each.
+//! - [`shape_match`] matches a shape with Meili and bus costing, giving the ordered edges with
+//!   where each lies along the shape, and quality figures for spotting bad matches.
+
+pub mod gtfs;
+pub mod polyline;
+pub mod predicted;
+pub mod project;
+pub mod ratios;
+pub mod separated;
+pub mod separated_fit;
+pub mod shape_edges;
+pub mod shape_match;
+pub mod time_bin;
+pub mod travel_times;
+pub mod vehicle_positions;
