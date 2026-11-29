@@ -1501,4 +1501,57 @@ mod tests {
         assert!(evict(&mut caches, &[HashSet::new()], &HashMap::new(), 800).is_empty());
         assert_eq!(caches[0].len(), 2);
     }
+
+    #[test]
+    fn an_imagery_tilejsons_tile_size_and_zoom_range_win_over_the_style() {
+        // As the Satellite style has it (no tileSize, which would mean 512), and with a
+        // stale 256 the TileJSON contradicts: either way the TileJSON says.
+        for source in [
+            serde_json::json!({"type": "raster"}),
+            serde_json::json!({"type": "raster", "tileSize": 256}),
+        ] {
+            let style = Style::from_json(&serde_json::json!({"version": 8,
+                "sources": {"satellite": source},
+                "layers": [{"id": "imagery", "type": "raster", "source": "satellite"}]}))
+            .unwrap();
+            let mut map_source = MapSource {
+                id: "satellite".into(),
+                min_zoom: 0,
+                max_zoom: 22,
+                tile_size: style.source("satellite").unwrap().tile_size(),
+                bounds: None,
+                ready: false,
+                attribution: None,
+            };
+            let tile_json = TileJson {
+                metadata: crate::mbtiles::Metadata {
+                    format: crate::mbtiles::TileFormat::Image,
+                    min_zoom: 0,
+                    max_zoom: 18,
+                    center: None,
+                    bounds: None,
+                },
+                attribution: Some("© Imagery".into()),
+                tile_size: Some(512),
+            };
+            map_source.opened(&tile_json, &style);
+            assert_eq!(map_source.tile_size, 512);
+            assert_eq!((map_source.min_zoom, map_source.max_zoom), (0, 18));
+            // 512 pixel tiles, rounded: zoom 15.8 takes z16 (where 256 would take z17,
+            // and flooring z15), and past z18 the deepest are magnified.
+            let rounding = zoom_rounding(style.source("satellite"));
+            assert_eq!(rounding, ZoomRounding::Round);
+            let mut camera = Camera::new([800.0, 600.0], 1.0);
+            for (zoom, z) in [(15.8, 16), (15.3, 15), (18.7, 18)] {
+                camera.look_at(-122.33, 47.6, zoom);
+                let tiles = camera.covering_tiles(
+                    map_source.min_zoom,
+                    map_source.max_zoom,
+                    map_source.tile_size,
+                    rounding,
+                );
+                assert!(tiles.iter().all(|t| t.z == z), "{zoom}: {tiles:?}");
+            }
+        }
+    }
 }

@@ -191,7 +191,7 @@ void main() {
       });
       final sources = style['sources']! as Map<String, Object?>;
       // Its tiles and attribution come from the relay's TileJSON, through sparkle.
-      expect(sources[satelliteSource], {'type': 'raster', 'tileSize': 256});
+      expect(sources[satelliteSource], {'type': 'raster'});
       // OpenStreetMap is still credited, by the vector source.
       expect(
         (sources['openmaptiles']! as Map)['attribution'],

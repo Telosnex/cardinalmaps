@@ -170,8 +170,9 @@ void satellite(Map<String, Object?> style) {
   final sources = style['sources'] as Map<String, Object?>;
   final used = {for (final l in layers) l['source']};
   sources.removeWhere((id, _) => !used.contains(id));
-  // The app gives its tiles and attribution; 256-pixel tiles until the TileJSON says.
-  sources[satelliteSource] = {'type': 'raster', 'tileSize': 256};
+  // The app gives its tiles from the relay's TileJSON, which also says their size, zoom
+  // range and attribution, so a change of imagery provider needs no change here.
+  sources[satelliteSource] = {'type': 'raster'};
 }
 
 /// How a road layer is drawn, if it's one kept.
