@@ -6,6 +6,13 @@
 //!
 //! The arrays the route scan reads per stop position (`hot`) are small and separate
 //! from the per-round cells, which are written only when a label improves.
+//!
+//! Every array is allocated zeroed and never filled: a stamp of zero is never current,
+//! so a zero cell reads as unreached. For a large allocation the allocator maps fresh
+//! zero pages, and the OS commits only the pages a search writes. A search near one
+//! city over a planet's stops touches a few megabytes of arrays sized in gigabytes.
+
+use std::mem::MaybeUninit;
 
 use crate::ids::{LaneRef, StopId};
 use crate::timetable::{INFINITY, NO_CHANGE};
@@ -18,6 +25,9 @@ pub(crate) enum LabelKind {
 }
 
 /// What the route scan reads and writes at each stop position, one cache-friendly record per stop.
+///
+/// Every field is an integer, so all zero bytes are a valid value: a stale one, since stamp 0
+/// is never current.
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub(super) struct StopHot {
@@ -53,7 +63,6 @@ impl StopHot {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TripCell {
     pub(crate) time: i32,
-    stamp: u32,
     pub(crate) lane: LaneRef,
     /// The trip's row in the lane's grid, counting the leading sentinel.
     pub(crate) row: u32,
@@ -69,10 +78,55 @@ pub(crate) struct TripCell {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FootCell<P> {
     pub(crate) time: i32,
-    stamp: u32,
     pub(crate) source: StopId,
     /// `None` for the access entries of round zero.
     pub(crate) parent: Option<P>,
+}
+
+/// A per-round cell and the search that wrote it.
+///
+/// All zero bytes are a valid slot: stamp 0, which is never current, and contents that are
+/// read only when the stamp is current, which means this search wrote them in full.
+#[repr(C)]
+struct Slot<T> {
+    stamp: u32,
+    cell: MaybeUninit<T>,
+}
+
+impl<T: Copy> Slot<T> {
+    #[inline]
+    fn get(&self, version: u32) -> Option<T> {
+        // SAFETY: a current stamp is only written together with the whole cell (`Slot::set`).
+        (self.stamp == version).then(|| unsafe { self.cell.assume_init() })
+    }
+
+    #[inline]
+    fn set(&mut self, version: u32, cell: T) {
+        *self = Self {
+            stamp: version,
+            cell: MaybeUninit::new(cell),
+        };
+    }
+}
+
+impl<T> std::fmt::Debug for Slot<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Slot")
+            .field("stamp", &self.stamp)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `len` zeroed slots, committed by the OS only as they are written.
+fn zeroed_slots<T: Copy>(len: usize) -> Box<[Slot<T>]> {
+    // SAFETY: all zero bytes are a valid `Slot` (see its documentation).
+    unsafe { Box::<[Slot<T>]>::new_zeroed_slice(len).assume_init() }
+}
+
+/// `len` zeroed stop records, committed by the OS only as they are written.
+fn zeroed_hot(len: usize) -> Box<[StopHot]> {
+    // SAFETY: all zero bytes are a valid `StopHot` (see its documentation).
+    unsafe { Box::<[StopHot]>::new_zeroed_slice(len).assume_init() }
 }
 
 /// The best arrival at the target with at most some number of trips.
@@ -96,9 +150,9 @@ pub(crate) struct Labels<P> {
     version: u32,
     pub(super) stop_count: usize,
     pub(super) rounds: usize,
-    hot: Vec<StopHot>,
-    trips: Vec<TripCell>,
-    foot: Vec<FootCell<P>>,
+    hot: Box<[StopHot]>,
+    trips: Box<[Slot<TripCell>]>,
+    foot: Box<[Slot<FootCell<P>>]>,
     targets: Vec<TargetCell>,
     pub(super) best_target: i32,
     /// Stops marked for the next round's route collection.
@@ -119,9 +173,9 @@ impl<P: Copy> Labels<P> {
             version: 0,
             stop_count: 0,
             rounds: 0,
-            hot: Vec::new(),
-            trips: Vec::new(),
-            foot: Vec::new(),
+            hot: Box::new([]),
+            trips: Box::new([]),
+            foot: Box::new([]),
             targets: Vec::new(),
             best_target: INFINITY,
             marked: Vec::new(),
@@ -135,9 +189,9 @@ impl<P: Copy> Labels<P> {
 
     /// Bytes of storage the labels hold, used or not.
     pub(crate) fn bytes(&self) -> usize {
-        self.hot.capacity() * size_of::<StopHot>()
-            + self.trips.capacity() * size_of::<TripCell>()
-            + self.foot.capacity() * size_of::<FootCell<P>>()
+        self.hot.len() * size_of::<StopHot>()
+            + self.trips.len() * size_of::<Slot<TripCell>>()
+            + self.foot.len() * size_of::<Slot<FootCell<P>>>()
             + self.targets.capacity() * size_of::<TargetCell>()
             + (self.marked.capacity() + self.improved.capacity() + self.touched_routes.capacity())
                 * size_of::<u32>()
@@ -152,42 +206,26 @@ impl<P: Copy> Labels<P> {
         self.stop_count = stop_count;
         self.rounds = rounds;
         let cells = stop_count * (rounds + 1);
-        self.hot.resize(stop_count, StopHot::BLANK);
-        self.trips.resize(
-            cells,
-            TripCell {
-                time: INFINITY,
-                stamp: 0,
-                lane: LaneRef::new(0, 0),
-                row: 0,
-                board_pos: 0,
-                alight_pos: 0,
-                origin_round: 0,
-                origin_kind: LabelKind::Foot,
-            },
-        );
-        self.foot.resize(
-            cells,
-            FootCell {
-                time: INFINITY,
-                stamp: 0,
-                source: StopId::new(0),
-                parent: None,
-            },
-        );
-        self.route_marks.resize(route_count, (0, 0));
         self.version = self.version.wrapping_add(1);
         if self.version == 0 {
-            // Stamps from 2^32 searches ago would look current, so clear them for real.
-            self.hot.fill(StopHot::BLANK);
-            for cell in &mut self.trips {
-                cell.stamp = 0;
-            }
-            for cell in &mut self.foot {
-                cell.stamp = 0;
-            }
+            // Stamps from 2^32 searches ago would look current, so start from zero pages again.
+            self.hot = Box::new([]);
+            self.trips = Box::new([]);
+            self.foot = Box::new([]);
             self.version = 1;
         }
+        // A larger array starts over from zero pages. A smaller search reuses the larger one:
+        // its cells all carry stamps of earlier searches.
+        if self.hot.len() < stop_count {
+            self.hot = zeroed_hot(stop_count);
+        }
+        if self.trips.len() < cells {
+            self.trips = zeroed_slots(cells);
+        }
+        if self.foot.len() < cells {
+            self.foot = zeroed_slots(cells);
+        }
+        self.route_marks.resize(route_count, (0, 0));
         self.targets.clear();
         self.targets.resize(
             rounds + 1,
@@ -286,16 +324,18 @@ impl<P: Copy> Labels<P> {
         }
         let index = self.cell_index(usize::from(round), stop);
         let version = self.version;
-        self.trips[index] = TripCell {
-            time: arrival,
-            stamp: version,
-            lane,
-            row,
-            board_pos,
-            alight_pos,
-            origin_round: origin.0,
-            origin_kind: origin.1,
-        };
+        self.trips[index].set(
+            version,
+            TripCell {
+                time: arrival,
+                lane,
+                row,
+                board_pos,
+                alight_pos,
+                origin_round: origin.0,
+                origin_kind: origin.1,
+            },
+        );
         // A stop with no route to the target costs `INFINITY`, and adding that to a negative
         // clock, as every backward search has, would land below `INFINITY`.
         let total = arrival + target_cost;
@@ -350,12 +390,14 @@ impl<P: Copy> Labels<P> {
         }
         let index = self.cell_index(usize::from(round), stop);
         let version = self.version;
-        self.foot[index] = FootCell {
-            time: clock,
-            stamp: version,
-            source,
-            parent,
-        };
+        self.foot[index].set(
+            version,
+            FootCell {
+                time: clock,
+                source,
+                parent,
+            },
+        );
     }
 
     /// Lets this round's trip arrivals be boarded in the next round, and marks those that help.
@@ -387,14 +429,16 @@ impl<P: Copy> Labels<P> {
 
     /// A round's trip label at a stop, if it is current.
     pub(crate) fn trip_cell(&self, round: u8, stop: usize) -> Option<TripCell> {
-        let cell = self.trips.get(self.cell_index(usize::from(round), stop))?;
-        (cell.stamp == self.version).then_some(*cell)
+        self.trips
+            .get(self.cell_index(usize::from(round), stop))?
+            .get(self.version)
     }
 
     /// A round's foot label at a stop, if it is current.
     pub(crate) fn foot_cell(&self, round: u8, stop: usize) -> Option<FootCell<P>> {
-        let cell = self.foot.get(self.cell_index(usize::from(round), stop))?;
-        (cell.stamp == self.version).then_some(*cell)
+        self.foot
+            .get(self.cell_index(usize::from(round), stop))?
+            .get(self.version)
     }
 
     /// The target label of a round.
