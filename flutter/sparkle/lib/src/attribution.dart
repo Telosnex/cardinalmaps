@@ -113,6 +113,9 @@ String _decodeEntities(String text) => text.replaceAllMapped(_entity, (m) {
 /// map opens, collapsed to an ⓘ once the map is touched, and shown again by tapping the
 /// ⓘ or when the style's credits change. Nothing is shown while the style has none.
 ///
+/// While [pinned], they stay open: a touch doesn't collapse them and the ⓘ does nothing,
+/// for credits a provider requires to stay visible.
+///
 /// The ⓘ stays where it is as the credits open beside it, toward the end of the line,
 /// and wrap upward from the bottom: place it in a bottom start corner. It needs a
 /// bounded width to wrap in.
@@ -127,6 +130,7 @@ class SparkleAttribution extends StatefulWidget {
     this.textStyle,
     this.showLabel = 'Show map credits',
     this.hideLabel = 'Hide map credits',
+    this.pinned = false,
   });
 
   final SparkleMapController controller;
@@ -149,6 +153,9 @@ class SparkleAttribution extends StatefulWidget {
   /// What the ⓘ says to a screen reader while the credits are hidden, and shown.
   final String showLabel;
   final String hideLabel;
+
+  /// Whether the credits stay open, whatever touches the map or the ⓘ.
+  final bool pinned;
 
   @override
   State<SparkleAttribution> createState() => _SparkleAttributionState();
@@ -178,6 +185,7 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
       _listen(widget.controller);
       _read();
     }
+    if (widget.pinned) _open = true;
   }
 
   @override
@@ -222,7 +230,7 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
   }
 
   void _touched() {
-    if (_open) setState(() => _open = false);
+    if (_open && !widget.pinned) setState(() => _open = false);
   }
 
   void _disposeRecognizers() {
@@ -268,12 +276,15 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Semantics(
-              button: true,
+              button: !widget.pinned,
               label: _open ? widget.hideLabel : widget.showLabel,
               excludeSemantics: true,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _open = !_open),
+                // Pinned, it stays where it is and does nothing, so nothing moves.
+                onTap: widget.pinned
+                    ? null
+                    : () => setState(() => _open = !_open),
                 child: Padding(
                   padding: const EdgeInsets.all(2),
                   child: CustomPaint(

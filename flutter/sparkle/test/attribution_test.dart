@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sparkle/sparkle.dart';
 
@@ -53,4 +54,66 @@ void main() {
       const AttributionSpan('x &bogus; &#xZZ;'),
     ]);
   });
+
+  group('the credits', () {
+    const credit = 'Powered by Esri | Source: Esri';
+
+    Future<SparkleMapController> show(
+      WidgetTester tester, {
+      required bool pinned,
+    }) async {
+      final controller = SparkleMapController()..debugSetAttributions([credit]);
+      await tester.pumpWidget(_credits(controller, pinned: pinned));
+      return controller;
+    }
+
+    testWidgets('collapse once the map is touched', (tester) async {
+      final controller = await show(tester, pinned: false);
+      expect(find.text(credit), findsOneWidget);
+      controller.debugTouch();
+      await tester.pumpAndSettle();
+      expect(find.text(credit), findsNothing);
+      // And the ⓘ opens them again.
+      await tester.tap(find.byType(GestureDetector));
+      await tester.pumpAndSettle();
+      expect(find.text(credit), findsOneWidget);
+    });
+
+    testWidgets('pinned, stay open through touches and taps on the ⓘ', (
+      tester,
+    ) async {
+      final controller = await show(tester, pinned: true);
+      final size = tester.getSize(find.byType(SparkleAttribution));
+      controller.debugTouch();
+      await tester.pumpAndSettle();
+      expect(find.text(credit), findsOneWidget);
+      await tester.tap(find.byType(GestureDetector), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.text(credit), findsOneWidget);
+      // Nothing moved.
+      expect(tester.getSize(find.byType(SparkleAttribution)), size);
+    });
+
+    testWidgets('open again when they become pinned', (tester) async {
+      final controller = await show(tester, pinned: false);
+      controller.debugTouch();
+      await tester.pumpAndSettle();
+      expect(find.text(credit), findsNothing);
+      await tester.pumpWidget(_credits(controller, pinned: true));
+      await tester.pumpAndSettle();
+      expect(find.text(credit), findsOneWidget);
+    });
+  });
 }
+
+Widget _credits(SparkleMapController controller, {required bool pinned}) =>
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.bottomLeft,
+        child: SizedBox(
+          width: 300,
+          child: SparkleAttribution(controller: controller, pinned: pinned),
+        ),
+      ),
+    );

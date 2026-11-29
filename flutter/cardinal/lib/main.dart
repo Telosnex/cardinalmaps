@@ -137,6 +137,7 @@ void main() {
                 overlays: MapOverlays(),
                 drawing: MapDrawing(),
                 tiles: offline.tiles,
+                shownStyle: ValueNotifier(null),
                 child: OfflineScope(
                   downloads: offline.downloads,
                   freeBytes: () async {
