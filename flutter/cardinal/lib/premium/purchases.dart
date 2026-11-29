@@ -12,9 +12,11 @@ enum PremiumFeature {
   /// The Cardinal Topo map style.
   topo('Unlock the Topo map, with contours and trails.'),
 
-  /// The Satellite map style: imagery from the premium relay (`CARDINAL_SATELLITE_URL`)
-  /// under our own roads and labels. Its row in the layer picker gates on it as Topo's
-  /// does; it also needs the network ([online]).
+  /// The Satellite map style: imagery straight from the provider (Stadia Maps today,
+  /// `CARDINAL_SATELLITE_TILEJSON`) under our own roads and labels. Its row in the layer
+  /// picker gates on it as Topo's does; it also needs the network ([online]). The gate
+  /// is the app's only: the provider's key ships in the app, so nothing on a server
+  /// checks the entitlement.
   satellite('Unlock satellite imagery, with roads and labels on top.'),
 
   /// Nearby Transit from somewhere other than where you are (a stub for now). Nearby

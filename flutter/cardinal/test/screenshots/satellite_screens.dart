@@ -1,6 +1,6 @@
 // Screenshots of the layer picker's Satellite row, for review: see `render.dart`. In
 // light and dark, locked and unlocked, and in its disabled states (offline mode, and a
-// build without the relay), on Android and on iOS.
+// build without imagery), on Android and on iOS.
 import 'dart:io';
 
 import 'package:cardinal/map/layers.dart';

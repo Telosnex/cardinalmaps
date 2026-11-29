@@ -10,9 +10,26 @@ void main() {
   });
 
   test("a TileJSON's plain credit is kept as given, separators and all", () {
-    // The premium relay's, from Stadia Maps.
     const imagery = '© Stadia Maps © CNES, Distribution Airbus DS';
     expect(parseAttribution(imagery), [const AttributionSpan(imagery)]);
+  });
+
+  test("Stadia Maps' imagery credit: its link, then the rest as text", () {
+    // As Stadia's imagery TileJSON gives it.
+    const imagery =
+        '<a href="https://stadiamaps.com/attribution/" target="_blank">&copy; Stadia '
+        'Maps</a> &copy; CNES, Distribution Airbus DS, &copy; Airbus DS, &copy; '
+        'PlanetObserver (Contains Copernicus Data)';
+    expect(parseAttribution(imagery), [
+      AttributionSpan(
+        '© Stadia Maps',
+        link: Uri.parse('https://stadiamaps.com/attribution/'),
+      ),
+      const AttributionSpan(
+        ' © CNES, Distribution Airbus DS, © Airbus DS, © PlanetObserver '
+        '(Contains Copernicus Data)',
+      ),
+    ]);
   });
 
   test('links among text', () {

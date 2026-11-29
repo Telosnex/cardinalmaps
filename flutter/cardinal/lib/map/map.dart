@@ -448,10 +448,12 @@ Future<List<String>> _mapArgs(
       '--local-tiles',
       'openmaptiles=$basemap',
     ],
-    // Read only once the Satellite style draws from it: no request otherwise.
-    if (satelliteTileJson case final satellite?) ...[
+    // The provider's TileJSON, key included, as given: read only once the Satellite
+    // style draws from it, so Streets and Topo never ask the provider anything. Sparkle
+    // redacts the key from what it logs.
+    if (satelliteBuilt) ...[
       '--tiles-on-demand',
-      '$satelliteSource=$satellite',
+      '$satelliteSource=$satelliteTileJson',
     ],
   ];
 }

@@ -58,20 +58,18 @@ const topoStyle = 'cardinal-topo.json';
 const darkTopoStyle = 'cardinal-topo-dark.json';
 
 /// The bundled Satellite style, a file in `assets/map`, made from [darkMapStyle] by
-/// `tool/satellite_style.dart`: imagery, from [satelliteUrl], under our roads and labels.
+/// `tool/satellite_style.dart`: imagery, from [satelliteTileJson], under our roads and
+/// labels.
 /// One look for light and dark mode.
 const satelliteStyle = 'cardinal-satellite.json';
 
-/// The premium relay's base URL (`deploy/premium-relay/` on the `premium-relay`
-/// branch), for satellite imagery: the map reads `<url>/satellite.json`, a TileJSON
-/// whose tiles and attribution it shows. Empty means a build without Satellite: its row
-/// in the layer picker is there but disabled.
-const satelliteUrl = String.fromEnvironment('CARDINAL_SATELLITE_URL');
-
-/// The relay's TileJSON, or null in a build without Satellite.
-String? get satelliteTileJson => satelliteUrl.isEmpty
-    ? null
-    : '${satelliteUrl.endsWith('/') ? satelliteUrl.substring(0, satelliteUrl.length - 1) : satelliteUrl}/satellite.json';
+/// The imagery provider's TileJSON URL, API key and all, for Satellite: the map asks the
+/// provider (Stadia Maps today, `https://tiles.stadiamaps.com/data/imagery.json?api_key=…`)
+/// directly for its tiles and shows its attribution, so another provider needs only
+/// another URL. The key ships in the app and can be pulled out of it, which is accepted;
+/// sparkle never logs it. Empty means a build without Satellite: its row in the layer
+/// picker is there but disabled. See `docs/offline-mode.md` (Satellite).
+const satelliteTileJson = String.fromEnvironment('CARDINAL_SATELLITE_TILEJSON');
 
 /// The simplified basemaps for driving and cycling navigation, in `assets/map`.
 const drivingStyle = 'cardinal-driving.json';

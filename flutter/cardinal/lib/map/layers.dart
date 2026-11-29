@@ -28,7 +28,7 @@ import 'selection.dart';
 /// Topo and Satellite are premium: their rows in the picker open the paywall while
 /// they're locked, and a lapse falls back to Streets at the next launch, never during
 /// the session ([launchLayers]). Satellite also needs the network: in offline mode, and
-/// in a build without [satelliteUrl], its row is disabled, and in offline mode the map
+/// in a build without [satelliteTileJson], its row is disabled, and in offline mode the map
 /// shows Streets in its place without forgetting the choice ([MapLayers.shownStyle]).
 /// The states are in `docs/premium.md` and `docs/offline-mode.md`.
 enum MapStyle {
@@ -38,8 +38,9 @@ enum MapStyle {
   /// Cardinal Topo: contours and backcountry features, for hiking. Premium.
   topo,
 
-  /// Satellite imagery from the premium relay, with our own roads and labels on top
-  /// ([satelliteStyle]). Premium, and online only.
+  /// Satellite imagery, straight from the imagery provider ([satelliteTileJson]), with
+  /// our own roads and labels on top ([satelliteStyle]). Premium (gated in the app
+  /// only), and online only.
   satellite;
 
   /// What it needs, if it's premium.
@@ -53,12 +54,12 @@ enum MapStyle {
   bool get online => premium?.online ?? false;
 }
 
-/// The Satellite style's imagery source, whose tiles sparkle reads from the relay's
+/// The Satellite style's imagery source, whose tiles sparkle reads from the provider's
 /// TileJSON ([satelliteTileJson]) once the style draws from it.
 const satelliteSource = 'satellite';
 
-/// Whether this build has Satellite: it was built with [satelliteUrl].
-const satelliteBuilt = satelliteUrl != '';
+/// Whether this build has Satellite: it was built with [satelliteTileJson].
+const satelliteBuilt = satelliteTileJson != '';
 
 /// The units of Cardinal Topo's contour lines.
 enum ContourUnits { imperial, metric }
@@ -273,7 +274,7 @@ class LayerPicker extends StatefulWidget {
   final SettingsStore settings;
   final SavedStore saved;
 
-  /// Whether this build has Satellite ([satelliteUrl]).
+  /// Whether this build has Satellite ([satelliteTileJson]).
   final bool satellite;
 
   @override
