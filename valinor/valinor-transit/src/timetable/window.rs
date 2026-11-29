@@ -162,6 +162,33 @@ impl BaseWindow {
         }
     }
 
+    /// Bytes held by each part of the window, for finding what to shrink or map.
+    pub fn memory_parts(&self) -> Vec<(&'static str, usize)> {
+        let arena = &self.arena;
+        vec![
+            ("arena.times", size_of_val(arena.times.as_slice())),
+            ("arena.trips", size_of_val(arena.trips.as_slice())),
+            ("arena.rules", size_of_val(arena.rules.as_slice())),
+            ("arena.stops", size_of_val(arena.stops.as_slice())),
+            ("arena.lanes", size_of_val(arena.lanes.as_slice())),
+            ("arena.blocks", size_of_val(arena.blocks.as_slice())),
+            ("directory", size_of_val(self.directory.as_slice())),
+            ("route_stops", size_of_val(self.route_stops.as_slice())),
+            ("attributes", size_of_val(self.attributes.as_slice())),
+            (
+                "per_stop",
+                size_of_val(self.min_change.as_slice())
+                    + size_of_val(self.transfer_times.as_slice())
+                    + size_of_val(self.stop_access.as_slice()),
+            ),
+            (
+                "index",
+                size_of_val(self.index.offsets.as_slice())
+                    + size_of_val(self.index.entries.as_slice()),
+            ),
+        ]
+    }
+
     /// The window's service days, in slot order.
     pub fn days(&self) -> &[ServiceDay] {
         &self.days
