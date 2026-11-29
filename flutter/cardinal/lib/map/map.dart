@@ -12,10 +12,12 @@ import 'package:sparkle/sparkle.dart';
 import '../config.dart';
 import '../navigation/navigation_controller.dart';
 import '../navigation/navigation_scope.dart';
+import '../offline/offline_mode.dart';
 import '../premium/entitlements.dart';
 import '../routes.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
+import '../user_agent.dart';
 import 'layers.dart';
 import 'map_drawing.dart';
 import 'overlays.dart';
@@ -142,6 +144,7 @@ class _CardinalMapState extends State<CardinalMap> {
     )..start();
     final tiles = MapScope.tilesOf(context);
     final entitlements = PremiumScope.read(context);
+    final mode = OfflineModeScope.maybeRead(context);
     // A premium style starts only if it's still allowed (see `launchLayers`).
     final stored = await launchLayers(
       await MapLayers.read(settings),
@@ -149,12 +152,20 @@ class _CardinalMapState extends State<CardinalMap> {
       settings,
     );
     final layers = _currentAppearance(stored);
+    // Tiles beyond the downloaded ones are fetched only while offline mode is off.
+    final offline = await mode?.current() ?? false;
     final args = await _mapArgs(
       layers,
       openingView(await settings.get(savedViewport)),
       await tiles?.call() ?? (tileJson: tilesUrl, basemap: null),
+      userAgent: await userAgent(),
+      offline: offline,
     );
     if (!mounted) return args;
+    if (mode != null) {
+      _offlineMode = mode..addListener(_offlineModeChanged);
+      widget.controller.offline = mode.value ?? offline;
+    }
     _layers = layers;
     // The theme or navigation may have changed while the map files were prepared.
     _change(_currentAppearance);
@@ -190,6 +201,14 @@ class _CardinalMapState extends State<CardinalMap> {
 
   void _navigationChanged() => _change(_currentAppearance);
 
+  OfflineMode? _offlineMode;
+
+  void _offlineModeChanged() {
+    if (_offlineMode?.value case final offline?) {
+      widget.controller.offline = offline;
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -218,6 +237,7 @@ class _CardinalMapState extends State<CardinalMap> {
     _viewSaver?.cancel();
     _lifecycle.dispose();
     _navigation?.removeListener(_navigationChanged);
+    _offlineMode?.removeListener(_offlineModeChanged);
     _sheet?.removeListener(_updatePadding);
     for (final watching in _watching) {
       watching.cancel();
@@ -354,12 +374,15 @@ Future<void> _writeStyle(MapLayers layers) async {
 /// Arguments for sparkle (as `sparkle_harness` takes them): the style for [layers] and
 /// the bundled sprites, copied out to files, [tiles]' TileJSON, and the [view] to open.
 /// With a basemap, the downloaded tiles are read before the tile server's, once the
-/// first download creates the file (`--local-tiles`).
+/// first download creates the file (`--local-tiles`). The tile server is sent
+/// [userAgent], and with [offline] isn't asked at all until the map's controller says.
 Future<List<String>> _mapArgs(
   MapLayers layers,
   MapViewport view,
-  MapTiles tiles,
-) async {
+  MapTiles tiles, {
+  required String userAgent,
+  required bool offline,
+}) async {
   if (tiles.tileJson.isEmpty) {
     throw StateError(
       'no tiles: build with --dart-define=CARDINAL_TILES_URL=<tile server URL>',
@@ -388,6 +411,9 @@ Future<List<String>> _mapArgs(
     '500',
     '--view',
     view.arg,
+    '--user-agent',
+    userAgent,
+    if (offline) '--offline',
     '--tiles',
     'openmaptiles=${tiles.tileJson}',
     if (tiles.basemap case final basemap?) ...[

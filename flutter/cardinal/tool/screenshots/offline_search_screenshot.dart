@@ -13,9 +13,9 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:cardinal/geocoder/geocoder.dart';
 import 'package:cardinal/main.dart' as app;
 import 'package:cardinal/map/map.dart';
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -60,8 +60,9 @@ void main() {
       app.main();
       await _settle(tester, const Duration(seconds: 3));
       final context = tester.element(find.byType(CardinalMap));
-      final online = await StoreScope.of(context).settings.get(searchOnline);
-      if (online) fail('the app\'s setting sends search online');
+      final offline = await StoreScope.of(context).settings
+          .get(offlineModeSetting);
+      if (!offline) fail('offline mode is off: search goes online');
 
       // Typing goes through the test binding's text input, not the desktop's.
       tester.testTextInput.register();

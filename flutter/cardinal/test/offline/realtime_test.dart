@@ -96,6 +96,29 @@ void main() {
     expect(requests, 0);
   });
 
+  test('nothing is fetched in offline mode, and fetching resumes when it '
+      'turns off', () async {
+    var requests = 0;
+    var offline = true;
+    final agents = <String?>[];
+    final feeds = RealtimeFeeds(
+      () => Future.value([source('https://a.test/alerts.pb')]),
+      cacheUrl: cacheUrl,
+      offline: () async => offline,
+      client: MockClient((request) async {
+        requests++;
+        agents.add(request.headers['user-agent']);
+        return reply([1]);
+      }),
+    );
+    expect(await feeds.fresh(), isEmpty);
+    expect(requests, 0);
+    offline = false;
+    expect(await feeds.fresh(), hasLength(1));
+    expect(requests, 1);
+    expect(agents, ['Cardinal/0.2.0+2']);
+  });
+
   test('fetches each message, then only once it is old', () async {
     var fetches = 0;
     final feeds = RealtimeFeeds(

@@ -1,3 +1,4 @@
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/paywall.dart';
 import 'package:cardinal/premium/purchases.dart';
@@ -446,6 +447,66 @@ void main() {
         await tester.pumpAndSettle();
         expect(await unlocked, isTrue);
       }
+    });
+
+    testWidgets('satellite is off in offline mode, even with premium, and '
+        'needs no paywall', (tester) async {
+      for (final active in [true, false]) {
+        final entitlements = active
+            ? await activeEntitlements()
+            : await fakeEntitlements();
+        late Future<bool> unlocked;
+        await tester.pumpWidget(
+          PremiumScope(
+            entitlements: entitlements,
+            child: OfflineModeScope(
+              mode: OfflineMode.fixed(true),
+              child: MaterialApp(
+                key: ValueKey(active),
+                home: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => unlocked = unlockPremium(
+                      context,
+                      PremiumFeature.satellite,
+                    ),
+                    child: const Text('go'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('go'));
+        await tester.pumpAndSettle();
+        expect(find.byType(PaywallSheet), findsNothing);
+        expect(await unlocked, isFalse);
+      }
+    });
+
+    testWidgets('offline mode leaves features that work offline alone', (
+      tester,
+    ) async {
+      late Future<bool> unlocked;
+      await tester.pumpWidget(
+        PremiumScope(
+          entitlements: await activeEntitlements(),
+          child: OfflineModeScope(
+            mode: OfflineMode.fixed(true),
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () =>
+                      unlocked = unlockPremium(context, PremiumFeature.topo),
+                  child: const Text('go'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('go'));
+      await tester.pumpAndSettle();
+      expect(await unlocked, isTrue);
     });
   });
 }

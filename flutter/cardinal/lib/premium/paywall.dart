@@ -9,13 +9,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
+import '../offline/offline_mode.dart';
 import '../ui/adaptive.dart';
 import 'entitlements.dart';
 import 'purchases.dart';
 
 /// Whether [feature] may be used, opening the paywall first if it's locked: the gate
 /// every premium surface goes through when it's tapped. True once it's unlocked.
+///
+/// A feature that only works online ([PremiumFeature.online]) can't be used in offline
+/// mode: false, without the paywall.
 Future<bool> unlockPremium(BuildContext context, PremiumFeature feature) async {
+  if (feature.online) {
+    final mode = OfflineModeScope.maybeRead(context);
+    if (mode != null && await mode.current()) return false;
+    if (!context.mounted) return false;
+  }
   final entitlements = PremiumScope.read(context);
   if (entitlements.allows(feature)) return true;
   await showPaywall(context, feature);

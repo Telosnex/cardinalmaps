@@ -14,8 +14,10 @@ import '../l10n/lookup.dart';
 import '../map/map.dart' show MapTiles;
 import '../map/viewport.dart';
 import '../navigation/navigation_controller.dart';
+import '../offline/offline_mode.dart';
 import '../store/store.dart';
 import '../units.dart';
+import '../user_agent.dart';
 import 'car_keys.dart';
 import 'car_trip.dart';
 
@@ -58,7 +60,9 @@ class PlatformCarChannel implements CarChannel {
 /// what's sent from here. While a car is connected, it's sent:
 ///
 /// - `map`, once: where the map's tiles come from, as [tiles] says, and where it opens
-///   ([view], no closer than [carOpeningMaxZoom], north up);
+///   ([view], no closer than [carOpeningMaxZoom], north up), with the app's
+///   `User-Agent` and whether [offlineMode] is on; and again each time that changes,
+///   which the car's map takes only that from;
 /// - `route`, when the trip's route changes: its line, under a number ([carRouteOf]);
 /// - `trip`, when what [carTripOf] says of the trip changes, which is at each fix, and
 ///   null when the trip ends.
@@ -75,6 +79,7 @@ class CarPlayLink {
     required this.settings,
     required this.tiles,
     required this.view,
+    this.offlineMode,
     CarChannel? channel,
     AppLocalizations Function()? words,
   }) : _channel = channel ?? PlatformCarChannel(),
@@ -88,6 +93,9 @@ class CarPlayLink {
 
   /// Where the phone's map is looking, or was when the app last closed.
   final Future<MapViewport> Function() view;
+
+  /// Offline mode, which the car's map follows as the phone's does; off without it.
+  final OfflineMode? offlineMode;
 
   final CarChannel _channel;
   final AppLocalizations Function() _words;
@@ -109,6 +117,7 @@ class CarPlayLink {
   void start() {
     _channel.onCall = _called;
     controller.addListener(_changed);
+    offlineMode?.addListener(_offlineModeChanged);
     _watchUnits = settings.watch(unitSystem).listen((units) {
       if (units == _units) return;
       _units = units;
@@ -125,6 +134,7 @@ class CarPlayLink {
   void dispose() {
     _channel.onCall = null;
     controller.removeListener(_changed);
+    offlineMode?.removeListener(_offlineModeChanged);
     unawaited(_watchUnits?.cancel());
   }
 
@@ -150,13 +160,28 @@ class CarPlayLink {
     _changed(force: true);
   }
 
+  /// Whether the car's map was last sent offline mode on.
+  bool? _sentOffline;
+
+  void _offlineModeChanged() {
+    if (_connected && offlineMode?.value != _sentOffline) unawaited(_sendMap());
+  }
+
   Future<void> _sendMap() async {
     try {
-      final (tiles, view) = await (this.tiles(), this.view()).wait;
+      final (tiles, view, agent, offline) = await (
+        this.tiles(),
+        this.view(),
+        userAgent(),
+        offlineMode?.current() ?? Future.value(false),
+      ).wait;
       if (!_connected) return;
+      _sentOffline = offline;
       await _channel.invoke<void>('map', {
         CarKeys.tileJson: tiles.tileJson,
         CarKeys.basemap: tiles.basemap,
+        CarKeys.userAgent: agent,
+        CarKeys.offline: offline,
         CarKeys.view: MapViewport(
           lng: view.lng,
           lat: view.lat,

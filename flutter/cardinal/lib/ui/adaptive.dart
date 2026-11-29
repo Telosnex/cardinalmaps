@@ -12,7 +12,8 @@ import 'package:cupertino_ui/cupertino_ui.dart'
         CupertinoListSection,
         CupertinoListTile,
         CupertinoListTileChevron,
-        CupertinoSlidingSegmentedControl;
+        CupertinoSlidingSegmentedControl,
+        CupertinoSwitch;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
@@ -282,6 +283,24 @@ class AppListTile extends StatelessWidget {
       onTap: onTap,
       contentPadding: padding,
     );
+  }
+}
+
+/// An on/off switch: iOS's or Material's.
+class AppSwitch extends StatelessWidget {
+  const AppSwitch({super.key, required this.value, required this.onChanged});
+
+  final bool value;
+
+  /// Null disables it.
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isCupertinoOf(context)) {
+      return CupertinoSwitch(value: value, onChanged: onChanged);
+    }
+    return Switch(value: value, onChanged: onChanged);
   }
 }
 

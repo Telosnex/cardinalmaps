@@ -17,6 +17,7 @@ import 'package:cardinal/navigation/navigation_page.dart';
 import 'package:cardinal/navigation/navigation_scope.dart';
 import 'package:cardinal/offline/downloads/engine.dart';
 import 'package:cardinal/offline/geocoder_models.dart';
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/offline/offline_scope.dart';
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/purchases.dart';
@@ -96,6 +97,7 @@ Future<GoRouter> pumpFakeApp(
   bool locationButton = false,
   bool settingsButton = false,
   Entitlements? entitlements,
+  OfflineMode? offlineMode,
   Size size = appScreen,
 }) async {
   final here = locationSource ?? FakeLocation();
@@ -149,49 +151,54 @@ Future<GoRouter> pumpFakeApp(
     PremiumScope(
       // A build without a store, unless the test gives entitlements.
       entitlements: entitlements ?? Entitlements(const NoPurchases()),
-      child: StoreScope(
-        store: store ?? fakeStore(),
-        child: GeocoderScope(
-          online:
-              online ??
-              OnlineGeocoder(
-                Uri.parse('http://localhost:3000'),
-                client: MockClient(
-                  (_) async => http.Response(jsonEncode({'results': []}), 200),
+      // Search on the device, unless the test says otherwise.
+      child: OfflineModeScope(
+        mode: offlineMode ?? OfflineMode.fixed(true),
+        child: StoreScope(
+          store: store ?? fakeStore(),
+          child: GeocoderScope(
+            online:
+                online ??
+                OnlineGeocoder(
+                  Uri.parse('http://localhost:3000'),
+                  client: MockClient(
+                    (_) async =>
+                        http.Response(jsonEncode({'results': []}), 200),
+                  ),
                 ),
-              ),
-          offline: offline ?? FakeGeocoder(),
-          child: DirectionsScope(
-            routes: routes ?? FakeRoutes(),
-            transit: transit ?? FakeTransit(),
-            location: here,
-            clock: clock ?? DateTime.now,
-            child: MapScope(
-              controller: map ?? FakeMap(),
-              overlays: overlays ?? MapOverlays(),
-              drawing: drawing ?? MapDrawing(),
-              child: OfflineScope(
-                // A build without downloads, unless the test gives some.
-                downloads: downloads ?? Future.value(),
-                freeBytes: freeBytes ?? () async => 64 * 1000 * 1000 * 1000,
-                child: NavigationScope(
-                  controller: navigation ?? fakeNavigationController(),
-                  screen: NavigationScreen(),
-                  child: NearbyTransitScope(
-                    source: nearby ?? FakeNearbySource(),
-                    clock: clock ?? DateTime.now,
-                    vehicleMarkers: vehicleMarkers ?? fakeVehicleMarkers,
-                    child: MaterialApp.router(
-                      debugShowCheckedModeBanner: false,
-                      // The app's theme for [platform], or the test's default theme.
-                      theme: platform == null
-                          ? null
-                          : appTheme(Brightness.light, platform: platform),
-                      routerConfig: router,
-                      // The app's strings, as `main.dart` gives them.
-                      localizationsDelegates:
-                          AppLocalizations.localizationsDelegates,
-                      supportedLocales: AppLocalizations.supportedLocales,
+            offline: offline ?? FakeGeocoder(),
+            child: DirectionsScope(
+              routes: routes ?? FakeRoutes(),
+              transit: transit ?? FakeTransit(),
+              location: here,
+              clock: clock ?? DateTime.now,
+              child: MapScope(
+                controller: map ?? FakeMap(),
+                overlays: overlays ?? MapOverlays(),
+                drawing: drawing ?? MapDrawing(),
+                child: OfflineScope(
+                  // A build without downloads, unless the test gives some.
+                  downloads: downloads ?? Future.value(),
+                  freeBytes: freeBytes ?? () async => 64 * 1000 * 1000 * 1000,
+                  child: NavigationScope(
+                    controller: navigation ?? fakeNavigationController(),
+                    screen: NavigationScreen(),
+                    child: NearbyTransitScope(
+                      source: nearby ?? FakeNearbySource(),
+                      clock: clock ?? DateTime.now,
+                      vehicleMarkers: vehicleMarkers ?? fakeVehicleMarkers,
+                      child: MaterialApp.router(
+                        debugShowCheckedModeBanner: false,
+                        // The app's theme for [platform], or the test's default theme.
+                        theme: platform == null
+                            ? null
+                            : appTheme(Brightness.light, platform: platform),
+                        routerConfig: router,
+                        // The app's strings, as `main.dart` gives them.
+                        localizationsDelegates:
+                            AppLocalizations.localizationsDelegates,
+                        supportedLocales: AppLocalizations.supportedLocales,
+                      ),
                     ),
                   ),
                 ),

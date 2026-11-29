@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/paywall.dart';
 import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/settings/settings_button.dart';
 import 'package:cardinal/settings/settings_page.dart';
 import 'package:cardinal/sheet/sheet.dart';
+import 'package:cardinal/store/store.dart';
 import 'package:cardinal/ui/theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoNavigationBar;
 import 'package:flutter_test/flutter_test.dart';
@@ -30,6 +32,7 @@ void main() {
     WidgetTester tester,
     Entitlements entitlements, {
     TargetPlatform? platform,
+    OfflineMode? offlineMode,
   }) async {
     tester.view
       ..physicalSize = appScreen * 2
@@ -38,11 +41,14 @@ void main() {
     await tester.pumpWidget(
       PremiumScope(
         entitlements: entitlements,
-        child: MaterialApp(
-          theme: platform == null
-              ? null
-              : appTheme(Brightness.light, platform: platform),
-          home: const SettingsPage(),
+        child: OfflineModeScope(
+          mode: offlineMode ?? OfflineMode.fixed(false),
+          child: MaterialApp(
+            theme: platform == null
+                ? null
+                : appTheme(Brightness.light, platform: platform),
+            home: const SettingsPage(),
+          ),
         ),
       ),
     );
@@ -51,6 +57,30 @@ void main() {
 
   Finder row(String label) =>
       find.ancestor(of: find.text(label), matching: find.byType(ListTile));
+
+  group('the general section', () {
+    testWidgets('comes first, with offline mode, which switches', (
+      tester,
+    ) async {
+      final mode = OfflineMode(SettingsStore.inMemory());
+      await pumpSettings(
+        tester,
+        Entitlements(const NoPurchases()),
+        offlineMode: mode,
+      );
+      expect(find.text('General'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Offline mode')).dy,
+        lessThan(tester.getTopLeft(find.text('Cardinal Premium')).dy),
+      );
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(mode.value, isTrue);
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      expect(await mode.current(), isTrue);
+    });
+  });
 
   group('the subscription section', () {
     testWidgets('unavailable: says so, and offers nothing', (tester) async {

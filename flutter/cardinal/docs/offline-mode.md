@@ -3,7 +3,7 @@
 Status: built on `online-routing` (2026-11-28). One setting, `offlineMode`
 (`lib/offline/offline_mode.dart`), off by default, replaces search's Offline/Online
 choice (`search.online`). It's on the Offline tab, where that choice was, and mirrored
-as a row on the Settings page.
+as a row on the Settings page, in a General section of its own above Subscription.
 
 While it's on, the app makes no network request the user didn't start: no online
 search, no relay routes, no satellite, no GTFS-RT, and no map tiles beyond the
@@ -76,11 +76,16 @@ Routing, offline mode off:
 | Premium | Relay | Network | New driving route | Driving reroute | Walking, cycling |
 | --- | --- | --- | --- | --- | --- |
 | active | configured | up | The relay's traffic-aware routes | The relay's | local |
-| active | configured | down, or the relay fails | Local routes with "Without traffic" in each row's caption, if the downloaded regions cover the trip; else the existing outside-area or no-area message | Local, silently | local |
+| active | configured | down, or the relay fails | Local routes with "Without traffic" in each row's caption (after Fastest/slower and Shortest, before Ferry, No freeways and Tolls; the caption line's height is fixed, so nothing reflows), if the downloaded regions cover the trip; else the existing outside-area or no-area message | Local, silently | local |
 | active | configured | relay answers "no route" (`NoRoute`, `NoSegment`, `DistanceExceeded`) | "No route found": a real answer, no fallback | Navigation's existing reroute failure | local |
 | active | not configured | any | local, no note | local | local |
 | inactive or loading | any | any | local, no note | local | local |
 | unavailable | any | any | local, no note | local | local |
+
+Every request to the relay is `POST <relay>/route` with Ferrostar's Valhalla body
+(the local router's options: 3 alternates when planning, none when rerouting; the
+device's language; the app's units), `User-Agent: Cardinal/<version>`, and no
+`Origin`, `Referer` or `Sec-*` header.
 
 "The relay fails" is: no connection, a timeout (10 s for a new route, 5 s for a
 reroute), any 5xx, 429, any refusal of the relay's own (`{"error", "message"}`, such

@@ -33,6 +33,11 @@ abstract final class CarKeys {
   static const tileJson = 'tileJson';
   static const basemap = 'basemap';
   static const view = 'view';
+
+  /// The `User-Agent` its tile server is sent (`user_agent.dart`), and whether asking
+  /// it is off (offline mode): the car's engine has no plugins to find either.
+  static const userAgent = 'userAgent';
+  static const offline = 'offline';
   static const support = 'support';
   static const cache = 'cache';
 }

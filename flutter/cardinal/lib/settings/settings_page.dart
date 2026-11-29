@@ -1,4 +1,4 @@
-/// Settings: the subscription and what the app is. A full-screen page over the map,
+/// Settings: offline mode, the subscription and what the app is. A full-screen page over the map,
 /// opened from the settings button at its top start corner (`settings_button.dart`).
 library;
 
@@ -14,6 +14,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
+import '../offline/offline_mode_tile.dart';
 import '../premium/entitlements.dart';
 import '../premium/paywall.dart';
 import '../premium/purchases.dart';
@@ -32,7 +33,11 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final list = ListView(
       padding: const EdgeInsets.only(top: 4, bottom: 8),
-      children: const [_SubscriptionSection(), _AboutSection()],
+      children: const [
+        _GeneralSection(),
+        _SubscriptionSection(),
+        _AboutSection(),
+      ],
     );
     if (isCupertinoOf(context)) {
       return CupertinoPageScaffold(
@@ -49,6 +54,15 @@ class SettingsPage extends StatelessWidget {
       body: list,
     );
   }
+}
+
+/// What the app does: offline mode, which the Offline tab has too.
+class _GeneralSection extends StatelessWidget {
+  const _GeneralSection();
+
+  @override
+  Widget build(BuildContext context) =>
+      const AppListSection(header: 'General', children: [OfflineModeTile()]);
 }
 
 /// Where a customer without a management URL from the store manages subscriptions, for

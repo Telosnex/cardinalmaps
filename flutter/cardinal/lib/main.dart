@@ -30,6 +30,7 @@ import 'navigation/navigation_scope.dart';
 import 'navigation/speech.dart';
 import 'offline/downloads/geometry.dart';
 import 'offline/offline_area.dart';
+import 'offline/offline_mode.dart';
 import 'offline/offline_scope.dart';
 import 'offline/realtime.dart';
 import 'premium/entitlements.dart';
@@ -60,6 +61,8 @@ void main() {
   // The store this build buys from, if any, which answers from its cache at once.
   final entitlements = Entitlements(purchasesForThisBuild());
   unawaited(entitlements.start());
+  // Migrated from search's old Offline/Online choice first, then followed.
+  final offlineMode = OfflineMode(store.settings);
   final routes = TrafficRouteSource(
     local: OfflineRouteSource(
       offline.area,
@@ -104,13 +107,14 @@ void main() {
       controller: navigation,
       settings: store.settings,
       tiles: offline.tiles,
+      offlineMode: offlineMode,
       view: () async =>
           MapViewport.of(map) ??
           openingView(await store.settings.get(savedViewport)),
     ).start();
   }
   // Directions and nearby transit share each area's real-time messages.
-  final realtime = AreaRealtimeFeeds();
+  final realtime = AreaRealtimeFeeds(offline: offlineMode.current);
   final nearby = OfflineNearbySource(offline.area, realtime);
   final offlineGeocoder = OfflineGeocoder(
     index: offline.search,
@@ -123,32 +127,35 @@ void main() {
   runApp(
     PremiumScope(
       entitlements: entitlements,
-      child: StoreScope(
-        store: store,
-        child: GeocoderScope(
-          online: OnlineGeocoder(Uri.parse(geocoderUrl)),
-          offline: offlineGeocoder,
-          child: DirectionsScope(
-            routes: routes,
-            transit: OfflineTransitSource(offline.area, realtime),
-            location: const GeolocatorSource(),
-            child: MapScope(
-              controller: map,
-              overlays: MapOverlays(),
-              drawing: MapDrawing(),
-              tiles: offline.tiles,
-              child: OfflineScope(
-                downloads: offline.downloads,
-                freeBytes: () async {
-                  await initRouting();
-                  return freeBytes(path: await offlineFolder());
-                },
-                child: NavigationScope(
-                  controller: navigation,
-                  screen: NavigationScreen(),
-                  child: NearbyTransitScope(
-                    source: nearby,
-                    child: MainApp(router: appRouter(map)),
+      child: OfflineModeScope(
+        mode: offlineMode,
+        child: StoreScope(
+          store: store,
+          child: GeocoderScope(
+            online: OnlineGeocoder(Uri.parse(geocoderUrl)),
+            offline: offlineGeocoder,
+            child: DirectionsScope(
+              routes: routes,
+              transit: OfflineTransitSource(offline.area, realtime),
+              location: const GeolocatorSource(),
+              child: MapScope(
+                controller: map,
+                overlays: MapOverlays(),
+                drawing: MapDrawing(),
+                tiles: offline.tiles,
+                child: OfflineScope(
+                  downloads: offline.downloads,
+                  freeBytes: () async {
+                    await initRouting();
+                    return freeBytes(path: await offlineFolder());
+                  },
+                  child: NavigationScope(
+                    controller: navigation,
+                    screen: NavigationScreen(),
+                    child: NearbyTransitScope(
+                      source: nearby,
+                      child: MainApp(router: appRouter(map)),
+                    ),
                   ),
                 ),
               ),

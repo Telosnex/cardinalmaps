@@ -26,6 +26,11 @@ enum PremiumFeature {
 
   /// The paywall's line about it, when it's what was tapped.
   final String pitch;
+
+  /// Whether it's used on demand over the network, so offline mode turns it off (see
+  /// `docs/offline-mode.md`). Traffic routing is turned off where routes are asked
+  /// for, falling back to the device's router rather than being refused.
+  bool get online => this == satellite;
 }
 
 /// Where a build's purchases go.

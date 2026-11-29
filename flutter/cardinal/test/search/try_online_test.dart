@@ -1,4 +1,4 @@
-import 'package:cardinal/geocoder/geocoder.dart';
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,34 +21,35 @@ Future<void> _type(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
-/// The app searching with nothing found offline and [_needle] online.
-Future<(Store, FakeGeocoder, FakeGeocoder)> _pump(
+/// The app searching with [_needle] online and [offlineResults] on the device, in
+/// offline mode if [offline].
+Future<(OfflineMode, FakeGeocoder, FakeGeocoder)> _pump(
   WidgetTester tester, {
   List<Place> offlineResults = const [],
-  OnlineFallback? fallback,
-  bool goOnline = false,
+  bool offline = true,
 }) async {
-  final store = fakeStore();
-  if (fallback != null) await store.settings.set(onlineFallback, fallback);
-  await store.settings.set(searchOnline, goOnline);
-  final offline = FakeGeocoder(offlineResults);
+  final mode = OfflineMode.fixed(offline);
+  final device = FakeGeocoder(offlineResults);
   final online = FakeGeocoder([_needle]);
-  await pumpFakeApp(tester, store: store, offline: offline, online: online);
+  await pumpFakeApp(tester, offline: device, online: online, offlineMode: mode);
   await tester.tap(find.byType(SearchBar));
   await tester.pumpAndSettle();
-  return (store, offline, online);
+  return (mode, device, online);
 }
 
 void main() {
-  testWidgets('asks when the device finds nothing', (tester) async {
+  testWidgets('in offline mode, asks when the device finds nothing', (
+    tester,
+  ) async {
     final (_, offline, online) = await _pump(tester);
     await _type(tester, 'space needle');
     expect(offline.asked, ['space needle']);
     expect(online.asked, isEmpty);
     expect(find.text(_ask), findsOneWidget);
     expect(find.text('Search online'), findsOneWidget);
-    expect(find.text('Always'), findsOneWidget);
-    expect(find.text('Never'), findsOneWidget);
+    // No remembered choice any more.
+    expect(find.text('Always'), findsNothing);
+    expect(find.text('Never'), findsNothing);
     expect(find.text('No results'), findsNothing);
   });
 
@@ -59,26 +60,33 @@ void main() {
     expect(find.text('Space Needle'), findsOneWidget);
   });
 
-  testWidgets("doesn't ask when search goes online", (tester) async {
-    final (_, offline, _) = await _pump(tester, goOnline: true);
-    await _type(tester, 'space needle');
-    expect(offline.asked, isEmpty);
-    expect(find.text(_ask), findsNothing);
-    expect(find.text('Space Needle'), findsOneWidget);
-  });
-
-  testWidgets('Search online searches online once, choosing nothing', (
+  testWidgets('with offline mode off, searches online and never asks', (
     tester,
   ) async {
-    final (store, _, online) = await _pump(tester);
+    final (_, offline, online) = await _pump(tester, offline: false);
+    await _type(tester, 'space needle');
+    expect(offline.asked, isEmpty);
+    expect(online.asked, ['space needle']);
+    expect(find.text(_ask), findsNothing);
+    expect(find.text('Space Needle'), findsOneWidget);
+
+    online.results = [];
+    await _type(tester, 'zzz');
+    expect(find.text(_ask), findsNothing);
+    expect(find.text('No results'), findsOneWidget);
+  });
+
+  testWidgets('Search online searches online once, leaving offline mode on', (
+    tester,
+  ) async {
+    final (mode, _, online) = await _pump(tester);
     await _type(tester, 'space needle');
     await tester.tap(find.text('Search online'));
     await tester.pumpAndSettle();
     expect(online.asked, ['space needle']);
     expect(find.text('Space Needle'), findsOneWidget);
     expect(find.text(_ask), findsNothing);
-    expect(await store.settings.get(onlineFallback), isNull);
-    expect(await store.settings.get(searchOnline), isFalse);
+    expect(mode.value, isTrue);
 
     // The next text goes to the device again, and asks again.
     await _type(tester, 'space needles');
@@ -86,46 +94,17 @@ void main() {
     expect(find.text(_ask), findsOneWidget);
   });
 
-  testWidgets('Always searches online now and whenever the device finds '
-      'nothing, without switching search online', (tester) async {
-    final (store, _, online) = await _pump(tester);
-    await _type(tester, 'space needle');
-    await tester.tap(find.text('Always'));
-    await tester.pumpAndSettle();
-    expect(await store.settings.get(onlineFallback), OnlineFallback.always);
-    expect(await store.settings.get(searchOnline), isFalse);
-    expect(online.asked, ['space needle']);
-    expect(find.text('Space Needle'), findsOneWidget);
-    expect(find.text(_ask), findsNothing);
-
-    await _type(tester, 'space');
-    expect(online.asked, ['space needle', 'space']);
-    expect(find.text(_ask), findsNothing);
-  });
-
-  testWidgets('with Always chosen and nothing online either, no results', (
+  testWidgets('turning offline mode off searches the text again online', (
     tester,
   ) async {
-    final (_, _, online) = await _pump(tester, fallback: OnlineFallback.always);
-    online.results = [];
-    await _type(tester, 'zzz');
-    expect(online.asked, ['zzz']);
-    expect(find.text('No results'), findsOneWidget);
-    expect(find.text(_ask), findsNothing);
-  });
-
-  testWidgets('Never stops asking', (tester) async {
-    final (store, _, online) = await _pump(tester);
+    final (mode, offline, online) = await _pump(tester);
     await _type(tester, 'space needle');
-    await tester.tap(find.text('Never'));
+    expect(find.text(_ask), findsOneWidget);
+    await mode.set(false);
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
-    expect(await store.settings.get(onlineFallback), OnlineFallback.never);
+    expect(online.asked, ['space needle']);
     expect(find.text(_ask), findsNothing);
-    expect(find.text('No results'), findsOneWidget);
-
-    await _type(tester, 'space');
-    expect(online.asked, isEmpty);
-    expect(find.text(_ask), findsNothing);
-    expect(find.text('No results'), findsOneWidget);
+    expect(find.text('Space Needle'), findsOneWidget);
   });
 }

@@ -5,6 +5,7 @@ import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/l10n/app_localizations.dart';
 import 'package:cardinal/map/viewport.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart' show Locale;
@@ -51,12 +52,14 @@ class Harness {
           (tileJson: 'https://tiles.example/planet.json', basemap: null),
       view: () async =>
           const MapViewport(lng: 1.5, lat: 42.5, zoom: 17, bearing: 30),
+      offlineMode: offlineMode,
       channel: channel,
       words: () => words,
     )..start();
   }
 
   final channel = FakeCarChannel();
+  final offlineMode = OfflineMode.fixed(false);
   final location = FakeNavigationLocation();
   final sessions = FakeSessions();
   late final NavigationController controller = fakeNavigationController(
@@ -133,12 +136,30 @@ void main() {
         'basemap': null,
         // Where the phone's map looks, north up and no closer than a town.
         'view': const MapViewport(lng: 1.5, lat: 42.5, zoom: 14).arg,
+        'userAgent': 'Cardinal/0.2.0+2',
+        'offline': false,
       });
       final route = h.channel.of('route').single! as Map;
       expect(route['line'], [1.52, 42.50, 1.53, 42.51]);
       final trip = h.channel.of('trip').single! as Map;
       expect(trip['route'], route['id']);
       expect(trip['instruction'], 'Turn right');
+    });
+  });
+
+  test('the car is sent the map again when offline mode changes', () {
+    run((async, h) {
+      h.car(async, 'connected');
+      expect(h.channel.of('map'), hasLength(1));
+      h.offlineMode.set(true);
+      async.flushMicrotasks();
+      final maps = h.channel.of('map');
+      expect(maps, hasLength(2));
+      expect((maps.last! as Map)['offline'], isTrue);
+      // Not again for nothing new.
+      h.offlineMode.set(true);
+      async.flushMicrotasks();
+      expect(h.channel.of('map'), hasLength(2));
     });
   });
 

@@ -10,6 +10,7 @@ import '../geocoder/address.dart';
 import '../geocoder/geocoder.dart';
 import '../map/map.dart';
 import '../map/selection.dart';
+import '../offline/offline_mode.dart';
 import '../saved/destination_picker.dart';
 import '../saved/manage_saved.dart';
 import '../saved/saved_feedback.dart';
@@ -147,8 +148,9 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     try {
       // From where search goes: the place's ID is the one search found it by. Only the
       // device has its own IDs.
+      final mode = OfflineModeScope.maybeRead(context);
       final online =
-          await store.settings.get(searchOnline) && !isLocalPlaceId(widget.id);
+          !(await mode?.current() ?? true) && !isLocalPlaceId(widget.id);
       final place = await geocoders.chosen(online: online).place(widget.id);
       if (place != null) {
         await places.put(place);

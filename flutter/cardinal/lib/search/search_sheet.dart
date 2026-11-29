@@ -22,6 +22,7 @@ import '../geocoder/address.dart';
 import '../geocoder/geocoder.dart';
 import '../map/location.dart';
 import '../map/map.dart';
+import '../offline/offline_mode.dart';
 import '../routes.dart';
 import '../saved/saved_names.dart';
 import '../sheet/sheet.dart';
@@ -131,7 +132,7 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
     _search ??= PlaceSearch(
       offline: geocoders.offline,
       online: geocoders.online,
-      settings: StoreScope.of(context).settings,
+      offlineMode: OfflineModeScope.maybeRead(context),
       lang: PlatformDispatcher.instance.locale.toLanguageTag(),
     );
   }
@@ -704,8 +705,8 @@ class _Results extends StatelessWidget {
   }
 }
 
-/// The device found nothing: asks whether to search online, this once, always, or
-/// never (see [PlaceSearch]).
+/// The device found nothing, in offline mode: offers to search online, this once (see
+/// [PlaceSearch]).
 class _TryOnline extends StatelessWidget {
   const _TryOnline({required this.search});
 
@@ -726,27 +727,10 @@ class _TryOnline extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          // Wrapping, for large text.
-          Wrap(
-            spacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              AppButton(
-                kind: AppButtonKind.tinted,
-                label: 'Search online',
-                onPressed: search.searchOnlineOnce,
-              ),
-              AppButton(
-                kind: AppButtonKind.plain,
-                label: 'Always',
-                onPressed: () => search.chooseFallback(OnlineFallback.always),
-              ),
-              AppButton(
-                kind: AppButtonKind.plain,
-                label: 'Never',
-                onPressed: () => search.chooseFallback(OnlineFallback.never),
-              ),
-            ],
+          AppButton(
+            kind: AppButtonKind.tinted,
+            label: 'Search online',
+            onPressed: search.searchOnlineOnce,
           ),
         ],
       ),

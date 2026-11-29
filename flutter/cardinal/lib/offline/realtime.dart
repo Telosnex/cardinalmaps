@@ -32,10 +32,14 @@ Uri cachedRealtimeUrl(RealtimeSource source, String cacheUrl) {
 /// The planner keeps what it's given whichever question it came with, so a message one
 /// asker took serves the others too. A new area gets new feeds.
 class AreaRealtimeFeeds {
-  AreaRealtimeFeeds({this.client});
+  AreaRealtimeFeeds({this.client, this.offline});
 
   /// What real-time messages are fetched with.
   final http.Client? client;
+
+  /// Whether offline mode is on, asked before each fetch: while it is, nothing is
+  /// fetched. Never, without it.
+  final Future<bool> Function()? offline;
 
   /// The real-time feeds of the area they were made for.
   (OfflineArea, RealtimeFeeds)? _feeds;
@@ -43,7 +47,11 @@ class AreaRealtimeFeeds {
   /// The real-time feeds of [area].
   RealtimeFeeds of(OfflineArea area) {
     if (_feeds case (final made, final feeds) when made == area) return feeds;
-    final feeds = RealtimeFeeds(() => area.realtimeSources, client: client);
+    final feeds = RealtimeFeeds(
+      () => area.realtimeSources,
+      client: client,
+      offline: offline,
+    );
     _feeds = (area, feeds);
     return feeds;
   }
@@ -60,6 +68,7 @@ class RealtimeFeeds {
   RealtimeFeeds(
     this._sources, {
     http.Client? client,
+    this.offline,
     this.cacheUrl = realtimeCacheUrl,
     this.maxAge = const Duration(seconds: 60),
     this.retryAfter = const Duration(seconds: 15),
@@ -71,6 +80,10 @@ class RealtimeFeeds {
   /// downloaded to.
   final Future<List<RealtimeSource>> Function() _sources;
   final http.Client _client;
+
+  /// Whether offline mode is on, asked before each fetch: while it is, nothing is
+  /// fetched, and plans take what already arrived until it's stale. Never, without it.
+  final Future<bool> Function()? offline;
 
   /// The configured public cache root; empty disables real-time downloads.
   final String cacheUrl;
@@ -147,12 +160,22 @@ class RealtimeFeeds {
   Future<int> prefetch() {
     return _inFlight ??= _fetch().whenComplete(() {
       _inFlight = null;
-      _firstDone = true;
+      // In offline mode nothing was fetched: the first plan after it waits, as the
+      // first one of all does.
+      if (!_offline) _firstDone = true;
     });
   }
 
+  /// Whether the last fetch was skipped for offline mode.
+  var _offline = false;
+
   Future<int> _fetch() async {
+    _offline = false;
     if (cacheUrl.isEmpty) return 0;
+    if (await offline?.call() ?? false) {
+      _offline = true;
+      return 0;
+    }
     final sources = await _sources();
     final now = _clock();
     final due = [
