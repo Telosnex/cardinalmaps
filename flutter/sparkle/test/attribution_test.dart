@@ -8,6 +8,13 @@ void main() {
     ]);
   });
 
+  test("a TileJSON's plain credit is kept as given, separators and all", () {
+    // The premium relay's, from Esri.
+    const esri =
+        'Powered by Esri | Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+    expect(parseAttribution(esri), [const AttributionSpan(esri)]);
+  });
+
   test('links among text', () {
     expect(
       parseAttribution(
