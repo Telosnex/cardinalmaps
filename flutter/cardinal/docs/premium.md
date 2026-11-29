@@ -85,8 +85,8 @@ nothing in the sheet moves when the offer, an error or a spinner arrives.
 | Topo's ft/m control | as the row: it chooses Topo, so it opens the paywall | as the row | as the row | sets units |
 | Map style at launch, stored Topo | Streets, stored | waits for the first answer before the map starts (up to 2 s; usually RevenueCat's cache, in milliseconds); still `loading` → Topo kept this session | Streets, stored | Topo |
 | Map style mid-session | never changed by entitlement changes | — | — | — |
-| Traffic-aware driving routes (stub) | local router | local router | local router | the relay, once it exists; local router until then |
-| Satellite (stub, gate hook only) | `unlockPremium` opens paywall | same | same | allowed |
+| Traffic-aware driving routes | local router | local router | local router | the relay (`CARDINAL_PREMIUM_RELAY_URL`), falling back to the local router as `docs/offline-mode.md` says; local router without a relay or in offline mode |
+| Satellite (stub, gate hook only) | `unlockPremium` opens paywall | same | same | allowed; in offline mode the gate answers false without the paywall, in every state |
 | Nearby Transit from elsewhere (stub; GPS stays free) | `unlockPremium` opens paywall | same | same | allowed |
 | Settings: status line (subtitle of "Cardinal Premium", always one line) | "Not available in this build" | "Checking…" | "Not subscribed" | "Subscribed" |
 | Settings: second row | none | Subscribe, disabled | Subscribe: opens the paywall | Manage subscription: CustomerInfo's management URL, else the store's subscriptions page |
@@ -100,7 +100,8 @@ never reflow when the answer arrives.
 A full-screen page at `/settings`, opened by the app's picture in a circle at the map's top
 start corner (`SettingsButton`), which fades with the map's other controls
 (`FadesWithSheet`). Material list under an app bar on Android, grouped list under a
-navigation bar on iOS. Two sections: Subscription (rows above) and About (version, Privacy
+navigation bar on iOS. Three sections: General (offline mode's switch, as on the Offline
+tab; see `docs/offline-mode.md`), Subscription (rows above) and About (version, Privacy
 policy, Terms of service, Open-source licenses, Source code; the URLs are in `config.dart`).
 
 The Subscription section has the same three rows in `loading`, `inactive` and `active`, so
@@ -111,9 +112,10 @@ keeps and a toast for "No subscription found." or a failure.
 
 ## Seams left for later
 
-- Traffic: `TrafficRelay` in `lib/directions/traffic.dart`. `TrafficRouteSource` sends
-  driving routes and reroutes to it when `premium` is active; `main.dart` passes no relay
-  yet.
+- Traffic: built. `PremiumRelay` (`lib/directions/premium_relay.dart`) asks the relay's
+  `POST /route`; `TrafficRouteSource` (`lib/directions/traffic.dart`) sends driving
+  routes and reroutes to it while `premium` is active and offline mode is off, and
+  falls back to the local router when it fails (`docs/offline-mode.md`).
 - Satellite: `PremiumFeature.satellite`. Whatever adds the layer gates on
   `unlockPremium(context, PremiumFeature.satellite)`, as the Topo row does.
 - Nearby from elsewhere: `NearbyOrigin` in `lib/transit/nearby_page.dart`; the origin

@@ -12,6 +12,7 @@ import 'package:sparkle/sparkle.dart';
 import 'carplay/car_link.dart';
 import 'carplay/car_screen.dart';
 import 'config.dart';
+import 'directions/premium_relay.dart';
 import 'directions/route_source.dart';
 import 'directions/traffic.dart';
 import 'geocoder/geocoder.dart';
@@ -74,8 +75,13 @@ void main() {
       ),
     ),
     entitlements: entitlements,
-    // The traffic relay is being built separately; until then, every route is local.
-    relay: null,
+    relay: premiumRelayUrl.isEmpty
+        ? null
+        : PremiumRelay.withSettings(
+            Uri.parse(premiumRelayUrl),
+            settings: store.settings,
+          ),
+    offlineMode: offlineMode,
   );
   late final NavigationController navigation;
   navigation = NavigationController(

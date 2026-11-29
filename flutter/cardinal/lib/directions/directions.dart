@@ -10,6 +10,7 @@ import '../map/location.dart';
 import '../offline/offline_area.dart' show NoOfflineTransit;
 import '../store/store.dart';
 import 'route_source.dart';
+import 'traffic.dart';
 import 'transit_plan.dart';
 
 /// One end of a trip: a place, or where you are.
@@ -55,7 +56,12 @@ class ModeOptions {
     this.routes = const [],
     this.plan,
     this.selected = 0,
+    this.withoutTraffic = false,
   });
+
+  /// Whether [routes] are the device's because traffic-aware ones couldn't be had
+  /// ([TrafficAnswer.withoutTraffic]).
+  final bool withoutTraffic;
 
   /// Whether an answer is on its way.
   final bool loading;
@@ -107,6 +113,7 @@ class ModeOptions {
     routes: routes,
     plan: plan,
     selected: index,
+    withoutTraffic: withoutTraffic,
   );
 }
 
@@ -204,6 +211,9 @@ class Directions extends ChangeNotifier {
   bool get loading => _showing.loading;
 
   RouteProblem? get problem => _showing.problem;
+
+  /// Whether the routes showing are without traffic ([ModeOptions.withoutTraffic]).
+  bool get withoutTraffic => _showing.withoutTraffic;
 
   /// Whether a position is being fetched for one of the ends.
   bool get locating => _locating > 0;
@@ -445,6 +455,7 @@ class Directions extends ChangeNotifier {
     List<DirectionsRoute> routes = const [];
     TransitPlan? plan;
     RouteProblem? problem;
+    var withoutTraffic = false;
     try {
       if (mode == TravelMode.transit) {
         plan = await _transit.plan(
@@ -453,6 +464,17 @@ class Directions extends ChangeNotifier {
           to: to.point,
           abort: abort.future,
         );
+      } else if (_source case final TrafficAwareRoutes source) {
+        final answer = await source.trafficRoutes(
+          mode: mode,
+          wheelchair: _wheelchair,
+          from: from.point,
+          to: to.point,
+          abort: abort.future,
+        );
+        routes = answer.routes;
+        withoutTraffic = answer.withoutTraffic;
+        if (routes.isEmpty) problem = RouteProblem.noRoute;
       } else {
         routes = await _source.routes(
           mode: mode,
@@ -488,7 +510,12 @@ class Directions extends ChangeNotifier {
     }
     if (_disposed || question != _asked[mode]) return;
     if (_aborts[mode] == abort) _aborts.remove(mode);
-    _options[mode] = ModeOptions(routes: routes, plan: plan, problem: problem);
+    _options[mode] = ModeOptions(
+      routes: routes,
+      plan: plan,
+      problem: problem,
+      withoutTraffic: withoutTraffic,
+    );
     notifyListeners();
   }
 
