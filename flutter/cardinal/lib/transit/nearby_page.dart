@@ -15,6 +15,7 @@ import '../directions/transit_plan.dart';
 import '../directions/transit_sheet.dart' show accessIcon, clock, liveColor;
 import '../map/location.dart';
 import '../offline/offline_area.dart' show NoOfflineTransit;
+import '../premium/purchases.dart' show PremiumFeature;
 import '../routes.dart';
 import '../settings/accessibility.dart';
 import '../sheet/sheet.dart';
@@ -26,6 +27,23 @@ import 'nearby_rows.dart';
 import 'nearby_source.dart';
 import 'nearby_transit.dart';
 import 'vehicle_markers.dart';
+
+/// Where Nearby Transit asks from. Only [here] is built: the list always asks from your
+/// location. The origin picker still to be designed offers [elsewhere], gated on its
+/// [feature] through `unlockPremium` (`premium/paywall.dart`).
+enum NearbyOrigin {
+  /// Your location, from GPS: free.
+  here,
+
+  /// Anywhere else: premium.
+  elsewhere;
+
+  /// What it needs, if it's premium.
+  PremiumFeature? get feature => switch (this) {
+    here => null,
+    elsewhere => PremiumFeature.nearbyElsewhere,
+  };
+}
 
 /// Departures further off than this many minutes show the clock time they leave at,
 /// instead of a countdown.

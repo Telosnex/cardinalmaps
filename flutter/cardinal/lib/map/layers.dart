@@ -8,6 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import '../config.dart';
 import '../directions/route_source.dart';
 import '../offline/drawing/area_layer.dart';
+import '../premium/entitlements.dart';
+import '../premium/paywall.dart';
+import '../premium/premium_badge.dart';
+import '../premium/purchases.dart';
 import '../store/store.dart';
 import '../saved/saved_layers_sheet.dart';
 import '../ui/adaptive.dart';
@@ -19,12 +23,22 @@ import 'saved_layer.dart';
 import 'selection.dart';
 
 /// The map's style.
+///
+/// Satellite imagery will be a premium style too ([PremiumFeature.satellite]), its tiles
+/// from the relay being built for it; its row gates through [unlockPremium] as Topo's
+/// does.
 enum MapStyle {
   /// The everyday map of streets and places, [mapStyle].
   streets,
 
-  /// Cardinal Topo: contours and backcountry features, for hiking.
-  topo,
+  /// Cardinal Topo: contours and backcountry features, for hiking. Premium.
+  topo;
+
+  /// What it needs, if it's premium.
+  PremiumFeature? get premium => switch (this) {
+    streets => null,
+    topo => PremiumFeature.topo,
+  };
 }
 
 /// The units of Cardinal Topo's contour lines.
@@ -104,6 +118,27 @@ class MapLayers {
   int get hashCode => Object.hash(style, units, dark, navigationStyle);
 }
 
+/// The layers to start the map in, given the [stored] ones: a premium style the
+/// entitlement doesn't allow at launch falls back to Streets, which is stored, so the
+/// picker shows it too. That's the only place a lapse changes the map: never during the
+/// session (see `docs/premium.md`).
+///
+/// Waits for the store's first answer only when [stored] is premium, and no longer than
+/// [timeout]; with no answer by then, it keeps [stored] for this session.
+Future<MapLayers> launchLayers(
+  MapLayers stored,
+  Entitlements entitlements,
+  SettingsStore settings, {
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  final feature = stored.style.premium;
+  if (feature == null) return stored;
+  final status = await entitlements.settled(timeout: timeout);
+  if (!status.settled || entitlements.allows(feature)) return stored;
+  await settings.set(mapStyleChoice, MapStyle.streets);
+  return stored.copyWith(style: MapStyle.streets);
+}
+
 /// The style JSON for [layers], from the bundled styles, with where you are and the
 /// selected place on top.
 Future<Map<String, Object?>> styleFor(MapLayers layers) async {
@@ -167,6 +202,10 @@ Future<void> showLayerPicker(BuildContext context) {
 /// The map's styles, one row each, with each style's settings on its row. The rows and
 /// their settings stay put whichever is chosen, so nothing moves under a tap; choosing a
 /// style's setting chooses the style too.
+///
+/// A premium style the entitlement doesn't allow has a [PremiumBadge], in room every
+/// row keeps; choosing it, or one of its settings, opens the paywall, and buying there
+/// chooses it. The style the map shows is left alone if the entitlement lapses.
 class LayerPicker extends StatefulWidget {
   const LayerPicker({super.key, required this.settings, required this.saved});
 
@@ -189,8 +228,14 @@ class _LayerPickerState extends State<LayerPicker> {
     });
   }
 
-  /// Shows [layers] at once and stores what changed.
+  /// Shows [layers] at once and stores what changed, once the paywall has unlocked
+  /// their style if it's premium.
   Future<void> _choose(MapLayers layers) async {
+    final feature = layers.style.premium;
+    // At once if it's allowed, as any other choice is; after the paywall if not.
+    if (feature != null && !PremiumScope.read(context).allows(feature)) {
+      if (!await showPaywall(context, feature) || !mounted) return;
+    }
     final old = _layers;
     setState(() => _layers = layers);
     final settings = widget.settings;
@@ -223,7 +268,7 @@ class _LayerPickerState extends State<LayerPicker> {
               ),
               AppListTile(
                 leading: Icon(CupertinoIcons.tree, color: accent),
-                title: const Text('Topo'),
+                title: _labelled('Topo', MapStyle.topo),
                 trailing: tick(layers.style == MapStyle.topo),
                 onTap: () => _choose(layers.copyWith(style: MapStyle.topo)),
               ),
@@ -285,6 +330,24 @@ class _LayerPickerState extends State<LayerPicker> {
     );
   }
 
+  /// [style]'s badge, if it's premium.
+  Widget? _badge(MapStyle style) => style.premium == null
+      ? null
+      : PremiumBadge(status: PremiumScope.of(context).status);
+
+  /// [label] with [style]'s badge after it, if it has one.
+  Widget _labelled(String label, MapStyle style) {
+    final badge = _badge(style);
+    if (badge == null) return Text(label);
+    return Row(
+      children: [
+        Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
+        const SizedBox(width: 8),
+        badge,
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final layers = _layers;
@@ -328,6 +391,7 @@ class _LayerPickerState extends State<LayerPicker> {
                   _StyleRow(
                     icon: Icons.terrain_outlined,
                     label: 'Topo',
+                    badge: _badge(MapStyle.topo),
                     selected: layers.style == MapStyle.topo,
                     onTap: () => _choose(layers.copyWith(style: MapStyle.topo)),
                     settings: [
@@ -410,6 +474,7 @@ class _StyleRow extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.settings = const [],
+    this.badge,
   });
 
   /// Every row's height, settings or not, so the rows line up.
@@ -420,6 +485,9 @@ class _StyleRow extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final List<Widget> settings;
+
+  /// After the label, a premium style's [PremiumBadge].
+  final Widget? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -453,9 +521,20 @@ class _StyleRow extends StatelessWidget {
                   ),
                   const SizedBox(width: 16),
                   Expanded(
-                    child: Text(
-                      label,
-                      style: Theme.of(context).textTheme.titleSmall,
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            label,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                        ),
+                        if (badge case final badge?) ...[
+                          const SizedBox(width: 8),
+                          badge,
+                        ],
+                      ],
                     ),
                   ),
                   ...settings,

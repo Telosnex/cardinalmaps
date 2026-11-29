@@ -63,11 +63,11 @@ defines.update(CARDINAL_VIEW=view, CARDINAL_STYLE='bench-style.json', SPARKLE_BE
 json.dump(defines, open(target, 'w'))
 PY
 
-flutter build apk --profile --target-platform android-arm64 \
+flutter build apk --profile --flavor play --target-platform android-arm64 \
   --dart-define-from-file="$work/defines.json" >"$work/build.log" 2>&1 \
   || { tail -20 "$work/build.log" >&2; exit 1; }
 
-adb install -r build/app/outputs/flutter-apk/app-profile.apk >/dev/null
+adb install -r build/app/outputs/flutter-apk/app-play-profile.apk >/dev/null
 python3 -I - "$defines" <<'PY' | while read -r port; do adb reverse "tcp:$port" "tcp:$port" >/dev/null; done
 import json, sys, urllib.parse
 for value in json.load(open(sys.argv[1])).values():
@@ -76,6 +76,7 @@ for value in json.load(open(sys.argv[1])).values():
         print(url.port)
 PY
 
+# The play flavor's ID; the sideload flavor's is com.cardinalcarto.cardinal.direct.
 package=com.cardinalcarto.cardinal
 adb shell am force-stop "$package"
 adb logcat -c

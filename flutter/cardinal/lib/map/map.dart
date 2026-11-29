@@ -12,6 +12,7 @@ import 'package:sparkle/sparkle.dart';
 import '../config.dart';
 import '../navigation/navigation_controller.dart';
 import '../navigation/navigation_scope.dart';
+import '../premium/entitlements.dart';
 import '../routes.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
@@ -140,7 +141,13 @@ class _CardinalMapState extends State<CardinalMap> {
       ),
     )..start();
     final tiles = MapScope.tilesOf(context);
-    final stored = await MapLayers.read(settings);
+    final entitlements = PremiumScope.read(context);
+    // A premium style starts only if it's still allowed (see `launchLayers`).
+    final stored = await launchLayers(
+      await MapLayers.read(settings),
+      entitlements,
+      settings,
+    );
     final layers = _currentAppearance(stored);
     final args = await _mapArgs(
       layers,

@@ -7,9 +7,13 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Every Android build names its store flavor (see `productFlavors` below):
+// `flutter run --flavor play`, `flutter build apk --profile --flavor play`.
+//
 // For a test install beside the real app, with its own data:
-// `flutter build apk --profile --android-project-arg=cardinalAppIdSuffix=.offlinetest`
-// installs as com.cardinalcarto.cardinal.offlinetest. Without it, the build is unchanged.
+// `flutter build apk --profile --flavor play --android-project-arg=cardinalAppIdSuffix=.offlinetest`
+// installs as com.cardinalcarto.cardinal.offlinetest (the sideload flavor's
+// as com.cardinalcarto.cardinal.offlinetest.direct). Without it, the build is unchanged.
 val appIdSuffix = (project.findProperty("cardinalAppIdSuffix") as String?) ?: ""
 
 val keystoreProperties = Properties()
@@ -51,6 +55,23 @@ android {
         ndk {
             abiFilters.clear()
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    // Where purchases go (`lib/premium/revenuecat.dart` reads the flavor as `appFlavor`).
+    // Each is its own app ID, so each has its own RevenueCat app; the suffix goes after
+    // any cardinalAppIdSuffix (com.cardinalcarto.cardinal.offlinetest.direct). The
+    // launcher label is the same for both.
+    flavorDimensions += "store"
+    productFlavors {
+        // Google Play, as com.cardinalcarto.cardinal: Play Billing through RevenueCat.
+        create("play") { dimension = "store" }
+        // APKs installed directly (GitHub releases, Obtainium), as
+        // com.cardinalcarto.cardinal.direct: Stripe through RevenueCat Web Billing, by
+        // redemption link (not built yet; see docs/premium.md).
+        create("sideload") {
+            dimension = "store"
+            applicationIdSuffix = ".direct"
         }
     }
 

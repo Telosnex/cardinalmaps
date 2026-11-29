@@ -8,6 +8,33 @@ import 'layers.dart';
 import 'location.dart';
 import 'map_control.dart';
 
+/// How opaque the map's controls are with [sheet] where it is: fully while it's docked;
+/// fading out as a bottom sheet rises from 45% to 55% of the screen, as the map does
+/// under it.
+double mapControlsOpacity(SheetView sheet) {
+  if (sheet.geometry.placement == SheetPlacement.docked) return 1;
+  final height = sheet.geometry.size.height;
+  return (1 - (sheet.extent - height * 0.45) / (height * 0.1)).clamp(0.0, 1.0);
+}
+
+/// [child] at [mapControlsOpacity] for [sheet], and out of reach of touches once it's
+/// faded out: how every control over the map fades.
+class FadesWithSheet extends StatelessWidget {
+  const FadesWithSheet({super.key, required this.sheet, required this.child});
+
+  final SheetView sheet;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final opacity = mapControlsOpacity(sheet);
+    return IgnorePointer(
+      ignoring: opacity == 0,
+      child: Opacity(opacity: opacity, child: child),
+    );
+  }
+}
+
 /// The map's buttons, the layer picker's over my location, with the compass above them
 /// while the map isn't north up, riding the top of the sheet at the end of the screen. They fade out as the sheet rises past halfway, as the map
 /// does under it.
@@ -32,23 +59,13 @@ class MapButtons extends StatelessWidget {
       ),
       builder: (context, sheet, child) {
         final docked = sheet.geometry.placement == SheetPlacement.docked;
-        final height = sheet.geometry.size.height;
-        final opacity = docked
-            ? 1.0
-            : (1 - (sheet.extent - height * 0.45) / (height * 0.1)).clamp(
-                0.0,
-                1.0,
-              );
         return Stack(
           children: [
             PositionedDirectional(
               end: 16 + padding.right,
               // Over the sheet, or the bottom bar while the sheet's below it.
               bottom: 16 + (docked ? padding.bottom : sheet.obscured.bottom),
-              child: IgnorePointer(
-                ignoring: opacity == 0,
-                child: Opacity(opacity: opacity, child: child),
-              ),
+              child: FadesWithSheet(sheet: sheet, child: child!),
             ),
           ],
         );

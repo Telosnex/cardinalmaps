@@ -1,0 +1,195 @@
+/// The store through RevenueCat (`purchases_flutter`), with anonymous app user IDs.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:purchases_flutter/purchases_flutter.dart';
+
+import 'purchases.dart';
+
+/// RevenueCat's public SDK key for the Play flavor's app (com.cardinalcarto.cardinal):
+/// Google Play's (`goog_…`), or the Test Store's (`test_…`) for profile builds against
+/// it. Empty means no store in this build.
+const revenueCatAndroidKey = String.fromEnvironment(
+  'CARDINAL_REVENUECAT_ANDROID_KEY',
+);
+
+/// RevenueCat's public SDK key for the sideload flavor's app
+/// (com.cardinalcarto.cardinal.direct), its own app in the RevenueCat project: its
+/// purchases are Web Billing's, redeemed into it. Empty means no store in this build.
+const revenueCatSideloadKey = String.fromEnvironment(
+  'CARDINAL_REVENUECAT_SIDELOAD_KEY',
+);
+
+/// RevenueCat's public SDK key for the iOS app: the App Store's (`appl_…`), or the Test
+/// Store's. Empty means no store in this build.
+const revenueCatIosKey = String.fromEnvironment('CARDINAL_REVENUECAT_IOS_KEY');
+
+/// The Android product flavors (`android/app/build.gradle.kts`), as `appFlavor` names them.
+const playFlavor = 'play';
+const sideloadFlavor = 'sideload';
+
+/// Where a build on [platform], of [flavor], buys, with the key it buys with; null if
+/// it has no store. Android takes its store and key from the flavor; iOS has the App
+/// Store; desktops have none for now.
+({PremiumStore store, String key})? storeFor({
+  required TargetPlatform platform,
+  required String? flavor,
+  required String androidKey,
+  required String sideloadKey,
+  required String iosKey,
+}) {
+  final (store, key) = switch ((platform, flavor)) {
+    (TargetPlatform.android, playFlavor) => (
+      PremiumStore.googlePlay,
+      androidKey,
+    ),
+    (TargetPlatform.android, sideloadFlavor) => (
+      PremiumStore.webBilling,
+      sideloadKey,
+    ),
+    (TargetPlatform.iOS, _) => (PremiumStore.appStore, iosKey),
+    _ => (null, ''),
+  };
+  if (store == null || key.isEmpty) return null;
+  return (store: store, key: key);
+}
+
+/// This build's store: RevenueCat if it has a key for this platform, else none.
+PurchasesService purchasesForThisBuild() {
+  if (kIsWeb) return const NoPurchases();
+  final found = storeFor(
+    platform: defaultTargetPlatform,
+    flavor: appFlavor,
+    androidKey: revenueCatAndroidKey,
+    sideloadKey: revenueCatSideloadKey,
+    iosKey: revenueCatIosKey,
+  );
+  if (found == null) return const NoPurchases();
+  return RevenueCatPurchases(store: found.store, apiKey: found.key);
+}
+
+class RevenueCatPurchases implements PurchasesService {
+  RevenueCatPurchases({required this.store, required this.apiKey});
+
+  @override
+  final PremiumStore store;
+  final String apiKey;
+
+  final _updates = StreamController<PremiumInfo>.broadcast();
+
+  @override
+  Stream<PremiumInfo> get updates => _updates.stream;
+
+  @override
+  Future<void> start() => _guard(() async {
+    // No app user ID: RevenueCat makes an anonymous one and keeps it.
+    final configuration = PurchasesConfiguration(apiKey)
+      // Only used with attribution networks, which the app has none of.
+      ..automaticDeviceIdentifierCollectionEnabled = false;
+    await Purchases.configure(configuration);
+    Purchases.addCustomerInfoUpdateListener(
+      (info) => _updates.add(_info(info)),
+    );
+  });
+
+  @override
+  Future<PremiumInfo> info() =>
+      _guard(() async => _info(await Purchases.getCustomerInfo()));
+
+  @override
+  Future<PremiumOffer?> offer() => _guard(() async {
+    final offering = (await Purchases.getOfferings()).current;
+    final package = offering?.monthly;
+    if (package == null) return null;
+    return PremiumOffer(
+      price: package.storeProduct.priceString,
+      trial: await _trial(package.storeProduct),
+      handle: package,
+    );
+  });
+
+  /// The free trial [product] offers this customer, if any. Google Play's default
+  /// option already leaves out offers the customer isn't eligible for; the App Store's
+  /// introductory offer has to be asked about.
+  Future<TrialPeriod?> _trial(StoreProduct product) async {
+    switch (store) {
+      case PremiumStore.googlePlay:
+        final free = product.defaultOption?.freePhase?.billingPeriod;
+        return free == null ? null : _period(free.value, free.unit);
+      case PremiumStore.appStore:
+        final intro = product.introductoryPrice;
+        if (intro == null || intro.price != 0) return null;
+        final eligibility =
+            await Purchases.checkTrialOrIntroductoryPriceEligibility([
+              product.identifier,
+            ]);
+        if (eligibility[product.identifier]?.status !=
+            IntroEligibilityStatus.introEligibilityStatusEligible) {
+          return null;
+        }
+        return _period(
+          intro.periodNumberOfUnits * intro.cycles,
+          intro.periodUnit,
+        );
+      case PremiumStore.webBilling:
+        return null;
+    }
+  }
+
+  static TrialPeriod? _period(int count, PeriodUnit unit) => switch (unit) {
+    PeriodUnit.day => TrialPeriod(count, TrialUnit.day),
+    PeriodUnit.week => TrialPeriod(count, TrialUnit.week),
+    PeriodUnit.month => TrialPeriod(count, TrialUnit.month),
+    PeriodUnit.year => TrialPeriod(count, TrialUnit.year),
+    PeriodUnit.unknown => null,
+  };
+
+  @override
+  Future<PremiumInfo> purchase(PremiumOffer offer) => _guard(() async {
+    if (!store.canPurchase) {
+      // Web Billing: the redemption-link flow isn't built yet (docs/premium.md).
+      throw const PurchaseFailure(PurchaseFailureKind.notAllowed);
+    }
+    final result = await Purchases.purchase(
+      PurchaseParams.package(offer.handle! as Package),
+    );
+    return _info(result.customerInfo);
+  });
+
+  @override
+  Future<PremiumInfo> restore() =>
+      _guard(() async => _info(await Purchases.restorePurchases()));
+
+  static PremiumInfo _info(CustomerInfo info) => PremiumInfo(
+    active: info.entitlements.active.containsKey(premiumEntitlement),
+    manageUrl: switch (info.managementURL) {
+      final url? => Uri.tryParse(url),
+      null => null,
+    },
+  );
+
+  /// Runs [call], turning RevenueCat's errors into [PurchaseFailure]s.
+  static Future<T> _guard<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on PlatformException catch (e) {
+      throw PurchaseFailure(switch (PurchasesErrorHelper.getErrorCode(e)) {
+        PurchasesErrorCode.purchaseCancelledError =>
+          PurchaseFailureKind.cancelled,
+        PurchasesErrorCode.paymentPendingError => PurchaseFailureKind.pending,
+        PurchasesErrorCode.productAlreadyPurchasedError =>
+          PurchaseFailureKind.alreadyOwned,
+        PurchasesErrorCode.networkError ||
+        PurchasesErrorCode.offlineConnectionError =>
+          PurchaseFailureKind.network,
+        PurchasesErrorCode.purchaseNotAllowedError ||
+        PurchasesErrorCode.insufficientPermissionsError =>
+          PurchaseFailureKind.notAllowed,
+        _ => PurchaseFailureKind.other,
+      }, '${e.code}: ${e.message}');
+    }
+  }
+}

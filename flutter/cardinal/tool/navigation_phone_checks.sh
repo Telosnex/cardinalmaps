@@ -9,7 +9,7 @@
 # build. --defines is as for --dart-define-from-file (default dart_defines.json);
 # --seconds is how long the screen-off trip runs (default 300).
 #
-# It only builds. Install the APK with `adb install -r OUT_APK`, which keeps the app's
+# It only builds, the play flavor (com.cardinalcarto.cardinal). Install the APK with `adb install -r OUT_APK`, which keeps the app's
 # data and offline regions, launch it (`adb shell am start -n
 # com.cardinalcarto.cardinal/.MainActivity`), and read `adb logcat -s flutter` for the
 # `navphone:` lines until `navphone: done`. Never run it through `flutter drive`, which
@@ -52,9 +52,9 @@ else:
 json.dump(defines, open(target, "w"))
 PY
 
-flutter build apk --profile \
+flutter build apk --profile --flavor play \
   --target tool/nav_phone/navigation_phone_checks.dart \
   --dart-define-from-file "$work/defines.json"
 mkdir -p "$(dirname "$out")"
-cp build/app/outputs/flutter-apk/app-profile.apk "$out"
+cp build/app/outputs/flutter-apk/app-play-profile.apk "$out"
 echo "built $out"

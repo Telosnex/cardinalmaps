@@ -71,3 +71,8 @@ const initialView = String.fromEnvironment('CARDINAL_VIEW');
 /// `--dart-define=CARDINAL_SIMULATE_NAVIGATION=true`; it's read in any build mode,
 /// since the desktop is run in profile mode to see the map as it draws on a phone.
 const simulateNavigation = bool.fromEnvironment('CARDINAL_SIMULATE_NAVIGATION');
+
+/// Cardinal's public pages, linked from Settings and the paywall.
+const privacyPolicyUrl = 'https://cardinalcarto.com/privacy.html';
+const termsOfServiceUrl = 'https://cardinalcarto.com/terms.html';
+const sourceCodeUrl = 'https://github.com/cardinalcarto/cardinalmaps';

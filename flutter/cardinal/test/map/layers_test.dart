@@ -4,6 +4,7 @@ import 'package:cardinal/config.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/map/layers.dart';
 import 'package:cardinal/map/route_layer.dart';
+import 'package:cardinal/premium/entitlements.dart';
 import 'package:flutter/services.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../tool/dark_style.dart';
 import '../../tool/dark_topo_style.dart';
 import '../fakes/fake_place_store.dart';
+import '../fakes/fake_purchases.dart';
 import '../fakes/fake_saved_store.dart';
 import '../fakes/fake_navigation.dart';
 import '../fakes/fake_routes.dart';
@@ -164,19 +166,25 @@ void main() {
     expect(stateless, isEmpty);
   });
 
+  /// The picker, with `premium` active unless the test gives other [entitlements].
   Future<SettingsStore> pumpPicker(
     WidgetTester tester, [
     SettingsStore? stored,
+    Entitlements? entitlements,
   ]) async {
     final settings = stored ?? SettingsStore.inMemory();
+    final premium = entitlements ?? await activeEntitlements();
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.bottomCenter,
-            child: LayerPicker(
-              settings: settings,
-              saved: FakeSavedStore(FakePlaceStore()),
+      PremiumScope(
+        entitlements: premium,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: LayerPicker(
+                settings: settings,
+                saved: FakeSavedStore(FakePlaceStore()),
+              ),
             ),
           ),
         ),

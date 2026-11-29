@@ -1,3 +1,4 @@
+import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/directions/option_row.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/map/layers.dart';
@@ -20,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart';
 
+import '../fakes/fake_purchases.dart';
 import '../fakes/fake_app.dart';
 import '../fakes/fake_location.dart';
 import '../fakes/fake_place_store.dart';
@@ -277,14 +279,17 @@ void main() {
     testWidgets('is grouped rows with a segmented control', (tester) async {
       final settings = SettingsStore.inMemory();
       await tester.pumpWidget(
-        MaterialApp(
-          theme: appTheme(Brightness.light, platform: _ios),
-          home: Scaffold(
-            body: Align(
-              alignment: Alignment.bottomCenter,
-              child: LayerPicker(
-                settings: settings,
-                saved: FakeSavedStore(FakePlaceStore()),
+        PremiumScope(
+          entitlements: await activeEntitlements(),
+          child: MaterialApp(
+            theme: appTheme(Brightness.light, platform: _ios),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: LayerPicker(
+                  settings: settings,
+                  saved: FakeSavedStore(FakePlaceStore()),
+                ),
               ),
             ),
           ),

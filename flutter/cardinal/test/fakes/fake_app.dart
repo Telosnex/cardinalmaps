@@ -18,7 +18,10 @@ import 'package:cardinal/navigation/navigation_scope.dart';
 import 'package:cardinal/offline/downloads/engine.dart';
 import 'package:cardinal/offline/geocoder_models.dart';
 import 'package:cardinal/offline/offline_scope.dart';
+import 'package:cardinal/premium/entitlements.dart';
+import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/routes.dart';
+import 'package:cardinal/settings/settings_button.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/transit/nearby_page.dart';
@@ -91,6 +94,8 @@ Future<GoRouter> pumpFakeApp(
   bool offerModels = false,
   bool offerWelcome = false,
   bool locationButton = false,
+  bool settingsButton = false,
+  Entitlements? entitlements,
   Size size = appScreen,
 }) async {
   final here = locationSource ?? FakeLocation();
@@ -113,9 +118,13 @@ Future<GoRouter> pumpFakeApp(
               floating: NavigationLayer(
                 child: MapDrawingLayer(
                   // With its offer of your location at startup, if the test wants it.
-                  child: locationButton
-                      ? MyLocationButton(source: here)
-                      : const SizedBox.shrink(),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (locationButton) MyLocationButton(source: here),
+                      if (settingsButton) const SettingsButton(),
+                    ],
+                  ),
                 ),
               ),
               bottomBar: const AppNavigationBar(),
@@ -132,53 +141,58 @@ Future<GoRouter> pumpFakeApp(
         },
         routes: sheetRoutes(),
       ),
+      settingsRoute(),
     ],
   );
   addTearDown(router.dispose);
   await tester.pumpWidget(
-    StoreScope(
-      store: store ?? fakeStore(),
-      child: GeocoderScope(
-        online:
-            online ??
-            OnlineGeocoder(
-              Uri.parse('http://localhost:3000'),
-              client: MockClient(
-                (_) async => http.Response(jsonEncode({'results': []}), 200),
+    PremiumScope(
+      // A build without a store, unless the test gives entitlements.
+      entitlements: entitlements ?? Entitlements(const NoPurchases()),
+      child: StoreScope(
+        store: store ?? fakeStore(),
+        child: GeocoderScope(
+          online:
+              online ??
+              OnlineGeocoder(
+                Uri.parse('http://localhost:3000'),
+                client: MockClient(
+                  (_) async => http.Response(jsonEncode({'results': []}), 200),
+                ),
               ),
-            ),
-        offline: offline ?? FakeGeocoder(),
-        child: DirectionsScope(
-          routes: routes ?? FakeRoutes(),
-          transit: transit ?? FakeTransit(),
-          location: here,
-          clock: clock ?? DateTime.now,
-          child: MapScope(
-            controller: map ?? FakeMap(),
-            overlays: overlays ?? MapOverlays(),
-            drawing: drawing ?? MapDrawing(),
-            child: OfflineScope(
-              // A build without downloads, unless the test gives some.
-              downloads: downloads ?? Future.value(),
-              freeBytes: freeBytes ?? () async => 64 * 1000 * 1000 * 1000,
-              child: NavigationScope(
-                controller: navigation ?? fakeNavigationController(),
-                screen: NavigationScreen(),
-                child: NearbyTransitScope(
-                  source: nearby ?? FakeNearbySource(),
-                  clock: clock ?? DateTime.now,
-                  vehicleMarkers: vehicleMarkers ?? fakeVehicleMarkers,
-                  child: MaterialApp.router(
-                    debugShowCheckedModeBanner: false,
-                    // The app's theme for [platform], or the test's default theme.
-                    theme: platform == null
-                        ? null
-                        : appTheme(Brightness.light, platform: platform),
-                    routerConfig: router,
-                    // The app's strings, as `main.dart` gives them.
-                    localizationsDelegates:
-                        AppLocalizations.localizationsDelegates,
-                    supportedLocales: AppLocalizations.supportedLocales,
+          offline: offline ?? FakeGeocoder(),
+          child: DirectionsScope(
+            routes: routes ?? FakeRoutes(),
+            transit: transit ?? FakeTransit(),
+            location: here,
+            clock: clock ?? DateTime.now,
+            child: MapScope(
+              controller: map ?? FakeMap(),
+              overlays: overlays ?? MapOverlays(),
+              drawing: drawing ?? MapDrawing(),
+              child: OfflineScope(
+                // A build without downloads, unless the test gives some.
+                downloads: downloads ?? Future.value(),
+                freeBytes: freeBytes ?? () async => 64 * 1000 * 1000 * 1000,
+                child: NavigationScope(
+                  controller: navigation ?? fakeNavigationController(),
+                  screen: NavigationScreen(),
+                  child: NearbyTransitScope(
+                    source: nearby ?? FakeNearbySource(),
+                    clock: clock ?? DateTime.now,
+                    vehicleMarkers: vehicleMarkers ?? fakeVehicleMarkers,
+                    child: MaterialApp.router(
+                      debugShowCheckedModeBanner: false,
+                      // The app's theme for [platform], or the test's default theme.
+                      theme: platform == null
+                          ? null
+                          : appTheme(Brightness.light, platform: platform),
+                      routerConfig: router,
+                      // The app's strings, as `main.dart` gives them.
+                      localizationsDelegates:
+                          AppLocalizations.localizationsDelegates,
+                      supportedLocales: AppLocalizations.supportedLocales,
+                    ),
                   ),
                 ),
               ),

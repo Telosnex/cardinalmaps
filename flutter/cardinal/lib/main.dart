@@ -13,6 +13,7 @@ import 'carplay/car_link.dart';
 import 'carplay/car_screen.dart';
 import 'config.dart';
 import 'directions/route_source.dart';
+import 'directions/traffic.dart';
 import 'geocoder/geocoder.dart';
 import 'geocoder/offline_geocoder.dart';
 import 'l10n/app_localizations.dart';
@@ -31,6 +32,8 @@ import 'offline/downloads/geometry.dart';
 import 'offline/offline_area.dart';
 import 'offline/offline_scope.dart';
 import 'offline/realtime.dart';
+import 'premium/entitlements.dart';
+import 'premium/revenuecat.dart';
 import 'routes.dart';
 import 'store/store.dart';
 import 'transit/nearby_page.dart';
@@ -54,14 +57,22 @@ void main() {
   unawaited(store.prune());
   final map = SparkleMapController();
   final offline = OfflineAreas.open();
-  final routes = OfflineRouteSource(
-    offline.area,
-    settings: store.settings,
-    used: (shape) => unawaited(
-      offline.downloads.then(
-        (d) => d?.touchRoute([for (final p in shape) GeoPoint(p.lat, p.lng)]),
+  // The store this build buys from, if any, which answers from its cache at once.
+  final entitlements = Entitlements(purchasesForThisBuild());
+  unawaited(entitlements.start());
+  final routes = TrafficRouteSource(
+    local: OfflineRouteSource(
+      offline.area,
+      settings: store.settings,
+      used: (shape) => unawaited(
+        offline.downloads.then(
+          (d) => d?.touchRoute([for (final p in shape) GeoPoint(p.lat, p.lng)]),
+        ),
       ),
     ),
+    entitlements: entitlements,
+    // The traffic relay is being built separately; until then, every route is local.
+    relay: null,
   );
   late final NavigationController navigation;
   navigation = NavigationController(
@@ -110,32 +121,35 @@ void main() {
   // It opens again with the models once they're downloaded.
   unawaited(offline.downloads.then((d) => d?.addListener(offlineGeocoder)));
   runApp(
-    StoreScope(
-      store: store,
-      child: GeocoderScope(
-        online: OnlineGeocoder(Uri.parse(geocoderUrl)),
-        offline: offlineGeocoder,
-        child: DirectionsScope(
-          routes: routes,
-          transit: OfflineTransitSource(offline.area, realtime),
-          location: const GeolocatorSource(),
-          child: MapScope(
-            controller: map,
-            overlays: MapOverlays(),
-            drawing: MapDrawing(),
-            tiles: offline.tiles,
-            child: OfflineScope(
-              downloads: offline.downloads,
-              freeBytes: () async {
-                await initRouting();
-                return freeBytes(path: await offlineFolder());
-              },
-              child: NavigationScope(
-                controller: navigation,
-                screen: NavigationScreen(),
-                child: NearbyTransitScope(
-                  source: nearby,
-                  child: MainApp(router: appRouter(map)),
+    PremiumScope(
+      entitlements: entitlements,
+      child: StoreScope(
+        store: store,
+        child: GeocoderScope(
+          online: OnlineGeocoder(Uri.parse(geocoderUrl)),
+          offline: offlineGeocoder,
+          child: DirectionsScope(
+            routes: routes,
+            transit: OfflineTransitSource(offline.area, realtime),
+            location: const GeolocatorSource(),
+            child: MapScope(
+              controller: map,
+              overlays: MapOverlays(),
+              drawing: MapDrawing(),
+              tiles: offline.tiles,
+              child: OfflineScope(
+                downloads: offline.downloads,
+                freeBytes: () async {
+                  await initRouting();
+                  return freeBytes(path: await offlineFolder());
+                },
+                child: NavigationScope(
+                  controller: navigation,
+                  screen: NavigationScreen(),
+                  child: NearbyTransitScope(
+                    source: nearby,
+                    child: MainApp(router: appRouter(map)),
+                  ),
                 ),
               ),
             ),
