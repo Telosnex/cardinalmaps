@@ -16,6 +16,7 @@ import 'src/rust/frb_generated.dart';
 export 'src/rust/api/directions.dart'
     show
         DirectionsAdapter,
+        DirectionsCongestion,
         DirectionsElevation,
         DirectionsError,
         DirectionsErrorKind,

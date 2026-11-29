@@ -3,6 +3,9 @@
 // (`validate` in `deploy/premium-relay/src/route_request.rs`, branch premium-relay),
 // or the relay refuses it (400 `option`) and every drive falls back to the device.
 //
+// And Mapbox's traffic-aware answer, as the relay passes it on, read by the same real
+// adapter through the relay's client, from a fake relay on the loopback.
+//
 // Build the host library first, as for `navigation_test.dart`.
 import 'dart:convert';
 import 'dart:io';
@@ -99,4 +102,62 @@ void main() {
       }
     },
   );
+
+  test("Mapbox's traffic-aware answer, through the relay's client, has its "
+      'congestion along each route', () async {
+    final answer = File(
+      '../../crates/routing_flutter/fixtures/synthetic_mapbox_driving_traffic.json',
+    ).readAsBytesSync();
+    final json = jsonDecode(utf8.decode(answer)) as Map<String, Object?>;
+    // The test binding answers every HTTP request with a 400; this one is real, to
+    // the loopback.
+    final overrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = overrides);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response.headers.contentType = ContentType.json;
+      request.response.add(answer);
+      await request.response.close();
+    });
+    final relay = PremiumRelay(
+      Uri.parse('http://127.0.0.1:${server.port}'),
+      adapters: (endpointUrl, alternates) async => DirectionsAdapter.valhalla(
+        endpointUrl: endpointUrl,
+        costing: TravelMode.driving.costing!,
+        alternates: alternates,
+        language: 'en-US',
+        units: DistanceUnits.miles,
+        wheelchair: false,
+      ),
+    );
+    final routes = await relay.routes(
+      from: const LngLat(1.0, 1.0),
+      to: const LngLat(1.002875, 1.008624),
+    );
+    expect(routes, hasLength(2));
+    for (final (i, route) in routes.indexed) {
+      final leg =
+          ((json['routes']! as List)[i] as Map)['legs'] as List<Object?>;
+      final words = [
+        for (final l in leg)
+          ...(((l as Map)['annotation'] as Map)['congestion'] as List)
+              .cast<String>(),
+      ];
+      expect(route.congestion, hasLength(route.geometry.length - 1));
+      expect(route.congestion.map((c) => c.name), words);
+      expect(route.congestion, contains(DirectionsCongestion.moderate));
+      // Its runs say their traffic, and some are slowed.
+      expect(route.runs, isNotEmpty);
+      expect(route.runs.every((run) => run.congestion != null), isTrue);
+      expect(
+        route.runs.where(
+          (run) => run.congestion == DirectionsCongestion.moderate,
+        ),
+        isNotEmpty,
+      );
+    }
+  });
 }

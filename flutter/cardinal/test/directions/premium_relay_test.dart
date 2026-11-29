@@ -24,6 +24,9 @@ class _Adapter implements DirectionsAdapter {
   final String endpointUrl;
   final int alternates;
 
+  /// The bodies it was given to read.
+  static final read = <List<int>>[];
+
   @override
   DirectionsRequest request({
     required DirectionsPoint from,
@@ -46,6 +49,7 @@ class _Adapter implements DirectionsAdapter {
 
   @override
   Future<List<DirectionsRoute>> parse({required List<int> body}) async {
+    read.add(body);
     final Object? json;
     try {
       json = jsonDecode(utf8.decode(body));
@@ -144,6 +148,25 @@ void main() {
 
   Future<List<DirectionsRoute>> route({Future<void>? abort}) =>
       relay.routes(from: _from, to: _to, abort: abort);
+
+  test(
+    "passes Mapbox's traffic-aware answer to the adapter as it came",
+    () async {
+      // What the relay answers with from Mapbox's `driving-traffic`; the real adapter
+      // reads it in `test_rust/relay_request_test.dart`.
+      final answer = File(
+        '../../crates/routing_flutter/fixtures/synthetic_mapbox_driving_traffic.json',
+      ).readAsBytesSync();
+      fake.answer = (response) async {
+        response.headers.contentType = ContentType.json;
+        response.add(answer);
+      };
+      _Adapter.read.clear();
+      final routes = await route();
+      expect(routes, hasLength(2));
+      expect(_Adapter.read.single, answer);
+    },
+  );
 
   test("asks /route with Ferrostar's request, and reads its routes", () async {
     final routes = await route();

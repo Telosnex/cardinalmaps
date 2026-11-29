@@ -8,9 +8,9 @@ import 'navigation.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `elevation`, `elevation`, `failed`, `maneuver_type`, `modifier`, `new`, `new`, `profile`, `request_through`, `road_name`, `route_details`, `runs`, `step_signs`, `valhalla_language`, `valhalla`
+// These functions are ignored because they are not marked as `pub`: `congestion`, `congestion`, `elevation`, `elevation`, `failed`, `maneuver_type`, `modifier`, `new`, `new`, `of`, `profile`, `request_through`, `road_name`, `route_details`, `runs`, `segments`, `slowdown`, `step_signs`, `valhalla_language`, `valhalla`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OsrmAdmin`, `OsrmAnnotation`, `OsrmAnswer`, `OsrmIntersection`, `OsrmLegDetails`, `OsrmLeg`, `OsrmManeuver`, `OsrmRoute`, `OsrmRun`, `OsrmStep`, `RouteDetails`, `StepDetails`, `StepSigns`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`, `default`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DirectionsAdapter>>
@@ -79,6 +79,20 @@ abstract class NavigableRoute implements RustOpaqueInterface {
   /// `#[frb(sync)]`: the route is never changed, so nothing waits on it, and Dart asks for
   /// its steps once per route.
   List<NavStep> steps();
+}
+
+/// How heavy the traffic is on a segment of a route's line, as a router that knows the
+/// traffic says (Mapbox's `annotation.congestion`). A router that doesn't know says
+/// nothing at all, which is no data rather than any of these.
+enum DirectionsCongestion {
+  /// The router has traffic data for the route but not for this segment.
+  unknown,
+
+  /// Traffic moves freely.
+  low,
+  moderate,
+  heavy,
+  severe,
 }
 
 /// How high a route is along the way.
@@ -255,6 +269,14 @@ class DirectionsRoute {
   /// Whether any of it is stairs. False if its runs have no kinds.
   final bool hasStairs;
 
+  /// How heavy the traffic is along it, one for each segment of [`geometry`], segment
+  /// `k` running from point `k` to point `k + 1`; from a router that knows the traffic.
+  /// Empty without traffic data, which is no data, not light traffic: every route from
+  /// the device's router, and one whose congestion doesn't line up with its line.
+  ///
+  /// [`geometry`]: DirectionsRoute::geometry
+  final List<DirectionsCongestion> congestion;
+
   /// The whole route, to navigate.
   final NavigableRoute navigable;
 
@@ -272,6 +294,7 @@ class DirectionsRoute {
     this.trailShare = 0.0,
     this.bikeLaneShare = 0.0,
     this.hasStairs = false,
+    this.congestion = const [],
     required this.navigable,
   });
 
@@ -290,6 +313,7 @@ class DirectionsRoute {
       trailShare.hashCode ^
       bikeLaneShare.hashCode ^
       hasStairs.hashCode ^
+      congestion.hashCode ^
       navigable.hashCode;
 
   @override
@@ -310,11 +334,13 @@ class DirectionsRoute {
           trailShare == other.trailShare &&
           bikeLaneShare == other.bikeLaneShare &&
           hasStairs == other.hasStairs &&
+          congestion == other.congestion &&
           navigable == other.navigable;
 }
 
-/// A stretch of a route that's all one kind of road at about one speed. A route's runs
-/// follow one another from its start to its end, and make its speed profile.
+/// A stretch of a route that's all one kind of road at about one speed, in one level of
+/// traffic where the router says. A route's runs follow one another from its start to its
+/// end, and make its speed profile.
 class DirectionsRun {
   /// How long it takes, in seconds, with the turns along it.
   final double duration;
@@ -339,6 +365,15 @@ class DirectionsRun {
   /// answer from a router that doesn't say.
   final DirectionsRunKind? kind;
 
+  /// How heavy the traffic is on it, from a router that knows the traffic: moderate,
+  /// heavy or severe all along it, or else [`Low`] if it's light all along it and
+  /// [`Unknown`] if it's light or not known. None for every run of a route without
+  /// traffic data, which is every route from the device's router.
+  ///
+  /// [`Low`]: DirectionsCongestion::Low
+  /// [`Unknown`]: DirectionsCongestion::Unknown
+  final DirectionsCongestion? congestion;
+
   const DirectionsRun({
     required this.duration,
     required this.distance,
@@ -347,6 +382,7 @@ class DirectionsRun {
     required this.toll,
     required this.ferry,
     this.kind,
+    this.congestion,
   });
 
   @override
@@ -357,7 +393,8 @@ class DirectionsRun {
       motorway.hashCode ^
       toll.hashCode ^
       ferry.hashCode ^
-      kind.hashCode;
+      kind.hashCode ^
+      congestion.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -370,7 +407,8 @@ class DirectionsRun {
           motorway == other.motorway &&
           toll == other.toll &&
           ferry == other.ferry &&
-          kind == other.kind;
+          kind == other.kind &&
+          congestion == other.congestion;
 }
 
 /// What kind of way a run is on, for the tone it's drawn in. Which three a route's runs

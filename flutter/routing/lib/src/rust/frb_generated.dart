@@ -2468,6 +2468,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DirectionsCongestion dco_decode_box_autoadd_directions_congestion(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_directions_congestion(raw);
+  }
+
+  @protected
   DirectionsElevation dco_decode_box_autoadd_directions_elevation(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_directions_elevation(raw);
@@ -2588,6 +2596,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DirectionsCongestion dco_decode_directions_congestion(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return DirectionsCongestion.values[raw as int];
+  }
+
+  @protected
   DirectionsElevation dco_decode_directions_elevation(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2648,8 +2662,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DirectionsRoute dco_decode_directions_route(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return DirectionsRoute(
       geometry: dco_decode_list_directions_point(arr[0]),
       distance: dco_decode_f_64(arr[1]),
@@ -2664,9 +2678,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       trailShare: dco_decode_f_64(arr[10]),
       bikeLaneShare: dco_decode_f_64(arr[11]),
       hasStairs: dco_decode_bool(arr[12]),
+      congestion: dco_decode_list_directions_congestion(arr[13]),
       navigable:
           dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigableRoute(
-            arr[13],
+            arr[14],
           ),
     );
   }
@@ -2675,8 +2690,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DirectionsRun dco_decode_directions_run(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return DirectionsRun(
       duration: dco_decode_f_64(arr[0]),
       distance: dco_decode_f_64(arr[1]),
@@ -2685,6 +2700,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       toll: dco_decode_bool(arr[4]),
       ferry: dco_decode_bool(arr[5]),
       kind: dco_decode_opt_box_autoadd_directions_run_kind(arr[6]),
+      congestion: dco_decode_opt_box_autoadd_directions_congestion(arr[7]),
     );
   }
 
@@ -2796,6 +2812,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<ArchiveTile> dco_decode_list_archive_tile(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_archive_tile).toList();
+  }
+
+  @protected
+  List<DirectionsCongestion> dco_decode_list_directions_congestion(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_directions_congestion)
+        .toList();
   }
 
   @protected
@@ -3131,6 +3157,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  DirectionsCongestion? dco_decode_opt_box_autoadd_directions_congestion(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_directions_congestion(raw);
   }
 
   @protected
@@ -3837,6 +3873,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DirectionsCongestion sse_decode_box_autoadd_directions_congestion(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_directions_congestion(deserializer));
+  }
+
+  @protected
   DirectionsElevation sse_decode_box_autoadd_directions_elevation(
     SseDeserializer deserializer,
   ) {
@@ -3979,6 +4023,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DirectionsCongestion sse_decode_directions_congestion(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return DirectionsCongestion.values[inner];
+  }
+
+  @protected
   DirectionsElevation sse_decode_directions_elevation(
     SseDeserializer deserializer,
   ) {
@@ -4053,6 +4106,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_trailShare = sse_decode_f_64(deserializer);
     var var_bikeLaneShare = sse_decode_f_64(deserializer);
     var var_hasStairs = sse_decode_bool(deserializer);
+    var var_congestion = sse_decode_list_directions_congestion(deserializer);
     var var_navigable =
         sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigableRoute(
           deserializer,
@@ -4071,6 +4125,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       trailShare: var_trailShare,
       bikeLaneShare: var_bikeLaneShare,
       hasStairs: var_hasStairs,
+      congestion: var_congestion,
       navigable: var_navigable,
     );
   }
@@ -4085,6 +4140,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_toll = sse_decode_bool(deserializer);
     var var_ferry = sse_decode_bool(deserializer);
     var var_kind = sse_decode_opt_box_autoadd_directions_run_kind(deserializer);
+    var var_congestion = sse_decode_opt_box_autoadd_directions_congestion(
+      deserializer,
+    );
     return DirectionsRun(
       duration: var_duration,
       distance: var_distance,
@@ -4093,6 +4151,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       toll: var_toll,
       ferry: var_ferry,
       kind: var_kind,
+      congestion: var_congestion,
     );
   }
 
@@ -4240,6 +4299,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <ArchiveTile>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_archive_tile(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DirectionsCongestion> sse_decode_list_directions_congestion(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DirectionsCongestion>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_directions_congestion(deserializer));
     }
     return ans_;
   }
@@ -4735,6 +4808,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  DirectionsCongestion? sse_decode_opt_box_autoadd_directions_congestion(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_directions_congestion(deserializer));
     } else {
       return null;
     }
@@ -5574,6 +5660,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_directions_congestion(
+    DirectionsCongestion self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_directions_congestion(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_directions_elevation(
     DirectionsElevation self,
     SseSerializer serializer,
@@ -5733,6 +5828,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_directions_congestion(
+    DirectionsCongestion self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_directions_elevation(
     DirectionsElevation self,
     SseSerializer serializer,
@@ -5803,6 +5907,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.trailShare, serializer);
     sse_encode_f_64(self.bikeLaneShare, serializer);
     sse_encode_bool(self.hasStairs, serializer);
+    sse_encode_list_directions_congestion(self.congestion, serializer);
     sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigableRoute(
       self.navigable,
       serializer,
@@ -5819,6 +5924,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.toll, serializer);
     sse_encode_bool(self.ferry, serializer);
     sse_encode_opt_box_autoadd_directions_run_kind(self.kind, serializer);
+    sse_encode_opt_box_autoadd_directions_congestion(
+      self.congestion,
+      serializer,
+    );
   }
 
   @protected
@@ -5945,6 +6054,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_archive_tile(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_directions_congestion(
+    List<DirectionsCongestion> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_directions_congestion(item, serializer);
     }
   }
 
@@ -6354,6 +6475,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_directions_congestion(
+    DirectionsCongestion? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_directions_congestion(self, serializer);
     }
   }
 

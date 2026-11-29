@@ -2655,6 +2655,21 @@ impl SseDecode for bool {
     }
 }
 
+impl SseDecode for crate::api::directions::DirectionsCongestion {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::directions::DirectionsCongestion::Unknown,
+            1 => crate::api::directions::DirectionsCongestion::Low,
+            2 => crate::api::directions::DirectionsCongestion::Moderate,
+            3 => crate::api::directions::DirectionsCongestion::Heavy,
+            4 => crate::api::directions::DirectionsCongestion::Severe,
+            _ => unreachable!("Invalid variant for DirectionsCongestion: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::directions::DirectionsElevation {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2739,6 +2754,8 @@ impl SseDecode for crate::api::directions::DirectionsRoute {
         let mut var_trailShare = <f64>::sse_decode(deserializer);
         let mut var_bikeLaneShare = <f64>::sse_decode(deserializer);
         let mut var_hasStairs = <bool>::sse_decode(deserializer);
+        let mut var_congestion =
+            <Vec<crate::api::directions::DirectionsCongestion>>::sse_decode(deserializer);
         let mut var_navigable = <NavigableRoute>::sse_decode(deserializer);
         return crate::api::directions::DirectionsRoute {
             geometry: var_geometry,
@@ -2754,6 +2771,7 @@ impl SseDecode for crate::api::directions::DirectionsRoute {
             trail_share: var_trailShare,
             bike_lane_share: var_bikeLaneShare,
             has_stairs: var_hasStairs,
+            congestion: var_congestion,
             navigable: var_navigable,
         };
     }
@@ -2770,6 +2788,8 @@ impl SseDecode for crate::api::directions::DirectionsRun {
         let mut var_ferry = <bool>::sse_decode(deserializer);
         let mut var_kind =
             <Option<crate::api::directions::DirectionsRunKind>>::sse_decode(deserializer);
+        let mut var_congestion =
+            <Option<crate::api::directions::DirectionsCongestion>>::sse_decode(deserializer);
         return crate::api::directions::DirectionsRun {
             duration: var_duration,
             distance: var_distance,
@@ -2778,6 +2798,7 @@ impl SseDecode for crate::api::directions::DirectionsRun {
             toll: var_toll,
             ferry: var_ferry,
             kind: var_kind,
+            congestion: var_congestion,
         };
     }
 }
@@ -2950,6 +2971,20 @@ impl SseDecode for Vec<crate::api::offline::ArchiveTile> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::offline::ArchiveTile>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::directions::DirectionsCongestion> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::directions::DirectionsCongestion>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -3508,6 +3543,19 @@ impl SseDecode for Option<String> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<String>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::directions::DirectionsCongestion> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::directions::DirectionsCongestion>::sse_decode(
+                deserializer,
+            ));
         } else {
             return None;
         }
@@ -4404,6 +4452,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::offline::ArchiveTile>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::directions::DirectionsCongestion {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Unknown => 0.into_dart(),
+            Self::Low => 1.into_dart(),
+            Self::Moderate => 2.into_dart(),
+            Self::Heavy => 3.into_dart(),
+            Self::Severe => 4.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::directions::DirectionsCongestion
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::directions::DirectionsCongestion>
+    for crate::api::directions::DirectionsCongestion
+{
+    fn into_into_dart(self) -> crate::api::directions::DirectionsCongestion {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::directions::DirectionsElevation {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4528,6 +4600,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::directions::DirectionsRoute {
             self.trail_share.into_into_dart().into_dart(),
             self.bike_lane_share.into_into_dart().into_dart(),
             self.has_stairs.into_into_dart().into_dart(),
+            self.congestion.into_into_dart().into_dart(),
             self.navigable.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -4555,6 +4628,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::directions::DirectionsRun {
             self.toll.into_into_dart().into_dart(),
             self.ferry.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
+            self.congestion.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5662,6 +5736,25 @@ impl SseEncode for bool {
     }
 }
 
+impl SseEncode for crate::api::directions::DirectionsCongestion {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::directions::DirectionsCongestion::Unknown => 0,
+                crate::api::directions::DirectionsCongestion::Low => 1,
+                crate::api::directions::DirectionsCongestion::Moderate => 2,
+                crate::api::directions::DirectionsCongestion::Heavy => 3,
+                crate::api::directions::DirectionsCongestion::Severe => 4,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for crate::api::directions::DirectionsElevation {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5732,6 +5825,10 @@ impl SseEncode for crate::api::directions::DirectionsRoute {
         <f64>::sse_encode(self.trail_share, serializer);
         <f64>::sse_encode(self.bike_lane_share, serializer);
         <bool>::sse_encode(self.has_stairs, serializer);
+        <Vec<crate::api::directions::DirectionsCongestion>>::sse_encode(
+            self.congestion,
+            serializer,
+        );
         <NavigableRoute>::sse_encode(self.navigable, serializer);
     }
 }
@@ -5746,6 +5843,10 @@ impl SseEncode for crate::api::directions::DirectionsRun {
         <bool>::sse_encode(self.toll, serializer);
         <bool>::sse_encode(self.ferry, serializer);
         <Option<crate::api::directions::DirectionsRunKind>>::sse_encode(self.kind, serializer);
+        <Option<crate::api::directions::DirectionsCongestion>>::sse_encode(
+            self.congestion,
+            serializer,
+        );
     }
 }
 
@@ -5893,6 +5994,16 @@ impl SseEncode for Vec<crate::api::offline::ArchiveTile> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::offline::ArchiveTile>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::directions::DirectionsCongestion> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::directions::DirectionsCongestion>::sse_encode(item, serializer);
         }
     }
 }
@@ -6359,6 +6470,16 @@ impl SseEncode for Option<String> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <String>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::directions::DirectionsCongestion> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::directions::DirectionsCongestion>::sse_encode(value, serializer);
         }
     }
 }
