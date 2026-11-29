@@ -144,7 +144,7 @@ Draft answers (add to what the form already declares):
 
 | Data type | Collected | Shared | Ephemeral | Required? | Purposes |
 | --- | --- | --- | --- | --- | --- |
-| Location → Precise location | Yes | No | Yes, if neither the relay nor Stadia keeps it beyond the request; otherwise No | Optional (only when a subscriber asks for driving directions with traffic) | App functionality |
+| Location → Precise location | Yes | No | **No.** The relay keeps no route points, but Stadia may keep requests under its own policy. Change to Yes only if Stadia confirms in writing that it keeps nothing beyond the request | Optional (only when a subscriber asks for driving directions with traffic) | App functionality |
 | Financial info → Purchase history | Yes | No | No | Optional (only when subscribing) | App functionality, Account management |
 | Device or other IDs | Yes (RevenueCat's anonymous app user ID) | No | No | Optional (only in builds with a store) | App functionality, Account management |
 
@@ -154,21 +154,26 @@ Draft answers (add to what the form already declares):
 - Can users request deletion? **Yes** only once there's a way: a contact address for
   RevenueCat deletion (RevenueCat supports deleting a customer by app user ID) and a relay
   that keeps no route points. Confirm before ticking.
-- Re-check the "Ephemeral" answer against the relay's and Stadia's actual retention.
+- "Ephemeral" stays **No** until Stadia confirms its retention in writing. The privacy page
+  says Stadia "may keep them under their own privacy policies", so Yes would contradict it.
 
 Privacy policy paragraph (draft):
 
 > **Premium features and purchases.** If you subscribe to Cardinal Premium, purchases are
 > handled by Google Play, the App Store or Stripe, and managed for us by RevenueCat.
-> RevenueCat receives a random identifier created on your device (not your name, email or
-> any other account), the store's record of your subscription, and basic device
-> information such as the app version and platform, so the app can tell whether your
-> subscription is active. We don't receive your payment details. When you ask a subscriber
-> feature for driving directions that account for traffic, the app sends the trip's start,
-> end and any stops to our routing relay, which forwards them to Stadia Maps to compute the
-> route. They're used only to answer that request [and are not stored by us / are kept for
-> N days — fill in once the relay is built]. Directions without traffic are computed on
+> RevenueCat receives a random identifier created on your device (not your name or any
+> account), the store's record of your subscription, and basic device information such as
+> the app version and platform, so the app can tell whether your subscription is active. If
+> you buy through our web checkout, Stripe and RevenueCat also keep the email address you
+> enter, to send receipts and a link to manage your subscription. We don't receive your
+> payment details. When you ask a subscriber feature for driving directions that account
+> for traffic, the app sends the trip's start, end and any stops to our routing relay, which
+> forwards them to Stadia Maps to compute the route. Our relay doesn't store them; Stadia
+> may keep them under its own privacy policy. Directions without traffic are computed on
 > your device and nothing about them leaves it.
+
+This draft is superseded by the privacy page in the cardinalcarto.com repo (`privacy.html`),
+which is the source of truth.
 
 ## 6. Open testing track (Play)
 
