@@ -56,6 +56,9 @@ pub enum BuildError {
     /// The window has more days than a [`DaySlot`] can name.
     #[error("materialize a window of {0} days")]
     TooManyDays(usize),
+    /// A window's times couldn't be written to or mapped from their file.
+    #[error("keep a window's times in a file: {0}")]
+    Spill(String),
     /// A window was asked for no days.
     #[error("materialize a window with no days")]
     NoDays,

@@ -415,6 +415,8 @@ pub struct TransitState {
     base_snaps: Option<ModeSnaps>,
     /// Bumped by every ingest, so a pin can see a snapshot is behind without taking the mutex.
     feed_generation: AtomicU64,
+    /// Where windows keep their time grids, mapped; without one they are on the heap.
+    window_directory: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -427,6 +429,15 @@ pub(crate) struct Writer {
 }
 
 impl TransitState {
+    /// Keeps the time grids of windows made from now on in files under `directory`, mapped,
+    /// rather than on the heap. They are most of a large window. The files are unlinked as soon
+    /// as they are mapped; put them on a fast local disk, as pages are read back from there.
+    ///
+    /// Only the first call has an effect.
+    pub fn keep_windows_in(&self, directory: &std::path::Path) {
+        let _ = self.window_directory.set(directory.to_owned());
+    }
+
     /// Takes ownership of one loaded timetable.
     ///
     /// # Performance
@@ -524,6 +535,7 @@ impl TransitState {
             snapper,
             base_snaps,
             feed_generation: AtomicU64::new(0),
+            window_directory: std::sync::OnceLock::new(),
         })
     }
 
@@ -801,7 +813,11 @@ impl TransitState {
             writer.windows.insert(0, Arc::clone(&window));
             return Ok(window);
         }
-        let window = Arc::new(WindowData::materialize(&self.data.set, dates)?);
+        let window = Arc::new(WindowData::materialize(
+            &self.data.set,
+            dates,
+            self.window_directory.get().map(std::path::PathBuf::as_path),
+        )?);
         writer.windows.insert(0, Arc::clone(&window));
         writer.windows.truncate(WINDOW_CACHE_SIZE);
         Ok(window)

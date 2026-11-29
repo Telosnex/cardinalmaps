@@ -72,6 +72,11 @@ struct Cli {
     #[arg(env, long, default_value = "")]
     transit_feeds: FeedList,
 
+    /// A directory for transit windows' time grids, which are then mapped rather than on the
+    /// heap: most of a planet's window. Use a fast local disk; the files are unlinked once mapped.
+    #[arg(env, long)]
+    transit_window_directory: Option<PathBuf>,
+
     /// The shared secret for feeding GTFS-RT to `PUT /transit/feeds/...`.
     /// Without one, real-time data can't be ingested and transit serves the schedule.
     #[arg(env, long)]
@@ -155,6 +160,13 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
     };
     let planner =
         StreetPlanner::from_build(build, tiles, config).context("open transit over the tiles")?;
+    if let Some(directory) = cli.transit_window_directory.as_deref() {
+        planner.state().keep_windows_in(directory);
+        info!(
+            "transit windows keep their times in {}",
+            directory.display()
+        );
+    }
     let started = std::time::Instant::now();
     planner
         .prepare_attachments(&path.join("prepared"))

@@ -47,6 +47,7 @@ pub use timetable::{
     ArenaUsage, BaseWindow, PairRule, PatternKey, ResolvedBlock, ResolvedLane, ResolvedTrip,
     RouteAttributes, StopEvent, StopKey, StopRouteIndex, StopRules, StopTime, Timetable,
     TimetableBuilder, TimetableSource, TransferPair, TransferPairs, WindowPart, materialize_parts,
+    materialize_parts_in,
 };
 pub use transfer::{
     Clock, SeedRules, TransferArrival, TransferOutcome, TransferRequest, TransferSearch,

@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use valinor_gtfs::{CompiledTimetable, TimetableSet, civil_date_of};
 use valinor_gtfs_rt::{CalendarDate, WindowDay};
-use valinor_transit::{BaseWindow, ServiceDate, ServiceDay, Time, WindowPart, materialize_parts};
+use valinor_transit::{
+    BaseWindow, ServiceDate, ServiceDay, Time, WindowPart, materialize_parts_in,
+};
 
 use crate::error::StateError;
 
@@ -48,6 +50,7 @@ impl WindowData {
     pub(crate) fn materialize(
         set: &TimetableSet,
         dates: Vec<ServiceDate>,
+        directory: Option<&std::path::Path>,
     ) -> Result<Self, StateError> {
         let uncovered = |date: ServiceDate| {
             StateError::Timetable(valinor_gtfs::DecodeError::DateNotCovered(date.into_inner()))
@@ -111,16 +114,21 @@ impl WindowData {
             })
             .collect();
         let started = std::time::Instant::now();
-        let base = materialize_parts(&parts, &service_days)?;
+        let base = materialize_parts_in(&parts, &service_days, directory)?;
         let parts_mb: Vec<String> = base
             .memory_parts()
             .into_iter()
             .map(|(name, bytes)| format!("{name} {} MB", bytes >> 20))
             .collect();
         tracing::info!(
-            "materialized a window of {} days in {:.1}s: {}",
+            "materialized a window of {} days in {:.1}s (times {}): {}",
             service_days.len(),
             started.elapsed().as_secs_f64(),
+            if directory.is_some() {
+                "mapped"
+            } else {
+                "on the heap"
+            },
             parts_mb.join(", "),
         );
         Ok(Self {
