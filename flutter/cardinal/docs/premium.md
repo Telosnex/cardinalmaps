@@ -83,9 +83,11 @@ nothing in the sheet moves when the offer, an error or a spinner arrives.
 | --- | --- | --- | --- | --- |
 | Topo row in the style picker | badge; tap opens paywall (unavailable) | badge slot reserved, badge hidden; tap opens paywall, which closes itself if the answer is `active` | badge; tap opens paywall; buying chooses Topo | no badge (slot kept); tap chooses Topo |
 | Topo's ft/m control | as the row: it chooses Topo, so it opens the paywall | as the row | as the row | sets units |
-| Map style at launch, stored Topo | Streets, stored | waits for the first answer before the map starts (up to 2 s; usually RevenueCat's cache, in milliseconds); still `loading` → Topo kept this session | Streets, stored | Topo |
+| Satellite row in the style picker | as Topo's row | as Topo's row | as Topo's row; buying chooses Satellite | as Topo's row; tap chooses Satellite |
+| Satellite row, build without `CARDINAL_SATELLITE_URL` or offline mode on | disabled, with why under its name (below); badge as in this state; no paywall | same | same | same |
+| Map style at launch, stored Topo or Satellite | Streets, stored | waits for the first answer before the map starts (up to 2 s; usually RevenueCat's cache, in milliseconds); still `loading` → kept this session | Streets, stored | kept |
+| Map style at launch, stored Satellite, build without it | Streets, stored, without waiting for the store | same | same | same |
 | Map style mid-session | never changed by entitlement changes | — | — | — |
-| Satellite (stub, gate hook only) | `unlockPremium` opens paywall | same | same | allowed; in offline mode the gate answers false without the paywall, in every state |
 | Nearby Transit from elsewhere (stub; GPS stays free) | `unlockPremium` opens paywall | same | same | allowed |
 | Settings: status line (subtitle of "Cardinal Premium", always one line) | "Not available in this build" | "Checking…" | "Not subscribed" | "Subscribed" |
 | Settings: second row | none | Subscribe, disabled | Subscribe: opens the paywall | Manage subscription: CustomerInfo's management URL, else the store's subscriptions page |
@@ -93,6 +95,33 @@ nothing in the sheet moves when the offer, an error or a spinner arrives.
 
 The badge fades in and out (150 ms) in a slot of fixed size beside the label, so rows
 never reflow when the answer arrives.
+
+### The Satellite row
+
+The third style, after Topo, in both layouts (Material rows, iOS grouped list). Premium
+exactly as Topo is; it also needs the relay (`CARDINAL_SATELLITE_URL`, its base URL) and
+the network.
+
+| State | When | Shown | Tap |
+| --- | --- | --- | --- |
+| Unavailable build | no `CARDINAL_SATELLITE_URL` | faint, "Not available in this build" under the name (the wording of Settings' status line for a build without a store), badge per the entitlement | nothing |
+| Locked | built with it, offline mode off, `premium` not active (`inactive`, `unavailable`, or `loading` with the badge hidden) | badge | the paywall (for `unavailable`, "Subscriptions aren't available in this build."); buying chooses Satellite |
+| Available | built with it, offline mode off, `active` | no badge (slot kept) | chooses Satellite |
+| Offline mode | built with it, offline mode on, any entitlement | faint, "Needs internet" under the name, badge per the entitlement | nothing (no paywall) |
+| Chosen, then offline mode | stored Satellite, offline mode turned on | the map shows Streets, and the picker ticks Streets, the style shown; the row as in Offline mode; Satellite stays stored | Streets stores Streets; with offline mode off again, the map and the tick go back to Satellite |
+
+An unavailable build wins over offline mode. The rows keep their 64-point height in
+every state, so a reason appearing moves nothing outside the row; offline mode is read
+before the rows are shown, so it doesn't change them as it arrives. On iOS a reason is
+the tile's subtitle. The sheet's placeholder is as tall as its rows, all four.
+
+Why Satellite stays stored through offline mode: offline mode is a temporary switch, and
+turning it off should put back the map that was there, as navigation's temporary
+driving style does. Streets is shown, not stored; only choosing Streets stores it. A
+lapse is still handled once, at launch.
+
+What Satellite draws, and how the imagery's terms are kept, is in
+`docs/offline-mode.md` (Satellite).
 
 ## Settings (`lib/settings/settings_page.dart`)
 
@@ -116,8 +145,6 @@ keeps and a toast for "No subscription found." or a failure.
   congestion (`DirectionsRoute.congestion`, each run's `congestion`) and its drawing
   (`TrafficTones` in `lib/directions/route_tones.dart`), for routes whose router reports
   it; none does yet, so every route looks as it did before.
-- Satellite: `PremiumFeature.satellite`. Whatever adds the layer gates on
-  `unlockPremium(context, PremiumFeature.satellite)`, as the Topo row does.
 - Nearby from elsewhere: `NearbyOrigin` in `lib/transit/nearby_page.dart`; the origin
   picker gates on `unlockPremium(context, NearbyOrigin.elsewhere.feature!)`.
 - Sideload purchases: `PremiumStore.webBilling` has `canPurchase == false`. Redemption

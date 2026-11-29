@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../config.dart';
 import '../directions/route_source.dart';
 import '../offline/drawing/area_layer.dart';
+import '../offline/offline_mode.dart';
 import '../premium/entitlements.dart';
 import '../premium/paywall.dart';
 import '../premium/premium_badge.dart';
@@ -24,22 +25,40 @@ import 'selection.dart';
 
 /// The map's style.
 ///
-/// Satellite imagery will be a premium style too ([PremiumFeature.satellite]), its tiles
-/// from the relay being built for it; its row gates through [unlockPremium] as Topo's
-/// does.
+/// Topo and Satellite are premium: their rows in the picker open the paywall while
+/// they're locked, and a lapse falls back to Streets at the next launch, never during
+/// the session ([launchLayers]). Satellite also needs the network: in offline mode, and
+/// in a build without [satelliteUrl], its row is disabled, and in offline mode the map
+/// shows Streets in its place without forgetting the choice ([MapLayers.shownStyle]).
+/// The states are in `docs/premium.md` and `docs/offline-mode.md`.
 enum MapStyle {
   /// The everyday map of streets and places, [mapStyle].
   streets,
 
   /// Cardinal Topo: contours and backcountry features, for hiking. Premium.
-  topo;
+  topo,
+
+  /// Satellite imagery from the premium relay, with our own roads and labels on top
+  /// ([satelliteStyle]). Premium, and online only.
+  satellite;
 
   /// What it needs, if it's premium.
   PremiumFeature? get premium => switch (this) {
     streets => null,
     topo => PremiumFeature.topo,
+    satellite => PremiumFeature.satellite,
   };
+
+  /// Whether it's drawn from the network on demand, so offline mode sets it aside.
+  bool get online => premium?.online ?? false;
 }
+
+/// The Satellite style's imagery source, whose tiles sparkle reads from the relay's
+/// TileJSON ([satelliteTileJson]) once the style draws from it.
+const satelliteSource = 'satellite';
+
+/// Whether this build has Satellite: it was built with [satelliteUrl].
+const satelliteBuilt = satelliteUrl != '';
 
 /// The units of Cardinal Topo's contour lines.
 enum ContourUnits { imperial, metric }
@@ -67,16 +86,19 @@ class MapLayers {
     this.units = ContourUnits.imperial,
     this.dark = false,
     this.navigationStyle = false,
+    this.offline = false,
   });
 
-  /// The stored choice, for an app that's [dark] or not.
+  /// The stored choice, for an app that's [dark] or not, in [offline] mode or not.
   static Future<MapLayers> read(
     SettingsStore settings, {
     bool dark = false,
+    bool offline = false,
   }) async => MapLayers(
     style: await settings.get(mapStyleChoice),
     units: await settings.get(contourUnits),
     dark: dark,
+    offline: offline,
   );
 
   final MapStyle style;
@@ -87,6 +109,15 @@ class MapLayers {
 
   /// The temporary, simplified basemap for driving and cycling. Not a saved choice.
   final bool navigationStyle;
+
+  /// Whether offline mode is on: an online style ([MapStyle.online], Satellite) shows
+  /// as Streets meanwhile, and comes back when it's off. Not a saved choice: [style]
+  /// stays what was chosen.
+  final bool offline;
+
+  /// The style the map shows for [style]: Streets in place of an online style while
+  /// [offline].
+  MapStyle get shownStyle => offline && style.online ? MapStyle.streets : style;
 
   /// Navigation overrides the basemap without losing the layer picker's choice.
   /// Walking (including wheelchair navigation) and idle keep that choice.
@@ -99,11 +130,13 @@ class MapLayers {
     ContourUnits? units,
     bool? dark,
     bool? navigationStyle,
+    bool? offline,
   }) => MapLayers(
     style: style ?? this.style,
     units: units ?? this.units,
     dark: dark ?? this.dark,
     navigationStyle: navigationStyle ?? this.navigationStyle,
+    offline: offline ?? this.offline,
   );
 
   @override
@@ -112,16 +145,18 @@ class MapLayers {
       other.style == style &&
       other.units == units &&
       other.dark == dark &&
-      other.navigationStyle == navigationStyle;
+      other.navigationStyle == navigationStyle &&
+      other.offline == offline;
 
   @override
-  int get hashCode => Object.hash(style, units, dark, navigationStyle);
+  int get hashCode => Object.hash(style, units, dark, navigationStyle, offline);
 }
 
 /// The layers to start the map in, given the [stored] ones: a premium style the
 /// entitlement doesn't allow at launch falls back to Streets, which is stored, so the
 /// picker shows it too. That's the only place a lapse changes the map: never during the
-/// session (see `docs/premium.md`).
+/// session (see `docs/premium.md`). So does Satellite in a build without it
+/// ([satellite] false), which can never show it.
 ///
 /// Waits for the store's first answer only when [stored] is premium, and no longer than
 /// [timeout]; with no answer by then, it keeps [stored] for this session.
@@ -130,31 +165,46 @@ Future<MapLayers> launchLayers(
   Entitlements entitlements,
   SettingsStore settings, {
   Duration timeout = const Duration(seconds: 2),
+  bool satellite = satelliteBuilt,
 }) async {
+  Future<MapLayers> streets() async {
+    await settings.set(mapStyleChoice, MapStyle.streets);
+    return stored.copyWith(style: MapStyle.streets);
+  }
+
+  if (stored.style == MapStyle.satellite && !satellite) return streets();
   final feature = stored.style.premium;
   if (feature == null) return stored;
   final status = await entitlements.settled(timeout: timeout);
   if (!status.settled || entitlements.allows(feature)) return stored;
-  await settings.set(mapStyleChoice, MapStyle.streets);
-  return stored.copyWith(style: MapStyle.streets);
+  return streets();
 }
 
 /// The style JSON for [layers], from the bundled styles, with where you are and the
 /// selected place on top.
+///
+/// Satellite has one look for light and dark mode: imagery is what it is, so its labels
+/// are always light on dark halos, and what's drawn over it (saved places, routes) is
+/// in its dark version too, to match. The app's own chrome (sheets, buttons, the
+/// attribution) still follows the theme.
 Future<Map<String, Object?>> styleFor(MapLayers layers) async {
+  final shown = layers.shownStyle;
   final file = layers.navigationStyle
       ? (layers.dark ? darkDrivingStyle : drivingStyle)
-      : switch (layers.style) {
+      : switch (shown) {
           MapStyle.streets => layers.dark ? darkMapStyle : mapStyle,
           MapStyle.topo => layers.dark ? darkTopoStyle : topoStyle,
+          MapStyle.satellite => satelliteStyle,
         };
+  final dark =
+      layers.dark || (!layers.navigationStyle && shown == MapStyle.satellite);
   final style = jsonDecode(
     await rootBundle.loadString('assets/map/$file'),
   ) as Map<String, Object?>;
   setGlobalStateDefaults(style, {'units': layers.units.name});
-  addSavedLayers(style, dark: layers.dark);
+  addSavedLayers(style, dark: dark);
   addAreaLayers(style);
-  addRouteLayers(style, dark: layers.dark);
+  addRouteLayers(style, dark: dark);
   addSelectionLayers(style);
   addLocationLayers(style);
   return style;
@@ -206,11 +256,25 @@ Future<void> showLayerPicker(BuildContext context) {
 /// A premium style the entitlement doesn't allow has a [PremiumBadge], in room every
 /// row keeps; choosing it, or one of its settings, opens the paywall, and buying there
 /// chooses it. The style the map shows is left alone if the entitlement lapses.
+///
+/// Satellite's row is disabled, with why under its name, in a build without it
+/// ([satellite] false) and in offline mode; in offline mode the row chosen is the one
+/// the map shows, Streets, though Satellite stays stored and comes back when offline
+/// mode is turned off. Offline mode is read before the rows are shown, so they don't
+/// change as it arrives.
 class LayerPicker extends StatefulWidget {
-  const LayerPicker({super.key, required this.settings, required this.saved});
+  const LayerPicker({
+    super.key,
+    required this.settings,
+    required this.saved,
+    this.satellite = satelliteBuilt,
+  });
 
   final SettingsStore settings;
   final SavedStore saved;
+
+  /// Whether this build has Satellite ([satelliteUrl]).
+  final bool satellite;
 
   @override
   State<LayerPicker> createState() => _LayerPickerState();
@@ -223,14 +287,37 @@ class _LayerPickerState extends State<LayerPicker> {
   @override
   void initState() {
     super.initState();
-    MapLayers.read(widget.settings).then((layers) {
+    final mode = OfflineModeScope.maybeRead(context);
+    () async {
+      final layers = await MapLayers.read(widget.settings);
+      // Offline mode too, before the rows show, so Satellite's doesn't change under
+      // the eye as it arrives.
+      await mode?.current();
       if (mounted) setState(() => _layers = layers);
-    });
+    }();
   }
+
+  /// Why Satellite can't be chosen now, if it can't: under its name, on its row.
+  String? _satelliteBlocked(BuildContext context) {
+    if (!widget.satellite) return 'Not available in this build';
+    if (OfflineModeScope.maybeOf(context)?.value ?? false) {
+      return 'Needs internet';
+    }
+    return null;
+  }
+
+  /// [layers] with offline mode, for the style the map shows.
+  MapLayers _shown(BuildContext context, MapLayers layers) => layers.copyWith(
+    offline: OfflineModeScope.maybeOf(context)?.value ?? false,
+  );
 
   /// Shows [layers] at once and stores what changed, once the paywall has unlocked
   /// their style if it's premium.
   Future<void> _choose(MapLayers layers) async {
+    if (layers.style == MapStyle.satellite &&
+        _satelliteBlocked(context) != null) {
+      return;
+    }
     final feature = layers.style.premium;
     // At once if it's allowed, as any other choice is; after the paywall if not.
     if (feature != null && !PremiumScope.read(context).allows(feature)) {
@@ -252,6 +339,8 @@ class _LayerPickerState extends State<LayerPicker> {
     final accent = Theme.of(context).colorScheme.primary;
     Widget? tick(bool on) =>
         on ? Icon(CupertinoIcons.checkmark, color: accent) : null;
+    final shown = _shown(context, layers).shownStyle;
+    final satelliteBlocked = _satelliteBlocked(context);
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -263,14 +352,33 @@ class _LayerPickerState extends State<LayerPicker> {
               AppListTile(
                 leading: Icon(CupertinoIcons.map, color: accent),
                 title: const Text('Streets'),
-                trailing: tick(layers.style == MapStyle.streets),
+                trailing: tick(shown == MapStyle.streets),
                 onTap: () => _choose(layers.copyWith(style: MapStyle.streets)),
               ),
               AppListTile(
                 leading: Icon(CupertinoIcons.tree, color: accent),
                 title: _labelled('Topo', MapStyle.topo),
-                trailing: tick(layers.style == MapStyle.topo),
+                trailing: tick(shown == MapStyle.topo),
                 onTap: () => _choose(layers.copyWith(style: MapStyle.topo)),
+              ),
+              Semantics(
+                enabled: satelliteBlocked == null,
+                child: Opacity(
+                  opacity: satelliteBlocked == null ? 1 : _disabledOpacity,
+                  child: AppListTile(
+                    leading: Icon(CupertinoIcons.globe, color: accent),
+                    title: _labelled('Satellite', MapStyle.satellite),
+                    subtitle: satelliteBlocked == null
+                        ? null
+                        : Text(satelliteBlocked),
+                    trailing: tick(shown == MapStyle.satellite),
+                    onTap: satelliteBlocked == null
+                        ? () => _choose(
+                            layers.copyWith(style: MapStyle.satellite),
+                          )
+                        : null,
+                  ),
+                ),
               ),
             ],
           ),
@@ -354,6 +462,8 @@ class _LayerPickerState extends State<LayerPicker> {
     if (layers != null && isCupertinoOf(context)) {
       return _cupertino(context, layers);
     }
+    final shown = layers == null ? null : _shown(context, layers).shownStyle;
+    final satelliteBlocked = _satelliteBlocked(context);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -361,7 +471,10 @@ class _LayerPickerState extends State<LayerPicker> {
             // As tall as the picker, so the sheet doesn't grow when the rows arrive.
             ? const SizedBox(
                 height:
-                    2 * _titleHeight + 3 * _StyleRow.height + 8 + _sectionGap,
+                    2 * _titleHeight +
+                    4 * _StyleRow.height +
+                    2 * 8 +
+                    _sectionGap,
               )
             : Column(
                 mainAxisSize: MainAxisSize.min,
@@ -383,7 +496,7 @@ class _LayerPickerState extends State<LayerPicker> {
                   _StyleRow(
                     icon: Icons.map_outlined,
                     label: 'Streets',
-                    selected: layers.style == MapStyle.streets,
+                    selected: shown == MapStyle.streets,
                     onTap: () =>
                         _choose(layers.copyWith(style: MapStyle.streets)),
                   ),
@@ -392,7 +505,7 @@ class _LayerPickerState extends State<LayerPicker> {
                     icon: Icons.terrain_outlined,
                     label: 'Topo',
                     badge: _badge(MapStyle.topo),
-                    selected: layers.style == MapStyle.topo,
+                    selected: shown == MapStyle.topo,
                     onTap: () => _choose(layers.copyWith(style: MapStyle.topo)),
                     settings: [
                       SegmentedButton<ContourUnits>(
@@ -421,6 +534,17 @@ class _LayerPickerState extends State<LayerPicker> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+                  _StyleRow(
+                    icon: Icons.satellite_alt_outlined,
+                    label: 'Satellite',
+                    badge: _badge(MapStyle.satellite),
+                    subtitle: satelliteBlocked,
+                    enabled: satelliteBlocked == null,
+                    selected: shown == MapStyle.satellite,
+                    onTap: () =>
+                        _choose(layers.copyWith(style: MapStyle.satellite)),
                   ),
                   const SizedBox(height: _sectionGap),
                   SizedBox(
@@ -465,8 +589,12 @@ class _LayerPickerState extends State<LayerPicker> {
 const _titleHeight = 36.0;
 const _sectionGap = 12.0;
 
+/// How faint a style that can't be chosen is.
+const _disabledOpacity = 0.45;
+
 /// One of the picker's styles: outlined and tinted when it's chosen, with the style's
-/// settings at its end.
+/// settings at its end. One that can't be chosen is faint, says why under its label,
+/// and takes no taps; its height is every row's, so nothing moves either way.
 class _StyleRow extends StatelessWidget {
   const _StyleRow({
     required this.icon,
@@ -475,6 +603,8 @@ class _StyleRow extends StatelessWidget {
     required this.onTap,
     this.settings = const [],
     this.badge,
+    this.subtitle,
+    this.enabled = true,
   });
 
   /// Every row's height, settings or not, so the rows line up.
@@ -489,12 +619,19 @@ class _StyleRow extends StatelessWidget {
   /// After the label, a premium style's [PremiumBadge].
   final Widget? badge;
 
+  /// Under the label: why it can't be chosen.
+  final String? subtitle;
+  final bool enabled;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final faint = enabled ? 1.0 : _disabledOpacity;
     return Semantics(
       selected: selected,
       button: true,
+      enabled: enabled,
       child: Material(
         color: selected
             ? scheme.primaryContainer.withValues(alpha: 0.4)
@@ -508,32 +645,55 @@ class _StyleRow extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: enabled ? onTap : null,
           child: SizedBox(
             height: height,
             child: Padding(
               padding: const EdgeInsetsDirectional.only(start: 16, end: 8),
               child: Row(
                 children: [
-                  Icon(
-                    icon,
-                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                  Opacity(
+                    opacity: faint,
+                    child: Icon(
+                      icon,
+                      color: selected
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
                   ),
                   const SizedBox(width: 16),
                   Expanded(
-                    child: Row(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Flexible(
-                          child: Text(
-                            label,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Opacity(
+                                opacity: faint,
+                                child: Text(
+                                  label,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: text.titleSmall,
+                                ),
+                              ),
+                            ),
+                            if (badge case final badge?) ...[
+                              const SizedBox(width: 8),
+                              badge,
+                            ],
+                          ],
                         ),
-                        if (badge case final badge?) ...[
-                          const SizedBox(width: 8),
-                          badge,
-                        ],
+                        if (subtitle case final subtitle?)
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
                       ],
                     ),
                   ),

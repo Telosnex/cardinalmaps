@@ -57,6 +57,22 @@ const topoStyle = 'cardinal-topo.json';
 /// [topoStyle] by `tool/dark_topo_style.dart`.
 const darkTopoStyle = 'cardinal-topo-dark.json';
 
+/// The bundled Satellite style, a file in `assets/map`, made from [darkMapStyle] by
+/// `tool/satellite_style.dart`: imagery, from [satelliteUrl], under our roads and labels.
+/// One look for light and dark mode.
+const satelliteStyle = 'cardinal-satellite.json';
+
+/// The premium relay's base URL (`deploy/premium-relay/` on the `premium-relay`
+/// branch), for satellite imagery: the map reads `<url>/satellite.json`, a TileJSON
+/// whose tiles and attribution it shows. Empty means a build without Satellite: its row
+/// in the layer picker is there but disabled.
+const satelliteUrl = String.fromEnvironment('CARDINAL_SATELLITE_URL');
+
+/// The relay's TileJSON, or null in a build without Satellite.
+String? get satelliteTileJson => satelliteUrl.isEmpty
+    ? null
+    : '${satelliteUrl.endsWith('/') ? satelliteUrl.substring(0, satelliteUrl.length - 1) : satelliteUrl}/satellite.json';
+
 /// The simplified basemaps for driving and cycling navigation, in `assets/map`.
 const drivingStyle = 'cardinal-driving.json';
 const darkDrivingStyle = 'cardinal-driving-dark.json';

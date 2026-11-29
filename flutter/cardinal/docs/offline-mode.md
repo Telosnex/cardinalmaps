@@ -60,7 +60,7 @@ Every combination of premium and network is the same:
 | Place details | From the device. |
 | Map tiles | Downloaded MBTiles, then tiles the HTTP tile cache already holds, never revalidated. Nothing is fetched, so a place in neither is blank exactly as an unreachable tile server leaves it today (the coarser tile stretched over it, or the background), with no error logged per tile. The TileJSON is read from the cache. |
 | Transit | Timetables only. No GTFS-RT fetch; messages already received are used until they expire, as when a fetch fails. |
-| Satellite | Its gate (`unlockPremium(context, PremiumFeature.satellite)`) answers false without opening the paywall. |
+| Satellite | Its row in the style picker is disabled, "Needs internet", in every entitlement state, and its gate (`unlockPremium`) answers false without the paywall. If Satellite is the map's style, the map shows Streets until offline mode is off, then Satellite again; the stored choice stays Satellite (`MapLayers.offline`, `shownStyle`). |
 
 ### Offline mode off
 
@@ -70,4 +70,34 @@ Every combination of premium and network is the same:
 | Place details | Online geocoder (the device for `local:` IDs) | fails; the page says it's missing, as today |
 | Map tiles | As before: downloaded tiles first, then the tile server, cached and revalidated | As before: downloaded and cached tiles; the rest retried with backoff |
 | Transit | GTFS-RT fetched for plans and Nearby | Fetch fails quietly; timetables only |
-| Satellite | Gate as `docs/premium.md`: active allows, else the paywall | same (the layer itself isn't built) |
+| Satellite | As `docs/premium.md`: active allows, else the paywall. Imagery comes from the relay as the view needs it, cached by HTTP | Imagery already in the tile cache shows; the rest is the dark ground, retried quietly (one log line, not one per tile); roads and labels, from the vector tiles, stay |
+
+## Satellite
+
+The Satellite style (`assets/map/cardinal-satellite.json`, made from the dark streets
+style by `tool/satellite_style.dart`) is a raster layer of imagery at the bottom, with
+the streets style's roads (thin, translucent, no casings), names, POIs and transit
+stops, shields and borders on top, its labels light on heavy dark halos. One look for
+light and dark mode: saved places and routes over it are in their dark versions; the
+app's chrome follows the theme.
+
+The imagery comes from the premium relay: the app passes sparkle
+`--tiles-on-demand satellite=<CARDINAL_SATELLITE_URL>/satellite.json`. Sparkle reads
+that TileJSON only once a layer draws from the source, so Streets and Topo never ask
+the relay anything; the zoom range, tile size and attribution come from it. While
+Satellite is shown, the attribution control shows the TileJSON's attribution ("Powered
+by Esri | Source: …", as given) beside OpenStreetMap's, and opens again when it
+arrives. A relay that can't be reached is tried again, backing off, without stopping
+the map.
+
+Esri's terms forbid storing imagery for offline use and harvesting it:
+
+- Offline regions are cut from our own `planet.pmtiles` (`lib/offline/downloads/`);
+  nothing there reads style sources, so no download includes imagery.
+- Sparkle never loads raster imagery ahead of the view (`looks_ahead` in
+  `sparkle_view/src/map.rs`): no ancestors to stand in, no ring past the edges, no tiles
+  where a fling comes to rest. Only the tiles the view covers are asked for. Vector and
+  elevation tiles are still loaded ahead.
+- Tiles go through sparkle's ordinary HTTP tile cache: revalidated after a day, the
+  relay's default `Cache-Control: private, max-age=86400`, and not stored at all when a
+  response says `no-store`.

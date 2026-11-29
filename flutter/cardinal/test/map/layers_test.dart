@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/dark_style.dart';
 import '../../tool/dark_topo_style.dart';
+import '../../tool/satellite_style.dart' as satellite_tool;
 import '../fakes/fake_place_store.dart';
 import '../fakes/fake_purchases.dart';
 import '../fakes/fake_saved_store.dart';
@@ -150,6 +151,122 @@ void main() {
       expect(jsonDecode(jsonEncode(light)), bundled);
     },
   );
+
+  test(
+    'the bundled satellite style is the one made from the dark streets style',
+    () async {
+      // Fails if the streets style changed and tool/satellite_style.dart wasn't rerun,
+      // or if it has a layer the tool neither keeps nor drops.
+      final streets = jsonDecode(
+        await rootBundle.loadString('assets/map/$darkMapStyle'),
+      ) as Map<String, Object?>;
+      satellite_tool.satellite(streets);
+      final bundled = jsonDecode(
+        await rootBundle.loadString('assets/map/$satelliteStyle'),
+      );
+      expect(jsonDecode(jsonEncode(streets)), bundled);
+      expect(satellite_tool.satelliteSource, satelliteSource);
+    },
+  );
+
+  group('Satellite', () {
+    late Map<String, Object?> style;
+    late List<Map<String, Object?>> layers;
+    setUp(() async {
+      style = await styleFor(const MapLayers(style: MapStyle.satellite));
+      layers = (style['layers']! as List).cast<Map<String, Object?>>();
+    });
+
+    /// The layers drawn from the vector tiles, not the app's overlays.
+    Iterable<Map<String, Object?>> own() =>
+        layers.where((l) => l['source'] == 'openmaptiles');
+
+    test('is imagery at the bottom, from a raster source the app fills', () {
+      expect(style['id'], 'cardinal-satellite');
+      expect(layers.first['type'], 'background');
+      expect(layers[1], {
+        'id': satelliteSource,
+        'type': 'raster',
+        'source': satelliteSource,
+      });
+      final sources = style['sources']! as Map<String, Object?>;
+      // Its tiles and attribution come from the relay's TileJSON, through sparkle.
+      expect(sources[satelliteSource], {'type': 'raster', 'tileSize': 256});
+      // OpenStreetMap is still credited, by the vector source.
+      expect(
+        (sources['openmaptiles']! as Map)['attribution'],
+        contains('OpenStreetMap'),
+      );
+    });
+
+    test('has roads as thin translucent lines, and no fills', () {
+      // Of the map's own layers: the app's overlays (areas, routes) are on top.
+      expect(
+        own().where(
+          (l) =>
+              const {'fill', 'fill-extrusion', 'hillshade'}.contains(l['type']),
+        ),
+        isEmpty,
+      );
+      final roads = layers.where(
+        (l) => (l['id']! as String).startsWith('road_') && l['type'] == 'line',
+      );
+      expect(roads, isNotEmpty);
+      for (final road in roads) {
+        final paint = road['paint']! as Map;
+        expect(paint['line-opacity'], lessThan(1), reason: '${road['id']}');
+        expect(road['id'], isNot(endsWith('_casing')));
+      }
+      final motorway = layers.firstWhere((l) => l['id'] == 'road_motorway');
+      final width = (motorway['paint']! as Map)['line-width'] as Map;
+      // Its widest, at zoom 20: well under the streets style's 36.
+      expect((width['stops'] as List).last, [20, 14.4]);
+    });
+
+    test('keeps names, POIs, transit stops, shields and borders, legible', () {
+      final ids = {for (final l in layers) l['id']};
+      expect(
+        ids,
+        containsAll([
+          'poi',
+          'road_label',
+          'road_shield',
+          'place_city',
+          'water_name_point',
+          'boundary_2_z5-',
+        ]),
+      );
+      for (final label in own().where(
+        (l) => l['type'] == 'symbol' && l['id'] != 'road_shield',
+      )) {
+        final paint = label['paint']! as Map;
+        if (!paint.containsKey('text-color')) continue;
+        expect(paint['text-halo-color'], 'rgba(0,0,0,0.85)');
+        expect(paint['text-halo-width'], greaterThanOrEqualTo(1.5));
+      }
+    });
+
+    test('looks the same in light and dark, with dark overlays', () async {
+      final dark = await styleFor(
+        const MapLayers(style: MapStyle.satellite, dark: true),
+      );
+      expect(dark, style);
+      final saved = layers.firstWhere((l) => l['id'] == 'saved-markers');
+      expect((saved['paint']! as Map)['text-color'], '#e8eaed');
+    });
+
+    test('shows as Streets in offline mode, keeping the choice', () async {
+      const chosen = MapLayers(style: MapStyle.satellite, offline: true);
+      expect(chosen.style, MapStyle.satellite);
+      expect(chosen.shownStyle, MapStyle.streets);
+      expect(await styleFor(chosen), await styleFor(const MapLayers()));
+      final back = chosen.copyWith(offline: false);
+      expect(await styleFor(back), style);
+      // Offline mode leaves the other styles alone.
+      const topo = MapLayers(style: MapStyle.topo, offline: true);
+      expect(topo.shownStyle, MapStyle.topo);
+    });
+  });
 
   test('only declared global state is set', () {
     final style = <String, Object?>{

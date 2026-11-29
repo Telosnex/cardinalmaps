@@ -12,8 +12,10 @@ enum PremiumFeature {
   /// The Cardinal Topo map style.
   topo('Unlock the Topo map, with contours and trails.'),
 
-  /// Satellite imagery, from the relay (a stub for now).
-  satellite('Unlock satellite imagery.'),
+  /// The Satellite map style: imagery from the premium relay (`CARDINAL_SATELLITE_URL`)
+  /// under our own roads and labels. Its row in the layer picker gates on it as Topo's
+  /// does; it also needs the network ([online]).
+  satellite('Unlock satellite imagery, with roads and labels on top.'),
 
   /// Nearby Transit from somewhere other than where you are (a stub for now). Nearby
   /// Transit from your location is free.

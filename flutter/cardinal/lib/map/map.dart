@@ -151,9 +151,11 @@ class _CardinalMapState extends State<CardinalMap> {
       entitlements,
       settings,
     );
-    final layers = _currentAppearance(stored);
-    // Tiles beyond the downloaded ones are fetched only while offline mode is off.
+    // Tiles beyond the downloaded ones are fetched only while offline mode is off, and
+    // Satellite shows as Streets meanwhile.
     final offline = await mode?.current() ?? false;
+    _offline = offline;
+    final layers = _currentAppearance(stored);
     final args = await _mapArgs(
       layers,
       openingView(await settings.get(savedViewport)),
@@ -196,8 +198,12 @@ class _CardinalMapState extends State<CardinalMap> {
   /// Whether the app is dark: the map has a dark style to match.
   bool _dark = false;
 
-  MapLayers _currentAppearance(MapLayers layers) =>
-      layers.copyWith(dark: _dark).forNavigation(_navigation?.mode);
+  /// Whether offline mode is on, as last heard.
+  bool _offline = false;
+
+  MapLayers _currentAppearance(MapLayers layers) => layers
+      .copyWith(dark: _dark, offline: _offline)
+      .forNavigation(_navigation?.mode);
 
   void _navigationChanged() => _change(_currentAppearance);
 
@@ -206,6 +212,9 @@ class _CardinalMapState extends State<CardinalMap> {
   void _offlineModeChanged() {
     if (_offlineMode?.value case final offline?) {
       widget.controller.offline = offline;
+      // Satellite steps aside for Streets while it's on, and comes back after.
+      _offline = offline;
+      _change(_currentAppearance);
     }
   }
 
@@ -419,6 +428,11 @@ Future<List<String>> _mapArgs(
     if (tiles.basemap case final basemap?) ...[
       '--local-tiles',
       'openmaptiles=$basemap',
+    ],
+    // Read only once the Satellite style draws from it: no request otherwise.
+    if (satelliteTileJson case final satellite?) ...[
+      '--tiles-on-demand',
+      '$satelliteSource=$satellite',
     ],
   ];
 }

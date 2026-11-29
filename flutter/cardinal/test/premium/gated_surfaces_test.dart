@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 
 import 'package:cardinal/map/layers.dart';
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/paywall.dart';
 import 'package:cardinal/premium/premium_badge.dart';
@@ -49,7 +50,8 @@ void main() {
     double badgeOpacity(WidgetTester tester) => tester
         .widget<AnimatedOpacity>(
           find.descendant(
-            of: find.byType(PremiumBadge),
+            // Topo's, the first.
+            of: find.byType(PremiumBadge).first,
             matching: find.byType(AnimatedOpacity),
           ),
         )
@@ -145,7 +147,10 @@ void main() {
       unawaited(entitlements.start());
       await pumpPicker(tester, entitlements);
       expect(badgeOpacity(tester), 0);
-      expect(tester.getSize(find.byType(PremiumBadge)).width, greaterThan(0));
+      expect(
+        tester.getSize(find.byType(PremiumBadge).first).width,
+        greaterThan(0),
+      );
     });
 
     for (final (name, answer, opacity) in [
@@ -164,7 +169,7 @@ void main() {
           find.byType(LayerPicker),
           find.text('Topo'),
           find.text('m'),
-          find.byType(PremiumBadge),
+          find.byType(PremiumBadge).first,
         ];
         final before = [for (final f in watched) at(f)];
         service.answerInfo(answer);
@@ -177,7 +182,7 @@ void main() {
           final halfway = tester
               .widget<FadeTransition>(
                 find.descendant(
-                  of: find.byType(PremiumBadge),
+                  of: find.byType(PremiumBadge).first,
                   matching: find.byType(FadeTransition),
                 ),
               )
@@ -297,8 +302,324 @@ void main() {
     expect(NearbyOrigin.elsewhere.feature, PremiumFeature.nearbyElsewhere);
   });
 
-  test('only Topo is a premium style', () {
-    expect(MapStyle.streets.premium, isNull);
-    expect(MapStyle.topo.premium, PremiumFeature.topo);
+  test(
+    'Topo and Satellite are the premium styles; Satellite is online only',
+    () {
+      expect(MapStyle.streets.premium, isNull);
+      expect(MapStyle.topo.premium, PremiumFeature.topo);
+      expect(MapStyle.satellite.premium, PremiumFeature.satellite);
+      expect(
+        [
+          for (final s in MapStyle.values)
+            if (s.online) s,
+        ],
+        [MapStyle.satellite],
+      );
+    },
+  );
+
+  group('the Satellite row', () {
+    /// The picker in a build with Satellite unless [built] is false, with offline mode
+    /// as [mode] has it (off without one).
+    Future<SettingsStore> pumpPicker(
+      WidgetTester tester,
+      Entitlements entitlements, {
+      SettingsStore? stored,
+      OfflineMode? mode,
+      bool built = true,
+      Brightness brightness = Brightness.light,
+    }) async {
+      final settings = stored ?? SettingsStore.inMemory();
+      await tester.pumpWidget(
+        OfflineModeScope(
+          mode: mode ?? OfflineMode.fixed(false),
+          child: PremiumScope(
+            entitlements: entitlements,
+            child: MaterialApp(
+              theme: ThemeData(brightness: brightness),
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: LayerPicker(
+                    settings: settings,
+                    saved: FakeSavedStore(FakePlaceStore()),
+                    satellite: built,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return settings;
+    }
+
+    Finder row(String label) => find
+        .ancestor(of: find.text(label), matching: find.byType(Semantics))
+        .first;
+
+    bool selected(WidgetTester tester, String label) =>
+        isSemantics(isSelected: true)
+            .matches(tester.getSemantics(row(label)), {});
+
+    bool enabled(WidgetTester tester, String label) => isSemantics(
+      hasEnabledState: true,
+      isEnabled: true,
+    ).matches(tester.getSemantics(row(label)), {});
+
+    double badgeOpacity(WidgetTester tester) => tester
+        .widget<AnimatedOpacity>(
+          find
+              .descendant(
+                of: find.byType(PremiumBadge),
+                matching: find.byType(AnimatedOpacity),
+              )
+              .last,
+        )
+        .opacity;
+
+    testWidgets('unavailable build: disabled, says so, and takes no taps', (
+      tester,
+    ) async {
+      final settings = await pumpPicker(
+        tester,
+        await fakeEntitlements(),
+        built: false,
+      );
+      expect(find.text('Not available in this build'), findsOneWidget);
+      expect(enabled(tester, 'Satellite'), isFalse);
+      await tester.tap(find.text('Satellite'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PaywallSheet), findsNothing);
+      expect(await settings.get(mapStyleChoice), MapStyle.streets);
+    });
+
+    testWidgets('locked: a badge, the paywall, and buying chooses it', (
+      tester,
+    ) async {
+      final service = FakePurchases();
+      final settings = await pumpPicker(
+        tester,
+        await fakeEntitlements(service),
+      );
+      expect(badgeOpacity(tester), 1);
+      expect(enabled(tester, 'Satellite'), isTrue);
+      expect(find.text('Needs internet'), findsNothing);
+      await tester.tap(find.text('Satellite'));
+      await tester.pumpAndSettle();
+      expect(find.text(PremiumFeature.satellite.pitch), findsOneWidget);
+      await tester.tap(find.text('Start free trial'));
+      await tester.pump();
+      service.purchaseSucceeds();
+      await tester.pumpAndSettle();
+      expect(find.byType(PaywallSheet), findsNothing);
+      expect(await settings.get(mapStyleChoice), MapStyle.satellite);
+      expect(selected(tester, 'Satellite'), isTrue);
+      expect(badgeOpacity(tester), 0);
+    });
+
+    testWidgets('locked, closing the paywall chooses nothing', (tester) async {
+      final settings = await pumpPicker(tester, await fakeEntitlements());
+      await tester.tap(find.text('Satellite'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(await settings.get(mapStyleChoice), MapStyle.streets);
+    });
+
+    testWidgets('locked, without a store: the paywall says so', (tester) async {
+      await pumpPicker(tester, Entitlements(const NoPurchases()));
+      await tester.tap(find.text('Satellite'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Subscriptions aren't available in this build."),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('available: no badge, and it is chosen at once', (
+      tester,
+    ) async {
+      final settings = await pumpPicker(tester, await activeEntitlements());
+      expect(badgeOpacity(tester), 0);
+      await tester.tap(find.text('Satellite'));
+      await tester.pump();
+      expect(find.byType(PaywallSheet), findsNothing);
+      expect(await settings.get(mapStyleChoice), MapStyle.satellite);
+      expect(selected(tester, 'Satellite'), isTrue);
+    });
+
+    for (final (name, entitlements) in [
+      ('active', activeEntitlements),
+      ('inactive', () => fakeEntitlements()),
+    ]) {
+      testWidgets('offline mode, $name: disabled, needs internet, no paywall', (
+        tester,
+      ) async {
+        final settings = await pumpPicker(
+          tester,
+          await entitlements(),
+          mode: OfflineMode.fixed(true),
+        );
+        expect(find.text('Needs internet'), findsOneWidget);
+        expect(enabled(tester, 'Satellite'), isFalse);
+        await tester.tap(find.text('Satellite'));
+        await tester.pumpAndSettle();
+        expect(find.byType(PaywallSheet), findsNothing);
+        expect(await settings.get(mapStyleChoice), MapStyle.streets);
+      });
+    }
+
+    testWidgets('chosen, then offline mode: Streets shows, Satellite stays '
+        'stored and comes back, and nothing moves', (tester) async {
+      final stored = SettingsStore.inMemory();
+      await stored.set(mapStyleChoice, MapStyle.satellite);
+      final mode = OfflineMode(SettingsStore.inMemory());
+      await mode.current();
+      final settings = await pumpPicker(
+        tester,
+        await activeEntitlements(),
+        stored: stored,
+        mode: mode,
+      );
+      Rect at(Finder f) => tester.getRect(f);
+      final watched = [
+        find.byType(LayerPicker),
+        row('Streets'),
+        row('Topo'),
+        row('Satellite'),
+        find.text('m'),
+      ];
+      final before = [for (final f in watched) at(f)];
+      expect(selected(tester, 'Satellite'), isTrue);
+
+      await mode.set(true);
+      await tester.pumpAndSettle();
+      expect(selected(tester, 'Streets'), isTrue);
+      expect(selected(tester, 'Satellite'), isFalse);
+      expect(find.text('Needs internet'), findsOneWidget);
+      expect(await settings.get(mapStyleChoice), MapStyle.satellite);
+      expect([for (final f in watched) at(f)], before);
+
+      await mode.set(false);
+      await tester.pumpAndSettle();
+      expect(selected(tester, 'Satellite'), isTrue);
+      expect(find.text('Needs internet'), findsNothing);
+      expect([for (final f in watched) at(f)], before);
+    });
+
+    testWidgets('choosing Streets in offline mode stores Streets', (
+      tester,
+    ) async {
+      final stored = SettingsStore.inMemory();
+      await stored.set(mapStyleChoice, MapStyle.satellite);
+      final settings = await pumpPicker(
+        tester,
+        await activeEntitlements(),
+        stored: stored,
+        mode: OfflineMode.fixed(true),
+      );
+      await tester.tap(find.text('Streets'));
+      await tester.pump();
+      expect(await settings.get(mapStyleChoice), MapStyle.streets);
+    });
+
+    testWidgets('the store answering moves nothing', (tester) async {
+      final service = FakePurchases(holdInfo: true);
+      final entitlements = Entitlements(service);
+      final starting = entitlements.start();
+      await pumpPicker(tester, entitlements);
+      Rect at(Finder f) => tester.getRect(f);
+      final watched = [find.byType(LayerPicker), row('Satellite')];
+      final before = [for (final f in watched) at(f)];
+      service.answerInfo(const PremiumInfo(active: false));
+      await starting;
+      await tester.pumpAndSettle();
+      expect([for (final f in watched) at(f)], before);
+    });
+
+    testWidgets('the sheet is as tall before the rows arrive as after', (
+      tester,
+    ) async {
+      final settings = SettingsStore.inMemory();
+      await tester.pumpWidget(
+        OfflineModeScope(
+          mode: OfflineMode.fixed(true),
+          child: PremiumScope(
+            entitlements: await activeEntitlements(),
+            child: MaterialApp(
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: LayerPicker(
+                    settings: settings,
+                    saved: FakeSavedStore(FakePlaceStore()),
+                    satellite: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final placeholder = tester.getSize(find.byType(LayerPicker)).height;
+      expect(find.text('Satellite'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('Satellite'), findsOneWidget);
+      expect(tester.getSize(find.byType(LayerPicker)).height, placeholder);
+    });
+  });
+
+  group('Satellite at launch', () {
+    const satellite = MapLayers(style: MapStyle.satellite);
+
+    test('active keeps it', () async {
+      final settings = SettingsStore.inMemory();
+      await settings.set(mapStyleChoice, MapStyle.satellite);
+      expect(
+        await launchLayers(
+          satellite,
+          await activeEntitlements(),
+          settings,
+          satellite: true,
+        ),
+        satellite,
+      );
+      expect(await settings.get(mapStyleChoice), MapStyle.satellite);
+    });
+
+    test('inactive falls back to Streets, and stores it', () async {
+      final settings = SettingsStore.inMemory();
+      await settings.set(mapStyleChoice, MapStyle.satellite);
+      final layers = await launchLayers(
+        satellite,
+        await fakeEntitlements(),
+        settings,
+        satellite: true,
+      );
+      expect(layers.style, MapStyle.streets);
+      expect(await settings.get(mapStyleChoice), MapStyle.streets);
+    });
+
+    test(
+      'a build without it falls back to Streets without asking the store',
+      () {
+        fakeAsync((async) {
+          final entitlements = Entitlements(FakePurchases(holdInfo: true));
+          entitlements.start();
+          final settings = SettingsStore.inMemory();
+          MapLayers? got;
+          launchLayers(
+            satellite,
+            entitlements,
+            settings,
+            satellite: false,
+          ).then((l) => got = l);
+          async.flushMicrotasks();
+          expect(got?.style, MapStyle.streets);
+        });
+      },
+    );
   });
 }
