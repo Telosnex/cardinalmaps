@@ -1348,7 +1348,6 @@ class _DirectionsPageState extends State<DirectionsPage>
         loading: waiting,
         message: message,
         driving: driving,
-        withoutTraffic: directions.withoutTraffic,
         units: units,
         now: now,
         opening: leaving ? null : _opening,

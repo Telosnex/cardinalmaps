@@ -153,32 +153,6 @@ void main() {
       );
     });
 
-    test(
-      "a drive without traffic says so, before what it has; a walk doesn't",
-      () {
-        expect(
-          routeCaption(
-            routes,
-            2,
-            driving: true,
-            units: UnitSystem.metric,
-            withoutTraffic: true,
-          ),
-          '21 km · 12 min slower · Shortest · Without traffic · No freeways',
-        );
-        expect(
-          routeFacts(
-            routes,
-            3,
-            driving: false,
-            units: UnitSystem.imperial,
-            withoutTraffic: true,
-          ),
-          isNot(contains('Without traffic')),
-        );
-      },
-    );
-
     test('a drive whose profile has "Toll" on it doesn\'t say it again', () {
       expect(
         routeFacts(

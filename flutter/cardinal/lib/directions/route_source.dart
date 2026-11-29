@@ -260,12 +260,7 @@ Future<void> _checkCovers(OfflineArea area, LngLat from, LngLat to) async {
 ///
 /// Instructions are in the device's language, with distances in the app's [unitSystem].
 class OfflineRouteSource implements RouteSource {
-  OfflineRouteSource(this._area, {required this.settings, this.used})
-    // Ferrostar wants an endpoint to make the request for; nothing is sent to it.
-    : _adapters = ValhallaAdapters(
-        endpointUrl: 'offline:route',
-        settings: settings,
-      );
+  OfflineRouteSource(this._area, {required this.settings, this.used});
 
   final OfflineAreaSource _area;
 
@@ -276,9 +271,16 @@ class OfflineRouteSource implements RouteSource {
   /// (`OfflineDownloads.touchRoute`).
   final void Function(List<DirectionsPoint> shape)? used;
 
-  final ValhallaAdapters _adapters;
+  /// Ferrostar's adapters, by mode, how many alternates, language, units and whether
+  /// it's by wheelchair.
+  final _adapters =
+      <(TravelMode, int, String, DistanceUnits, bool), DirectionsAdapter>{};
 
-  static DirectionsPoint _point(LngLat p) => directionsPoint(p);
+  /// How many routes to ask for besides the best.
+  static const _alternates = 3;
+
+  static DirectionsPoint _point(LngLat p) =>
+      DirectionsPoint(lat: p.lat, lng: p.lon);
 
   @override
   Future<List<DirectionsRoute>> routes({
@@ -300,11 +302,7 @@ class OfflineRouteSource implements RouteSource {
   ) async {
     final area = await needOfflineArea(_area);
     await _checkCovers(area, from, to);
-    final adapter = await _adapters.of(
-      mode,
-      ValhallaAdapters.alternates,
-      wheelchair: wheelchair,
-    );
+    final adapter = await _adapter(mode, _alternates, wheelchair);
     final made = adapter.request(from: _point(from), to: _point(to));
     final routes = await _route(
       area,
@@ -329,10 +327,10 @@ class OfflineRouteSource implements RouteSource {
     await _checkCovers(area, from, to);
     // Only the best: there's no time to choose while under way, and alternates take the
     // router longer.
-    final adapter = await _adapters.of(
+    final adapter = await _adapter(
       mode,
       0,
-      wheelchair: mode.byWheelchair(wheelchair: wheelchair),
+      mode.byWheelchair(wheelchair: wheelchair),
     );
     final made = await request(adapter);
     final routes = await _route(area, adapter, made, 'reroute ${mode.name}');
@@ -344,6 +342,42 @@ class OfflineRouteSource implements RouteSource {
     }
     used?.call(routes.first.geometry);
     return routes.first;
+  }
+
+  /// The adapter for [mode] asking for [alternates] routes besides the best, by
+  /// wheelchair if [wheelchair], with instructions in the device's language and distances
+  /// in the app's units, as they are now.
+  Future<DirectionsAdapter> _adapter(
+    TravelMode mode,
+    int alternates,
+    bool wheelchair,
+  ) async {
+    // The binding's dispatcher, as in [UnitSystem.onDevice], so tests can set the locale.
+    final locale = WidgetsBinding.instance.platformDispatcher.locale;
+    final language = locale.toLanguageTag();
+    final units = switch ((await settings.get(unitSystem)).resolve(locale)) {
+      UnitSystem.imperial => DistanceUnits.miles,
+      _ => DistanceUnits.kilometers,
+    };
+
+    // Ferrostar's adapter is in the routing library too, made before the router opens.
+    await initRouting();
+    return _adapters[(
+      mode,
+      alternates,
+      language,
+      units,
+      wheelchair,
+    )] ??= DirectionsAdapter.valhalla(
+      // Ferrostar wants an endpoint to make the request for; nothing is sent to it.
+      endpointUrl: 'offline:route',
+      costing: mode.costing!,
+      alternates: alternates,
+      // The routing library finds the nearest language Valhalla has.
+      language: language,
+      units: units,
+      wheelchair: wheelchair,
+    );
   }
 
   /// The routes the offline router answers [made] with, read by [adapter], timed in the
@@ -363,66 +397,6 @@ class OfflineRouteSource implements RouteSource {
       '${watch.elapsedMilliseconds} ms (${response.status})',
     );
     return adapter.parse(body: response.body);
-  }
-}
-
-/// [point] as Ferrostar takes it.
-DirectionsPoint directionsPoint(LngLat point) =>
-    DirectionsPoint(lat: point.lat, lng: point.lon);
-
-/// Ferrostar's Valhalla adapters for a router at [endpointUrl], with the app's options:
-/// instructions in the device's language, distances in the app's [unitSystem], as they
-/// are when each is asked for. The device's router and the relay's are asked alike.
-class ValhallaAdapters {
-  ValhallaAdapters({required this.endpointUrl, required this.settings});
-
-  /// Where requests are made for.
-  final String endpointUrl;
-
-  /// Where the app's [unitSystem] is kept.
-  final SettingsStore settings;
-
-  /// How many routes to ask for besides the best, when planning a trip.
-  static const alternates = 3;
-
-  /// Ferrostar's adapters, by mode, how many alternates, language, units and whether
-  /// it's by wheelchair.
-  final _adapters =
-      <(TravelMode, int, String, DistanceUnits, bool), DirectionsAdapter>{};
-
-  /// The adapter for [mode] asking for [alternates] routes besides the best, by
-  /// wheelchair if [wheelchair], with instructions in the device's language and distances
-  /// in the app's units, as they are now.
-  Future<DirectionsAdapter> of(
-    TravelMode mode,
-    int alternates, {
-    required bool wheelchair,
-  }) async {
-    // The binding's dispatcher, as in [UnitSystem.onDevice], so tests can set the locale.
-    final locale = WidgetsBinding.instance.platformDispatcher.locale;
-    final language = locale.toLanguageTag();
-    final units = switch ((await settings.get(unitSystem)).resolve(locale)) {
-      UnitSystem.imperial => DistanceUnits.miles,
-      _ => DistanceUnits.kilometers,
-    };
-
-    // Ferrostar's adapter is in the routing library too, made before the router opens.
-    await initRouting();
-    return _adapters[(
-      mode,
-      alternates,
-      language,
-      units,
-      wheelchair,
-    )] ??= DirectionsAdapter.valhalla(
-      endpointUrl: endpointUrl,
-      costing: mode.costing!,
-      alternates: alternates,
-      // The routing library finds the nearest language Valhalla has.
-      language: language,
-      units: units,
-      wheelchair: wheelchair,
-    );
   }
 }
 

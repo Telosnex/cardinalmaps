@@ -107,9 +107,7 @@ int? leastClimbing(List<DirectionsRoute> routes) {
 /// the least time (the first of them, if several show the same minutes), or how much
 /// slower than it this one is; "Shortest", unless it's the only one; then:
 ///
-/// - if [driving], "Without traffic" if [withoutTraffic] (the device's routes, in place
-///   of traffic-aware ones the relay couldn't give), "Ferry", "No freeways" if another
-///   of the routes takes one, and
+/// - if [driving], "Ferry", "No freeways" if another of the routes takes one, and
 ///   "Tolls" unless [tollOnProfile] says its profile has "Toll" written on it;
 /// - for a ride or a walk, how far it climbs ("540 ft climb"), or "Least climbing"
 ///   with it ("Least climbing, 380 ft") if it climbs clearly least of them (see
@@ -122,7 +120,6 @@ List<String> routeFacts(
   required bool driving,
   required UnitSystem units,
   bool tollOnProfile = false,
-  bool withoutTraffic = false,
 }) {
   final route = routes[index];
   int minutes(DirectionsRoute route) => (route.duration / 60).round();
@@ -143,8 +140,6 @@ List<String> routeFacts(
       '${formatDuration(slower * 60)} slower',
     if (routes.length > 1 && index == shortest) 'Shortest',
     if (driving) ...[
-      // Before the rest: the time it qualifies matters more than they do.
-      if (withoutTraffic) 'Without traffic',
       if (route.hasFerry) 'Ferry',
       if (!route.hasMotorway && routes.any((other) => other.hasMotorway))
         'No freeways',
@@ -183,12 +178,10 @@ String routeCaption(
   required bool driving,
   required UnitSystem units,
   bool tollOnProfile = false,
-  bool withoutTraffic = false,
 }) => routeFacts(
   routes,
   index,
   driving: driving,
   units: units,
   tollOnProfile: tollOnProfile,
-  withoutTraffic: withoutTraffic,
 ).join(' · ');

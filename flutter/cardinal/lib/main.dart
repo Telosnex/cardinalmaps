@@ -12,9 +12,7 @@ import 'package:sparkle/sparkle.dart';
 import 'carplay/car_link.dart';
 import 'carplay/car_screen.dart';
 import 'config.dart';
-import 'directions/premium_relay.dart';
 import 'directions/route_source.dart';
-import 'directions/traffic.dart';
 import 'geocoder/geocoder.dart';
 import 'geocoder/offline_geocoder.dart';
 import 'l10n/app_localizations.dart';
@@ -64,24 +62,14 @@ void main() {
   unawaited(entitlements.start());
   // Migrated from search's old Offline/Online choice first, then followed.
   final offlineMode = OfflineMode(store.settings);
-  final routes = TrafficRouteSource(
-    local: OfflineRouteSource(
-      offline.area,
-      settings: store.settings,
-      used: (shape) => unawaited(
-        offline.downloads.then(
-          (d) => d?.touchRoute([for (final p in shape) GeoPoint(p.lat, p.lng)]),
-        ),
+  final routes = OfflineRouteSource(
+    offline.area,
+    settings: store.settings,
+    used: (shape) => unawaited(
+      offline.downloads.then(
+        (d) => d?.touchRoute([for (final p in shape) GeoPoint(p.lat, p.lng)]),
       ),
     ),
-    entitlements: entitlements,
-    relay: premiumRelayUrl.isEmpty
-        ? null
-        : PremiumRelay.withSettings(
-            Uri.parse(premiumRelayUrl),
-            settings: store.settings,
-          ),
-    offlineMode: offlineMode,
   );
   late final NavigationController navigation;
   navigation = NavigationController(

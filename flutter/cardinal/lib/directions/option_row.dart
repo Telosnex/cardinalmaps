@@ -421,13 +421,8 @@ class OptionRow extends StatelessWidget {
     required this.now,
     required this.metrics,
     required this.onTap,
-    this.withoutTraffic = false,
     this.scrub,
   });
-
-  /// Whether the routes are the device's in place of traffic-aware ones: the caption
-  /// says so, in its own line's room.
-  final bool withoutTraffic;
 
   /// The routes of the list, and which of them this row is.
   final List<DirectionsRoute> routes;
@@ -461,13 +456,7 @@ class OptionRow extends StatelessWidget {
     final arrival = routeArrival(context, route, now);
     final name = routeName(AppLocalizations.of(context), route);
     // All of them, for screen readers, which aren't shown the profile's "Toll".
-    final facts = routeFacts(
-      routes,
-      index,
-      driving: driving,
-      units: units,
-      withoutTraffic: withoutTraffic,
-    );
+    final facts = routeFacts(routes, index, driving: driving, units: units);
     final tones = profileTones(scheme);
     // One line of its own width, shrunk to fit rather than cut off.
     Widget whole(String text, {required double height, Alignment? alignment}) =>
@@ -535,7 +524,6 @@ class OptionRow extends StatelessWidget {
                 driving: driving,
                 units: units,
                 tollOnProfile: tolls.isNotEmpty,
-                withoutTraffic: withoutTraffic,
               );
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -760,13 +748,9 @@ class OptionList extends StatefulWidget {
     required this.opening,
     required this.reveal,
     required this.onSelect,
-    this.withoutTraffic = false,
     this.group,
     this.scrub,
   });
-
-  /// Whether [routes] are the device's in place of traffic-aware ones.
-  final bool withoutTraffic;
 
   /// How many rows stand for routes on their way.
   static const placeholders = 3;
@@ -881,7 +865,6 @@ class _OptionListState extends State<OptionList>
       scale: scale,
       selected: index == widget.selected,
       driving: widget.driving,
-      withoutTraffic: widget.withoutTraffic,
       units: widget.units,
       now: widget.now,
       metrics: metrics,
