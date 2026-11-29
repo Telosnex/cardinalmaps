@@ -1,18 +1,23 @@
 //! Tiles from a tile server: a TileJSON URL, whose `tiles` template says where each tile
 //! is. Responses go through a [`DiskCache`], tiles as the server sent them (usually
 //! gzipped), so a tile is fetched once and later revalidated with its ETag. A response
-//! the server marks `Cache-Control: no-store` isn't cached.
+//! the server marks `Cache-Control: no-store` isn't cached, and a server's responses may
+//! be kept only as long as HTTP says ([`Keeping`]).
+//!
+//! URLs may carry an API key in their query (`?api_key=…`), so none is logged or put in
+//! an error as it is: [`redact`] hides the values of such parameters.
 //!
 //! A server can be opened at once ([`TileServer::open`]), or on demand
 //! ([`TileServer::deferred`]): then nothing is asked of it until its TileJSON is first
 //! wanted ([`TileServer::open_in_background`]), so a source no layer draws costs no
 //! request, and one that can't be reached doesn't stop the map.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use sparkle::TileId;
@@ -24,6 +29,9 @@ use crate::mbtiles::{Metadata, TileFormat, decompress};
 
 /// Cached tiles older than this are drawn, then checked with the server.
 pub const REVALIDATE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a response may be kept under [`Keeping::AsHttpAllows`] when its headers
+/// don't say.
+pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Responses bigger than this are refused.
 const MAX_BODY: u64 = 64 << 20;
 /// The wait before trying a deferred server's TileJSON again, doubling with each failure
@@ -60,6 +68,20 @@ pub enum Fetched {
     Unchanged,
 }
 
+/// How long a server's responses may be kept in the tile cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keeping {
+    /// Until evicted: revalidated after [`REVALIDATE_AFTER`], and, offline, drawn
+    /// however old.
+    UntilEvicted,
+    /// No longer than the response's `Cache-Control: max-age` (less its `Age`) or
+    /// `Expires` allows, or [`DEFAULT_LIFETIME`] if it says neither; then it's neither
+    /// drawn nor kept, online or off, until fetched again. A response that may not be
+    /// reused (`no-store`, `no-cache`, `max-age=0`) isn't stored. A 304 sets the
+    /// lifetime anew, from its own headers.
+    AsHttpAllows,
+}
+
 /// What a server's TileJSON says.
 #[derive(Debug, Clone)]
 pub struct TileJson {
@@ -91,7 +113,10 @@ struct Opening {
 
 pub struct TileServer {
     /// The TileJSON's URL.
-    pub url: String,
+    url: String,
+    /// It, [`redact`]ed, for logs and errors.
+    pub name: String,
+    keeping: Keeping,
     /// The format assumed if the TileJSON doesn't name one.
     format: TileFormat,
     resolved: OnceLock<Resolved>,
@@ -116,9 +141,10 @@ impl TileServer {
         agent: Agent,
         cache: Arc<DiskCache>,
         format: TileFormat,
+        keeping: Keeping,
         offline: bool,
     ) -> Result<(Self, Metadata)> {
-        let server = Self::deferred(url, agent, cache, format, offline);
+        let server = Self::deferred(url, agent, cache, format, keeping, offline);
         let metadata = server.resolve()?.tile_json.metadata.clone();
         Ok((server, metadata))
     }
@@ -130,10 +156,13 @@ impl TileServer {
         agent: Agent,
         cache: Arc<DiskCache>,
         format: TileFormat,
+        keeping: Keeping,
         offline: bool,
     ) -> Self {
         Self {
             url: url.to_owned(),
+            name: redact(url).into_owned(),
+            keeping,
             format,
             resolved: OnceLock::new(),
             opening: Mutex::default(),
@@ -167,9 +196,10 @@ impl TileServer {
                 body: Some(body),
                 etag,
                 store,
+                lifetime,
             }) => {
-                if store {
-                    self.cache.put(url, Some(&body), etag.as_deref())?;
+                if let Some(kept) = self.kept(store, lifetime) {
+                    self.cache.put(url, Some(&body), etag.as_deref(), kept)?;
                 }
                 body
             }
@@ -182,15 +212,15 @@ impl TileServer {
                     data: Some(body), ..
                 }) = self.cache.get(url)?
                 else {
-                    return Err(err.context(format!("fetching {url}")));
+                    return Err(err.context(format!("fetching {}", self.name)));
                 };
                 if !offline {
-                    log::warn!("{url}: {err:#}; using the cached TileJSON");
+                    log::warn!("{}: {err:#}; using the cached TileJSON", self.name);
                 }
                 body
             }
         };
-        let resolved = parse_tile_json(url, &decompress(text)?, self.format)?;
+        let resolved = parse_tile_json(&self.name, &decompress(text)?, self.format)?;
         Ok(self.resolved.get_or_init(|| resolved))
     }
 
@@ -231,7 +261,7 @@ impl TileServer {
                 match result {
                     Ok(tile_json) => {
                         if server.unreachable.swap(false, Ordering::Relaxed) {
-                            log::info!("{}: reachable again", server.url);
+                            log::info!("{}: reachable again", server.name);
                         }
                         opened(&tile_json);
                     }
@@ -243,7 +273,7 @@ impl TileServer {
                 }
             });
         if let Err(err) = spawned {
-            log::warn!("{}: {err}", self.url);
+            log::warn!("{}: {err}", self.name);
             self.opening.lock().unwrap().in_flight = false;
         }
     }
@@ -253,7 +283,7 @@ impl TileServer {
         let resolved = self
             .resolved
             .get()
-            .with_context(|| format!("{}: TileJSON not read yet", self.url))?;
+            .with_context(|| format!("{}: TileJSON not read yet", self.name))?;
         let y = if resolved.tms {
             (1u32 << id.z) - 1 - id.y
         } else {
@@ -309,41 +339,66 @@ impl TileServer {
             body,
             etag,
             store,
+            lifetime,
         } = match result {
             Ok(response) => {
                 if self.unreachable.swap(false, Ordering::Relaxed) {
-                    log::info!("{}: reachable again", self.url);
+                    log::info!("{}: reachable again", self.name);
                 }
                 response
             }
             Err(err) => {
                 if !self.unreachable.swap(true, Ordering::Relaxed) {
-                    log::warn!("{}: {err:#}; retrying", self.url);
+                    log::warn!("{}: {err:#}; retrying", self.name);
                 }
-                return Err(err.context(url));
+                return Err(err.context(redact(&url).into_owned()));
             }
         };
+        let kept = self.kept(store, lifetime);
         Ok(match (status, body) {
             (StatusCode::OK, Some(body)) => {
-                if store {
-                    self.cache.put(&url, Some(&body), etag.as_deref())?;
+                if let Some(kept) = kept {
+                    self.cache.put(&url, Some(&body), etag.as_deref(), kept)?;
                 }
                 Fetched::Tile(body)
             }
             (StatusCode::NOT_MODIFIED, _) => {
-                self.cache.revalidated(&url)?;
+                let lifetime = match (kept, self.keeping) {
+                    (Some(kept), _) => kept,
+                    (None, Keeping::UntilEvicted) => None,
+                    // It may no longer be kept: expired now, so the next lookup drops it.
+                    (None, Keeping::AsHttpAllows) => Some(Duration::ZERO),
+                };
+                self.cache.revalidated(&url, lifetime)?;
                 Fetched::Unchanged
             }
             (StatusCode::NO_CONTENT | StatusCode::NOT_FOUND, _) => {
-                self.cache.put(&url, None, None)?;
+                if let Some(kept) = kept {
+                    self.cache.put(&url, None, None, kept)?;
+                }
                 Fetched::Empty
             }
             (status, _) => {
                 // Not cached: it may be fixed by the next run.
-                log::warn!("{url}: HTTP {status}");
+                log::warn!("{}: HTTP {status}", redact(&url));
                 Fetched::Empty
             }
         })
+    }
+
+    /// Whether a response may be stored, and if so for how long (`Some(None)`: until
+    /// evicted), given whether it allows storing and the lifetime its headers give.
+    fn kept(&self, store: bool, lifetime: Option<Duration>) -> Option<Option<Duration>> {
+        if !store {
+            return None;
+        }
+        match self.keeping {
+            Keeping::UntilEvicted => Some(None),
+            Keeping::AsHttpAllows => {
+                let lifetime = lifetime.unwrap_or(DEFAULT_LIFETIME);
+                (!lifetime.is_zero()).then_some(Some(lifetime))
+            }
+        }
     }
 
     /// Note that `id` is being revalidated. False if it already is.
@@ -364,36 +419,49 @@ struct Response {
     etag: Option<String>,
     /// Whether it may be cached: not if its `Cache-Control` says `no-store`.
     store: bool,
+    /// How long it may be reused, if its headers say ([`lifetime`]).
+    lifetime: Option<Duration>,
 }
 
-/// `GET url`, conditional on `etag`.
+/// `GET url`, conditional on `etag`. Its errors don't hold the URL's secrets.
 fn get(agent: &Agent, url: &str, etag: Option<&str>) -> Result<Response> {
+    // ureq's errors may quote the URL (`bad uri: …`).
+    let hide = |err: ureq::Error| anyhow!("{}", redact(&err.to_string()));
     // Without ureq's gzip feature, gzipped bodies arrive as they are, which is how the
     // cache keeps them.
     let mut request = agent.get(url).header("Accept-Encoding", "gzip");
     if let Some(etag) = etag {
         request = request.header("If-None-Match", etag);
     }
-    let mut response = request.call()?;
+    let mut response = request.call().map_err(hide)?;
     let status = response.status();
-    let etag = response
-        .headers()
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let store = !response
-        .headers()
+    let headers = response.headers();
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let etag = header("etag").map(str::to_owned);
+    let cache_control: Vec<&str> = headers
         .get_all("cache-control")
         .iter()
         .filter_map(|v| v.to_str().ok())
-        .any(says_no_store);
+        .collect();
+    let store = !cache_control.iter().any(|v| says_no_store(v));
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let lifetime = lifetime(
+        &cache_control,
+        header("expires"),
+        header("date"),
+        header("age"),
+        now,
+    );
     let body = if status == StatusCode::OK {
         Some(
             response
                 .body_mut()
                 .with_config()
                 .limit(MAX_BODY)
-                .read_to_vec()?,
+                .read_to_vec()
+                .map_err(hide)?,
         )
     } else {
         None
@@ -403,7 +471,139 @@ fn get(agent: &Agent, url: &str, etag: Option<&str>) -> Result<Response> {
         body,
         etag,
         store,
+        lifetime,
     })
+}
+
+/// How long a response with these headers may be reused, as RFC 9111 (§4.2.1) has it
+/// for a private cache, less its `Age`: from `Cache-Control: max-age`, else `Expires`
+/// less `Date` (or `now`, seconds since the epoch). Zero if it may not be reused without
+/// asking again: `no-cache`, or an unreadable `max-age` or `Expires`, which count as in
+/// the past. `None` if the headers don't say.
+fn lifetime(
+    cache_control: &[&str],
+    expires: Option<&str>,
+    date: Option<&str>,
+    age: Option<&str>,
+    now: u64,
+) -> Option<Duration> {
+    let mut max_age = None;
+    for directive in cache_control.iter().flat_map(|v| v.split(',')) {
+        let (name, value) = directive.split_once('=').unwrap_or((directive, ""));
+        let name = name.trim();
+        if name.eq_ignore_ascii_case("no-cache") {
+            return Some(Duration::ZERO);
+        }
+        if name.eq_ignore_ascii_case("max-age") {
+            let seconds = value.trim().trim_matches('"').parse::<u64>().unwrap_or(0);
+            max_age = Some(max_age.map_or(seconds, |m: u64| m.min(seconds)));
+        }
+    }
+    let fresh_for = match (max_age, expires) {
+        (Some(seconds), _) => seconds,
+        (None, Some(expires)) => match http_date(expires) {
+            Some(expires) => expires.saturating_sub(date.and_then(http_date).unwrap_or(now)),
+            None => 0,
+        },
+        (None, None) => return None,
+    };
+    let age = age.and_then(|a| a.trim().parse::<u64>().ok()).unwrap_or(0);
+    Some(Duration::from_secs(fresh_for.saturating_sub(age)))
+}
+
+/// An HTTP date in its preferred form, `Sun, 06 Nov 1994 08:49:37 GMT`, as seconds since
+/// the epoch. The obsolete forms aren't read.
+fn http_date(text: &str) -> Option<u64> {
+    let (_, rest) = text.trim().split_once(", ")?;
+    let mut parts = rest.split(' ');
+    let day: u64 = parts.next()?.parse().ok()?;
+    let month = parts.next()?;
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    .iter()
+    .position(|m| *m == month)? as u64
+        + 1;
+    let year: u64 = parts.next()?.parse().ok()?;
+    let mut time = parts.next()?.split(':').map(|t| t.parse::<u64>().ok());
+    let (h, m, s) = (time.next()??, time.next()??, time.next()??);
+    if parts.next()? != "GMT" || parts.next().is_some() || !(1..=31).contains(&day) {
+        return None;
+    }
+    if year < 1970 || h > 23 || m > 59 || s > 60 {
+        return None;
+    }
+    // Days since the epoch of a proleptic Gregorian date (Howard Hinnant's
+    // `days_from_civil`).
+    let (y, mp) = match month {
+        1 | 2 => (year - 1, month + 9),
+        _ => (year, month - 3),
+    };
+    let era = y / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = (era * 146_097 + doe).checked_sub(719_468)?;
+    Some(days * 86_400 + h * 3600 + m * 60 + s)
+}
+
+/// `text` with the values of URL query parameters that look secret hidden: any whose
+/// name holds `key`, `token`, `secret`, `password` or `signature` (`api_key`,
+/// `access_token`, …), whatever its case. For URLs and messages that quote them, so that
+/// neither logs nor errors give away an API key.
+pub fn redact(text: &str) -> Cow<'_, str> {
+    const SECRET: [&str; 5] = ["key", "token", "secret", "password", "signature"];
+    const HIDDEN: &str = "***";
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if !matches!(bytes[i], b'?' | b'&') {
+            i += 1;
+            continue;
+        }
+        let name_start = i + 1;
+        let name_end = name_start
+            + bytes[name_start..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                .count();
+        if bytes.get(name_end) != Some(&b'=') {
+            i = name_end.max(i + 1);
+            continue;
+        }
+        let name = text[name_start..name_end].to_ascii_lowercase();
+        let value_start = name_end + 1;
+        let mut value_end = value_start
+            + bytes[value_start..]
+                .iter()
+                .take_while(|b| {
+                    !b.is_ascii_whitespace()
+                        && !matches!(b, b'&' | b'#' | b'"' | b'\'' | b'<' | b'>')
+                })
+                .count();
+        // Punctuation after a URL in a message (`…?api_key=x: HTTP 500`) isn't its value.
+        while value_end > value_start
+            && matches!(
+                bytes[value_end - 1],
+                b':' | b';' | b',' | b'.' | b')' | b']'
+            )
+        {
+            value_end -= 1;
+        }
+        if SECRET.iter().any(|s| name.contains(s)) && value_end > value_start {
+            out.push_str(&text[copied..value_start]);
+            out.push_str(HIDDEN);
+            copied = value_end;
+        }
+        i = value_end.max(i + 1);
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[copied..]);
+    Cow::Owned(out)
 }
 
 /// Whether a `Cache-Control` value has the `no-store` directive.
@@ -451,6 +651,14 @@ fn parse_tile_json(url: &str, text: &[u8], format: TileFormat) -> Result<Resolve
             tile_size: json["tileSize"].as_u64().map(|s| s as u32),
         },
     })
+}
+
+/// What the TileJSON `text` says, for tests elsewhere.
+#[cfg(test)]
+pub(crate) fn read_tile_json(text: &str) -> TileJson {
+    parse_tile_json("test", text.as_bytes(), TileFormat::Image)
+        .unwrap()
+        .tile_json
 }
 
 /// The tile format a tile URL template's extension names (`…/{z}/{x}/{y}.mlt`), if any.
@@ -552,34 +760,55 @@ mod tests {
         }
     }
 
-    /// A server as the premium relay is: TileJSON at `/satellite.json`, a tile at
-    /// `/satellite/3/1/2` that may be cached a day, and one at `/satellite/3/2/2` that
-    /// mustn't be stored. The tiles are a few bytes, not imagery.
-    fn relay() -> MockServer {
+    /// The synthetic API key the imagery server's URLs carry.
+    const KEY: &str = "SYNTHETIC-KEY-0000";
+
+    /// A server shaped as Stadia Maps' imagery is: its TileJSON at
+    /// `/data/imagery.json?api_key=…`, as theirs is (no `tileSize`; the tiles are 512
+    /// pixels), with tiles at `/data/imagery/{z}/{x}/{y}.jpg?api_key=…`: one that may be
+    /// cached a day (3/1/2), one that mustn't be stored (3/2/2), one without caching
+    /// headers (3/3/2), one that mayn't be reused (3/4/2), and one the server fails at
+    /// (3/5/2). The tiles are a few bytes, not imagery.
+    fn imagery() -> MockServer {
         MockServer::start(|base| {
             let tile_json = serde_json::json!({
-                "tilejson": "3.0.0", "scheme": "xyz", "tileSize": 512,
-                "minzoom": 0, "maxzoom": 18,
-                "attribution": "© Stadia Maps © Synthetic",
-                "tiles": [format!("{base}/satellite/{{z}}/{{x}}/{{y}}")],
+                "tilejson": "3.0.0",
+                "tiles": [format!("{base}/data/imagery/{{z}}/{{x}}/{{y}}.jpg?api_key={KEY}")],
+                "attribution": STADIA_ATTRIBUTION,
+                "bounds": [-180, -85.05, 180, 85.05],
+                "center": [0, 0, 0],
+                "maxzoom": 18,
+                "minzoom": 0,
+                "name": "imagery",
+                "scheme": "xyz",
             });
             let tile = vec![0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
             let header = |v: &str| vec![("Cache-Control".to_owned(), v.to_owned())];
+            let at = |xy: &str| format!("/data/imagery/3/{xy}/2.jpg?api_key={KEY}");
             HashMap::from([
                 (
-                    "/satellite.json".to_owned(),
+                    format!("/data/imagery.json?api_key={KEY}"),
                     (200, Vec::new(), tile_json.to_string().into_bytes()),
                 ),
                 (
-                    "/satellite/3/1/2".to_owned(),
+                    at("1"),
                     (200, header("private, max-age=86400"), tile.clone()),
                 ),
-                (
-                    "/satellite/3/2/2".to_owned(),
-                    (200, header("no-store"), tile),
-                ),
+                (at("2"), (200, header("no-store"), tile.clone())),
+                (at("3"), (200, Vec::new(), tile.clone())),
+                (at("4"), (200, header("public, no-cache"), tile)),
+                (at("5"), (500, Vec::new(), Vec::new())),
             ])
         })
+    }
+
+    /// Stadia Maps' imagery attribution, as its TileJSON gives it.
+    const STADIA_ATTRIBUTION: &str = "<a href=\"https://stadiamaps.com/attribution/\" \
+        target=\"_blank\">&copy; Stadia Maps</a> &copy; CNES, Distribution Airbus DS, \
+        &copy; Airbus DS, &copy; PlanetObserver (Contains Copernicus Data)";
+
+    fn tile_json_url(server: &MockServer) -> String {
+        format!("{}/data/imagery.json?api_key={KEY}", server.base)
     }
 
     fn settle() {
@@ -592,28 +821,27 @@ mod tests {
             agent("Cardinal/0.3.0"),
             cache,
             TileFormat::Image,
+            Keeping::AsHttpAllows,
             offline,
         ))
     }
 
     #[test]
     fn a_deferred_server_asks_nothing_until_opened_then_reads_its_tile_json() {
-        let relay = relay();
+        let imagery = imagery();
         let cache = Arc::new(DiskCache::open(None, 1 << 20).unwrap());
-        let server = deferred(&format!("{}/satellite.json", relay.base), false, cache);
+        let server = deferred(&tile_json_url(&imagery), false, cache);
         settle();
-        assert!(relay.paths().is_empty(), "{:?}", relay.paths());
+        assert!(imagery.paths().is_empty(), "{:?}", imagery.paths());
         assert!(server.tile_json().is_none());
         assert!(server.cached(TileId::new(3, 1, 2)).unwrap().is_none());
 
         let (tx, rx) = mpsc::channel();
         server.open_in_background(move |t| tx.send(t.clone()).unwrap());
         let tile_json = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert_eq!(
-            tile_json.attribution.as_deref(),
-            Some("© Stadia Maps © Synthetic")
-        );
-        assert_eq!(tile_json.tile_size, Some(512));
+        assert_eq!(tile_json.attribution.as_deref(), Some(STADIA_ATTRIBUTION));
+        // Stadia's TileJSON doesn't say: the style's source does (`MapSource::opened`).
+        assert_eq!(tile_json.tile_size, None);
         assert_eq!(
             (tile_json.metadata.min_zoom, tile_json.metadata.max_zoom),
             (0, 18)
@@ -626,17 +854,23 @@ mod tests {
             Fetched::Tile(_)
         ));
         settle();
-        let requests = relay.requests.lock().unwrap().clone();
+        let requests = imagery.requests.lock().unwrap().clone();
         let paths: Vec<&str> = requests.iter().map(|(p, _)| p.as_str()).collect();
-        assert_eq!(paths, ["/satellite.json", "/satellite/3/1/2"]);
+        assert_eq!(
+            paths,
+            [
+                format!("/data/imagery.json?api_key={KEY}"),
+                format!("/data/imagery/3/1/2.jpg?api_key={KEY}"),
+            ]
+        );
         assert!(requests.iter().all(|(_, agent)| agent == "Cardinal/0.3.0"));
     }
 
     #[test]
     fn a_tile_marked_no_store_is_not_cached() {
-        let relay = relay();
+        let imagery = imagery();
         let cache = Arc::new(DiskCache::open(None, 1 << 20).unwrap());
-        let server = deferred(&format!("{}/satellite.json", relay.base), false, cache);
+        let server = deferred(&tile_json_url(&imagery), false, cache);
         let kept = TileId::new(3, 1, 2);
         let not_kept = TileId::new(3, 2, 2);
         assert!(matches!(
@@ -653,8 +887,8 @@ mod tests {
 
     #[test]
     fn offline_a_deferred_server_reads_only_the_cache_and_waits_quietly() {
-        let relay = relay();
-        let url = format!("{}/satellite.json", relay.base);
+        let imagery = imagery();
+        let url = tile_json_url(&imagery);
         let cache = Arc::new(DiskCache::open(None, 1 << 20).unwrap());
         let server = deferred(&url, true, cache.clone());
         let (tx, rx) = mpsc::channel();
@@ -664,7 +898,7 @@ mod tests {
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
         server.open_in_background(|_| panic!("tried during its backoff"));
         settle();
-        assert!(relay.paths().is_empty(), "{:?}", relay.paths());
+        assert!(imagery.paths().is_empty(), "{:?}", imagery.paths());
         assert!(server.fetch(TileId::new(3, 1, 2), None).is_err());
 
         // Online again, it's tried at once.
@@ -673,14 +907,14 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
 
         // Another, offline, takes the cached TileJSON without asking.
-        let before = relay.paths().len();
+        let before = imagery.paths().len();
         let again = deferred(&url, true, cache);
         let (tx, rx) = mpsc::channel();
         again.open_in_background(move |t| tx.send(t.clone()).unwrap());
         let tile_json = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert_eq!(tile_json.tile_size, Some(512));
+        assert_eq!(tile_json.metadata.max_zoom, 18);
         settle();
-        assert_eq!(relay.paths().len(), before);
+        assert_eq!(imagery.paths().len(), before);
     }
 
     #[test]
@@ -688,5 +922,238 @@ mod tests {
         assert!(says_no_store("no-store"));
         assert!(says_no_store("private, No-Store"));
         assert!(!says_no_store("private, max-age=86400"));
+    }
+
+    #[test]
+    fn imagery_is_kept_only_as_long_as_http_allows() {
+        let imagery = imagery();
+        let cache = Arc::new(DiskCache::open(None, 1 << 20).unwrap());
+        let server = deferred(&tile_json_url(&imagery), false, cache.clone());
+        for x in 1..=4 {
+            assert!(matches!(
+                server.fetch(TileId::new(3, x, 2), None).unwrap(),
+                Fetched::Tile(_)
+            ));
+        }
+        let expires_in = |x: u32| {
+            let url = server.tile_url(TileId::new(3, x, 2)).unwrap();
+            cache.expires_in(&url).map(|e| e.map(|d| d.as_secs()))
+        };
+        // `max-age` says a day; nothing says a week; `no-store` and `no-cache` aren't kept.
+        assert!(matches!(expires_in(1), Some(Some(86_398..=86_400))));
+        let week = DEFAULT_LIFETIME.as_secs();
+        assert!(matches!(expires_in(3), Some(Some(s)) if s + 2 >= week && s <= week));
+        assert_eq!(expires_in(2), None);
+        assert_eq!(expires_in(4), None);
+        // The TileJSON too: it says nothing, so a week.
+        let tile_json = cache.expires_in(&tile_json_url(&imagery)).unwrap().unwrap();
+        assert!(tile_json.as_secs() + 2 >= week);
+
+        // Our own tiles are kept until evicted.
+        let ours = TileServer::deferred(
+            &tile_json_url(&imagery),
+            agent("Cardinal/0.3.0"),
+            Arc::new(DiskCache::open(None, 1 << 20).unwrap()),
+            TileFormat::Image,
+            Keeping::UntilEvicted,
+            false,
+        );
+        ours.fetch(TileId::new(3, 3, 2), None).unwrap();
+        let url = ours.tile_url(TileId::new(3, 3, 2)).unwrap();
+        assert_eq!(ours.cache.expires_in(&url), Some(None));
+    }
+
+    #[test]
+    fn the_lifetime_is_http_s() {
+        let now = 784_111_777; // Sun, 06 Nov 1994 08:49:37 GMT
+        let date = Some("Sun, 06 Nov 1994 08:49:37 GMT");
+        let secs = |s: u64| Some(Duration::from_secs(s));
+        assert_eq!(
+            lifetime(&["private, max-age=86400"], None, None, None, now),
+            secs(86_400)
+        );
+        // Less its age; the smaller `max-age` if there are two.
+        assert_eq!(
+            lifetime(&["max-age=600"], None, None, Some("100"), now),
+            secs(500)
+        );
+        assert_eq!(
+            lifetime(&["max-age=600", "max-age=60"], None, None, None, now),
+            secs(60)
+        );
+        assert_eq!(
+            lifetime(&["max-age=60"], None, None, Some("600"), now),
+            secs(0)
+        );
+        // `max-age` wins over `Expires`.
+        let tomorrow = Some("Mon, 07 Nov 1994 08:49:37 GMT");
+        assert_eq!(lifetime(&["max-age=5"], tomorrow, date, None, now), secs(5));
+        assert_eq!(lifetime(&[], tomorrow, date, None, now), secs(86_400));
+        assert_eq!(lifetime(&[], tomorrow, None, None, now), secs(86_400));
+        // Unreadable or past dates, `no-cache` and a bad `max-age` mean it's stale already.
+        assert_eq!(lifetime(&[], Some("0"), date, None, now), secs(0));
+        assert_eq!(
+            lifetime(&[], Some("Sat, 05 Nov 1994 08:49:37 GMT"), date, None, now),
+            secs(0)
+        );
+        assert_eq!(
+            lifetime(&["public, no-cache"], None, None, None, now),
+            secs(0)
+        );
+        assert_eq!(lifetime(&["max-age=soon"], None, None, None, now), secs(0));
+        // Saying nothing leaves it to the caller.
+        assert_eq!(lifetime(&["private"], None, date, Some("5"), now), None);
+        assert_eq!(lifetime(&[], None, None, None, now), None);
+    }
+
+    #[test]
+    fn http_dates() {
+        assert_eq!(
+            http_date("Sun, 06 Nov 1994 08:49:37 GMT"),
+            Some(784_111_777)
+        );
+        assert_eq!(http_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(
+            http_date("Sat, 28 Nov 2026 12:00:00 GMT"),
+            Some(1_795_867_200)
+        );
+        assert_eq!(
+            http_date("Tue, 29 Feb 2028 00:00:00 GMT"),
+            Some(1_835_395_200)
+        );
+        assert_eq!(http_date("Sunday, 06-Nov-94 08:49:37 GMT"), None);
+        assert_eq!(http_date("Sun Nov  6 08:49:37 1994"), None);
+        assert_eq!(http_date("Sun, 06 Nov 1994 08:49:37 PST"), None);
+        assert_eq!(http_date("0"), None);
+    }
+
+    #[test]
+    fn secrets_in_urls_are_redacted() {
+        let cases = [
+            (
+                "https://tiles.stadiamaps.com/data/imagery.json?api_key=0123-abcd",
+                "https://tiles.stadiamaps.com/data/imagery.json?api_key=***",
+            ),
+            (
+                "https://x.org/t/{z}/{x}/{y}.jpg?api_key=k1&lang=en: HTTP 500",
+                "https://x.org/t/{z}/{x}/{y}.jpg?api_key=***&lang=en: HTTP 500",
+            ),
+            (
+                "fetching https://x.org/a?style=1&key=abc&access_token=pk.ey.J9; retrying",
+                "fetching https://x.org/a?style=1&key=***&access_token=***; retrying",
+            ),
+            (
+                "bad uri: \"https://x.org/a?Token=T0K3N#frag\"",
+                "bad uri: \"https://x.org/a?Token=***#frag\"",
+            ),
+            (
+                "https://x.org/a?API_KEY=abc.",
+                "https://x.org/a?API_KEY=***.",
+            ),
+            (
+                "https://x.org/a?apikey=abc&x-amz-signature=s1",
+                "https://x.org/a?apikey=***&x-amz-signature=***",
+            ),
+        ];
+        for (text, redacted) in cases {
+            assert_eq!(redact(text), redacted);
+        }
+        for kept in [
+            "https://tiles.example.org/planet/{z}/{x}/{y}.mlt",
+            "https://x.org/a?lang=en&size=512",
+            "https://x.org/a?api_key=",
+            "a & b ? c",
+        ] {
+            assert!(
+                matches!(redact(kept), Cow::Borrowed(t) if t == kept),
+                "{kept}"
+            );
+        }
+    }
+
+    /// Every log record of this process's tests, formatted.
+    fn logged() -> &'static Mutex<Vec<String>> {
+        static LOGGED: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+        struct Capture;
+        impl log::Log for Capture {
+            fn enabled(&self, _: &log::Metadata) -> bool {
+                true
+            }
+            fn log(&self, record: &log::Record) {
+                let line = format!("{} {}: {}", record.level(), record.target(), record.args());
+                logged().lock().unwrap().push(line);
+            }
+            fn flush(&self) {}
+        }
+        let logged = LOGGED.get_or_init(Mutex::default);
+        static INSTALLED: OnceLock<()> = OnceLock::new();
+        INSTALLED.get_or_init(|| {
+            log::set_logger(&Capture).unwrap();
+            // As verbose as sparkle's own logs get; ureq shows a URL's path and query
+            // only at trace.
+            log::set_max_level(log::LevelFilter::Debug);
+        });
+        logged
+    }
+
+    #[test]
+    fn the_api_key_is_never_logged_or_put_in_an_error() {
+        let logged = logged();
+        let imagery = imagery();
+        let cache = Arc::new(DiskCache::open(None, 1 << 20).unwrap());
+        let server = deferred(&tile_json_url(&imagery), false, cache.clone());
+        assert!(!server.name.contains(KEY), "{}", server.name);
+        let mut errors = Vec::new();
+        // The server failing a tile, retried; then answering again.
+        for x in [5, 5, 1] {
+            if let Err(err) = server.fetch(TileId::new(3, x, 2), None) {
+                errors.push(format!("{err:#} {err:?}"));
+            }
+        }
+        // A TileJSON that isn't there, and a server that can't be reached, opened in the
+        // background (and logged there) and at once.
+        let missing = format!("{}/data/missing.json?api_key={KEY}", imagery.base);
+        let gone = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            drop(listener);
+            format!("http://127.0.0.1:{port}/data/imagery.json?api_key={KEY}")
+        };
+        for url in [
+            &missing,
+            &gone,
+            &"http://bad uri/?api_key=SYNTHETIC-KEY-0000".to_owned(),
+        ] {
+            let server = deferred(url, false, cache.clone());
+            server.open_in_background(|_| {});
+            if let Err(err) = server.fetch(TileId::new(3, 1, 2), None) {
+                errors.push(format!("{err:#} {err:?}"));
+            }
+            match TileServer::open(
+                url,
+                agent("Cardinal/0.3.0"),
+                cache.clone(),
+                TileFormat::Image,
+                Keeping::AsHttpAllows,
+                false,
+            ) {
+                Ok(_) => panic!("{url} opened"),
+                Err(err) => errors.push(format!("{err:#} {err:?}")),
+            }
+        }
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(errors.len(), 8, "{errors:#?}");
+        for error in &errors {
+            assert!(!error.contains(KEY), "{error}");
+            assert!(error.contains("api_key=***"), "{error}");
+        }
+        let logged = logged.lock().unwrap();
+        assert!(
+            logged.iter().any(|l| l.contains("api_key=***")),
+            "{logged:#?}"
+        );
+        for line in logged.iter() {
+            assert!(!line.contains(KEY), "{line}");
+        }
     }
 }

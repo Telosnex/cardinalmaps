@@ -614,7 +614,9 @@ impl Worker<'_> {
                     fetcher.fetch(FetchJob::new(request, zoom, server.clone()));
                     return Ok(Loaded::Fetching);
                 };
-                // Offline, the cached tile stands however old it is.
+                // Offline, the cached tile stands however old it is, unless its server's
+                // responses expire (`Keeping::AsHttpAllows`): then an expired one isn't
+                // cached at all.
                 if cached.age > REVALIDATE_AFTER
                     && !server.offline()
                     && server.start_revalidating(id)

@@ -24,7 +24,7 @@ use sparkle::{ProcessedTile, Style, TileId};
 
 use crate::camera::{Camera, MAX_ZOOM, Placement, ZoomRounding};
 use crate::loader::{SourceTile, Tier, TileLoader, TileMessage};
-use crate::remote::TileJson;
+use crate::remote::{Keeping, TileJson};
 
 /// How many levels up to look for a loaded tile to show while a tile is loading.
 const MAX_FALLBACK_LEVELS: u8 = 8;
@@ -149,6 +149,17 @@ impl MapSource {
 /// (`raster-dem`) are.
 pub fn looks_ahead(source: Option<&Source>) -> bool {
     !matches!(source, Some(Source::Raster(_)))
+}
+
+/// How long the tile cache may keep the responses of `source`'s server. Raster imagery
+/// as long as HTTP allows, or a week if it doesn't say: providers' terms allow caching
+/// only that long (Stadia Maps', for one), and offline as well as online. Vector tiles
+/// and elevation, our own, until evicted, so that offline mode can draw what was seen.
+pub fn keeping(source: Option<&Source>) -> Keeping {
+    match source {
+        Some(Source::Raster(_)) => Keeping::AsHttpAllows,
+        _ => Keeping::UntilEvicted,
+    }
 }
 
 /// How the tile zoom of `source` follows the view's zoom. Raster imagery rounds, as in
@@ -1550,6 +1561,67 @@ mod tests {
                     map_source.tile_size,
                     rounding,
                 );
+                assert!(tiles.iter().all(|t| t.z == z), "{zoom}: {tiles:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn stadias_imagery_without_a_tile_size_takes_512_pixel_tiles_rounded() {
+        // As Stadia Maps' imagery TileJSON is (key and host synthetic): no tileSize.
+        let tile_json = crate::remote::read_tile_json(
+            r#"{"tilejson":"3.0.0","tiles":["https://imagery.example.org/data/imagery/{z}/{x}/{y}.jpg?api_key=SYNTHETIC"],"attribution":"<a href=\"https://stadiamaps.com/attribution/\" target=\"_blank\">&copy; Stadia Maps</a> &copy; CNES, Distribution Airbus DS, &copy; Airbus DS, &copy; PlanetObserver (Contains Copernicus Data)","bounds":[-180,-85.05,180,85.05],"center":[0,0,0],"maxzoom":18,"minzoom":0,"name":"imagery","scheme":"xyz"}"#,
+        );
+        assert_eq!(tile_json.tile_size, None);
+        // The app's Satellite style, as `tool/satellite_style.dart` makes it, which says
+        // 512; and a style that doesn't, where the style spec's default does.
+        let satellite: serde_json::Value = serde_json::from_str(include_str!(
+            "../../sparkle_harness/styles/cardinal-satellite.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            satellite["sources"]["satellite"],
+            serde_json::json!({"type": "raster", "tileSize": 512})
+        );
+        for source in [
+            satellite["sources"]["satellite"].clone(),
+            serde_json::json!({"type": "raster"}),
+        ] {
+            let style = Style::from_json(&serde_json::json!({"version": 8,
+                "sources": {"satellite": source},
+                "layers": [{"id": "imagery", "type": "raster", "source": "satellite"}]}))
+            .unwrap();
+            let mut map_source = MapSource {
+                id: "satellite".into(),
+                min_zoom: 0,
+                max_zoom: 22,
+                tile_size: style.source("satellite").unwrap().tile_size(),
+                bounds: None,
+                ready: false,
+                attribution: None,
+            };
+            map_source.opened(&tile_json, &style);
+            assert_eq!(map_source.tile_size, 512);
+            assert_eq!((map_source.min_zoom, map_source.max_zoom), (0, 18));
+            assert_eq!(
+                map_source.attribution.as_deref(),
+                tile_json.attribution.as_deref()
+            );
+            let rounding = zoom_rounding(style.source("satellite"));
+            assert_eq!(rounding, ZoomRounding::Round);
+            assert_eq!(keeping(style.source("satellite")), Keeping::AsHttpAllows);
+            let mut camera = Camera::new([800.0, 600.0], 1.0);
+            // Rounded, at 512 pixels: zoom 15.8 takes z16 (256 would take z17, floored
+            // z15); past z18 the deepest are magnified.
+            for (zoom, z) in [(15.8, 16), (15.3, 15), (18.7, 18)] {
+                camera.look_at(-122.33, 47.6, zoom);
+                let tiles = camera.covering_tiles(
+                    map_source.min_zoom,
+                    map_source.max_zoom,
+                    map_source.tile_size,
+                    rounding,
+                );
+                assert!(!tiles.is_empty());
                 assert!(tiles.iter().all(|t| t.z == z), "{zoom}: {tiles:?}");
             }
         }

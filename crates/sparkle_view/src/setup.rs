@@ -17,7 +17,7 @@ use crate::args::Args;
 use crate::cache::DiskCache;
 use crate::camera::{Camera, Padding};
 use crate::loader::SourceConfig;
-use crate::map::{MapSource, MapState, TileUploader};
+use crate::map::{MapSource, MapState, TileUploader, keeping};
 use crate::mbtiles::{MbTiles, Metadata, TileFormat};
 use crate::remote::{self, TileServer};
 
@@ -141,7 +141,8 @@ pub fn sources(
                     Some(Source::Raster(_) | Source::RasterDem(_)) => TileFormat::Image,
                     _ => TileFormat::Mvt,
                 };
-                match TileServer::open(url, agent, cache, format, args.offline) {
+                let keeping = keeping(style_source);
+                match TileServer::open(url, agent, cache, format, keeping, args.offline) {
                     Ok((server, metadata)) => (metadata, Some(Arc::new(server)), path.clone()),
                     // Offline with the TileJSON neither reachable nor cached (the cache
                     // may have been cleared): the local tiles, if they exist, describe
@@ -204,7 +205,7 @@ pub fn sources(
         let Some(url) = url.to_str().filter(|p| remote::is_url(p)) else {
             bail!(
                 "--tiles-on-demand {id}: {} isn't a TileJSON URL",
-                url.display()
+                remote::redact(&url.to_string_lossy())
             );
         };
         let (agent, cache) = http_client(&mut http, args)?;
@@ -213,8 +214,9 @@ pub fn sources(
             Some(Source::Raster(_) | Source::RasterDem(_)) => TileFormat::Image,
             _ => TileFormat::Mvt,
         };
-        let server = TileServer::deferred(url, agent, cache, format, args.offline);
-        log::info!("{id}: {url}, read once a layer draws from it");
+        let keeping = keeping(style_source);
+        let server = TileServer::deferred(url, agent, cache, format, keeping, args.offline);
+        log::info!("{id}: {}, read once a layer draws from it", server.name);
         map_sources.push(MapSource {
             id: id.clone(),
             min_zoom: 0,
