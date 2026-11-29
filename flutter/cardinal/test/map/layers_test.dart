@@ -190,8 +190,9 @@ void main() {
         'source': satelliteSource,
       });
       final sources = style['sources']! as Map<String, Object?>;
-      // Its tiles and attribution come from the relay's TileJSON, through sparkle.
-      expect(sources[satelliteSource], {'type': 'raster'});
+      // Its tiles and attribution come from the provider's TileJSON, through sparkle;
+      // their size from here, since Stadia Maps' TileJSON doesn't say.
+      expect(sources[satelliteSource], {'type': 'raster', 'tileSize': 512});
       // OpenStreetMap is still credited, by the vector source.
       expect(
         (sources['openmaptiles']! as Map)['attribution'],

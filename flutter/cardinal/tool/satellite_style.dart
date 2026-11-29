@@ -4,8 +4,9 @@
 //
 // Rerun it whenever the streets style changes. Satellite is imagery with our own roads
 // and labels on top (a hybrid): the imagery is a raster layer at the bottom, from the
-// `satellite` source, whose tiles and attribution the app gives sparkle from the relay's
-// TileJSON (`--tiles-on-demand`). Over it, from the streets style's own layers:
+// `satellite` source, whose tiles and attribution the app gives sparkle from the imagery
+// provider's TileJSON (`--tiles-on-demand`, `CARDINAL_SATELLITE_TILEJSON`). Over it,
+// from the streets style's own layers:
 //
 // - roads as thin, semi-transparent lines, with no casings, fills, buildings or
 //   landcover;
@@ -170,9 +171,12 @@ void satellite(Map<String, Object?> style) {
   final sources = style['sources'] as Map<String, Object?>;
   final used = {for (final l in layers) l['source']};
   sources.removeWhere((id, _) => !used.contains(id));
-  // The app gives its tiles from the relay's TileJSON, which also says their size, zoom
-  // range and attribution, so a change of imagery provider needs no change here.
-  sources[satelliteSource] = {'type': 'raster'};
+  // The app gives its tiles from the provider's TileJSON, which also says their zoom
+  // range and attribution, and may say their size. Stadia Maps' doesn't, and its tiles
+  // are 512 pixels, so the style says so rather than leave it to the default (also 512,
+  // in the style spec and in sparkle): taken as 256, every view would ask for four
+  // times the tiles, a zoom deeper. A TileJSON that does say wins.
+  sources[satelliteSource] = {'type': 'raster', 'tileSize': 512};
 }
 
 /// How a road layer is drawn, if it's one kept.
