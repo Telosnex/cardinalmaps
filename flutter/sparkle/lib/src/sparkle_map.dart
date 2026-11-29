@@ -15,8 +15,7 @@ import 'package:flutter/foundation.dart'
         ValueNotifier,
         defaultTargetPlatform,
         immutable,
-        listEquals,
-        visibleForTesting;
+        listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -243,15 +242,6 @@ class SparkleMapController {
   /// scroll, a trackpad pan or a key. Programmatic camera moves don't count.
   Listenable get touched => _touched;
   final _touched = _Touched();
-
-  /// Sets [attributions] as a style would, for tests without a map.
-  @visibleForTesting
-  void debugSetAttributions(List<String> credits) =>
-      _attributions.value = credits;
-
-  /// Notifies [touched] as a gesture would, for tests without a map.
-  @visibleForTesting
-  void debugTouch() => _touched.touched();
 
   /// Notifies its listeners on each frame that shows the camera somewhere new.
   Listenable get cameraMoved => _cameraMoved;

@@ -109,12 +109,9 @@ What that means:
 
 While
 Satellite is shown, the attribution control shows the TileJSON's attribution ("©
-Stadia Maps © CNES, Distribution Airbus DS, …", as given) beside OpenStreetMap's, opens
-again when it arrives, and while Satellite is shown collapses to one line rather than
-the ⓘ: "© OpenStreetMap · © Stadia Maps © CNES, …", cut off at its end, since the
-imagery's credit must stay visible. Stadia's credit is a link ("© Stadia Maps", to
-their attribution page) and text; the link is kept. Tapping the line opens the full
-credits. A provider that can't be reached is tried again, backing off, without stopping
+Stadia Maps © CNES, Distribution Airbus DS, …", as given, its "© Stadia Maps" linked
+to their attribution page) beside OpenStreetMap's. It opens again when it arrives and
+collapses to the ⓘ on the next touch, as on the other styles. A provider that can't be reached is tried again, backing off, without stopping
 the map.
 
 The imagery provider's terms forbid storing imagery for offline use and harvesting it:

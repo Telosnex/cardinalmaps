@@ -38,20 +38,11 @@ class MapScope extends InheritedWidget {
     required this.overlays,
     required this.drawing,
     this.tiles,
-    this.shownStyle,
     required super.child,
   });
 
   final SparkleMapController controller;
   final MapOverlays overlays;
-
-  /// The style the map is showing now, as [CardinalMap] last wrote it: the picker's
-  /// choice, but Streets for Satellite in offline mode and null while navigation draws
-  /// its own. The credits stay open over Satellite (see `attribution.dart`).
-  final ValueNotifier<MapStyle?>? shownStyle;
-
-  static ValueListenable<MapStyle?>? shownStyleOf(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<MapScope>()!.shownStyle;
 
   /// Whether a page holds the map still to draw on it (see `map_drawing.dart`).
   final MapDrawing drawing;
@@ -77,8 +68,7 @@ class MapScope extends InheritedWidget {
       controller != oldWidget.controller ||
       overlays != oldWidget.overlays ||
       drawing != oldWidget.drawing ||
-      tiles != oldWidget.tiles ||
-      shownStyle != oldWidget.shownStyle;
+      tiles != oldWidget.tiles;
 }
 
 /// The map: the tile server's tiles in the style the layer picker chose (see `layers.dart`),
@@ -200,18 +190,9 @@ class _CardinalMapState extends State<CardinalMap> {
     final next = update(current);
     if (next == current) return;
     _layers = next;
-    final shown = context.getInheritedWidgetOfExactType<MapScope>()?.shownStyle;
-    _writing = _writing
-        .then((_) => _writeStyle(next))
-        // Once written, as its credits change, and never in the middle of a build.
-        .then((_) {
-          if (mounted && _layers == next) {
-            shown?.value = next.navigationStyle ? null : next.shownStyle;
-          }
-        })
-        .catchError((Object e) {
-          if (mounted) setState(() => _error = e);
-        });
+    _writing = _writing.then((_) => _writeStyle(next)).catchError((Object e) {
+      if (mounted) setState(() => _error = e);
+    });
   }
 
   /// Whether the app is dark: the map has a dark style to match.

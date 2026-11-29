@@ -113,9 +113,6 @@ String _decodeEntities(String text) => text.replaceAllMapped(_entity, (m) {
 /// map opens, collapsed to an ⓘ once the map is touched, and shown again by tapping the
 /// ⓘ or when the style's credits change. Nothing is shown while the style has none.
 ///
-/// With a [summary], they collapse to it instead: one line beside the ⓘ, cut off at
-/// its end, for credits a provider requires to stay visible. Tapping it opens them.
-///
 /// The ⓘ stays where it is as the credits open beside it, toward the end of the line,
 /// and wrap upward from the bottom: place it in a bottom start corner. It needs a
 /// bounded width to wrap in.
@@ -130,7 +127,6 @@ class SparkleAttribution extends StatefulWidget {
     this.textStyle,
     this.showLabel = 'Show map credits',
     this.hideLabel = 'Hide map credits',
-    this.summary,
   });
 
   final SparkleMapController controller;
@@ -154,11 +150,6 @@ class SparkleAttribution extends StatefulWidget {
   final String showLabel;
   final String hideLabel;
 
-  /// What the credits collapse to, from the style's credits, as they're written (text
-  /// with `<a href>` links): one line, cut off where it runs out of room, so put what
-  /// must show first. Null, or null for the credits, collapses them to the ⓘ alone.
-  final String? Function(List<String> credits)? summary;
-
   @override
   State<SparkleAttribution> createState() => _SparkleAttributionState();
 }
@@ -167,12 +158,6 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
   bool _open = true;
   List<String> _credits = const [];
   List<List<AttributionSpan>> _parsed = const [];
-
-  /// [SparkleAttribution.summary]'s line for the credits, if any.
-  List<AttributionSpan> _summary = const [];
-
-  /// The credit index of [_summary]'s links among [_recognizers].
-  static const _summaryIndex = -1;
 
   /// The taps on links, by credit and span; made with the credits, so a build doesn't
   /// dispose of ones the text still holds.
@@ -192,8 +177,6 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
       _unlisten(oldWidget.controller);
       _listen(widget.controller);
       _read();
-    } else if (oldWidget.summary != widget.summary) {
-      _summarize();
     }
   }
 
@@ -222,32 +205,14 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
     _parsed = [for (final c in credits) parseAttribution(c)];
     _disposeRecognizers();
     for (final (i, spans) in _parsed.indexed) {
-      _recognize(i, spans);
-    }
-    _summarize();
-    return true;
-  }
-
-  /// Makes the taps on [spans]' links, as credit [i]'s.
-  void _recognize(int i, List<AttributionSpan> spans) {
-    for (final (j, span) in spans.indexed) {
-      if (span.link case final uri?) {
-        _recognizers[(i, j)] = TapGestureRecognizer()
-          ..onTap = () => widget.onLink?.call(uri);
+      for (final (j, span) in spans.indexed) {
+        if (span.link case final uri?) {
+          _recognizers[(i, j)] = TapGestureRecognizer()
+            ..onTap = () => widget.onLink?.call(uri);
+        }
       }
     }
-  }
-
-  /// Reads [SparkleAttribution.summary]'s line for the credits.
-  void _summarize() {
-    _recognizers.removeWhere((key, r) {
-      if (key.$1 != _summaryIndex) return false;
-      r.dispose();
-      return true;
-    });
-    final html = _credits.isEmpty ? null : widget.summary?.call(_credits);
-    _summary = html == null ? const [] : parseAttribution(html);
-    _recognize(_summaryIndex, _summary);
+    return true;
   }
 
   void _changed() {
@@ -336,30 +301,6 @@ class _SparkleAttributionState extends State<SparkleAttribution> {
                           _credit(i, spans, link),
                         ],
                       ],
-                    ),
-                  ),
-                ),
-              )
-            else if (_summary.isNotEmpty)
-              Flexible(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => setState(() => _open = true),
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.only(
-                      start: 2,
-                      end: 8,
-                      top: 4,
-                      bottom: 4,
-                    ),
-                    child: Text.rich(
-                      TextSpan(
-                        style: text,
-                        children: [_credit(_summaryIndex, _summary, link)],
-                      ),
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
