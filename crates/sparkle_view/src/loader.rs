@@ -32,12 +32,13 @@ use mlt_core::encoder::{EncoderConfig, Network, Profile, Tessellation};
 use sparkle::geojson::GeoJsonIndex;
 use sparkle::glyphs::FontLibrary;
 use sparkle::sprite::ImageAtlas;
+use sparkle::style::Source;
 use sparkle::{ProcessedTile, Style, TileId, TileProcessor, TileResources};
 
 use crate::fetch::{FetchJob, Fetcher};
 use crate::mbtiles::{MbTiles, TileFormat, decompress};
 use crate::queue::{Queue, lowest};
-use crate::remote::{Fetched, REVALIDATE_AFTER, TileServer};
+use crate::remote::{Fetched, REVALIDATE_AFTER, TileJson, TileServer};
 
 /// A tile of one source: `(source index, tile)`.
 pub type SourceTile = (usize, TileId);
@@ -91,6 +92,9 @@ pub enum TileMessage {
     Empty(SourceTile, Option<u64>),
     /// Dropped from the queue because it was no longer wanted by the time a worker got to it.
     Cancelled(SourceTile),
+    /// The TileJSON of a source's on-demand tile server has been read
+    /// ([`TileLoader::open_source`]), so its tiles can be asked for.
+    Opened(usize, TileJson),
 }
 
 /// Where one style source's tiles come from.
@@ -187,6 +191,7 @@ pub struct TileLoader {
     current: Arc<RwLock<Arc<CurrentStyle>>>,
     config: Arc<LoaderConfig>,
     fetcher: Option<Arc<Fetcher>>,
+    deliver: Arc<dyn Fn(TileMessage) + Send + Sync>,
 }
 
 impl Drop for TileLoader {
@@ -233,6 +238,10 @@ impl TileLoader {
             current: current.clone(),
             config: config.clone(),
             fetcher: fetcher.clone(),
+            deliver: {
+                let deliver: Arc<dyn Fn(TileMessage) + Send + Sync> = deliver.clone();
+                deliver
+            },
         };
         for i in 0..workers {
             let readers = config
@@ -389,6 +398,24 @@ impl TileLoader {
         if let Some(fetcher) = &self.fetcher {
             fetcher.wake();
         }
+    }
+
+    /// Read the TileJSON of `source`'s tile server in the background, if it hasn't been
+    /// and isn't being read, delivering [`TileMessage::Opened`] once it is. Nothing for a
+    /// source that isn't a tile server. See [`TileServer::open_in_background`].
+    pub fn open_source(&self, source: usize) {
+        let Some(server) = self
+            .config
+            .sources
+            .get(source)
+            .and_then(|s| s.server.as_ref())
+        else {
+            return;
+        };
+        let deliver = self.deliver.clone();
+        server.open_in_background(move |tile_json| {
+            deliver(TileMessage::Opened(source, tile_json.clone()));
+        });
     }
 
     /// Process `tile` with the style evaluated at `zoom`.
@@ -619,7 +646,16 @@ impl Worker<'_> {
             Some(_) => decompress(data)?,
             None => data,
         };
-        let data = match self.source.format {
+        // A tile server's format may only be known once its TileJSON is read, and a
+        // raster source's tiles are images whatever it says.
+        let format = match (self.style.source(&self.source.id), &self.source.server) {
+            (Some(Source::Raster(_) | Source::RasterDem(_)), Some(_)) => TileFormat::Image,
+            (_, Some(server)) => server
+                .tile_json()
+                .map_or(self.source.format, |t| t.metadata.format),
+            (_, None) => self.source.format,
+        };
+        let data = match format {
             TileFormat::Mlt | TileFormat::Image => data,
             TileFormat::Mvt => mvt_to_mlt(&data, self.used_layers)?,
         };

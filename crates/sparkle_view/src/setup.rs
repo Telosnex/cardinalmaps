@@ -135,26 +135,13 @@ pub fn sources(
         let local_index = local.iter().position(|(l, _)| *l == id);
         let (metadata, server, path) = match url {
             Some(url) => {
-                let (agent, cache) = match &http {
-                    Some(http) => http,
-                    None => {
-                        let dir = cache_dir(args);
-                        let cache = DiskCache::open(dir.as_deref(), args.cache_size)?;
-                        match &dir {
-                            Some(dir) => log::info!("tile cache: {}", dir.display()),
-                            None => log::info!("tile cache: in memory"),
-                        }
-                        let user_agent = args.user_agent.as_deref();
-                        let agent = remote::agent(user_agent.unwrap_or(remote::DEFAULT_USER_AGENT));
-                        http.insert((agent, Arc::new(cache)))
-                    }
-                };
+                let (agent, cache) = http_client(&mut http, args)?;
                 // TileJSON needn't say; MapLibre takes vector tiles to be MVT.
                 let format = match style_source {
                     Some(Source::Raster(_) | Source::RasterDem(_)) => TileFormat::Image,
                     _ => TileFormat::Mvt,
                 };
-                match TileServer::open(url, agent.clone(), cache.clone(), format, args.offline) {
+                match TileServer::open(url, agent, cache, format, args.offline) {
                     Ok((server, metadata)) => (metadata, Some(Arc::new(server)), path.clone()),
                     // Offline with the TileJSON neither reachable nor cached (the cache
                     // may have been cleared): the local tiles, if they exist, describe
@@ -172,21 +159,7 @@ pub fn sources(
             }
             None => (MbTiles::open(path)?.metadata()?, None, path.clone()),
         };
-        // The style can narrow what the tileset has.
-        let tiles = style_source.and_then(Source::tiles);
-        let (min_zoom, max_zoom) = match tiles {
-            Some(t) => (
-                metadata.min_zoom.max(t.min_zoom),
-                metadata.max_zoom.min(t.max_zoom).max(metadata.min_zoom),
-            ),
-            None => (metadata.min_zoom, metadata.max_zoom),
-        };
-        let bounds = match (metadata.bounds, tiles.map(|t| t.bounds)) {
-            (Some([w, s, e, n]), Some([sw, ss, se, sn])) => {
-                Some([w.max(sw), s.max(ss), e.min(se), n.min(sn)])
-            }
-            (a, b) => a.or(b),
-        };
+        let (min_zoom, max_zoom, bounds) = narrowed(&metadata, style_source);
         log::info!(
             "{id}: {} ({:?}, zoom {}-{})",
             path.display(),
@@ -200,6 +173,8 @@ pub fn sources(
             max_zoom,
             tile_size: style_source.map_or(512, |s| s.tile_size()),
             bounds,
+            ready: true,
+            attribution: None,
         });
         // Taken already if the server's TileJSON couldn't be had.
         let local = match local.iter().position(|(l, _)| *l == id) {
@@ -220,6 +195,44 @@ pub fn sources(
             local,
         });
         first.get_or_insert(metadata);
+    }
+    for (id, url) in &args.tiles_on_demand {
+        let id = source_id(id)?;
+        if configs.iter().any(|c| c.id == id) {
+            bail!("source {id:?} is given more than once");
+        }
+        let Some(url) = url.to_str().filter(|p| remote::is_url(p)) else {
+            bail!(
+                "--tiles-on-demand {id}: {} isn't a TileJSON URL",
+                url.display()
+            );
+        };
+        let (agent, cache) = http_client(&mut http, args)?;
+        let style_source = style.source(&id);
+        let format = match style_source {
+            Some(Source::Raster(_) | Source::RasterDem(_)) => TileFormat::Image,
+            _ => TileFormat::Mvt,
+        };
+        let server = TileServer::deferred(url, agent, cache, format, args.offline);
+        log::info!("{id}: {url}, read once a layer draws from it");
+        map_sources.push(MapSource {
+            id: id.clone(),
+            min_zoom: 0,
+            max_zoom: 22,
+            tile_size: style_source.map_or(512, |s| s.tile_size()),
+            bounds: None,
+            ready: false,
+            attribution: None,
+        });
+        configs.push(SourceConfig {
+            id,
+            path: PathBuf::new(),
+            format,
+            image_tile: None,
+            geojson: None,
+            server: Some(Arc::new(server)),
+            local: None,
+        });
     }
     if let Some((id, path)) = local.first() {
         bail!(
@@ -257,6 +270,45 @@ pub fn sources(
     Ok((configs, map_sources, first))
 }
 
+/// The HTTP client and tile cache every tile server shares, opened for the first.
+fn http_client(
+    http: &mut Option<(ureq::Agent, Arc<DiskCache>)>,
+    args: &Args,
+) -> Result<(ureq::Agent, Arc<DiskCache>)> {
+    if let Some((agent, cache)) = http {
+        return Ok((agent.clone(), cache.clone()));
+    }
+    let dir = cache_dir(args);
+    let cache = DiskCache::open(dir.as_deref(), args.cache_size)?;
+    match &dir {
+        Some(dir) => log::info!("tile cache: {}", dir.display()),
+        None => log::info!("tile cache: in memory"),
+    }
+    let user_agent = args.user_agent.as_deref();
+    let agent = remote::agent(user_agent.unwrap_or(remote::DEFAULT_USER_AGENT));
+    let (agent, cache) = http.insert((agent, Arc::new(cache)));
+    Ok((agent.clone(), cache.clone()))
+}
+
+/// A tileset's zoom range and bounds, narrowed by what the style says of its source.
+pub fn narrowed(metadata: &Metadata, style_source: Option<&Source>) -> (u8, u8, Option<[f64; 4]>) {
+    let tiles = style_source.and_then(Source::tiles);
+    let (min_zoom, max_zoom) = match tiles {
+        Some(t) => (
+            metadata.min_zoom.max(t.min_zoom),
+            metadata.max_zoom.min(t.max_zoom).max(metadata.min_zoom),
+        ),
+        None => (metadata.min_zoom, metadata.max_zoom),
+    };
+    let bounds = match (metadata.bounds, tiles.map(|t| t.bounds)) {
+        (Some([w, s, e, n]), Some([sw, ss, se, sn])) => {
+            Some([w.max(sw), s.max(ss), e.min(se), n.min(sn)])
+        }
+        (a, b) => a.or(b),
+    };
+    (min_zoom, max_zoom, bounds)
+}
+
 pub fn geojson_map_source(id: &str, index: &GeoJsonIndex) -> MapSource {
     MapSource {
         id: id.to_owned(),
@@ -264,6 +316,8 @@ pub fn geojson_map_source(id: &str, index: &GeoJsonIndex) -> MapSource {
         max_zoom: index.max_zoom(),
         tile_size: 512,
         bounds: None,
+        ready: true,
+        attribution: None,
     }
 }
 
@@ -305,6 +359,8 @@ pub fn image_source(id: &str, path: &Path, image: &ImageSource) -> (SourceConfig
         max_zoom: tile.z,
         tile_size: 512,
         bounds: None,
+        ready: true,
+        attribution: None,
     };
     (config, map_source)
 }

@@ -24,6 +24,7 @@ use sparkle::{ProcessedTile, Style, TileId};
 
 use crate::camera::{Camera, MAX_ZOOM, Placement};
 use crate::loader::{SourceTile, Tier, TileLoader, TileMessage};
+use crate::remote::TileJson;
 
 /// How many levels up to look for a loaded tile to show while a tile is loading.
 const MAX_FALLBACK_LEVELS: u8 = 8;
@@ -116,6 +117,38 @@ pub struct MapSource {
     /// `[west, south, east, north]`: tiles outside have nothing to draw and aren't
     /// requested.
     pub bounds: Option<[f64; 4]>,
+    /// Whether its tiles can be asked for. Not until an on-demand tile server's TileJSON
+    /// has been read, which a layer drawing from it starts (see
+    /// [`TileLoader::open_source`]); the zoom range and bounds are its, from then.
+    pub ready: bool,
+    /// What its TileJSON credits, for a source whose style entry doesn't say.
+    pub attribution: Option<String>,
+}
+
+impl MapSource {
+    /// Take what a tile server's TileJSON says, narrowed by what `style` says of the
+    /// source, as the setup does for servers read at once.
+    fn opened(&mut self, tile_json: &TileJson, style: &Style) {
+        let source = style.source(&self.id);
+        let (min_zoom, max_zoom, bounds) = crate::setup::narrowed(&tile_json.metadata, source);
+        self.min_zoom = min_zoom;
+        self.max_zoom = max_zoom;
+        self.bounds = bounds;
+        self.tile_size = tile_json
+            .tile_size
+            .unwrap_or_else(|| source.map_or(self.tile_size, Source::tile_size));
+        self.attribution.clone_from(&tile_json.attribution);
+        self.ready = true;
+    }
+}
+
+/// Whether the map loads tiles of `source` ahead of the view: ancestors to stand in,
+/// where a motion comes to rest, and a ring past the edges. Never for raster imagery,
+/// whose providers' terms (Esri's among them) allow showing tiles but not harvesting
+/// them: only the tiles the view covers are asked for. Vector tiles and elevation
+/// (`raster-dem`) are.
+pub fn looks_ahead(source: Option<&Source>) -> bool {
+    !matches!(source, Some(Source::Raster(_)))
 }
 
 enum CacheEntry<T> {
@@ -164,6 +197,9 @@ pub struct MapState<T> {
     /// The loaded tiles of the style's terrain source, and that source's index.
     terrain: TerrainTiles,
     terrain_source: Option<usize>,
+    /// A source's TileJSON has been read since [`MapState::take_opened`] last said, so its
+    /// attribution may be new.
+    opened: bool,
 }
 
 /// What [`MapState::frame`] picked: per source, the tiles to draw.
@@ -204,6 +240,7 @@ impl<T> MapState<T> {
             drawn: Vec::new(),
             terrain: TerrainTiles::new(),
             terrain_source: None,
+            opened: false,
         };
         map.find_terrain_source();
         map
@@ -283,6 +320,12 @@ impl<T> MapState<T> {
             if !used.contains(source.id.as_str()) {
                 continue;
             }
+            if !source.ready {
+                // Its tiles are asked for once its TileJSON is in.
+                self.loader.open_source(s);
+                complete = false;
+                continue;
+            }
             let mut covering = camera.covering_tiles_with(
                 source.min_zoom,
                 source.max_zoom,
@@ -315,12 +358,14 @@ impl<T> MapState<T> {
                 }
                 covering
             });
-            ahead.extend(
-                predictions(&covering, destination.as_deref(), source.min_zoom)
-                    .into_iter()
-                    .filter(|&(_, id)| source.bounds.is_none_or(|b| intersects(id, b)))
-                    .map(|(tier, id)| (tier, s, id, zoom_for(id))),
-            );
+            if looks_ahead(self.style.source(&source.id)) {
+                ahead.extend(
+                    predictions(&covering, destination.as_deref(), source.min_zoom)
+                        .into_iter()
+                        .filter(|&(_, id)| source.bounds.is_none_or(|b| intersects(id, b)))
+                        .map(|(tier, id)| (tier, s, id, zoom_for(id))),
+                );
+            }
             wanted.extend(covering.iter().map(|p| ((s, p.id()), Tier::Visible)));
             // Tiles are loaded into the new data's tiles while it's cut, and drawn from the
             // old ones until it's all in.
@@ -516,8 +561,24 @@ impl<T> MapState<T> {
                 }
                 return false;
             }
+            TileMessage::Opened(s, tile_json) => {
+                self.sources[s].opened(&tile_json, &self.style);
+                self.opened = true;
+            }
         }
         true
+    }
+
+    /// Whether a source's TileJSON has been read since this was last asked, so its
+    /// attribution ([`MapState::attribution`]) may be new.
+    pub fn take_opened(&mut self) -> bool {
+        std::mem::take(&mut self.opened)
+    }
+
+    /// What source `id`'s TileJSON credits, if it has been read and says.
+    pub fn attribution(&self, id: &str) -> Option<&str> {
+        let source = self.sources.iter().find(|s| s.id == id)?;
+        source.attribution.as_deref()
     }
 
     /// Switch to `style`, which differs from the current one as `diff` says: tiles are

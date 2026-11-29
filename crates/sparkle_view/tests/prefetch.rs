@@ -100,6 +100,7 @@ fn tiles_wanted_for_later_load_and_unwanted_ones_are_dropped() {
             TileMessage::Loaded(s, t, ..) => outcomes.insert((s, t.id), "loaded"),
             TileMessage::Empty(t, _) => outcomes.insert(t, "empty"),
             TileMessage::Cancelled(t) => outcomes.insert(t, "cancelled"),
+            TileMessage::Opened(..) => unreachable!("no tile servers"),
         };
     }
     assert_eq!(outcomes[&tile(655)], "loaded");
@@ -214,7 +215,8 @@ fn serve(mbtiles: &Path) -> (String, Requests) {
                         let json = json!({
                             "tilejson": "3.0.0",
                             "tiles": [format!("http://127.0.0.1:{port}/{{z}}/{{x}}/{{y}}")],
-                            "minzoom": 8, "maxzoom": 11, "format": "png"
+                            "minzoom": 8, "maxzoom": 11, "format": "png",
+                            "attribution": "Synthetic imagery"
                         });
                         ("200 OK", json.to_string().into_bytes())
                     } else {
@@ -509,4 +511,183 @@ fn offline_a_tile_server_answers_from_its_cache_and_fetches_once_back_online() {
     );
     drop(loader);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A map of one raster source `r` from the fixture's tile server, given on demand, in a
+/// style written to `dir` that draws it if `drawn`.
+fn on_demand_map(
+    dir: &Path,
+    url: &str,
+    drawn: bool,
+) -> (MapState<()>, mpsc::Receiver<TileMessage>, PathBuf) {
+    let style_path = dir.join("style.json");
+    std::fs::write(&style_path, raster_style(drawn).to_string()).unwrap();
+    let args = sparkle_view::args::parse(
+        [
+            "--style",
+            style_path.to_str().unwrap(),
+            "--cache",
+            dir.join("cache").to_str().unwrap(),
+            "--tiles-on-demand",
+            &format!("r={url}"),
+        ]
+        .map(String::from),
+    )
+    .unwrap();
+    let style = Arc::new(sparkle_view::setup::load_style(args.style.as_deref(), &args).unwrap());
+    let (configs, sources, _) = sparkle_view::setup::sources(&args, &style).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let loader = TileLoader::spawn(
+        LoaderConfig {
+            style: style.clone(),
+            sources: configs,
+            images: None,
+            fonts: None,
+        },
+        move |m| drop(tx.send(m)),
+    )
+    .unwrap();
+    (
+        MapState::new(style, sources, loader, usize::MAX),
+        rx,
+        style_path,
+    )
+}
+
+/// A style with raster source `r`, and a layer drawing it if `drawn`.
+fn raster_style(drawn: bool) -> serde_json::Value {
+    let layers = match drawn {
+        true => json!([{"id": "r", "type": "raster", "source": "r"}]),
+        false => json!([{"id": "bg", "type": "background"}]),
+    };
+    json!({
+        "version": 8,
+        "sources": {"r": {"type": "raster", "tileSize": 256}},
+        "layers": layers
+    })
+}
+
+/// Frames of `camera` heading for `end` until nothing is loading.
+fn settle_map(
+    map: &mut MapState<()>,
+    rx: &mpsc::Receiver<TileMessage>,
+    camera: &Camera,
+    end: Option<&Camera>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let frame = map.frame(camera, end);
+        if frame.complete && frame.loading == 0 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "never settled");
+        if let Ok(m) = rx.recv_timeout(Duration::from_secs(5)) {
+            map.receive(&mut Megabytes, m);
+        }
+        while let Ok(m) = rx.try_recv() {
+            map.receive(&mut Megabytes, m);
+        }
+    }
+}
+
+#[test]
+fn an_on_demand_server_is_asked_nothing_until_a_layer_draws_from_it() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sparkle/tests/fixtures/raster/raster.mbtiles");
+    let (url, (requests, _)) = serve(&fixture);
+    let dir = scratch("on-demand");
+    let (mut map, rx, _) = on_demand_map(&dir, &url, false);
+    let mut camera = Camera::new([800.0, 600.0], 1.0);
+    camera.look_at(-122.33, 47.6, 10.0);
+    for _ in 0..5 {
+        assert!(map.frame(&camera, None).complete);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(requests.lock().unwrap().is_empty());
+    assert_eq!(map.attribution("r"), None);
+
+    // A style that draws it: the TileJSON, then the tiles, with its zoom range.
+    let style = Arc::new(Style::from_json(&raster_style(true)).unwrap());
+    let diff = map.style.diff(&style);
+    map.set_style(&mut Megabytes, style, &diff);
+    assert!(
+        !map.frame(&camera, None).complete,
+        "drawn before its TileJSON"
+    );
+    settle_map(&mut map, &rx, &camera, None);
+    assert!(map.take_opened());
+    assert!(!map.take_opened());
+    assert_eq!(map.attribution("r"), Some("Synthetic imagery"));
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.get("/tiles.json"), Some(&1));
+    // 256-pixel tiles: a zoom deeper than the view.
+    assert!(
+        requests.keys().any(|p| p.starts_with("/11/")),
+        "{requests:?}"
+    );
+    drop(map);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn raster_imagery_is_never_loaded_ahead_of_the_view() {
+    // Esri's terms (and other imagery providers') allow showing tiles, not harvesting
+    // them: no ancestors to stand in, no ring past the edges, no tiles where a motion
+    // comes to rest. Only what the view covers is asked for.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sparkle/tests/fixtures/raster/raster.mbtiles");
+    let (url, (requests, _)) = serve(&fixture);
+    let dir = scratch("imagery-ahead");
+    let (mut map, rx, _) = on_demand_map(&dir, &url, true);
+    let mut camera = Camera::new([800.0, 600.0], 1.0);
+    camera.look_at(-122.33, 47.6, 10.5);
+    let mut motion = Motion::default();
+    let to = sparkle_view::camera::lng_lat_to_world(-122.0, 47.7);
+    motion.fly(&camera, to, 10.5, Instant::now());
+    let end = motion.end(&camera).unwrap();
+    settle_map(&mut map, &rx, &camera, Some(&end));
+    // Each tile the view covers, at the TileJSON's zoom range (8 to 11).
+    let covering: Vec<String> = camera
+        .covering_tiles(8, 11, 256)
+        .iter()
+        .map(|p| {
+            let id = p.id();
+            format!("/{}/{}/{}", id.z, id.x, id.y)
+        })
+        .collect();
+    let asked: Vec<String> = requests
+        .lock()
+        .unwrap()
+        .keys()
+        .filter(|p| *p != "/tiles.json")
+        .cloned()
+        .collect();
+    assert!(!asked.is_empty());
+    for path in &asked {
+        assert!(
+            covering.contains(path),
+            "{path} is past the view: {asked:?}"
+        );
+    }
+    assert!(!sparkle_view::map::looks_ahead(map.style.source("r")));
+    drop(map);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn only_raster_imagery_is_kept_from_loading_ahead() {
+    let style = Style::from_json(&json!({
+        "version": 8,
+        "sources": {
+            "imagery": {"type": "raster", "tileSize": 256},
+            "dem": {"type": "raster-dem"},
+            "vector": {"type": "vector"},
+            "area": {"type": "geojson", "data": {"type": "FeatureCollection", "features": []}}
+        },
+        "layers": []
+    }))
+    .unwrap();
+    let ahead = |id| sparkle_view::map::looks_ahead(style.source(id));
+    assert!(!ahead("imagery"));
+    assert!(ahead("dem") && ahead("vector") && ahead("area"));
 }
