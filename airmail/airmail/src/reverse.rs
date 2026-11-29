@@ -37,6 +37,15 @@ const AREA_CANDIDATES: usize = 200;
 
 const METRES_PER_DEGREE: f64 = 111_320.0;
 
+/// A place larger than this, in square metres, that merely contains the point
+/// says little about it (an island, a national park): it isn't returned. The
+/// areas containing the point say where it is at that scale.
+pub const MAX_CONTAINING_AREA_M2: f64 = 25e6;
+
+/// Places within the same band of this many metres are ordered by importance:
+/// at the White House, the White House before the rooms mapped inside it.
+pub const NEAR_BAND_M: f64 = 25.0;
+
 /// What to look for around a point.
 #[derive(Debug, Clone)]
 pub struct ReverseRequest {
@@ -153,21 +162,30 @@ impl AirmailIndex {
             for (_, address) in searcher.search(&query, &collector)? {
                 let hit = self.hit(&searcher, address, 0.0)?;
                 let distance = distance_m(&hit.geometry, point);
-                if distance <= radius_m {
-                    near.push(ReverseHit {
-                        distance_m: distance,
-                        hit,
-                    });
+                if distance > radius_m
+                    || (distance == 0.0
+                        && geometry::area_m2(&hit.geometry) > MAX_CONTAINING_AREA_M2)
+                {
+                    continue;
                 }
+                near.push(ReverseHit {
+                    distance_m: distance,
+                    hit,
+                });
             }
-            // Nearest first; among places the point is inside, the smallest.
+            // By band of distance, then the more important, then the nearer, then the smaller.
+            let band = |h: &ReverseHit| (h.distance_m / NEAR_BAND_M).floor();
             near.sort_by(|a, b| {
-                a.distance_m.total_cmp(&b.distance_m).then(
-                    a.hit
-                        .geometry
-                        .unsigned_area()
-                        .total_cmp(&b.hit.geometry.unsigned_area()),
-                )
+                band(a)
+                    .total_cmp(&band(b))
+                    .then(b.hit.importance.total_cmp(&a.hit.importance))
+                    .then(a.distance_m.total_cmp(&b.distance_m))
+                    .then(
+                        a.hit
+                            .geometry
+                            .unsigned_area()
+                            .total_cmp(&b.hit.geometry.unsigned_area()),
+                    )
             });
         }
 

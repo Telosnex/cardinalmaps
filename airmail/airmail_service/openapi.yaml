@@ -251,11 +251,13 @@ paths:
       operationId: reverse
       summary: Find what is at or near a point.
       description: |
-        Returns the places within `radius` metres of `point`, nearest first,
-        measured to the nearest part of each place's shape (0 inside it), then
-        the administrative areas containing the point, most specific first.
-        Among places the point is inside, smaller ones come first: the café,
-        then the building it's in, then the park around it.
+        Returns the places within `radius` metres of `point`, measured to the
+        nearest part of each place's shape (0 inside it), then the
+        administrative areas containing the point, most specific first.
+        Places are ordered by 25-metre band of distance, and within a band
+        the more important first: at the White House, the White House before
+        the rooms mapped inside it. A place larger than 25 km² that merely
+        contains the point, such as an island, isn't returned.
       parameters:
         - name: point
           in: query
