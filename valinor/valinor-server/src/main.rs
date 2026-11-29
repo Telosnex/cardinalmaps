@@ -192,6 +192,14 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
     };
     let planner =
         StreetPlanner::from_build(build, tiles, config).context("open transit over the tiles")?;
+    let started = std::time::Instant::now();
+    planner
+        .prepare_attachments(&path.join("prepared"))
+        .context("prepare stop attachments")?;
+    info!(
+        "stop attachments ready in {:.1}s",
+        started.elapsed().as_secs_f64()
+    );
     info!(
         "transit: {} feeds, from {}",
         planner.state().feeds().len(),

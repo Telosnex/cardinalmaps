@@ -278,6 +278,8 @@ struct SharedAttachments {
     /// The tile generation the attachments were built at, and one entry per stop snaps
     /// (a travel mode of a snapshot).
     built: Mutex<(u64, Vec<Arc<StopAttachments>>)>,
+    /// Where attachments are saved and mapped from; without one they are built in memory.
+    directory: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 impl SharedAttachments {
@@ -287,6 +289,7 @@ impl SharedAttachments {
     fn new() -> Self {
         Self {
             built: Mutex::new((0, Vec::new())),
+            directory: std::sync::OnceLock::new(),
         }
     }
 
@@ -311,13 +314,29 @@ impl SharedAttachments {
             return Ok(Arc::clone(found));
         }
         let started = std::time::Instant::now();
-        let attachments = Arc::new(StopAttachments::new(
-            tiles,
-            any_costing(mode)?,
-            Arc::clone(snaps),
-        )?);
+        let (attachments, how) = match self.directory.get() {
+            Some(directory) => {
+                let (attachments, built) = StopAttachments::load_or_build(
+                    directory,
+                    mode_label(mode),
+                    tiles,
+                    any_costing(mode)?,
+                    Arc::clone(snaps),
+                )?;
+                (
+                    attachments,
+                    if built { "built and saved" } else { "mapped" },
+                )
+            }
+            None => (
+                StopAttachments::new(tiles, any_costing(mode)?, Arc::clone(snaps))?,
+                "built",
+            ),
+        };
+        let attachments = Arc::new(attachments);
         tracing::info!(
-            "attached {} stops for {mode:?} in {:.1}s ({} MB)",
+            "{how} {} of {} stops' attachments for {mode:?} in {:.1}s ({} MB of heap)",
+            attachments.attached_stops(),
             snaps.stop_count(),
             started.elapsed().as_secs_f64(),
             attachments.bytes() / (1024 * 1024),
@@ -327,6 +346,15 @@ impl SharedAttachments {
         }
         built.1.push(Arc::clone(&attachments));
         Ok(attachments)
+    }
+}
+
+/// A travel mode's name in file names.
+fn mode_label(mode: TravelMode) -> &'static str {
+    match mode {
+        TravelMode::Walking => "walking",
+        TravelMode::Cycling => "cycling",
+        TravelMode::Wheelchair => "wheelchair",
     }
 }
 
@@ -1114,6 +1142,8 @@ pub struct StreetPlanner {
     limits: ServiceLimits,
     /// Whether the transit build has wheelchair tables; a build may be made without them.
     has_wheelchair: bool,
+    /// A loaded build's stop snaps per mode, which every snapshot without new stops shares.
+    base_snaps: Vec<(TravelMode, Arc<StopSnaps>)>,
 }
 
 impl fmt::Debug for StreetPlanner {
@@ -1199,15 +1229,27 @@ impl StreetPlanner {
             ));
         }
         let has_wheelchair = build.has_wheelchair;
+        let walking_snaps = Arc::new(build.walking_snaps);
+        let cycling_snaps = Arc::new(build.cycling_snaps);
+        let wheelchair_snaps = Arc::new(build.wheelchair_snaps);
+        let mut base_snaps = vec![
+            (TravelMode::Walking, Arc::clone(&walking_snaps)),
+            (TravelMode::Cycling, Arc::clone(&cycling_snaps)),
+        ];
+        if has_wheelchair {
+            base_snaps.push((TravelMode::Wheelchair, Arc::clone(&wheelchair_snaps)));
+        }
         let transfers = BaseTransfers::Loaded {
             walking: Arc::new(build.walking),
             cycling: Arc::new(build.cycling),
             wheelchair: Arc::new(build.wheelchair),
-            walking_snaps: Arc::new(build.walking_snaps),
-            cycling_snaps: Arc::new(build.cycling_snaps),
-            wheelchair_snaps: Arc::new(build.wheelchair_snaps),
+            walking_snaps,
+            cycling_snaps,
+            wheelchair_snaps,
         };
-        Self::open_tiles(build.set, tiles, transfers, config, has_wheelchair)
+        let mut planner = Self::open_tiles(build.set, tiles, transfers, config, has_wheelchair)?;
+        planner.base_snaps = base_snaps;
+        Ok(planner)
     }
 
     /// Opens a compiled timetable over tile sets, building its walks in memory.
@@ -1259,6 +1301,27 @@ impl StreetPlanner {
             state: Arc::new(state),
             limits: config.limits,
             has_wheelchair,
+            base_snaps: Vec::new(),
+        })
+    }
+
+    /// Saves stop attachments under `directory` and maps them from there, and prepares the
+    /// build's attachments now: maps them if a file matches, or else builds and saves them.
+    ///
+    /// Building reads the street tile of every stop, most of the network for a planet, so run
+    /// this once at install (see `valinor-prepare --tiles`). After that it maps three files.
+    /// Without it, each mode's attachments are built in memory by its first query.
+    ///
+    /// # Errors
+    ///
+    /// If a stop's tile can't be read, or a file can't be written.
+    pub fn prepare_attachments(&self, directory: &Path) -> Result<(), StreetError> {
+        self.cell.with_dependent(|_, pool| {
+            let _ = pool.attachments.directory.set(directory.to_owned());
+            for (mode, snaps) in &self.base_snaps {
+                pool.attachments.get(pool.tiles, *mode, snaps)?;
+            }
+            Ok(())
         })
     }
 

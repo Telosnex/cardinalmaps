@@ -48,6 +48,9 @@ pub enum WalkError {
         /// Its seconds.
         seconds: u32,
     },
+    /// A file of stop attachments couldn't be written or mapped.
+    #[error("stop attachments file {0}: {1}")]
+    AttachmentsFile(std::path::PathBuf, String),
     /// The graph grew past what its 32-bit dense indexes can address.
     #[error("index more than 2^31 nodes or edges")]
     TooLarge,
