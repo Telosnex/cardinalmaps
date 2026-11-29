@@ -110,7 +110,19 @@ impl WindowData {
                 day_offsets: offsets,
             })
             .collect();
+        let started = std::time::Instant::now();
         let base = materialize_parts(&parts, &service_days)?;
+        let parts_mb: Vec<String> = base
+            .memory_parts()
+            .into_iter()
+            .map(|(name, bytes)| format!("{name} {} MB", bytes >> 20))
+            .collect();
+        tracing::info!(
+            "materialized a window of {} days in {:.1}s: {}",
+            service_days.len(),
+            started.elapsed().as_secs_f64(),
+            parts_mb.join(", "),
+        );
         Ok(Self {
             dates,
             origin_unix,
