@@ -44,7 +44,9 @@ pub fn normalize(geometry: Geometry<f64>) -> Option<Geometry<f64>> {
         Geometry::Line(line) => Geometry::LineString(line.into()),
         other => Geometry::Point(representative_point(&other)?),
     };
-    let finite = geometry.coords_iter().all(|c| c.x.is_finite() && c.y.is_finite());
+    let finite = geometry
+        .coords_iter()
+        .all(|c| c.x.is_finite() && c.y.is_finite());
     (finite && geometry.coords_count() > 0).then_some(geometry)
 }
 
@@ -65,7 +67,9 @@ pub fn simplify(geometry: Geometry<f64>, max_vertices: usize) -> Geometry<f64> {
     if let Geometry::MultiPolygon(multi) = &geometry
         && multi.0.len() * 4 > max_vertices
     {
-        let Geometry::MultiPolygon(multi) = geometry else { unreachable!() };
+        let Geometry::MultiPolygon(multi) = geometry else {
+            unreachable!()
+        };
         return largest_parts(multi, max_vertices);
     }
     let size = bounds.width().max(bounds.height());
@@ -77,9 +81,13 @@ pub fn simplify(geometry: Geometry<f64>, max_vertices: usize) -> Geometry<f64> {
     for _ in 0..64 {
         let simplified = match &geometry {
             Geometry::LineString(line) => Geometry::LineString(line.simplify_vw_preserve(epsilon)),
-            Geometry::MultiLineString(multi) => Geometry::MultiLineString(multi.simplify_vw_preserve(epsilon)),
+            Geometry::MultiLineString(multi) => {
+                Geometry::MultiLineString(multi.simplify_vw_preserve(epsilon))
+            }
             Geometry::Polygon(polygon) => Geometry::Polygon(polygon.simplify_vw_preserve(epsilon)),
-            Geometry::MultiPolygon(multi) => Geometry::MultiPolygon(drop_degenerate(multi.simplify_vw_preserve(epsilon))),
+            Geometry::MultiPolygon(multi) => {
+                Geometry::MultiPolygon(drop_degenerate(multi.simplify_vw_preserve(epsilon)))
+            }
             _ => return geometry,
         };
         let count = simplified.coords_count();
@@ -104,12 +112,21 @@ pub fn simplify(geometry: Geometry<f64>, max_vertices: usize) -> Geometry<f64> {
 }
 
 fn drop_degenerate(multi: MultiPolygon<f64>) -> MultiPolygon<f64> {
-    MultiPolygon(multi.0.into_iter().filter(|p| p.exterior().0.len() >= 4).collect())
+    MultiPolygon(
+        multi
+            .0
+            .into_iter()
+            .filter(|p| p.exterior().0.len() >= 4)
+            .collect(),
+    )
 }
 
 fn largest_parts(multi: MultiPolygon<f64>, max_vertices: usize) -> Geometry<f64> {
     let mut parts = multi.0;
-    parts.sort_by(|a, b| b.chamberlain_duquette_unsigned_area().total_cmp(&a.chamberlain_duquette_unsigned_area()));
+    parts.sort_by(|a, b| {
+        b.chamberlain_duquette_unsigned_area()
+            .total_cmp(&a.chamberlain_duquette_unsigned_area())
+    });
     let mut kept = Vec::new();
     let mut vertices = 0;
     for part in parts {
@@ -123,7 +140,8 @@ fn largest_parts(multi: MultiPolygon<f64>, max_vertices: usize) -> Geometry<f64>
             kept.push(polygon);
         }
     }
-    normalize(Geometry::MultiPolygon(MultiPolygon(kept))).unwrap_or(Geometry::MultiPolygon(MultiPolygon(vec![])))
+    normalize(Geometry::MultiPolygon(MultiPolygon(kept)))
+        .unwrap_or(Geometry::MultiPolygon(MultiPolygon(vec![])))
 }
 
 /// A point that stands for a geometry: inside it for areas, on it for lines.
@@ -134,7 +152,11 @@ pub fn representative_point(geometry: &Geometry<f64>) -> Option<Point<f64>> {
         Geometry::Point(point) => Some(*point),
         Geometry::Polygon(_) | Geometry::MultiPolygon(_) => {
             let centroid = geometry.centroid()?;
-            if geometry.contains(&centroid) { Some(centroid) } else { geometry.interior_point() }
+            if geometry.contains(&centroid) {
+                Some(centroid)
+            } else {
+                geometry.interior_point()
+            }
         }
         _ => geometry.interior_point(),
     }
@@ -145,7 +167,9 @@ pub fn representative_point(geometry: &Geometry<f64>) -> Option<Point<f64>> {
 #[must_use]
 pub fn area_m2(geometry: &Geometry<f64>) -> f64 {
     match geometry {
-        Geometry::Polygon(_) | Geometry::MultiPolygon(_) => geometry.chamberlain_duquette_unsigned_area(),
+        Geometry::Polygon(_) | Geometry::MultiPolygon(_) => {
+            geometry.chamberlain_duquette_unsigned_area()
+        }
         _ => 0.0,
     }
 }
@@ -163,8 +187,18 @@ pub fn covering(geometry: &Geometry<f64>) -> Vec<CellID> {
     let Some(bounds) = geometry.bounding_rect() else {
         return vec![];
     };
-    let region = s2::rect::Rect::from_degrees(bounds.min().y, bounds.min().x, bounds.max().y, bounds.max().x);
-    let coverer = RegionCoverer { min_level: MIN_COVER_LEVEL as u8, max_level: 30, level_mod: 1, max_cells: 8 };
+    let region = s2::rect::Rect::from_degrees(
+        bounds.min().y,
+        bounds.min().x,
+        bounds.max().y,
+        bounds.max().x,
+    );
+    let coverer = RegionCoverer {
+        min_level: MIN_COVER_LEVEL as u8,
+        max_level: 30,
+        level_mod: 1,
+        max_cells: 8,
+    };
     let mut cells: Vec<CellID> = coverer
         .covering(&region)
         .0
@@ -177,7 +211,11 @@ pub fn covering(geometry: &Geometry<f64>) -> Vec<CellID> {
         let Some(index) = cells.iter().position(|cell| cell.level() < 30) else {
             break;
         };
-        let children: Vec<CellID> = cells[index].children().into_iter().filter(|c| touches(geometry, *c)).collect();
+        let children: Vec<CellID> = cells[index]
+            .children()
+            .into_iter()
+            .filter(|c| touches(geometry, *c))
+            .collect();
         if cells.len() - 1 + children.len() > MAX_COVER_CELLS {
             break;
         }
@@ -215,7 +253,11 @@ pub fn ancestors(cell: CellID) -> Vec<CellID> {
 pub fn bbox_rects(bbox: [f64; 4]) -> Vec<Rect<f64>> {
     let [min_lon, min_lat, max_lon, max_lat] = bbox;
     let rect = |a: f64, b: f64| Rect::new(coord! { x: a, y: min_lat }, coord! { x: b, y: max_lat });
-    if min_lon > max_lon { vec![rect(min_lon, 180.0), rect(-180.0, max_lon)] } else { vec![rect(min_lon, max_lon)] }
+    if min_lon > max_lon {
+        vec![rect(min_lon, 180.0), rect(-180.0, max_lon)]
+    } else {
+        vec![rect(min_lon, max_lon)]
+    }
 }
 
 /// Whether a geometry intersects any of `rects`.
@@ -227,10 +269,16 @@ pub fn intersects_any(geometry: &Geometry<f64>, rects: &[Rect<f64>]) -> bool {
 /// S2 cells covering the rects, for querying documents' coverings.
 #[must_use]
 pub fn query_cells(rects: &[Rect<f64>]) -> Vec<CellID> {
-    let coverer = RegionCoverer { min_level: 0, max_level: 30, level_mod: 1, max_cells: 16 };
+    let coverer = RegionCoverer {
+        min_level: 0,
+        max_level: 30,
+        level_mod: 1,
+        max_cells: 16,
+    };
     let mut cells = Vec::new();
     for rect in rects {
-        let region = s2::rect::Rect::from_degrees(rect.min().y, rect.min().x, rect.max().y, rect.max().x);
+        let region =
+            s2::rect::Rect::from_degrees(rect.min().y, rect.min().x, rect.max().y, rect.max().x);
         let mut union = coverer.covering(&region);
         union.normalize();
         cells.extend(union.0);
@@ -263,9 +311,7 @@ pub fn from_wkb(wkb: &[u8]) -> Result<Geometry<f64>> {
         | Geometry::LineString(_)
         | Geometry::MultiLineString(_)
         | Geometry::Polygon(_)
-        | Geometry::MultiPolygon(_)) => {
-            Ok(geometry)
-        }
+        | Geometry::MultiPolygon(_)) => Ok(geometry),
         other => bail!("unexpected stored geometry {other:?}"),
     }
 }
@@ -349,10 +395,17 @@ mod test {
         ];
         for shape in shapes {
             let cells = covering(&shape);
-            assert!(!cells.is_empty() && cells.len() <= MAX_COVER_CELLS, "{} cells", cells.len());
+            assert!(
+                !cells.is_empty() && cells.len() <= MAX_COVER_CELLS,
+                "{} cells",
+                cells.len()
+            );
             for c in shape.coords_iter() {
                 let leaf = CellID::from(LatLng::from_degrees(c.y, c.x));
-                assert!(cells.iter().any(|cell| cell.contains(&leaf)), "{c:?} isn't covered");
+                assert!(
+                    cells.iter().any(|cell| cell.contains(&leaf)),
+                    "{c:?} isn't covered"
+                );
             }
         }
     }
@@ -361,9 +414,18 @@ mod test {
     fn bbox_across_the_antimeridian_is_two_rects() {
         let rects = bbox_rects([179.0, -1.0, -179.0, 1.0]);
         assert_eq!(rects.len(), 2);
-        assert!(intersects_any(&Geometry::Point(Point::new(179.5, 0.0)), &rects));
-        assert!(intersects_any(&Geometry::Point(Point::new(-179.5, 0.0)), &rects));
-        assert!(!intersects_any(&Geometry::Point(Point::new(0.0, 0.0)), &rects));
+        assert!(intersects_any(
+            &Geometry::Point(Point::new(179.5, 0.0)),
+            &rects
+        ));
+        assert!(intersects_any(
+            &Geometry::Point(Point::new(-179.5, 0.0)),
+            &rects
+        ));
+        assert!(!intersects_any(
+            &Geometry::Point(Point::new(0.0, 0.0)),
+            &rects
+        ));
     }
 
     #[test]

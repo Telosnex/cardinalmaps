@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use airmail::{
     importance,
     index::AirmailIndexWriter,
-    poi::{AdminBand, Kind, SchemafiedPoi, ToIndexPoi, WofPlace, is_containing_admin, iso_country_code},
+    poi::{
+        AdminBand, Kind, SchemafiedPoi, ToIndexPoi, WofPlace, is_containing_admin, iso_country_code,
+    },
 };
 use anyhow::Result;
 use futures_util::{StreamExt, stream};
@@ -37,9 +39,15 @@ impl Memo {
             return Ok(ancestor.clone());
         }
         let placetype = wof.placetype(id).await?.unwrap_or_default();
-        let properties = wof.properties(id, &["wof:population", "wof:population_rank"]).await?;
+        let properties = wof
+            .properties(id, &["wof:population", "wof:population_rank"])
+            .await?;
         let ancestor = Arc::new(Ancestor {
-            importance: importance::admin_importance(&placetype, population(&properties), population_rank(&properties)),
+            importance: importance::admin_importance(
+                &placetype,
+                population(&properties),
+                population_rank(&properties),
+            ),
             placetype,
             names: wof.names(id).await?,
         });
@@ -57,7 +65,10 @@ impl Memo {
             .map(|langs| langs.split(',').map(|l| l.trim().to_string()).collect())
             .unwrap_or_default();
         let languages = Arc::new(languages);
-        self.languages.lock().unwrap().insert(country, languages.clone());
+        self.languages
+            .lock()
+            .unwrap()
+            .insert(country, languages.clone());
         Ok(languages)
     }
 }
@@ -85,7 +96,10 @@ pub async fn load_wof(wof: &WhosOnFirst, writer: &mut AirmailIndexWriter) -> Res
                 writer.add_poi(SchemafiedPoi::from(admin), "wof")?;
                 count += 1;
                 if count % 100_000 == 0 {
-                    info!("{count} places indexed in {} seconds", start.elapsed().as_secs());
+                    info!(
+                        "{count} places indexed in {} seconds",
+                        start.elapsed().as_secs()
+                    );
                 }
             }
             (_, Ok(None)) => {}
@@ -97,14 +111,29 @@ pub async fn load_wof(wof: &WhosOnFirst, writer: &mut AirmailIndexWriter) -> Res
 }
 
 /// A place as a document, or `None` if it has no name or no location.
-async fn admin(wof: &WhosOnFirst, memo: &Memo, id: u64, placetype: String) -> Result<Option<ToIndexPoi>> {
+async fn admin(
+    wof: &WhosOnFirst,
+    memo: &Memo,
+    id: u64,
+    placetype: String,
+) -> Result<Option<ToIndexPoi>> {
     let names = wof.names(id).await?;
     if place(id, &placetype, &names, None, None).is_none() {
         return Ok(None);
     }
     let ancestors = wof.ancestors(id).await?;
     // SpatiaLite databases have `wof:country` as `alpha2`.
-    let properties = wof.properties(id, &["wof:population", "wof:population_rank", "alpha2", "wof:country"]).await?;
+    let properties = wof
+        .properties(
+            id,
+            &[
+                "wof:population",
+                "wof:population_rank",
+                "alpha2",
+                "wof:country",
+            ],
+        )
+        .await?;
     let mut geometries = wof.geometries(id).await?;
 
     // Its shape if it has one, else its label point.
@@ -114,14 +143,19 @@ async fn admin(wof: &WhosOnFirst, memo: &Memo, id: u64, placetype: String) -> Re
             Some(Geometry::Point(point)) => Some(*point),
             _ => None,
         });
-    let shape = geometries.remove("boundary").or_else(|| label.map(Geometry::Point));
+    let shape = geometries
+        .remove("boundary")
+        .or_else(|| label.map(Geometry::Point));
     let Some(shape) = shape else {
         return Ok(None);
     };
 
     // It's searched by the names of the places containing it in the
     // languages spoken there, English, and their default names.
-    let country = std::iter::once(&id).chain(&ancestors).find(|a| COUNTRIES.contains(*a)).copied();
+    let country = std::iter::once(&id)
+        .chain(&ancestors)
+        .find(|a| COUNTRIES.contains(*a))
+        .copied();
     let languages = match country {
         Some(country) => memo.languages(wof, country).await?,
         None => Arc::new(Vec::new()),
@@ -138,9 +172,13 @@ async fn admin(wof: &WhosOnFirst, memo: &Memo, id: u64, placetype: String) -> Re
         if ancestor.placetype == "locality" {
             city_importance = city_importance.max(ancestor.importance);
         }
-        let Some(band) = AdminBand::of(&ancestor.placetype) else { continue };
+        let Some(band) = AdminBand::of(&ancestor.placetype) else {
+            continue;
+        };
         for name in &ancestor.names {
-            if name.is_searchable() && (name.lang == "und" || name.lang == "eng" || languages.contains(&name.lang)) {
+            if name.is_searchable()
+                && (name.lang == "und" || name.lang == "eng" || languages.contains(&name.lang))
+            {
                 admin_names.insert((band, name.name.clone()));
             }
         }
@@ -148,46 +186,75 @@ async fn admin(wof: &WhosOnFirst, memo: &Memo, id: u64, placetype: String) -> Re
 
     // Variant names (often historical) find a place, but aren't its name.
     let searchable = |variant: bool| -> BTreeSet<String> {
-        names.iter().filter(|n| n.is_searchable() && (n.tag == "variant") == variant).map(|n| n.name.clone()).collect()
+        names
+            .iter()
+            .filter(|n| n.is_searchable() && (n.tag == "variant") == variant)
+            .map(|n| n.name.clone())
+            .collect()
     };
     let mut own = searchable(false);
-    let mut variants: Vec<String> = searchable(true).into_iter().filter(|n| !own.contains(n)).collect();
+    let mut variants: Vec<String> = searchable(true)
+        .into_iter()
+        .filter(|n| !own.contains(n))
+        .collect();
     if own.is_empty() {
         // A place known only by variants is known by them.
         own.extend(variants.drain(..));
     }
-    let size = airmail::geometry::bbox(&shape).map_or(0.0, |[west, south, east, north]| (east - west) * (north - south));
-    let Some(mut doc) = ToIndexPoi::new(Kind::Admin, own.into_iter().collect(), shape, Vec::new()) else {
+    let size = airmail::geometry::bbox(&shape).map_or(0.0, |[west, south, east, north]| {
+        (east - west) * (north - south)
+    });
+    let Some(mut doc) = ToIndexPoi::new(Kind::Admin, own.into_iter().collect(), shape, Vec::new())
+    else {
         return Ok(None);
     };
     doc.variant_names = variants;
     if let Some(label) = label {
         doc.center = label;
     }
-    doc.importance = importance::admin_importance(&placetype, population(&properties), population_rank(&properties));
+    doc.importance = importance::admin_importance(
+        &placetype,
+        population(&properties),
+        population_rank(&properties),
+    );
     if importance::is_neighbourhood(&placetype) {
         doc.importance = importance::neighbourhood_importance(doc.importance, city_importance);
     }
     doc.admin_ids = containing;
     doc.admin_names = admin_names.into_iter().collect();
     let population = population(&properties);
-    let country = properties.get("alpha2").or_else(|| properties.get("wof:country")).and_then(|c| iso_country_code(c));
+    let country = properties
+        .get("alpha2")
+        .or_else(|| properties.get("wof:country"))
+        .and_then(|c| iso_country_code(c));
     doc.country_code = country.clone();
-    doc.wof = place(id, &placetype, &names, population, country).map(|place| WofPlace { size, ..place });
+    doc.wof =
+        place(id, &placetype, &names, population, country).map(|place| WofPlace { size, ..place });
     Ok(Some(doc))
 }
 
 /// A place's `wof:population`, which Who's On First sometimes writes as a decimal.
 fn population(properties: &HashMap<String, String>) -> Option<u64> {
-    properties.get("wof:population").and_then(|p| p.parse::<f64>().ok()).map(|p| p as u64)
+    properties
+        .get("wof:population")
+        .and_then(|p| p.parse::<f64>().ok())
+        .map(|p| p as u64)
 }
 
 fn population_rank(properties: &HashMap<String, String>) -> Option<u32> {
-    properties.get("wof:population_rank").and_then(|r| r.parse().ok())
+    properties
+        .get("wof:population_rank")
+        .and_then(|r| r.parse().ok())
 }
 
 /// What results show of a place, from its names, or `None` if it has none.
-fn place(id: u64, placetype: &str, names: &[WofName], population: Option<u64>, country: Option<String>) -> Option<WofPlace> {
+fn place(
+    id: u64,
+    placetype: &str,
+    names: &[WofName],
+    population: Option<u64>,
+    country: Option<String>,
+) -> Option<WofPlace> {
     let full = || names.iter().filter(|n| !n.abbr);
     let default_name = full()
         .find(|n| n.lang == "und" && n.tag == "default")
@@ -197,7 +264,9 @@ fn place(id: u64, placetype: &str, names: &[WofName], population: Option<u64>, c
         .clone();
     let mut preferred = BTreeMap::new();
     for name in full().filter(|n| n.tag == "preferred") {
-        preferred.entry(name.lang.clone()).or_insert_with(|| name.name.clone());
+        preferred
+            .entry(name.lang.clone())
+            .or_insert_with(|| name.name.clone());
     }
     let abbreviation = names
         .iter()
@@ -225,7 +294,12 @@ mod test {
     use super::*;
 
     fn name(lang: &str, tag: &str, abbr: bool, name: &str) -> WofName {
-        WofName { lang: lang.into(), tag: tag.into(), abbr, name: name.into() }
+        WofName {
+            lang: lang.into(),
+            tag: tag.into(),
+            abbr,
+            name: name.into(),
+        }
     }
 
     #[test]
@@ -237,7 +311,14 @@ mod test {
             name("eng", "variant", false, "ZRH"),
             name("deu", "preferred", false, "Zürich"),
         ];
-        let place = place(85682309, "region", &names, Some(1_500_000), Some("CH".into())).unwrap();
+        let place = place(
+            85682309,
+            "region",
+            &names,
+            Some(1_500_000),
+            Some("CH".into()),
+        )
+        .unwrap();
         assert_eq!(place.default_name, "Zürich");
         assert_eq!(place.names.get("eng").map(String::as_str), Some("Zurich"));
         assert_eq!(place.abbreviation.as_deref(), Some("ZH"));

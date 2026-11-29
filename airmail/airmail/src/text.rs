@@ -52,4 +52,3 @@ impl TokenStream for WordStream {
         &mut self.tokens[self.next - 1]
     }
 }
-

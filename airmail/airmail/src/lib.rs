@@ -15,6 +15,7 @@ pub mod importance;
 pub mod index;
 pub mod plan;
 pub mod poi;
+pub mod reverse;
 pub mod spelling;
 pub mod substitutions;
 pub mod tagger_data;

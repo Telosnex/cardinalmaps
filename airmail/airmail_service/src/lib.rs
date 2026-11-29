@@ -15,6 +15,7 @@ pub fn router(state: Arc<api::AppState>) -> Router {
     Router::new()
         .route("/v1/search", get(api::search))
         .route("/v1/place", get(api::place))
+        .route("/v1/reverse", get(api::reverse))
         .route("/health", get(api::health))
         .route("/openapi.yaml", get(api::openapi))
         .fallback(api::not_found)

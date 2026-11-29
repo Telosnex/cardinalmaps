@@ -349,7 +349,6 @@ impl QueryCategories {
     pub fn is_empty(&self) -> bool {
         self.categories.is_empty() && self.cuisines.is_empty() && self.diets.is_empty()
     }
-
 }
 
 pub struct CategoryModel {

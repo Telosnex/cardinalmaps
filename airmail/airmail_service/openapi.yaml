@@ -246,6 +246,81 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/reverse:
+    get:
+      operationId: reverse
+      summary: Find what is at or near a point.
+      description: |
+        Returns the places within `radius` metres of `point`, nearest first,
+        measured to the nearest part of each place's shape (0 inside it), then
+        the administrative areas containing the point, most specific first.
+        Among places the point is inside, smaller ones come first: the café,
+        then the building it's in, then the park around it.
+      parameters:
+        - name: point
+          in: query
+          required: true
+          description: '`lon,lat`.'
+          schema:
+            type: string
+            examples: ['-122.3493,47.6205']
+        - name: radius
+          in: query
+          description: How far to look, in metres.
+          schema:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 5000
+            default: 250
+        - name: kind
+          in: query
+          description: Only return results of these kinds. Without it, every kind but `postcode`.
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              $ref: '#/components/schemas/Kind'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+        - name: lang
+          in: query
+          description: As for `/v1/search`, the language of display names.
+          schema:
+            type: string
+        - name: geometry
+          in: query
+          description: As for `/v1/search`.
+          schema:
+            type: string
+            enum: [shape, point]
+            default: shape
+      responses:
+        '200':
+          description: What's near the point.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReverseResponse'
+        '400':
+          description: '`point` is missing or malformed, or another parameter is invalid.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: The search failed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /health:
     get:
       operationId: health
@@ -281,6 +356,47 @@ components:
           maxItems: 50
           items:
             $ref: '#/components/schemas/Result'
+
+    ReverseResponse:
+      type: object
+      required: [query, results]
+      properties:
+        query:
+          type: object
+          required: [point, radius, kind, limit, lang, geometry]
+          properties:
+            point:
+              type: array
+              minItems: 2
+              maxItems: 2
+              items:
+                type: number
+            radius:
+              type: number
+            kind:
+              type: array
+              items:
+                $ref: '#/components/schemas/Kind'
+            limit:
+              type: integer
+            lang:
+              type: [string, 'null']
+            geometry:
+              type: string
+              enum: [shape, point]
+        results:
+          type: array
+          maxItems: 50
+          items:
+            allOf:
+              - $ref: '#/components/schemas/Result'
+              - type: object
+                required: [distance]
+                properties:
+                  distance:
+                    description: Metres from the point to the nearest part of the place's shape; 0 inside it.
+                    type: number
+                    minimum: 0
 
     PlaceResponse:
       type: object

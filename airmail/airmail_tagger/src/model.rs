@@ -35,7 +35,10 @@ struct Rows {
 
 impl std::fmt::Debug for Rows {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Rows").field("features", &self.keys.len()).field("weights", &self.values.len()).finish()
+        f.debug_struct("Rows")
+            .field("features", &self.keys.len())
+            .field("weights", &self.values.len())
+            .finish()
     }
 }
 
@@ -46,7 +49,9 @@ impl Rows {
         let mut builder = MapBuilder::memory();
         let (mut starts, mut columns, mut values) = (vec![0], Vec::new(), Vec::new());
         for (row, (feature, weights)) in rows.iter().enumerate() {
-            builder.insert(feature, row as u64).expect("sorted, distinct features");
+            builder
+                .insert(feature, row as u64)
+                .expect("sorted, distinct features");
             for (column, value) in weights {
                 columns.push(u8::try_from(*column).expect("columns fit in a byte"));
                 values.push(to_bf16(*value));
@@ -54,7 +59,12 @@ impl Rows {
             starts.push(columns.len() as u32);
         }
         let keys = Map::new(builder.into_inner().expect("an FST in memory")).expect("a valid FST");
-        Self { keys, starts, columns, values }
+        Self {
+            keys,
+            starts,
+            columns,
+            values,
+        }
     }
 
     fn write(&self, out: &mut impl Write) -> io::Result<()> {
@@ -85,8 +95,16 @@ impl Rows {
         input.read_exact(&mut columns)?;
         let mut bytes = vec![0; total * 2];
         input.read_exact(&mut bytes)?;
-        let values = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
-        Ok(Self { keys, starts, columns, values })
+        let values = bytes
+            .chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        Ok(Self {
+            keys,
+            starts,
+            columns,
+            values,
+        })
     }
 
     /// Rows as written by the first format: `u32` columns and `f32` weights.
@@ -116,7 +134,10 @@ impl Rows {
         let mut rows = Vec::with_capacity(self.len());
         let mut stream = self.keys.stream();
         while let Some((key, row)) = stream.next() {
-            let (start, end) = (self.starts[row as usize] as usize, self.starts[row as usize + 1] as usize);
+            let (start, end) = (
+                self.starts[row as usize] as usize,
+                self.starts[row as usize + 1] as usize,
+            );
             let weights: Vec<(u32, f32)> = self.columns[start..end]
                 .iter()
                 .zip(&self.values[start..end])
@@ -137,8 +158,14 @@ impl Rows {
 
     fn add(&self, feature: &str, scale: f64, scores: &mut [f64]) {
         if let Some(row) = self.keys.get(feature) {
-            let (start, end) = (self.starts[row as usize] as usize, self.starts[row as usize + 1] as usize);
-            for (column, value) in self.columns[start..end].iter().zip(&self.values[start..end]) {
+            let (start, end) = (
+                self.starts[row as usize] as usize,
+                self.starts[row as usize + 1] as usize,
+            );
+            for (column, value) in self.columns[start..end]
+                .iter()
+                .zip(&self.values[start..end])
+            {
                 scores[*column as usize] += scale * f64::from(from_bf16(*value));
             }
         }
@@ -168,7 +195,13 @@ impl Model {
         state_trans: Vec<(String, Vec<(u32, f32)>)>,
         trans: Vec<f32>,
     ) -> Self {
-        Self { labels, state: Rows::new(state), state_trans: Rows::new(state_trans), trans, scale: 1.0 }
+        Self {
+            labels,
+            state: Rows::new(state),
+            state_trans: Rows::new(state_trans),
+            trans,
+            scale: 1.0,
+        }
     }
 
     /// The model without its weights smaller in magnitude than
@@ -268,28 +301,53 @@ impl Model {
         let v1 = &magic == MAGIC_V1;
         let v2 = &magic == MAGIC_V2;
         if !v1 && !v2 && &magic != MAGIC {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "not a tagger model"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "not a tagger model",
+            ));
         }
         let n = read_u32(input)? as usize;
-        let labels = (0..n).map(|_| read_str(input)).collect::<io::Result<Vec<_>>>()?;
+        let labels = (0..n)
+            .map(|_| read_str(input))
+            .collect::<io::Result<Vec<_>>>()?;
         let read_rows = if v1 { Rows::read_v1 } else { Rows::read };
         let state = read_rows(input)?;
         let state_trans = read_rows(input)?;
-        let trans = (0..n * n).map(|_| Ok(f32::from_le_bytes(read_array(input)?))).collect::<io::Result<Vec<_>>>()?;
-        let scale = if v1 || v2 { 1.0 } else { f64::from_le_bytes(read_array(input)?) };
+        let trans = (0..n * n)
+            .map(|_| Ok(f32::from_le_bytes(read_array(input)?)))
+            .collect::<io::Result<Vec<_>>>()?;
+        let scale = if v1 || v2 {
+            1.0
+        } else {
+            f64::from_le_bytes(read_array(input)?)
+        };
         let extra = if v1 {
             let m = read_u32(input)?;
-            (0..m).map(|_| Ok((read_str(input)?, read_u32(input)?))).collect::<io::Result<Vec<_>>>()?
+            (0..m)
+                .map(|_| Ok((read_str(input)?, read_u32(input)?)))
+                .collect::<io::Result<Vec<_>>>()?
         } else {
             let map = Map::new(read_bytes(input)?).map_err(invalid)?;
             let mut extra = Vec::with_capacity(map.len());
             let mut stream = fst::IntoStreamer::into_stream(&map);
             while let Some((key, value)) = fst::Streamer::next(&mut stream) {
-                extra.push((String::from_utf8(key.to_vec()).map_err(invalid)?, value as u32));
+                extra.push((
+                    String::from_utf8(key.to_vec()).map_err(invalid)?,
+                    value as u32,
+                ));
             }
             extra
         };
-        Ok((Self { labels, state, state_trans, trans, scale }, extra))
+        Ok((
+            Self {
+                labels,
+                state,
+                state_trans,
+                trans,
+                scale,
+            },
+            extra,
+        ))
     }
 }
 
@@ -347,7 +405,10 @@ mod test {
     fn models_round_trip() {
         let model = Model::from_rows(
             vec!["a".into(), "b".into()],
-            vec![("word|x".into(), vec![(0, 1.5), (1, -0.5)]), ("bias".into(), vec![(1, 0.25)])],
+            vec![
+                ("word|x".into(), vec![(0, 1.5), (1, -0.5)]),
+                ("bias".into(), vec![(1, 0.25)]),
+            ],
             vec![("word|y".into(), vec![(3, 2.0)])],
             vec![0.1, 0.2, 0.3, 0.4],
         );
@@ -375,7 +436,10 @@ mod test {
     fn weights_keep_three_significant_digits() {
         for value in [0.0f32, 1.0, -0.5, 0.123_456, 3.141_59, -203.15, 1e-3] {
             let back = from_bf16(to_bf16(value));
-            assert!((back - value).abs() <= value.abs() / 256.0, "{value} came back {back}");
+            assert!(
+                (back - value).abs() <= value.abs() / 256.0,
+                "{value} came back {back}"
+            );
         }
     }
 }
