@@ -174,14 +174,19 @@ fn nothing_is_loaded_ahead_without_room_in_memory() {
 
 /// An HTTP server of a TileJSON (`/tiles.json`) and the tiles of `mbtiles`
 /// (`/{z}/{x}/{y}`), counting the tile requests it answers by path.
-fn serve(mbtiles: &Path) -> (String, Arc<Mutex<HashMap<String, usize>>>) {
+/// What a test server was asked: how many times for each path, the TileJSON included,
+/// and each request's `User-Agent`.
+type Requests = (Arc<Mutex<HashMap<String, usize>>>, Arc<Mutex<Vec<String>>>);
+
+fn serve(mbtiles: &Path) -> (String, Requests) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let requests = Arc::new(Mutex::new(HashMap::new()));
-    let (counts, path) = (requests.clone(), mbtiles.to_owned());
+    let agents = Arc::new(Mutex::new(Vec::new()));
+    let (counts, path, seen) = (requests.clone(), mbtiles.to_owned(), agents.clone());
     thread::spawn(move || {
         for stream in listener.incoming() {
-            let (counts, path) = (counts.clone(), path.clone());
+            let (counts, path, seen) = (counts.clone(), path.clone(), seen.clone());
             thread::spawn(move || {
                 let mut stream = stream.unwrap();
                 let tiles = sparkle_view::mbtiles::MbTiles::open(&path).unwrap();
@@ -192,12 +197,17 @@ fn serve(mbtiles: &Path) -> (String, Arc<Mutex<HashMap<String, usize>>>) {
                         return;
                     }
                     let target = line.split(' ').nth(1).unwrap_or("").to_owned();
-                    // Skip the headers.
+                    *counts.lock().unwrap().entry(target.clone()).or_insert(0) += 1;
                     loop {
                         let mut header = String::new();
                         reader.read_line(&mut header).unwrap();
                         if header == "\r\n" || header.is_empty() {
                             break;
+                        }
+                        if let Some((name, value)) = header.split_once(':')
+                            && name.eq_ignore_ascii_case("user-agent")
+                        {
+                            seen.lock().unwrap().push(value.trim().to_owned());
                         }
                     }
                     let (status, body) = if target == "/tiles.json" {
@@ -208,7 +218,6 @@ fn serve(mbtiles: &Path) -> (String, Arc<Mutex<HashMap<String, usize>>>) {
                         });
                         ("200 OK", json.to_string().into_bytes())
                     } else {
-                        *counts.lock().unwrap().entry(target.clone()).or_insert(0) += 1;
                         let z: Vec<u32> = target
                             .trim_matches('/')
                             .split('/')
@@ -229,7 +238,10 @@ fn serve(mbtiles: &Path) -> (String, Arc<Mutex<HashMap<String, usize>>>) {
             });
         }
     });
-    (format!("http://127.0.0.1:{port}/tiles.json"), requests)
+    (
+        format!("http://127.0.0.1:{port}/tiles.json"),
+        (requests, agents),
+    )
 }
 
 /// A new, empty directory for this test.
@@ -267,7 +279,7 @@ fn a_local_mbtiles_is_read_before_the_server_once_it_exists() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../sparkle/tests/fixtures/raster/raster.mbtiles");
     let source = sparkle_view::mbtiles::MbTiles::open(&fixture).unwrap();
-    let (url, requests) = serve(&fixture);
+    let (url, (requests, _)) = serve(&fixture);
     let dir = scratch("local-tiles");
     let style_path = dir.join("style.json");
     let style = json!({
@@ -404,6 +416,97 @@ fn without_the_tilejson_a_tile_server_reads_only_its_local_mbtiles() {
         TileMessage::Loaded(_, tile, ..) => assert_eq!(tile.id, id),
         _ => panic!("{id:?} didn't load"),
     }
+    drop(loader);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A loader over the fixture's tile server, as the Flutter map sets one up from `args`.
+fn server_loader(args: &[&str]) -> (TileLoader, mpsc::Receiver<TileMessage>) {
+    let args = sparkle_view::args::parse(args.iter().map(|a| a.to_string())).unwrap();
+    let style = Arc::new(sparkle_view::setup::load_style(args.style.as_deref(), &args).unwrap());
+    let (configs, _, _) = sparkle_view::setup::sources(&args, &style).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let loader = TileLoader::spawn(
+        LoaderConfig {
+            style,
+            sources: configs,
+            images: None,
+            fonts: None,
+        },
+        move |m| drop(tx.send(m)),
+    )
+    .unwrap();
+    (loader, rx)
+}
+
+#[test]
+fn offline_a_tile_server_answers_from_its_cache_and_fetches_once_back_online() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sparkle/tests/fixtures/raster/raster.mbtiles");
+    let (url, (requests, agents)) = serve(&fixture);
+    let dir = scratch("offline");
+    let style_path = dir.join("style.json");
+    let style = json!({
+        "version": 8,
+        "sources": {"r": {"type": "raster", "tileSize": 256}},
+        "layers": [{"id": "r", "type": "raster", "source": "r"}]
+    });
+    std::fs::write(&style_path, style.to_string()).unwrap();
+    let cache = dir.join("cache");
+    let tiles = format!("r={url}");
+    let base = [
+        "--style",
+        style_path.to_str().unwrap(),
+        "--cache",
+        cache.to_str().unwrap(),
+        "--tiles",
+        &tiles,
+        "--user-agent",
+        "Cardinal/0.2.0+2",
+    ];
+    let asked = |path: &str| requests.lock().unwrap().get(path).copied().unwrap_or(0);
+    let [a, b] = [(327, 714), (328, 714)].map(|(x, y)| TileId::new(11, x, y));
+    let path = |id: TileId| format!("/{}/{}/{}", id.z, id.x, id.y);
+    let load = |loader: &TileLoader, rx: &mpsc::Receiver<TileMessage>, id: TileId| {
+        loader.set_wanted([((0, id), Tier::Visible)]);
+        loader.request((0, id), id.z);
+        match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            TileMessage::Loaded(_, tile, ..) => assert_eq!(tile.id, id),
+            _ => panic!("{id:?} didn't load"),
+        }
+    };
+
+    // Online, `a` is fetched and cached, as is the TileJSON.
+    let (loader, rx) = server_loader(&base);
+    load(&loader, &rx, a);
+    drop(loader);
+    assert_eq!((asked("/tiles.json"), asked(&path(a))), (1, 1));
+
+    // Offline from the start: the TileJSON and `a` come from the cache, and `b`, which
+    // isn't cached, waits without asking.
+    let mut offline = base.to_vec();
+    offline.push("--offline");
+    let (loader, rx) = server_loader(&offline);
+    load(&loader, &rx, a);
+    loader.set_wanted([((0, a), Tier::Visible), ((0, b), Tier::Visible)]);
+    loader.request((0, b), b.z);
+    assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+    assert_eq!(asked("/tiles.json"), 1);
+    assert_eq!((asked(&path(a)), asked(&path(b))), (1, 0));
+
+    // Online again, `b` is fetched.
+    loader.set_offline(false);
+    match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+        TileMessage::Loaded(_, tile, ..) => assert_eq!(tile.id, b),
+        _ => panic!("{b:?} didn't load"),
+    }
+    assert_eq!(asked(&path(b)), 1);
+    let agents = agents.lock().unwrap();
+    assert!(!agents.is_empty());
+    assert!(
+        agents.iter().all(|ua| ua == "Cardinal/0.2.0+2"),
+        "{agents:?}"
+    );
     drop(loader);
     let _ = std::fs::remove_dir_all(&dir);
 }

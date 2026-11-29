@@ -169,6 +169,12 @@ abstract class SparkleMap implements RustOpaqueInterface {
   /// object as text. Draw a frame after.
   void setGeojson({required String source, required String geojson});
 
+  /// Turns asking tile servers off or on, as `--offline` starts it: off, tiles come
+  /// only from `--local-tiles` and the tile cache, nothing is fetched or revalidated,
+  /// and a missing tile waits; on again, the tiles that waited are fetched. Requests
+  /// under way finish.
+  void setOffline({required bool offline});
+
   /// Cover `padding` at the edges of the view, as a sheet over the map does. The map
   /// is still drawn behind it, but the camera centers things in the rest: it keeps the
   /// subject in view, or else keeps the middle of the rest where it is on the map, as

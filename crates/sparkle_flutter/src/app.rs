@@ -383,6 +383,12 @@ impl MapView {
         seen
     }
 
+    /// Turns asking tile servers off or on: off, only the downloaded tiles and the tile
+    /// cache answer, and missing tiles wait until it's on again.
+    pub fn set_offline(&self, offline: bool) {
+        self.map.set_offline(offline);
+    }
+
     /// Reload the `--style` file if it changed, transitioning to it. Returns whether it
     /// did, so a frame should be drawn.
     pub fn poll_style(&mut self) -> bool {

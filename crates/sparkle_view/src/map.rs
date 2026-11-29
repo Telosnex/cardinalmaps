@@ -577,6 +577,11 @@ impl<T> MapState<T> {
         }
     }
 
+    /// Turns asking tile servers off or on (see [`TileLoader::set_offline`]).
+    pub fn set_offline(&self, offline: bool) {
+        self.loader.set_offline(offline);
+    }
+
     /// Process tiles from now on with `images`, which must have what the current ones
     /// have in the same places (see `ImageAtlas::with_images`). Tiles already loaded
     /// stay as they are: a layer that needs a new image is drawn again by setting its

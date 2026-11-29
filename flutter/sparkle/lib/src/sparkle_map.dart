@@ -548,6 +548,19 @@ class SparkleMapController {
     _state!._requestFrame();
   }
 
+  /// Whether asking tile servers is off: tiles come only from the downloaded tiles
+  /// (`--local-tiles`) and the tile cache, nothing is fetched or revalidated, and a
+  /// missing tile waits until it's on again. Start the map with `--offline` to have it
+  /// off from the first request; this follows changes after that.
+  bool get offline => _offline ?? false;
+  bool? _offline;
+
+  set offline(bool offline) {
+    if (offline == _offline) return;
+    _offline = offline;
+    _map?.setOffline(offline: offline);
+  }
+
   /// Adds [images] to the map's sprite, for icons to use by name; a name it has already
   /// keeps its image. Nothing on the map moves or is laid out again, so a layer showing
   /// a new image for the first time needs its data set after this.
@@ -595,6 +608,7 @@ class SparkleMapController {
       map.flyTo(lng: lng, lat: lat, zoom: zoom);
       _flight = null;
     }
+    if (_offline case final offline?) map.setOffline(offline: offline);
     if (_images.isNotEmpty) map.addImages(images: _images.values.toList());
     if (_puck case (final lng, final lat, final bearing)?) {
       map.setPuck(lng: lng, lat: lat, bearing: bearing, duration: 0);

@@ -640,6 +640,15 @@ impl SparkleMap {
         self.view().is_following()
     }
 
+    /// Turns asking tile servers off or on, as `--offline` starts it: off, tiles come
+    /// only from `--local-tiles` and the tile cache, nothing is fetched or revalidated,
+    /// and a missing tile waits; on again, the tiles that waited are fetched. Requests
+    /// under way finish.
+    #[frb(sync)]
+    pub fn set_offline(&self, offline: bool) {
+        self.view().set_offline(offline);
+    }
+
     /// `key`: a character, or a named key such as `ArrowLeft`.
     #[frb(sync)]
     pub fn key(&self, key: String, shift: bool) -> bool {

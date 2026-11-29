@@ -144,7 +144,9 @@ pub fn sources(
                             Some(dir) => log::info!("tile cache: {}", dir.display()),
                             None => log::info!("tile cache: in memory"),
                         }
-                        http.insert((remote::agent(), Arc::new(cache)))
+                        let user_agent = args.user_agent.as_deref();
+                        let agent = remote::agent(user_agent.unwrap_or(remote::DEFAULT_USER_AGENT));
+                        http.insert((agent, Arc::new(cache)))
                     }
                 };
                 // TileJSON needn't say; MapLibre takes vector tiles to be MVT.
@@ -152,7 +154,7 @@ pub fn sources(
                     Some(Source::Raster(_) | Source::RasterDem(_)) => TileFormat::Image,
                     _ => TileFormat::Mvt,
                 };
-                match TileServer::open(url, agent.clone(), cache.clone(), format) {
+                match TileServer::open(url, agent.clone(), cache.clone(), format, args.offline) {
                     Ok((server, metadata)) => (metadata, Some(Arc::new(server)), path.clone()),
                     // Offline with the TileJSON neither reachable nor cached (the cache
                     // may have been cleared): the local tiles, if they exist, describe

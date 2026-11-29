@@ -20,13 +20,17 @@ pub const REVALIDATE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 /// Responses bigger than this are refused.
 const MAX_BODY: u64 = 64 << 20;
 
-/// The HTTP client every server shares, so connections are kept alive between tiles.
-pub fn agent() -> Agent {
+/// The `User-Agent` tile servers are sent when `--user-agent` doesn't say another.
+pub const DEFAULT_USER_AGENT: &str = concat!("sparkle/", env!("CARGO_PKG_VERSION"));
+
+/// The HTTP client every server shares, so connections are kept alive between tiles,
+/// sending `user_agent` as its `User-Agent`.
+pub fn agent(user_agent: &str) -> Agent {
     Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
-        .user_agent(concat!("sparkle/", env!("CARGO_PKG_VERSION")))
+        .user_agent(user_agent)
         .build()
         .into()
 }
@@ -58,18 +62,27 @@ pub struct TileServer {
     revalidating: Mutex<HashSet<TileId>>,
     /// The last request failed. Logged once until one succeeds, not for every tile.
     unreachable: AtomicBool,
+    /// Asking the server is off: only the cache answers, and nothing is fetched or
+    /// revalidated until it's on again ([`TileServer::set_offline`]).
+    offline: AtomicBool,
 }
 
 impl TileServer {
-    /// Read the TileJSON at `url`, from the server if it answers, else from the cache.
+    /// Read the TileJSON at `url`, from the server if it answers, else from the cache;
+    /// only from the cache if `offline`, which the server starts as.
     /// `format` is assumed if the TileJSON doesn't name one.
     pub fn open(
         url: &str,
         agent: Agent,
         cache: Arc<DiskCache>,
         format: TileFormat,
+        offline: bool,
     ) -> Result<(Self, Metadata)> {
-        let text = match get(&agent, url, None) {
+        let fetched = match offline {
+            true => Err(anyhow!("offline")),
+            false => get(&agent, url, None),
+        };
+        let text = match fetched {
             Ok((StatusCode::OK, Some(body), etag)) => {
                 cache.put(url, Some(&body), etag.as_deref())?;
                 body
@@ -85,7 +98,9 @@ impl TileServer {
                 else {
                     return Err(err.context(format!("fetching {url}")));
                 };
-                log::warn!("{url}: {err:#}; using the cached TileJSON");
+                if !offline {
+                    log::warn!("{url}: {err:#}; using the cached TileJSON");
+                }
                 body
             }
         };
@@ -119,6 +134,7 @@ impl TileServer {
             cache,
             revalidating: Mutex::new(HashSet::new()),
             unreachable: AtomicBool::new(false),
+            offline: AtomicBool::new(offline),
         };
         Ok((server, metadata))
     }
@@ -140,10 +156,24 @@ impl TileServer {
         self.cache.get(&self.tile_url(id))
     }
 
+    /// Whether asking the server is off.
+    pub fn offline(&self) -> bool {
+        self.offline.load(Ordering::Relaxed)
+    }
+
+    /// Turns asking the server off or on. Requests under way finish; while it's off,
+    /// [`TileServer::fetch`] fails without asking.
+    pub fn set_offline(&self, offline: bool) {
+        self.offline.store(offline, Ordering::Relaxed);
+    }
+
     /// Ask the server for a tile, revalidating the cached one if `etag` is given, and
     /// cache the answer. Errors are worth retrying: the server couldn't be reached, or
-    /// was unavailable.
+    /// was unavailable, or asking it is off.
     pub fn fetch(&self, id: TileId, etag: Option<&str>) -> Result<Fetched> {
+        if self.offline() {
+            bail!("offline");
+        }
         let url = self.tile_url(id);
         let result = get(&self.agent, &url, etag).and_then(|(status, body, etag)| {
             if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {

@@ -333,6 +333,18 @@ impl TileLoader {
         generation
     }
 
+    /// Turns asking the tile servers off or on. Off, tiles come only from the local
+    /// tiles and the servers' caches, and a missing tile waits; on again, the tiles
+    /// that waited are fetched. Requests under way finish either way.
+    pub fn set_offline(&self, offline: bool) {
+        for server in self.config.sources.iter().filter_map(|s| s.server.as_ref()) {
+            server.set_offline(offline);
+        }
+        if !offline && let Some(fetcher) = &self.fetcher {
+            fetcher.resume();
+        }
+    }
+
     /// Process tiles from now on with `images`, which must have what the current ones
     /// have in the same places (see [`ImageAtlas::with_images`]).
     pub fn set_images(&self, images: Arc<ImageAtlas>) {
@@ -575,7 +587,11 @@ impl Worker<'_> {
                     fetcher.fetch(FetchJob::new(request, zoom, server.clone()));
                     return Ok(Loaded::Fetching);
                 };
-                if cached.age > REVALIDATE_AFTER && server.start_revalidating(id) {
+                // Offline, the cached tile stands however old it is.
+                if cached.age > REVALIDATE_AFTER
+                    && !server.offline()
+                    && server.start_revalidating(id)
+                {
                     let fetcher = self.fetcher.expect("spawned for tile servers");
                     let job = FetchJob::refresh(request, zoom, server.clone(), cached.etag);
                     fetcher.fetch(job);

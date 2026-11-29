@@ -20,6 +20,10 @@ usage: sparkle_harness | sparkle_example [tiles.mbtiles | TileJSON URL] [options
                                  read before the server, which is asked only for the tiles
                                  it lacks; it needn't exist yet and may gain tiles while the
                                  map runs, as an offline download writes it
+  --user-agent text              the User-Agent tile servers are sent (default: sparkle/<version>)
+  --offline                      start with asking tile servers off: only their cache and
+                                 --local-tiles answer, and nothing is fetched until a
+                                 frontend turns it on
   --cache dir                    where tiles from servers are cached (default:
                                  $XDG_CACHE_HOME/sparkle or ~/.cache/sparkle, else in memory)
   --cache-size MB                the most the cache holds before dropping the least recently
@@ -94,6 +98,10 @@ pub struct Args {
     pub next_geojson: Option<(String, PathBuf)>,
     /// `[lng, lat, bearing]`
     pub puck: Option<[f64; 3]>,
+    /// Sent to tile servers as `User-Agent`; `None` for [`crate::remote::DEFAULT_USER_AGENT`].
+    pub user_agent: Option<String>,
+    /// Start with asking tile servers off.
+    pub offline: bool,
 }
 
 /// `--feature-state source[/layer]:id:{json}`
@@ -160,6 +168,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args> {
         transition_ms: 0.0,
         next_geojson: None,
         puck: None,
+        user_agent: None,
+        offline: false,
     };
     let mut it = arguments.into_iter();
     let value = |it: &mut dyn Iterator<Item = String>, flag: &str| {
@@ -191,6 +201,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args> {
             }
             "--screenshot" => args.screenshot = Some(value(&mut it, "--screenshot")?.into()),
             "--headless" => args.headless = true,
+            "--user-agent" => args.user_agent = Some(value(&mut it, "--user-agent")?),
+            "--offline" => args.offline = true,
             "--view" => {
                 let v = value(&mut it, "--view")?;
                 let parts: Vec<f64> = v
