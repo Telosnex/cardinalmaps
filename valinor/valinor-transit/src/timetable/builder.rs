@@ -572,13 +572,29 @@ pub struct WindowPart<'a> {
 ///
 /// If there are too many days, a part's `day_offsets` differs from `days` in length,
 /// a shifted time leaves the supported range, or a table grows past its `u32` offsets.
+pub fn materialize_parts(
+    parts: &[WindowPart<'_>],
+    days: &[ServiceDay],
+) -> Result<BaseWindow, BuildError> {
+    materialize_parts_in(parts, days, None)
+}
+
+/// [`materialize_parts`], keeping the window's time grids in a file under `directory`,
+/// mapped, rather than on the heap. They are most of a large window's bytes.
+///
+/// The file is unlinked once mapped, so nothing is left behind.
+///
+/// # Errors
+///
+/// As [`materialize_parts`], or if the file can't be written or mapped.
 #[expect(
     clippy::too_many_lines,
     reason = "one linear concatenation of the parts' tables"
 )]
-pub fn materialize_parts(
+pub fn materialize_parts_in(
     parts: &[WindowPart<'_>],
     days: &[ServiceDay],
+    directory: Option<&std::path::Path>,
 ) -> Result<BaseWindow, BuildError> {
     if days.is_empty() {
         return Err(BuildError::NoDays);
@@ -601,6 +617,9 @@ pub fn materialize_parts(
     offset_of(route_total)?;
     offset_of(stop_total)?;
     let mut arena = Arena::new();
+    if let Some(spill) = directory {
+        arena.times = crate::timetable::arena::Times::spilling_to(spill)?;
+    }
     let mut directory = Vec::with_capacity(route_total * days.len());
     let mut attributes = Vec::with_capacity(route_total);
     let mut route_stops = Vec::with_capacity(route_total);
@@ -685,6 +704,7 @@ pub fn materialize_parts(
         route_base += offset_of(timetable.route_count())?;
     }
 
+    arena.times.finish()?;
     let pairs = TransferPairs::new(min_change.len(), &pairs)?;
     let index = StopRouteIndex::build(
         min_change.len(),
@@ -874,6 +894,84 @@ mod tests {
         assert_eq!(trips, vec![(1, vec![86_500, 86_500, 86_600, 86_600])]);
         let trips = window.lane_trips_for_test(RouteId::new(0), DaySlot::new(2));
         assert_eq!(trips, vec![(2, vec![172_950, 172_950, 173_050, 173_050])]);
+    }
+
+    /// A window whose times are kept in a mapped file holds exactly what one on the heap does,
+    /// across many spilled chunks, and leaves no file behind.
+    #[test]
+    fn a_window_with_mapped_times_equals_one_on_the_heap() {
+        let mut builder = TimetableBuilder::new();
+        let stops: Vec<StopKey> = (0..6)
+            .map(|_| builder.add_stop(secs(30)).expect("add"))
+            .collect();
+        let every_day = builder
+            .add_service([date(1), date(2), date(3)])
+            .expect("service");
+        let odd_days = builder.add_service([date(1), date(3)]).expect("service");
+        let long = builder
+            .add_pattern(&stops, RouteAttributes::NONE)
+            .expect("pattern");
+        let short = builder
+            .add_pattern(&[stops[1], stops[4]], RouteAttributes::NONE)
+            .expect("pattern");
+        for trip in 0..40_u32 {
+            let start = i32::try_from(trip).expect("small") * 600;
+            builder
+                .add_trip(
+                    long,
+                    TripId::new(trip),
+                    if trip % 3 == 0 { odd_days } else { every_day },
+                    (0..6).map(|i| stop_time(start + i * 120)).collect(),
+                )
+                .expect("trip");
+            builder
+                .add_trip(
+                    short,
+                    TripId::new(1000 + trip),
+                    every_day,
+                    vec![stop_time(start + 60), stop_time(start + 500)],
+                )
+                .expect("trip");
+        }
+        let timetable = builder.build().expect("build");
+        let days = [
+            ServiceDay {
+                date: date(1),
+                offset: t(0),
+            },
+            ServiceDay {
+                date: date(2),
+                offset: t(86_400),
+            },
+            ServiceDay {
+                date: date(3),
+                offset: t(172_800),
+            },
+        ];
+        let offsets: Vec<Option<Time>> = days.iter().map(|day| Some(day.offset)).collect();
+        let parts = [WindowPart {
+            timetable: &timetable,
+            first_trip: 0,
+            day_offsets: &offsets,
+        }];
+        let heap = materialize_parts(&parts, &days).expect("on the heap");
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mapped =
+            materialize_parts_in(&parts, &days, Some(directory.path())).expect("mapped");
+        assert!(mapped.arena.times.as_slice().len() > 7 * 10, "spans many chunks");
+        assert_eq!(mapped.arena.times.as_slice(), heap.arena.times.as_slice());
+        for route in 0..2 {
+            for day in 0..3 {
+                assert_eq!(
+                    mapped.lane_trips_for_test(RouteId::new(route), DaySlot::new(day)),
+                    heap.lane_trips_for_test(RouteId::new(route), DaySlot::new(day)),
+                );
+            }
+        }
+        let left: Vec<_> = std::fs::read_dir(directory.path())
+            .expect("read dir")
+            .collect();
+        assert!(left.is_empty(), "the times file is unlinked once mapped");
     }
 
     #[test]

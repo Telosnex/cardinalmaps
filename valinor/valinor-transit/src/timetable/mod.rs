@@ -15,7 +15,7 @@ pub use arena::ArenaUsage;
 pub(crate) use arena::{Arena, BlockRef, INFINITY, Lane, offset_of};
 pub use builder::{
     PatternKey, StopKey, StopTime, Timetable, TimetableBuilder, TimetableSource, WindowPart,
-    materialize_parts,
+    materialize_parts, materialize_parts_in,
 };
 pub(crate) use lanes::{RULE_DROP_OFF, RULE_PICKUP, RULE_WHEELCHAIR_SHIFT};
 pub use lanes::{ResolvedBlock, ResolvedLane, ResolvedTrip, StopEvent, StopRules};

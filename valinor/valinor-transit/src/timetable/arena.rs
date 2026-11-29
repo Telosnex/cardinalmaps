@@ -98,7 +98,7 @@ pub struct ArenaUsage {
 pub(crate) struct Arena {
     pub(crate) blocks: Vec<Block>,
     pub(crate) lanes: Vec<Lane>,
-    pub(crate) times: Vec<i32>,
+    pub(crate) times: Times,
     pub(crate) stops: Vec<StopId>,
     pub(crate) rules: Vec<u8>,
     pub(crate) trips: Vec<TripId>,
@@ -110,7 +110,7 @@ impl Arena {
         Self {
             blocks: vec![Block::EMPTY],
             lanes: Vec::new(),
-            times: Vec::new(),
+            times: Times::default(),
             stops: Vec::new(),
             rules: Vec::new(),
             trips: Vec::new(),
@@ -233,6 +233,7 @@ impl Arena {
         }
         self.times
             .extend(core::iter::repeat_n(INFINITY, stop_count * 2));
+        self.times.spill_if_large()?;
 
         self.lanes.push(Lane {
             times_start,
@@ -252,7 +253,7 @@ impl Arena {
     pub(crate) fn lane_times(&self, lane: &Lane) -> &[i32] {
         let rows = lane.trip_count as usize + 2;
         let len = rows * lane.stop_count as usize * 2;
-        &self.times[lane.times_start as usize..][..len]
+        &self.times.as_slice()[lane.times_start as usize..][..len]
     }
 
     /// The stop sequence of a lane.
@@ -271,4 +272,140 @@ impl Arena {
 /// Converts a length to a `u32` table offset.
 pub(crate) fn offset_of(len: usize) -> Result<u32, BuildError> {
     u32::try_from(len).map_err(|_| BuildError::TableTooLarge)
+}
+
+/// The time grids of an arena: on the heap, or in a file that is mapped once it is complete.
+///
+/// A planet's window holds most of its bytes here, gigabytes of them. Written to a file and
+/// mapped, they are file pages the kernel can drop and read again, so the times of places no one
+/// asks about cost no memory, and the window never has them all on the heap at once:
+/// while it is built, the grids go to the file in [`SPILL_TIMES`] chunks.
+#[derive(Debug, Default)]
+pub(crate) struct Times {
+    heap: Vec<i32>,
+    /// Times already written to the file, which come before `heap`.
+    spilled: usize,
+    file: Option<SpillFile>,
+    mapped: Option<memmap2::Mmap>,
+}
+
+#[derive(Debug)]
+struct SpillFile {
+    writer: std::io::BufWriter<std::fs::File>,
+    path: std::path::PathBuf,
+}
+
+/// How many times the heap holds before they are written to the file (64 MB);
+/// a few in tests, so that they cross many chunks.
+const SPILL_TIMES: usize = if cfg!(test) { 7 } else { 16 << 20 };
+
+impl Times {
+    /// Times written to a new file under `directory` as they are added; see [`Self::finish`].
+    pub(crate) fn spilling_to(directory: &std::path::Path) -> Result<Self, BuildError> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        std::fs::create_dir_all(directory).map_err(spill_error)?;
+        let path = directory.join(format!(
+            "window-times-{}-{}.bin",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        // Read as well as write: the same handle is mapped once the times are complete.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(spill_error)?;
+        Ok(Self {
+            file: Some(SpillFile {
+                writer: std::io::BufWriter::with_capacity(1 << 20, file),
+                path,
+            }),
+            ..Self::default()
+        })
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.spilled + self.heap.len()
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, time: i32) {
+        self.heap.push(time);
+    }
+
+    pub(crate) fn extend(&mut self, times: impl IntoIterator<Item = i32>) {
+        self.heap.extend(times);
+    }
+
+    /// Writes the heap's times to the file if there are many of them.
+    fn spill_if_large(&mut self) -> Result<(), BuildError> {
+        if self.heap.len() >= SPILL_TIMES {
+            self.spill()?;
+        }
+        Ok(())
+    }
+
+    fn spill(&mut self) -> Result<(), BuildError> {
+        use std::io::Write as _;
+        let Some(file) = self.file.as_mut() else {
+            return Ok(());
+        };
+        let mut bytes = Vec::with_capacity(self.heap.len() * 4);
+        for time in &self.heap {
+            bytes.extend_from_slice(&time.to_ne_bytes());
+        }
+        file.writer.write_all(&bytes).map_err(spill_error)?;
+        self.spilled += self.heap.len();
+        self.heap.clear();
+        Ok(())
+    }
+
+    /// Writes the rest to the file, maps it, and removes its name: the mapping keeps the pages,
+    /// and nothing is left on disk once the window is dropped. Without a file, does nothing.
+    pub(crate) fn finish(&mut self) -> Result<(), BuildError> {
+        if self.file.is_none() {
+            return Ok(());
+        }
+        self.spill()?;
+        let Some(SpillFile { writer, path }) = self.file.take() else {
+            return Ok(());
+        };
+        let file = writer
+            .into_inner()
+            .map_err(|e| spill_error(e.into_error()))?;
+        let removed = std::fs::remove_file(&path);
+        if self.spilled > 0 {
+            // SAFETY: the file is this process's own, just written and unlinked, so nothing
+            // else can change it while it is mapped.
+            let map = unsafe { memmap2::Mmap::map(&file) }.map_err(spill_error)?;
+            if map.len() != self.spilled * 4 {
+                return Err(BuildError::Spill(
+                    "the file is shorter than what was written".into(),
+                ));
+            }
+            self.mapped = Some(map);
+        }
+        removed.map_err(spill_error)?;
+        self.heap = Vec::new();
+        Ok(())
+    }
+
+    /// Every time, in order.
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[i32] {
+        match &self.mapped {
+            Some(map) => {
+                // A mapping is page aligned and the file holds whole `i32`s, so this succeeds.
+                <[i32] as zerocopy::FromBytes>::ref_from_bytes(map).unwrap_or(&[])
+            }
+            None => &self.heap,
+        }
+    }
+}
+
+fn spill_error(error: std::io::Error) -> BuildError {
+    BuildError::Spill(error.to_string())
 }

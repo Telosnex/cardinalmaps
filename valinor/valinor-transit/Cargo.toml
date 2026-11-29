@@ -9,10 +9,13 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+memmap2 = { workspace = true }
 nutype = { workspace = true }
+zerocopy = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 insta = { workspace = true }
 proptest = { workspace = true }
 
