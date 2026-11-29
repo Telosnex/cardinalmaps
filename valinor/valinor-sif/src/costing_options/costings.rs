@@ -6,7 +6,7 @@ use crate::costing_options::base::{
     RangedDefault, flag, nonzero_f32, nonzero_u32, oneof, parse_base_options, ranged, ranged_oneof,
 };
 use crate::costing_options::costing_name;
-use crate::json::{JsonValue, double_to_u32};
+use crate::json::{FromJson, JsonValue, double_to_u32};
 use alloc::string::String;
 use alloc::vec::Vec;
 use valhalla_proto::costing::HasName;
@@ -19,7 +19,7 @@ use valhalla_proto::costing::options::{
     HasStepPenalty, HasTopSpeed, HasTransferCost, HasTransferPenalty,
     HasTransitStartEndMaxDistance, HasTransitTransferMaxDistance, HasTransportType, HasUseBus,
     HasUseHighways, HasUseHills, HasUsePrimary, HasUseRail, HasUseRoads, HasUseTolls, HasUseTrails,
-    HasUseTransfers, HasWalkingSpeed, HasWalkwayFactor,
+    HasUseTransfers, HasWalkingSpeed, HasWalkwayFactor, ValinorControlDelays,
 };
 use valhalla_proto::{CodedDescription, Costing, FilterAction};
 use valhalla_response::{ErrorCode, ValhallaError};
@@ -112,6 +112,37 @@ pub(crate) fn parse_auto(
         RangedDefault::new(10, MAX_ASSUMED_SPEED, MAX_SPEED_KPH),
         warnings,
     );
+    // Valinor's own (see `crate::control_delay`); mainline has no such option.
+    co.valinor_control_delays = control_delays_mode(
+        json.pointer("/valinor_control_delays"),
+        co.valinor_control_delays,
+    );
+}
+
+/// Reads auto's `valinor_control_delays` (Valinor's own; see `crate::control_delay`):
+/// a mode by name (`off`, `by_movement`, or `straight_through`),
+/// or a boolean, as the option was before it had modes (`true` is `by_movement`).
+///
+/// Anything else, or no value, keeps `current`, as mainline's flags ignore values they can't read.
+fn control_delays_mode(value: Option<&JsonValue>, current: i32) -> i32 {
+    let mode = match value {
+        None => None,
+        Some(JsonValue::String(name)) if name == "off" => Some(ValinorControlDelays::Off),
+        Some(JsonValue::String(name)) if name == "by_movement" => {
+            Some(ValinorControlDelays::ByMovement)
+        }
+        Some(JsonValue::String(name)) if name == "straight_through" => {
+            Some(ValinorControlDelays::StraightThrough)
+        }
+        Some(v) => bool::from_json(v).map(|on| {
+            if on {
+                ValinorControlDelays::ByMovement
+            } else {
+                ValinorControlDelays::Off
+            }
+        }),
+    };
+    mode.map_or(current, Into::into)
 }
 
 /// `ParseBusCostOptions`: the auto options under the bus type and name.

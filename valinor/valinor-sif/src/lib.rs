@@ -27,6 +27,7 @@ extern crate alloc;
 
 mod auto;
 mod bicycle;
+pub mod control_delay;
 mod cost;
 mod costing;
 pub mod costing_options;
@@ -42,11 +43,13 @@ pub mod time_info;
 #[cfg(test)]
 mod bench_tests;
 #[cfg(test)]
+mod control_delay_tests;
+#[cfg(test)]
 mod oracle_tests;
 #[cfg(test)]
 mod trip_tests;
 
-pub use auto::AutoCost;
+pub use auto::{AutoCost, TRAFFIC_LIGHT_PENALTY};
 pub use bicycle::{BicycleCost, BicycleType};
 pub use cost::{Cost, InternalTurn, SHORT_INTERNAL_LENGTH, TravelMode};
 pub use costing::{AnyCosting, Costing, CostingError, EdgeCostResult};

@@ -44,6 +44,9 @@ pub enum CostingError {
     /// An edge costing needs isn't where its graph ID says.
     #[error("find edge {0}")]
     MissingEdge(GraphId),
+    /// A node costing needs isn't where its graph ID says.
+    #[error("find node {0}")]
+    MissingNode(GraphId),
 }
 
 /// An edge's cost and where its speed came from.
@@ -178,6 +181,76 @@ pub trait Costing {
         internal_turn: InternalTurn,
         opp_edge_destonly: bool,
     ) -> Result<Cost, CostingError>;
+
+    /// [`transition_cost`](Self::transition_cost) at a local time of week
+    /// (`seconds_of_week`, as for [`edge_cost`](Self::edge_cost)), a Valinor extension.
+    ///
+    /// Mainline's transition costs don't depend on the time, and neither do any here
+    /// unless a Valinor costing option asks for it (auto's `valinor_control_delays`),
+    /// so by default this ignores the time.
+    /// Callers that know the time should call this rather than `transition_cost`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`transition_cost`](Self::transition_cost).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mainline's signature, and the time"
+    )]
+    #[inline]
+    fn transition_cost_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        edge: &DirectedEdge,
+        tile: &T,
+        node: &NodeInfo,
+        pred: &L,
+        provider: &P,
+        edge_destonly: bool,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Cost, CostingError> {
+        let _ = seconds_of_week;
+        self.transition_cost(edge, tile, node, pred, provider, edge_destonly)
+    }
+
+    /// [`transition_cost_reverse`](Self::transition_cost_reverse) at a local time of week,
+    /// as [`transition_cost_at`](Self::transition_cost_at) is to `transition_cost`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`transition_cost`](Self::transition_cost).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mainline's signature, and the time"
+    )]
+    #[inline]
+    fn transition_cost_reverse_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        idx: u8,
+        node: &NodeInfo,
+        opp_edge: &DirectedEdge,
+        opp_pred_edge: &DirectedEdge,
+        pred: &L,
+        tile: &T,
+        provider: &P,
+        has_measured_speed: bool,
+        internal_turn: InternalTurn,
+        opp_edge_destonly: bool,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Cost, CostingError> {
+        let _ = seconds_of_week;
+        self.transition_cost_reverse(
+            idx,
+            node,
+            opp_edge,
+            opp_pred_edge,
+            pred,
+            tile,
+            provider,
+            has_measured_speed,
+            internal_turn,
+            opp_edge_destonly,
+        )
+    }
 
     /// Loki's edge filter: whether a location may correlate to the edge
     /// (mainline's `Allowed(edge, tile, disallow_mask)`).
@@ -398,6 +471,43 @@ impl Costing for AnyCosting {
         dispatch!(self, c => c.transition_cost_reverse(
             idx, node, opp_edge, opp_pred_edge, pred, tile, provider, has_measured_speed,
             internal_turn, opp_edge_destonly,
+        ))
+    }
+
+    #[inline]
+    fn transition_cost_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        edge: &DirectedEdge,
+        tile: &T,
+        node: &NodeInfo,
+        pred: &L,
+        provider: &P,
+        edge_destonly: bool,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Cost, CostingError> {
+        dispatch!(self, c => c.transition_cost_at(
+            edge, tile, node, pred, provider, edge_destonly, seconds_of_week,
+        ))
+    }
+
+    #[inline]
+    fn transition_cost_reverse_at<T: GraphTile, L: Label, P: GraphTileProvider>(
+        &self,
+        idx: u8,
+        node: &NodeInfo,
+        opp_edge: &DirectedEdge,
+        opp_pred_edge: &DirectedEdge,
+        pred: &L,
+        tile: &T,
+        provider: &P,
+        has_measured_speed: bool,
+        internal_turn: InternalTurn,
+        opp_edge_destonly: bool,
+        seconds_of_week: Option<u32>,
+    ) -> Result<Cost, CostingError> {
+        dispatch!(self, c => c.transition_cost_reverse_at(
+            idx, node, opp_edge, opp_pred_edge, pred, tile, provider, has_measured_speed,
+            internal_turn, opp_edge_destonly, seconds_of_week,
         ))
     }
 

@@ -323,7 +323,15 @@ pub(crate) fn form_path<P: GraphTileProvider>(
         if elapsed.secs > 0.0
             && let Some((node, pred)) = &prior
         {
-            transition_cost = costing.transition_cost(&de, &tile, node, pred, provider, false)?;
+            transition_cost = costing.transition_cost_at(
+                &de,
+                &tile,
+                node,
+                pred,
+                provider,
+                false,
+                offset_time_info.seconds_of_week(),
+            )?;
             elapsed += transition_cost;
         }
 

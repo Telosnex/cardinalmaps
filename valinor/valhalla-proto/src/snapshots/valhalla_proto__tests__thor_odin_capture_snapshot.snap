@@ -50,6 +50,7 @@ Api {
                                 hierarchy_limits: {},
                                 ignore_construction: false,
                                 cost_factor_edges: [],
+                                valinor_control_delays: Off,
                                 has_maneuver_penalty: Some(
                                     ManeuverPenalty(
                                         5.0,

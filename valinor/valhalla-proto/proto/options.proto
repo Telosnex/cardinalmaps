@@ -362,6 +362,16 @@ message Costing {
     oneof has_low_class_factor {
       float low_class_factor = 97;
     }
+
+    // Valinor's own (not in mainline; see this directory's README). Numbered from 1000, clear of mainline's.
+    // Auto: time at signals and stop signs (see valinor-sif's control_delay).
+    // Once a bool, so `true` on the wire still reads as by_movement.
+    enum ValinorControlDelays {
+      valinor_control_delays_off = 0;
+      valinor_control_delays_by_movement = 1;  // The bus-fitted delay for each movement, in place of the turn time
+      valinor_control_delays_straight_through = 2;  // The straight-through delay for every movement, plus the turn time
+    }
+    ValinorControlDelays valinor_control_delays = 1000;
   }
 
   oneof has_options {

@@ -6,10 +6,13 @@ which is the Valhalla version Valinor is pinned to (see `docs/routing.md`).
 When updating, copy every file from that directory at the new tag
 and update the tag named here.
 
-One field is ours and has to be added again after copying:
-`Options.valinor_leg_details` (field 1000, in `options.proto`),
-which carries the request option of the same name from the front to Tyr
-(see `docs/osrm-leg-details.md`).
+Two fields (and one enum) are ours and have to be added again after copying, all in `options.proto`:
+- `Options.valinor_leg_details` (field 1000),
+  which carries the request option of the same name from the front to Tyr
+  (see `docs/osrm-leg-details.md`);
+- `Costing.Options.valinor_control_delays` (field 1000), with its enum
+  `Costing.Options.ValinorControlDelays`,
+  the auto costing option of the same name (see `valinor-sif`'s `control_delay` module).
 Valinor's own fields are numbered from 1000, clear of mainline's,
 so a message with one still decodes in mainline, which keeps fields it doesn't know.
 

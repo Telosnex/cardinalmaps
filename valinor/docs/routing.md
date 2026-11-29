@@ -456,6 +456,7 @@ mainline's or OSRM's, and changes nothing in a response that doesn't ask for it.
 | Option | Adds | Where |
 |---|---|---|
 | `valinor_leg_details` | `valinor_details` on each leg of an OSRM-format response: what the road is like along the leg, edge by edge (road class, use, cycle lane, toll, tunnel, bridge), and with `elevation_interval`, the leg's elevation | [osrm-leg-details.md](osrm-leg-details.md) |
+| `costing_options.auto.valinor_control_delays` (experimental) | Auto costing charges traffic signals and stop signs a delay by approach and time of day, in time and cost, fitted on Seattle-area bus data. `"by_movement"` (or `true`) charges each movement (straight, right, or left) its own delay, in place of the light penalty, the turn-angle time, and the turn costs there; `"straight_through"` charges every movement the straight-through delay in place of the light penalty, and keeps the turn-angle time and turn costs (bus turns are slower than a car's) | `valinor-sif`'s `control_delay` module |
 
 ## Known divergences from mainline
 
