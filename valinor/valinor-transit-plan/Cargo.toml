@@ -19,6 +19,7 @@ self_cell = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
+tracing = { workspace = true }
 serde_with = { workspace = true }
 # Unique, exclusively created temporary files for publishing prepared tables.
 tempfile = { workspace = true }
