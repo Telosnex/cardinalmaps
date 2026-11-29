@@ -47,6 +47,15 @@
 //! speeds are written as they are: no signal time comes off them (none of them models a
 //! light's wait). Free flow and constrained flow follow from them as for every edge.
 //!
+//! With `--context` (`edge-context`'s `edge_context.parquet`) and `--context-fit`
+//! (`fit-context`'s fits), edges no bus covers take their regression prior times the context
+//! correction (`valinor_traffic::context`) for the edge's window, clamped to the range the fit
+//! saw: on all of the prior (running time and control delays, as the study fitted it), or with
+//! `--running-speed` on the running time the edge then carries, each with its own fit. Classes
+//! in `--context-exclude-classes` (motorway and trunk, where the study found the correction
+//! worse than none), factor classes, and mainline motorway are left as they are. The log has,
+//! per class, how many edges took the correction and how often the clamp bound.
+//!
 //! Speeds are written from 1 km/h to `separated::MAX_KPH` (the motorway model has its own,
 //! higher cap), or the default speed where nothing applies. Hours become buckets as
 //! `predicted::storable_bucket_ratios` has them, and each edge's stored coefficients come from
@@ -68,7 +77,9 @@
 //! that speed interpolated between hours; the log counts each. Free flow and constrained flow
 //! are the same either way.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 use std::fs::File;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -85,6 +96,7 @@ use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, GraphTileBuilder};
 use valhalla_graphtile::tile_provider::DirectoryGraphTileProvider;
 use valhalla_graphtile::tile_provider::GraphTileProvider as _;
 use valhalla_graphtile::{Access, GraphId};
+use valinor_traffic::context::{Clamp, ContextFit, ContextFits, RawFeatures, ScaledPart};
 use valinor_traffic::motorway::{
     MAX_MPH, MPS_PER_MPH, PRIOR_CONGESTION_GAIN, Params, car_free_flow_mps, is_mainline, prior_mps,
 };
@@ -500,6 +512,213 @@ pub(crate) struct MotorwayArgs {
     pub ramp_ratio_cap: bool,
 }
 
+/// `write-separated`'s options for the context correction from `edge-context` and
+/// `fit-context`.
+#[derive(clap::Args)]
+pub(crate) struct ContextArgs {
+    /// `edge-context`'s `edge_context.parquet`: with `--context-fit`, edges no bus covers
+    /// take their prior times the context correction for their window.
+    #[arg(long, requires = "context_fit")]
+    pub context: Option<PathBuf>,
+    /// With `--context`, `fit-context`'s fits (JSON).
+    #[arg(long, requires = "context")]
+    pub context_fit: Option<PathBuf>,
+    /// With `--context`, road classes left without the correction (comma-separated, as in
+    /// the tiles; empty for none).
+    #[arg(long, value_delimiter = ',', default_value = "Motorway,Trunk")]
+    pub context_exclude_classes: Vec<String>,
+}
+
+/// Per class, how many edges took the context correction, by whether the clamp bound, and how
+/// many had no context.
+#[derive(Debug, Default)]
+struct ContextStats {
+    by_class: BTreeMap<String, [u64; 4]>,
+}
+
+impl ContextStats {
+    const APPLIED: usize = 0;
+    const LOW: usize = 1;
+    const HIGH: usize = 2;
+    const MISSING: usize = 3;
+}
+
+/// The context correction: each edge's features and the fit for the part of the prior it
+/// multiplies.
+struct EdgeContext {
+    features: HashMap<u64, RawFeatures>,
+    fit: ContextFit,
+    exclude: Vec<String>,
+    stats: RefCell<ContextStats>,
+}
+
+/// Reads the edges of `edge_context.parquet` that start inside `area`, and the extension of
+/// their windows (`edge-context --window-m`).
+fn read_edge_context(
+    path: &Path,
+    area: &Bbox,
+) -> anyhow::Result<(HashMap<u64, RawFeatures>, Option<f64>)> {
+    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    let names = [
+        "edge_id",
+        "lon",
+        "lat",
+        "poi_150",
+        "signals_per_km",
+        "turn_lane_share",
+        "base_pace_s_per_m",
+        "intersections_500",
+        "extension_m",
+    ];
+    let mask = ProjectionMask::columns(builder.parquet_schema(), names);
+    let mut out = HashMap::new();
+    let mut extension: Option<f64> = None;
+    for batch in builder.with_projection(mask).build()? {
+        let batch = batch?;
+        let f = |name: &str| {
+            batch
+                .column_by_name(name)
+                .and_then(|c| c.as_primitive_opt::<Float64Type>().cloned())
+                .ok_or_else(|| anyhow!("{}: no float64 column {name}", path.display()))
+        };
+        let edge = batch
+            .column_by_name("edge_id")
+            .and_then(|c| c.as_primitive_opt::<UInt64Type>().cloned())
+            .ok_or_else(|| anyhow!("{}: no uint64 column edge_id", path.display()))?;
+        let (lon, lat, ext) = (f("lon")?, f("lat")?, f("extension_m")?);
+        for &e in ext.values() {
+            match extension {
+                Some(x) if x.to_bits() != e.to_bits() => {
+                    bail!("{} mixes windows of {x} m and {e} m", path.display())
+                }
+                _ => extension = Some(e),
+            }
+        }
+        let (poi, sig, turn, pace, inter) = (
+            f("poi_150")?,
+            f("signals_per_km")?,
+            f("turn_lane_share")?,
+            f("base_pace_s_per_m")?,
+            f("intersections_500")?,
+        );
+        for i in 0..batch.num_rows() {
+            if !area.contains((lon.value(i), lat.value(i))) {
+                continue;
+            }
+            out.insert(
+                edge.value(i),
+                RawFeatures {
+                    poi_150: poi.value(i),
+                    signals_per_km: sig.value(i),
+                    turn_lane_share: turn.value(i),
+                    base_pace_s_per_m: pace.value(i),
+                    intersections_500: inter.value(i),
+                },
+            );
+        }
+    }
+    Ok((out, extension))
+}
+
+impl EdgeContext {
+    fn read(a: &ContextArgs, area: &Bbox, running_speed: bool) -> anyhow::Result<Option<Self>> {
+        let (Some(context), Some(fit)) = (&a.context, &a.context_fit) else {
+            return Ok(None);
+        };
+        let file = File::open(fit).with_context(|| format!("opening {}", fit.display()))?;
+        let fits: ContextFits = serde_json::from_reader(std::io::BufReader::new(file))
+            .with_context(|| format!("reading {}", fit.display()))?;
+        // The factor multiplies the part of the prior it was fitted on: with running speeds,
+        // the edge carries running time only.
+        let part = if running_speed {
+            ScaledPart::Running
+        } else {
+            ScaledPart::Whole
+        };
+        let fit = fits.get(part).clone();
+        if !fit.has_expected_features() || fit.part != part {
+            bail!(
+                "{} has a {:?} fit on features {:?}, not this code's",
+                a.context_fit.as_deref().unwrap_or(Path::new("")).display(),
+                fit.part,
+                fit.features
+            );
+        }
+        let (features, extension) = read_edge_context(context, area)?;
+        let Some(extension_m) = extension else {
+            bail!("{} has no edges", context.display());
+        };
+        // A fit on edges' windows applies to windows of the same reach only; a fit on
+        // stretches' own features applies to any (that is the study's proposal).
+        if let Some(w) = fit.window_m
+            && w.to_bits() != extension_m.to_bits()
+        {
+            bail!(
+                "{} was fitted on windows reaching {w} m, but {} has windows reaching \
+                 {extension_m} m",
+                a.context_fit.as_deref().unwrap_or(Path::new("")).display(),
+                context.display()
+            );
+        }
+        tracing::info!(
+            "context for {} edges in the area (windows reaching {extension_m} m); {part:?} fit \
+             (window {:?}): intercept {:.4}, beta {:?}, factor {:.3} to {:.3}; not on {:?}",
+            features.len(),
+            fit.window_m,
+            fit.intercept,
+            fit.beta,
+            fit.min_log_factor.exp(),
+            fit.max_log_factor.exp(),
+            a.context_exclude_classes
+        );
+        Ok(Some(Self {
+            features,
+            fit,
+            exclude: a.context_exclude_classes.clone(),
+            stats: RefCell::new(ContextStats::default()),
+        }))
+    }
+
+    /// The factor for an edge of a class, counting it; `None` for excluded classes and edges
+    /// without context.
+    fn factor(&self, edge_id: u64, class: &str) -> Option<f64> {
+        if self.exclude.iter().any(|c| c == class) {
+            return None;
+        }
+        let mut stats = self.stats.borrow_mut();
+        let counts = stats.by_class.entry(class.to_owned()).or_default();
+        let Some((factor, clamp)) = self.features.get(&edge_id).and_then(|f| self.fit.factor(f))
+        else {
+            counts[ContextStats::MISSING] += 1;
+            return None;
+        };
+        counts[ContextStats::APPLIED] += 1;
+        match clamp {
+            Clamp::None => {}
+            Clamp::Low => counts[ContextStats::LOW] += 1,
+            Clamp::High => counts[ContextStats::HIGH] += 1,
+        }
+        Some(factor)
+    }
+
+    fn report(&self) {
+        let stats = self.stats.borrow();
+        let mut lines = String::from("class edges clamped_low clamped_high no_context");
+        for (class, c) in &stats.by_class {
+            let _ = write!(
+                lines,
+                "\n{class} {} {} {} {}",
+                c[ContextStats::APPLIED],
+                c[ContextStats::LOW],
+                c[ContextStats::HIGH],
+                c[ContextStats::MISSING]
+            );
+        }
+        tracing::info!("context correction on uncovered edges by class:\n{lines}");
+    }
+}
+
 /// Mainline motorway speeds from the congestion-ratio model.
 struct MotorwayModel {
     edges: MotorwayEdges,
@@ -613,6 +832,7 @@ pub(crate) struct Options<'a> {
     pub priors_only: bool,
     pub default_classes: &'a [String],
     pub motorway: &'a MotorwayArgs,
+    pub context: &'a ContextArgs,
     pub bus_stop_correction: BusStopCorrection,
     /// `stop-effects`' table, for [`BusStopCorrection::PerStop`].
     pub stop_effects: Option<&'a Path>,
@@ -679,6 +899,7 @@ struct Model<'a> {
     priors_only: bool,
     default_classes: &'a [String],
     motorway: Option<MotorwayModel>,
+    context: Option<EdgeContext>,
     /// Per covered edge and bin, the stop pace (s/m) to take off the bus time, with the
     /// per-stop correction; `None` takes the fit's per-km effect off instead.
     stop_paces: Option<HashMap<u64, [Option<f64>; TimeBin::COUNT]>>,
@@ -767,6 +988,15 @@ impl Model<'_> {
                 .filter(|(_, lane)| !(use_factor && *lane))
                 .map(|(s, _)| s)
         };
+        // The context correction, on regression priors of edges no bus covers.
+        let context = if observed.is_none() && !use_factor {
+            self.context
+                .as_ref()
+                .and_then(|c| c.factor(edge_id, &class))
+        } else {
+            None
+        };
+        let in_context = |s: f64| context.map_or(s, |f| s * f);
         // Per bin: seconds from buses, and from the prior (class factor or regression).
         let mut observed_s = [None; TimeBin::COUNT];
         let mut prior_s = [None; TimeBin::COUNT];
@@ -797,9 +1027,9 @@ impl Model<'_> {
                     facts.length_m * 3.6 / free_flow_blend(base_kph * f, r, r, base_kph)
                 })
             } else if self.running_speed {
-                c.map(|c| prior_seconds(&facts, &c.without_controls()))
+                c.map(|c| in_context(prior_seconds(&facts, &c.without_controls())))
             } else {
-                c.map(|c| prior_seconds(&facts, c))
+                c.map(|c| in_context(prior_seconds(&facts, c)))
             };
             let source = match (observed_s[b], prior_s[b], observed) {
                 (Some(_), _, _) => "observed",
@@ -1105,6 +1335,7 @@ pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
     if let Some(m) = &motorway {
         m.check_priors(&input)?;
     }
+    let context = EdgeContext::read(o.context, &area, o.running_speed)?;
     let stop_paces = stop_paces_for(o)?;
     let model = Model {
         bus,
@@ -1117,6 +1348,7 @@ pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
         priors_only: o.priors_only,
         default_classes: o.default_classes,
         motorway,
+        context,
         stop_paces,
         time_preserving: o.time_preserving,
     };
@@ -1203,6 +1435,9 @@ pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
     tracing::info!(
         "set speeds on {edges} edges in {tiles_written} tiles; edge-bins by source: {counts:?}"
     );
+    if let Some(c) = &model.context {
+        c.report();
+    }
     if o.time_preserving {
         tracing::info!(
             "time-preserving profiles, by the worst hour's decoded mean time against the hour's \
@@ -1280,6 +1515,7 @@ mod tests {
             priors_only,
             default_classes,
             motorway: None,
+            context: None,
             stop_paces: None,
             time_preserving: false,
         }
@@ -1508,6 +1744,114 @@ mod tests {
         // Only with priors only.
         let full = model(BusSpeeds::new(), SeparatedFit::default(), false, &classes);
         assert!(!full.keeps_default(&service));
+    }
+
+    /// A context fit whose factor is `factor` everywhere (no feature effect), allowed from
+    /// `lo` to `hi`.
+    fn flat_context(factor: f64, lo: f64, hi: f64) -> ContextFit {
+        ContextFit {
+            part: ScaledPart::Running,
+            window_m: Some(150.0),
+            features: valinor_traffic::context::FEATURE_NAMES
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            mean: [0.0; 5],
+            sd: [1.0; 5],
+            intercept: factor.ln(),
+            beta: [0.0; 5],
+            min_log_factor: lo.ln(),
+            max_log_factor: hi.ln(),
+            rows: 1,
+            passages: 1.0,
+            iterations: 1,
+        }
+    }
+
+    const SOME_ROAD: RawFeatures = RawFeatures {
+        poi_150: 3.0,
+        signals_per_km: 2.0,
+        turn_lane_share: 0.1,
+        base_pace_s_per_m: 0.08,
+        intersections_500: 40.0,
+    };
+
+    #[test]
+    fn context_scales_uncovered_priors_only() {
+        let provider = andorra();
+        let (edge_id, edge) = first_edge(&provider, RoadClass::Secondary);
+        let class = format!("{:?}", edge.classification());
+        let base_kph = f64::from(edge.speed());
+        let mut fit = SeparatedFit::default();
+        fit.insert(&class, None, None, coefficients(1.2));
+        let context = |factor, lo, hi, exclude: &[&str]| EdgeContext {
+            features: HashMap::from([(edge_id, SOME_ROAD)]),
+            fit: flat_context(factor, lo, hi),
+            exclude: exclude.iter().map(|s| (*s).to_owned()).collect(),
+            stats: RefCell::new(ContextStats::default()),
+        };
+        let speeds_with = |c: Option<EdgeContext>, bus: BusSpeeds, priors_only: bool| {
+            let mut m = model(bus, fit.clone(), priors_only, &[]);
+            m.context = c;
+            let s = m.edge_speeds(edge_id, &edge, &provider, &mut HashMap::new());
+            (s, m)
+        };
+        // Running speeds: the running time (1.2 times default) times 1.5.
+        let (s, m) = speeds_with(Some(context(1.5, 0.5, 2.0, &[])), BusSpeeds::new(), true);
+        assert!(s.iter().all(|v| (v - base_kph / 1.8).abs() < 1e-9), "{s:?}");
+        let stats = m.context.as_ref().expect("context").stats.borrow();
+        assert_eq!(stats.by_class[&class], [1, 0, 0, 0]);
+        drop(stats);
+        // Clamped to the fit's range: 3 becomes 2, counted as clamped high.
+        let (s, m) = speeds_with(Some(context(3.0, 0.5, 2.0, &[])), BusSpeeds::new(), true);
+        assert!(s.iter().all(|v| (v - base_kph / 2.4).abs() < 1e-9), "{s:?}");
+        assert_eq!(
+            m.context.as_ref().expect("context").stats.borrow().by_class[&class],
+            [1, 0, 1, 0]
+        );
+        // An excluded class keeps the plain prior.
+        let (s, _) = speeds_with(
+            Some(context(1.5, 0.5, 2.0, &[&class])),
+            BusSpeeds::new(),
+            true,
+        );
+        assert!(s.iter().all(|v| (v - base_kph / 1.2).abs() < 1e-9), "{s:?}");
+        // An edge without context keeps it too, and is counted.
+        let mut c = context(1.5, 0.5, 2.0, &[]);
+        c.features.clear();
+        let (s, m) = speeds_with(Some(c), BusSpeeds::new(), true);
+        assert!(s.iter().all(|v| (v - base_kph / 1.2).abs() < 1e-9), "{s:?}");
+        assert_eq!(
+            m.context.as_ref().expect("context").stats.borrow().by_class[&class],
+            [0, 0, 0, 1]
+        );
+        // Without the option, the plain prior.
+        let (plain, _) = speeds_with(None, BusSpeeds::new(), true);
+        assert!(
+            plain.iter().all(|v| (v - base_kph / 1.2).abs() < 1e-12),
+            "{plain:?}"
+        );
+        // A covered edge (buses seen, not priors only) takes no factor, even in bins buses
+        // missed: only Sunday 03:00 is observed.
+        let mut bus = BusSpeeds::new();
+        let mut seen = [None; TimeBin::COUNT];
+        let sunday3 = TimeBin::from_parts(DayType::Sunday, 3)
+            .expect("bin")
+            .index();
+        seen[sunday3] = Some((20.0, 0.8));
+        bus.insert(edge_id, (seen, false));
+        let (s, m) = speeds_with(Some(context(1.5, 0.5, 2.0, &[])), bus.clone(), false);
+        let (s0, _) = speeds_with(None, bus, false);
+        assert_eq!(s.map(f64::to_bits), s0.map(f64::to_bits));
+        assert!(
+            m.context
+                .as_ref()
+                .expect("context")
+                .stats
+                .borrow()
+                .by_class
+                .is_empty()
+        );
     }
 
     #[test]

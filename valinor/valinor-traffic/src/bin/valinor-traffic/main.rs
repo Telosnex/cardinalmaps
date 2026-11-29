@@ -17,14 +17,20 @@
 //!   ([`write_separated`]).
 //! - `motorway-speeds` turns road-segment passages into mainline motorway car speeds by
 //!   congestion ratio, for `write-separated --motorway-speeds` ([`motorway_speeds`]).
+//! - `edge-context` computes the context prior's features for every edge of a tile set
+//!   ([`edge_context`]), and `fit-context` fits the context correction to the separated prior on
+//!   bus stretches ([`fit_context`]), for `write-separated --context`.
 //! - `control-facts` classifies the controlled nodes bus shapes pass as auto costing's
 //!   `valinor_control_delays` does ([`control_facts`]).
 //! - `control-scales` estimates per-approach scales on that table's delays from passages, for
 //!   the running inputs and `valinor-server --control-scales` ([`control_scales`]), and
 //!   `stamp-control-scales` ties such a file to the tiles written with them.
 
+mod context_graph;
 mod control_facts;
 mod control_scales;
+mod edge_context;
+mod fit_context;
 mod fit_separated;
 mod match_shapes;
 mod motorway_speeds;
@@ -351,6 +357,8 @@ enum Command {
         time_preserving_profiles: bool,
         #[command(flatten)]
         motorway: write_separated::MotorwayArgs,
+        #[command(flatten)]
+        context: write_separated::ContextArgs,
         /// How the bus-stop effect comes off covered edges' bus times: `per-stop`, what the
         /// scheduled stops of the shapes on each edge cost a bus (`--stop-effects`), or
         /// `per-km`, the fit's `bus_stop_s_per_km` on every covered kilometer (as before).
@@ -373,6 +381,12 @@ enum Command {
     /// Car speeds on mainline motorway edges from road-keyed passages, by bus congestion
     /// ratio (`valinor_traffic::motorway`), for `write-separated --motorway-speeds`.
     MotorwaySpeeds(motorway_speeds::Args),
+    /// The context prior's features for every edge of a tile set, over a window along its
+    /// street, for `write-separated --context`.
+    EdgeContext(edge_context::Args),
+    /// Fit the context correction to the separated prior on bus stretches, for
+    /// `write-separated --context-fit`.
+    FitContext(fit_context::Args),
 }
 
 #[expect(clippy::too_many_lines, reason = "one match arm per subcommand")]
@@ -514,6 +528,7 @@ fn main() -> anyhow::Result<()> {
             priors_only,
             default_classes,
             motorway,
+            context,
             bus_stop_correction,
             stop_effects,
             store_tolerance,
@@ -531,6 +546,7 @@ fn main() -> anyhow::Result<()> {
             priors_only,
             default_classes: &default_classes,
             motorway: &motorway,
+            context: &context,
             bus_stop_correction,
             stop_effects: stop_effects.as_deref(),
             store_tolerance: (store_tolerance > 0.0).then_some(StoreTolerance {
@@ -543,5 +559,7 @@ fn main() -> anyhow::Result<()> {
         Command::SpeedProfile(args) => speed_profile::run(&args),
         Command::StopEffects(args) => stop_effects::run(&args),
         Command::MotorwaySpeeds(args) => motorway_speeds::run(&args),
+        Command::EdgeContext(args) => edge_context::run(&args),
+        Command::FitContext(args) => fit_context::run(&args),
     }
 }

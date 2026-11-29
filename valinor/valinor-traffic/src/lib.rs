@@ -20,13 +20,17 @@
 //!   bus times, per stop and only for the shapes that stop ([`separated`]).
 //! - [`control_scales`] estimates how much of costing's control-delay table each controlled
 //!   approach bears, so running speeds and costing take out and charge back the same delay.
+//! - [`context`] corrects the separated prior ([`separated`]) by static road context: POIs
+//!   ([`point_index`]) and the street around each edge ([`street`]).
 
+pub mod context;
 pub mod control_scales;
 pub mod dwell;
 pub mod feed_profile;
 pub mod gtfs;
 pub mod motorway;
 pub mod passages;
+pub mod point_index;
 pub mod polyline;
 pub mod predicted;
 pub mod project;
@@ -37,6 +41,7 @@ pub mod separated_fit;
 pub mod shape_edges;
 pub mod shape_match;
 pub mod stop_effects;
+pub mod street;
 pub mod time_bin;
 pub mod travel_times;
 pub mod vehicle_positions;
