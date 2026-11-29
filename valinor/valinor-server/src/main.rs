@@ -217,10 +217,58 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
         planner.state().feeds().len(),
         path.display()
     );
+    keep_windows_ready(planner.state())?;
     Ok(Some(transit::Transit::new(
         planner,
         cli.transit_ingest_token.clone(),
     )))
+}
+
+/// How far ahead the next window is built: well before the rollover it is for.
+const WINDOW_LOOKAHEAD_SECONDS: i64 = 2 * 3600;
+/// How often the background thread checks for a window to build or a rollover to apply.
+const WINDOW_CHECK_SECONDS: u64 = 60;
+
+/// Builds the current snapshot before serving, and keeps the next window built ahead of time
+/// on a background thread, so no query waits for a window: a planet's takes about a minute.
+fn keep_windows_ready(state: &Arc<valinor_transit_plan::TransitState>) -> anyhow::Result<()> {
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+    };
+    let started = std::time::Instant::now();
+    // A timetable that doesn't cover today still serves other dates, so this only warns.
+    match state.refresh(now()) {
+        Ok(_) => info!(
+            "transit snapshot ready in {:.1}s",
+            started.elapsed().as_secs_f64()
+        ),
+        Err(error) => warn!("build the current transit snapshot: {error}"),
+    }
+    let state = Arc::clone(state);
+    std::thread::Builder::new()
+        .name("transit-windows".to_owned())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(WINDOW_CHECK_SECONDS));
+                let started = std::time::Instant::now();
+                match state.prepare_window(now() + WINDOW_LOOKAHEAD_SECONDS) {
+                    Ok(true) => info!(
+                        "built the next transit window in {:.1}s",
+                        started.elapsed().as_secs_f64()
+                    ),
+                    Ok(false) => {}
+                    Err(error) => warn!("build the next transit window: {error}"),
+                }
+                // Applies a rollover here rather than in the first query after it.
+                if let Err(error) = state.pin(now()) {
+                    warn!("refresh the transit snapshot: {error}");
+                }
+            }
+        })
+        .context("start the transit window thread")?;
+    Ok(())
 }
 
 /// What [`open`] opened: the router, its workers, its tile sets, and the speed profile's
