@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:routing/routing.dart';
 
 import '../config.dart';
+import '../user_agent.dart';
 import 'offline_area.dart';
 
 const realtimeExpiry = Duration(minutes: 5);
@@ -64,7 +65,7 @@ class RealtimeFeeds {
     this.retryAfter = const Duration(seconds: 15),
     this.timeout = const Duration(seconds: 6),
     this._clock = DateTime.now,
-  }) : _client = client ?? http.Client();
+  }) : _client = cardinalHttpClient(client);
 
   /// The messages to fetch, asked for on each fetch: an area's feeds change as it's
   /// downloaded to.

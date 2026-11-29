@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 
 import '../store/store.dart';
+import '../user_agent.dart';
 
 /// A request to the geocoder failed.
 class GeocoderException implements Exception {
@@ -50,7 +51,7 @@ bool isLocalPlaceId(String id) => id.startsWith('local:');
 /// Cardinal's geocoder server (airmail's `/v1` API; see `airmail_service/openapi.yaml`).
 class OnlineGeocoder implements Geocoder {
   OnlineGeocoder(this.base, {http.Client? client})
-    : _client = client ?? http.Client();
+    : _client = cardinalHttpClient(client);
 
   /// Where the API is: requests go to `<base>/v1/...`.
   final Uri base;

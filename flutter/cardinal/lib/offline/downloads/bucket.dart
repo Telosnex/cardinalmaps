@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../user_agent.dart';
+
 /// A request to the bucket that didn't get what it asked for.
 class BucketError implements Exception {
   const BucketError(this.key, this.status, [this.message]);
@@ -51,6 +53,7 @@ class Bucket {
     try {
       final request = await _client.openUrl(method, url(key)).timeout(_timeout);
       headers.forEach(request.headers.set);
+      request.headers.set(HttpHeaders.userAgentHeader, await userAgent());
       return await request.close().timeout(_timeout);
     } on TimeoutException {
       throw BucketError(key, null, 'timed out');
