@@ -1200,7 +1200,8 @@ pub struct Thor<P> {
 impl<P: GraphTileProvider> Thor<P> {
     /// Thor over a tile set.
     pub fn new(config: ThorConfig, provider: P) -> Self {
-        let matcher_factory = MapMatcherFactory::new(config.meili);
+        let matcher_factory =
+            MapMatcherFactory::new(config.meili).with_speed_profile(config.speed_profile.clone());
         Self {
             config,
             provider,
@@ -1211,6 +1212,13 @@ impl<P: GraphTileProvider> Thor<P> {
     /// The map matcher factory (mainline's `matcher_factory`).
     pub(crate) fn matcher_factory(&self) -> &MapMatcherFactory {
         &self.matcher_factory
+    }
+
+    /// A request's costing, with the configured speed profile (if any) for auto
+    /// (see [`ThorConfig::speed_profile`]).
+    pub(crate) fn costing(&self, proto: &valhalla_proto::Costing) -> Result<AnyCosting, ThorError> {
+        AnyCosting::with_speed_profile(proto, self.config.speed_profile.as_ref())
+            .map_err(|e| ThorError::Options(e.to_string()))
     }
 
     /// The configuration.
@@ -1288,7 +1296,7 @@ impl<P: GraphTileProvider> Thor<P> {
             });
         let arrive_by = DateTimeType::try_from(options.date_time_type)
             .is_ok_and(|t| t == DateTimeType::ArriveBy);
-        let mut costing = AnyCosting::new(&proto).map_err(|e| ThorError::Options(e.to_string()))?;
+        let mut costing = self.costing(&proto)?;
         adjust_locations(api, costing_name);
         let route = ThorRoute {
             config: &self.config,

@@ -9,6 +9,9 @@
 //! `GET /status` is the health check. Logging follows `RUST_LOG`.
 //! It writes no files.
 //! With `--transit-build`, it also plans public transit at `/transit/...`; see [`transit`].
+//! With `--speed-profile`, auto costing takes the speeds tiles lack from a regional speed
+//! profile, and `valinor_control_delays` takes a region's own control delays where the profile
+//! has them (a Valinor extension; see `valinor_sif::speed_profile`).
 
 use anyhow::{Context, bail};
 use clap::Parser;
@@ -24,6 +27,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use valinor_router::{Router, RouterConfig};
+use valinor_sif::SpeedProfile;
 use valinor_transit_plan::{ServiceLimits, StreetConfig, StreetPlanner, TransitBuild};
 
 mod app;
@@ -44,6 +48,13 @@ struct Cli {
     /// relative to the config file's directory.
     #[arg(long, num_args = 1..)]
     tiles: Vec<PathBuf>,
+
+    /// A regional speed profile (`valinor_sif::speed_profile`'s JSON), for auto costing to take
+    /// the speeds tiles lack from, by road class and time of week, and where a region carries
+    /// them, the control delays of `valinor_control_delays` (a Valinor extension).
+    /// Without one, speeds are mainline's and control delays the compiled-in table's.
+    #[arg(env, long)]
+    speed_profile: Option<PathBuf>,
 
     /// The address to listen on.
     #[arg(env, long, default_value = "0.0.0.0:8002")]
@@ -175,6 +186,28 @@ fn open(cli: &Cli) -> anyhow::Result<(Router, usize, Vec<PathBuf>)> {
         config.workspaces = workers;
     }
     let workers = config.workspaces.get();
+    if let Some(path) = &cli.speed_profile {
+        let started = std::time::Instant::now();
+        let profile = SpeedProfile::read(path).context("load the speed profile")?;
+        let delays: Vec<&str> = profile.regions_with_control_delays().collect();
+        info!(
+            "speed profile {} (version {}): regions {}; control delays from {} (loaded in \
+             {:.1} ms)",
+            path.display(),
+            profile.version(),
+            profile.region_names().collect::<Vec<_>>().join(", "),
+            if delays.is_empty() {
+                "the compiled-in table everywhere".to_owned()
+            } else {
+                format!(
+                    "regions {} (the compiled-in table elsewhere)",
+                    delays.join(", ")
+                )
+            },
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        config.thor.speed_profile = Some(Arc::new(profile));
+    }
     let tiles = tile_sets(cli, &config)?;
     let router = Router::open(config, &tiles).context("open the tiles")?;
     info!(

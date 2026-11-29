@@ -30,6 +30,11 @@
 //! [`ControlDelayMode::StraightThrough`] keeps only what does:
 //! every movement takes the straight-through delay for its control, approach, and slot,
 //! in place of the light penalty, and keeps mainline's turn-angle time and turn costs on top.
+//!
+//! The table is [`CONTROL_DELAYS`], compiled in, so the option works everywhere with no
+//! regional data. A speed profile's region may carry a table of its own
+//! (see "Control delays" in [`crate::speed_profile`]), which nodes in the region take instead,
+//! in both modes, so a refit needs no release.
 
 use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, NodeInfo, NodeTransition};
 use valhalla_graphtile::tile_provider::{GraphTileProvider, GraphTileProviderError};
@@ -413,7 +418,12 @@ impl ControlDelays {
 
 /// The delays auto costing uses with `valinor_control_delays`
 /// (all of them by movement, the straight-through ones only in
-/// [`ControlDelayMode::StraightThrough`]).
+/// [`ControlDelayMode::StraightThrough`]), wherever no speed profile region carries its own.
+///
+/// They are the fit's `control_delays_F_d.csv` (from `control_cv.py`, on the tiles before the
+/// right-hand-drive rebuild) rounded to 0.1 s. The refit on the rebuilt tiles
+/// (`control_delays_F_d_rhd.csv`) moves eight cells by up to 0.12 s; the compiled table was
+/// kept. A file's region can carry either (`valinor-traffic speed-profile --control-delays`).
 ///
 /// Fitted on King County Metro buses (Seattle area, September to November 2026,
 /// dwell at stops taken out), weekday hours only, and applied to every day:

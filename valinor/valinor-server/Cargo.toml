@@ -19,6 +19,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 valinor-gtfs-rt = { path = "../valinor-gtfs-rt" }
 valinor-router = { workspace = true }
+valinor-sif = { workspace = true }
 valinor-transit-plan = { path = "../valinor-transit-plan" }
 
 [dev-dependencies]

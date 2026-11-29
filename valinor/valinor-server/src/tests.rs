@@ -664,3 +664,159 @@ async fn serves_map_matching() {
     assert!(!response["edges"].as_array().unwrap().is_empty());
     assert!(response["matched_points"].is_array());
 }
+
+/// A speed profile over a rectangle (no taper) that doubles every class's time, but service
+/// roads', at every hour, untimed, and at free flow.
+fn doubling_profile(west: f64, south: f64, east: f64, north: f64) -> Arc<SpeedProfile> {
+    doubling_profile_of_version(1, [west, south, east, north])
+}
+
+/// [`doubling_profile`] in a file of a version (version 2 also doubles motorway ramps').
+fn doubling_profile_of_version(version: u32, bounds: [f64; 4]) -> Arc<SpeedProfile> {
+    let [west, south, east, north] = bounds;
+    let mut class = serde_json::json!({
+        "weekday": vec![2.0; 24],
+        "saturday": vec![2.0; 24],
+        "sunday": vec![2.0; 24],
+        "untimed": 2.0,
+        "free_flow": 2.0,
+    });
+    let mut rows = vec![
+        "motorway",
+        "trunk",
+        "primary",
+        "secondary",
+        "tertiary",
+        "unclassified",
+        "residential",
+    ];
+    if version >= 2 {
+        class["kind"] = "hourly".into();
+        rows.push("motorway_ramp");
+    }
+    let classes: serde_json::Map<String, Value> = rows
+        .into_iter()
+        .map(|c| (c.to_owned(), class.clone()))
+        .collect();
+    let profile = serde_json::json!({
+        "format": "valinor_speed_profile",
+        "version": version,
+        "regions": [{
+            "name": "test",
+            "area": {"type": "Polygon", "coordinates": [[
+                [west, south], [east, south], [east, north], [west, north], [west, south]
+            ]]},
+            "taper_m": 0,
+            "classes": classes,
+            "keep_default": ["service_other"],
+        }],
+    });
+    Arc::new(SpeedProfile::from_json(&profile.to_string()).unwrap())
+}
+
+fn router_with(profile: Option<Arc<SpeedProfile>>) -> Router {
+    let mut config = RouterConfig {
+        workspaces: NonZeroUsize::new(1).unwrap(),
+        ..RouterConfig::default()
+    };
+    config.thor.speed_profile = profile;
+    Router::open(config, &[fixtures().join("andorra-tiles.tar")]).unwrap()
+}
+
+/// Requests through every kind of search: depart at (time-dependent forward), arrive by
+/// (time-dependent reverse), no time (bidirectional, then recosted), and map matching.
+fn speed_profile_requests(router: &Router) -> Vec<(String, Value)> {
+    let route = |date_time: &str| {
+        let body = ROUTE.replacen('{', &format!(r"{{{date_time}"), 1);
+        let response = router.route(body.as_bytes());
+        assert_eq!(response.status, StatusCode::OK, "{body}");
+        serde_json::from_slice::<Value>(&response.body).unwrap()
+    };
+    let depart = route(r#""date_time": {"type": 1, "value": "2026-12-01T08:00"}, "#);
+    let arrive = route(r#""date_time": {"type": 2, "value": "2026-12-01T09:00"}, "#);
+    let untimed = route("");
+    let shape = untimed["trip"]["legs"][0]["shape"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let trace = serde_json::json!({
+        "encoded_polyline": shape,
+        "costing": "auto",
+        "shape_match": "map_snap",
+        "date_time": {"type": 1, "value": "2026-12-01T08:00"},
+        "filters": {"attributes": ["edge.speed", "node.elapsed_time"], "action": "include"},
+    });
+    let response = router.trace_attributes(trace.to_string().as_bytes());
+    assert_eq!(response.status, StatusCode::OK);
+    let traced = serde_json::from_slice::<Value>(&response.body).unwrap();
+    vec![
+        ("depart_at".to_owned(), depart),
+        ("arrive_by".to_owned(), arrive),
+        ("untimed".to_owned(), untimed),
+        ("trace_attributes".to_owned(), traced),
+    ]
+}
+
+/// A response's duration: a route's summary time, or a trace's last elapsed time.
+fn duration(response: &Value) -> f64 {
+    response["trip"]["summary"]["time"]
+        .as_f64()
+        .unwrap_or_else(|| {
+            let edges = response["edges"].as_array().unwrap();
+            edges.last().unwrap()["end_node"]["elapsed_time"]
+                .as_f64()
+                .unwrap()
+        })
+}
+
+#[test]
+fn a_speed_profile_away_from_the_tiles_changes_no_response() {
+    // A region in Washington State: no Andorra edge is in it.
+    let mainline = speed_profile_requests(&router_with(None));
+    let far = speed_profile_requests(&router_with(Some(doubling_profile(
+        -122.5, 47.2, -121.8, 47.9,
+    ))));
+    assert_eq!(mainline, far);
+}
+
+#[test]
+fn a_speed_profile_slows_every_kind_of_search() {
+    let mainline = speed_profile_requests(&router_with(None));
+    for version in [1, 2] {
+        let doubled = speed_profile_requests(&router_with(Some(doubling_profile_of_version(
+            version,
+            [0.0, 41.0, 3.0, 44.0],
+        ))));
+        for ((kind, plain), (_, slow)) in mainline.iter().zip(&doubled) {
+            let (plain, slow) = (duration(plain), duration(slow));
+            // Running time doubles; turn and signal time doesn't, and the route may change.
+            assert!(
+                slow > 1.5 * plain && slow < 2.1 * plain,
+                "version {version} {kind}: {plain} s without the profile, {slow} s with it"
+            );
+        }
+    }
+}
+
+#[test]
+fn takes_a_speed_profile_from_the_command_line() {
+    let given = cli(&["--config", "valhalla.json", "--speed-profile", "kcm.json"]);
+    assert_eq!(given.speed_profile, Some(PathBuf::from("kcm.json")));
+    assert_eq!(cli(&["--config", "valhalla.json"]).speed_profile, None);
+    // A profile that can't be read fails start-up rather than serving without it.
+    let config =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../valinor-loki/fixtures/valhalla.json");
+    let missing = cli(&[
+        "--config",
+        config.to_str().unwrap(),
+        "--tiles",
+        fixtures().join("andorra-tiles.tar").to_str().unwrap(),
+        "--speed-profile",
+        "/nonexistent/speed-profile.json",
+    ]);
+    let error = open(&missing).err().expect("an error");
+    assert!(
+        format!("{error:#}").contains("load the speed profile"),
+        "{error:#}"
+    );
+}

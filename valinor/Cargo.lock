@@ -3323,6 +3323,7 @@ dependencies = [
  "valinor-gtfs",
  "valinor-gtfs-rt",
  "valinor-router",
+ "valinor-sif",
  "valinor-transit-plan",
 ]
 
@@ -3333,10 +3334,13 @@ dependencies = [
  "enumset",
  "insta",
  "jiff",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "valhalla-graphtile",
  "valhalla-proto",
  "valhalla-response",
+ "zerocopy",
 ]
 
 [[package]]

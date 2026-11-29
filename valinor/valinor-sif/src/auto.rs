@@ -1,5 +1,6 @@
 //! Auto costing (mainline's `AutoCost` in `src/sif/autocost.cc`).
 
+use alloc::sync::Arc;
 use std::sync::LazyLock;
 
 use enumset::{EnumSet, enum_set};
@@ -28,6 +29,7 @@ use crate::dynamic::{
     TransitionPred, get, has_bit, options_of, road_use, stop_impact, turn_type,
 };
 use crate::label::Label;
+use crate::speed_profile::SpeedProfile;
 
 // Turn costs (`kTC*` in autocost.cc).
 const TC_STRAIGHT: f32 = 0.5;
@@ -93,6 +95,8 @@ pub struct AutoCost {
     weight: f32,
     /// Valinor's `valinor_control_delays` (see [`crate::control_delay`]), if on.
     control_delays: Option<ControlDelayMode>,
+    /// Valinor's regional speed profile (see [`crate::speed_profile`]), if the server has one.
+    speed_profile: Option<Arc<SpeedProfile>>,
 }
 
 /// A controlled transition and its delay, in seconds.
@@ -162,11 +166,19 @@ impl AutoCost {
                 ValinorControlDelays::ByMovement => Some(ControlDelayMode::ByMovement),
                 ValinorControlDelays::StraightThrough => Some(ControlDelayMode::StraightThrough),
             },
+            speed_profile: None,
         };
         cost.base.include_hot = o.include_hot;
         cost.base.include_hov2 = o.include_hov2;
         cost.base.include_hov3 = o.include_hov3;
         cost
+    }
+
+    /// Takes speeds the tiles lack from a regional speed profile (see [`crate::speed_profile`]),
+    /// or, with `None`, only from the tiles, as mainline does.
+    #[inline]
+    pub fn set_speed_profile(&mut self, profile: Option<Arc<SpeedProfile>>) {
+        self.speed_profile = profile;
     }
 
     /// Whether HOV rules let the costing onto the edge (mainline's `IsHOVAllowed`).
@@ -236,7 +248,15 @@ impl AutoCost {
     ) -> Result<EdgeCostResult, CostingError> {
         let b = &self.base;
         let (edge_speed, flow_sources) = if b.fixed_speed == DISABLE_FIXED_SPEED {
-            edge_speed(tile, edge, edge_id, b.flow_mask, seconds_of_week, false)?
+            edge_speed(
+                tile,
+                edge,
+                edge_id,
+                b.flow_mask,
+                seconds_of_week,
+                false,
+                self.speed_profile.as_deref(),
+            )?
         } else {
             (b.fixed_speed, EnumSet::empty())
         };
@@ -549,6 +569,7 @@ impl Costing for AutoCost {
                     .map_err(|_| CostingError::MissingEdge(pred_id))?;
                 control_at_end(
                     mode,
+                    self.speed_profile.as_deref(),
                     node,
                     approach,
                     out_idx,
@@ -562,6 +583,7 @@ impl Costing for AutoCost {
                     .map_err(|_| CostingError::MissingEdge(pred_id))?;
                 control_at_end(
                     mode,
+                    self.speed_profile.as_deref(),
                     node,
                     &approach,
                     out_idx,
@@ -643,6 +665,7 @@ impl Costing for AutoCost {
         let control = if let Some(mode) = self.control_delays {
             control_at_end(
                 mode,
+                self.speed_profile.as_deref(),
                 node,
                 opp_edge,
                 opp_pred_edge.local_edge_index(),
@@ -703,13 +726,21 @@ impl Costing for AutoCost {
 
 /// The control delay `mode` charges for leaving `approach`'s end node over local edge
 /// `out_idx`, if the node is controlled for the approach (see [`crate::control_delay`]).
+/// The delay is the compiled-in table's, or where `profile` has a region with its own table
+/// at the node, the region's (blended with the compiled-in one across the region's taper;
+/// see "Control delays" in [`crate::speed_profile`]).
 ///
 /// `node` is the same intersection on the level the search is at;
 /// its signal flag and the approach's flags rule out most nodes before any lookup.
 /// The approach's end node is read from `tile` when it is there, otherwise through `provider`.
 #[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the transition's inputs, as costing has them"
+)]
 fn control_at_end<T: GraphTile, P: GraphTileProvider>(
     mode: ControlDelayMode,
+    profile: Option<&SpeedProfile>,
     node: &NodeInfo,
     approach: &DirectedEdge,
     out_idx: u8,
@@ -721,25 +752,58 @@ fn control_at_end<T: GraphTile, P: GraphTileProvider>(
         return Ok(None);
     }
     let end = approach.end_node_id();
-    let classified: Option<ControlledMovement> = if tile.may_contain_id(end) {
-        let end_node = tile
-            .get_node(end)
-            .map_err(|_| CostingError::MissingNode(end))?;
-        controlled_movement(provider, tile, end_node, approach, out_idx)?
-    } else {
-        provider.with_tile_containing(end, |t| match t.get_node(end) {
-            Ok(end_node) => {
-                controlled_movement(provider, t, end_node, approach, out_idx).map_err(Into::into)
-            }
-            Err(_) => Err(CostingError::MissingNode(end)),
-        })??
-    };
+    // The movement, and where the node is if a regional table may apply.
+    let (classified, at): (Option<ControlledMovement>, Option<NodePlace>) =
+        if tile.may_contain_id(end) {
+            let end_node = tile
+                .get_node(end)
+                .map_err(|_| CostingError::MissingNode(end))?;
+            let m = controlled_movement(provider, tile, end_node, approach, out_idx)?;
+            (m, m.and_then(|_| node_place(profile, tile, end_node)))
+        } else {
+            provider.with_tile_containing(end, |t| match t.get_node(end) {
+                Ok(end_node) => controlled_movement(provider, t, end_node, approach, out_idx)
+                    .map(|m| (m, m.and_then(|_| node_place(profile, t, end_node))))
+                    .map_err(CostingError::from),
+                Err(_) => Err(CostingError::MissingNode(end)),
+            })??
+        };
     let slot = DelaySlot::of_seconds_of_week(seconds_of_week);
-    Ok(classified.map(|m| ControlDelay {
-        mode,
-        movement: m.movement,
-        seconds: mode.delay(&CONTROL_DELAYS, slot, m),
+    // The region's table at the node, if one applies, and its weight.
+    let regional = at.and_then(|(tile_id, (lon, lat))| {
+        profile.and_then(|p| p.control_delays_in_tile(tile_id, lon, lat))
+    });
+    Ok(classified.map(|m| {
+        let default = mode.delay(&CONTROL_DELAYS, slot, m);
+        let delay = match regional {
+            None => default,
+            Some((table, w)) if w >= 1.0 => mode.delay(table, slot, m),
+            // Across the taper, blended by the weight speeds take there, so continuous.
+            Some((table, w)) => default + w * (mode.delay(table, slot, m) - default),
+        };
+        ControlDelay {
+            mode,
+            movement: m.movement,
+            seconds: delay,
+        }
     }))
+}
+
+/// A node's tile, and its longitude and latitude.
+type NodePlace = (GraphId, (f64, f64));
+
+/// Where a controlled node is, when `profile` may give it a regional control-delay table;
+/// `None` otherwise, without reading the node's place.
+#[inline]
+fn node_place<T: GraphTile>(
+    profile: Option<&SpeedProfile>,
+    tile: &T,
+    node: &NodeInfo,
+) -> Option<NodePlace> {
+    profile.filter(|p| p.has_control_delays()).map(|_| {
+        let c = node.coordinate_f64(tile.header().sw_corner());
+        (tile.graph_id(), (c.x, c.y))
+    })
 }
 
 // OSRM's car turn durations (mainline's `sif/osrm_car_duration.h`).

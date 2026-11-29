@@ -12,6 +12,8 @@ rust-version.workspace = true
 enumset = { workspace = true }
 # Timed restrictions need the IANA time zone rules; see `src/datetime.rs`.
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 valhalla-graphtile = { workspace = true }
 valhalla-proto = { workspace = true }
@@ -19,6 +21,8 @@ valhalla-response = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
+# To make edges of kinds the fixture tiles lack (motorway ramps) from the bytes of real ones.
+zerocopy = { workspace = true }
 
 [lints]
 workspace = true

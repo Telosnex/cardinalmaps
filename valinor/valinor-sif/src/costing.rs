@@ -1,6 +1,8 @@
 //! The costing interface Loki and Thor call (mainline's virtual `DynamicCost` methods),
 //! and building a costing from a request's options (mainline's `CostFactory`).
 
+use alloc::sync::Arc;
+
 use enumset::EnumSet;
 use thiserror::Error;
 use valhalla_graphtile::GraphId;
@@ -19,6 +21,7 @@ use crate::dynamic::{DisallowMask, DynamicCost, EdgeAccess, TimeContext};
 use crate::label::Label;
 use crate::nocost::NoCost;
 use crate::pedestrian::PedestrianCost;
+use crate::speed_profile::SpeedProfile;
 
 /// An error from a costing.
 #[derive(Debug, Error)]
@@ -318,7 +321,9 @@ pub trait Costing {
     ) -> Result<EdgeCostResult, CostingError>;
 }
 
-/// Picks an edge's speed as mainline's `GraphTile::GetSpeed` does, with no live traffic.
+/// Picks an edge's speed as mainline's `GraphTile::GetSpeed` does, with no live traffic,
+/// or with a [`SpeedProfile`] filling in the speeds the edge lacks (Valinor's; auto only,
+/// so never for trucks).
 ///
 /// # Errors
 ///
@@ -331,19 +336,26 @@ pub(crate) fn edge_speed<T: GraphTile>(
     flow_mask: u8,
     seconds_of_week: Option<u32>,
     is_truck: bool,
+    profile: Option<&SpeedProfile>,
 ) -> Result<(u32, EnumSet<FlowSource>), CostingError> {
     let mask = EnumSet::<FlowSource>::from_repr_truncated(flow_mask);
     let index = usize::try_from(edge_id.feature_index()).unwrap_or(usize::MAX);
-    let selected = select_speed(
-        edge,
-        mask,
-        seconds_of_week.map(u64::from),
-        is_truck,
-        |seconds| {
-            tile.get_predicted_speed(index, seconds)
-                .ok_or(CostingError::MissingSpeedProfile(edge_id))
-        },
-    )?;
+    let predicted = |seconds| {
+        tile.get_predicted_speed(index, seconds)
+            .ok_or(CostingError::MissingSpeedProfile(edge_id))
+    };
+    let selected = match profile {
+        Some(profile) if !is_truck => {
+            profile.select_speed(tile, edge, edge_id, mask, seconds_of_week, predicted)?
+        }
+        _ => select_speed(
+            edge,
+            mask,
+            seconds_of_week.map(u64::from),
+            is_truck,
+            predicted,
+        )?,
+    };
     Ok((selected.kph, selected.flow_sources))
 }
 
@@ -377,6 +389,23 @@ impl AnyCosting {
             CostingType::None => Self::None(NoCost::new(costing)),
             other => return Err(CostingError::NotImplemented(other)),
         })
+    }
+
+    /// [`AnyCosting::new`], with auto costing taking speeds the tiles lack from a regional
+    /// speed profile (see [`crate::speed_profile`]), if one is given. Other costings ignore it.
+    ///
+    /// # Errors
+    ///
+    /// As for [`AnyCosting::new`].
+    pub fn with_speed_profile(
+        costing: &CostingProto,
+        profile: Option<&Arc<SpeedProfile>>,
+    ) -> Result<Self, CostingError> {
+        let mut costing = Self::new(costing)?;
+        if let Self::Auto(auto) = &mut costing {
+            auto.set_speed_profile(profile.cloned());
+        }
+        Ok(costing)
     }
 }
 

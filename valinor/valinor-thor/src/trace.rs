@@ -203,7 +203,7 @@ impl<P: GraphTileProvider> Thor<P> {
                 r#type: options.costing_type,
                 ..valhalla_proto::Costing::default()
             });
-        let costing = AnyCosting::new(&proto).map_err(|e| ThorError::Options(e.to_string()))?;
+        let costing = self.costing(&proto)?;
         // Mainline rethrows the matcher's `std::invalid_argument` as a `std::runtime_error`
         // (error 499 with its message).
         let matcher = self

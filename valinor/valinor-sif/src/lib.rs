@@ -14,6 +14,8 @@
 //!   which Thor's edge labels provide (see [`label`] for the contract).
 //! - [`datetime`] resolves time zones and evaluates timed restrictions.
 //! - [`json`] is the rapidjson-like document requests are read from.
+//! - [`speed_profile`] is a Valinor extension: regional speed profiles that give auto costing
+//!   speeds by road class and time where tiles have none (off unless a server loads one).
 //!
 //! Live traffic is out of scope: no edge is ever closed, and live speeds are never used.
 //! Predicted speeds are used when a route has a time.
@@ -38,6 +40,7 @@ pub mod label;
 mod nocost;
 mod pedestrian;
 pub mod recost;
+pub mod speed_profile;
 pub mod time_info;
 
 #[cfg(test)]
@@ -46,6 +49,8 @@ mod bench_tests;
 mod control_delay_tests;
 #[cfg(test)]
 mod oracle_tests;
+#[cfg(test)]
+mod speed_profile_tests;
 #[cfg(test)]
 mod trip_tests;
 
@@ -61,4 +66,5 @@ pub use label::{EdgeLabel, Label, LabelState, LabelStore};
 pub use nocost::NoCost;
 pub use pedestrian::{PedestrianCost, PedestrianType};
 pub use recost::{RecostError, RecostedEdge, recost_forward};
+pub use speed_profile::{SpeedProfile, SpeedProfileError};
 pub use time_info::TimeInfo;
