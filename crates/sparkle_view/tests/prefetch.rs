@@ -648,7 +648,7 @@ fn raster_imagery_is_never_loaded_ahead_of_the_view() {
     settle_map(&mut map, &rx, &camera, Some(&end));
     // Each tile the view covers, at the TileJSON's zoom range (8 to 11).
     let covering: Vec<String> = camera
-        .covering_tiles(8, 11, 256)
+        .covering_tiles(8, 11, 256, sparkle_view::camera::ZoomRounding::Round)
         .iter()
         .map(|p| {
             let id = p.id();

@@ -9,7 +9,7 @@ use sparkle::style::{LayerKind, StyleLayer};
 
 use super::pattern::{AtlasGroup, TextureGroup, crossfaded_pattern};
 use super::{DrawContext, LayerDraw, LayerRenderer};
-use crate::camera::TILE_SIZE;
+use crate::camera::{TILE_SIZE, ZoomRounding};
 use crate::render::gpu::{Gpu, PipelineSpec};
 
 /// The deepest tiles a background pattern is placed with; patterns are laid out at the
@@ -84,7 +84,12 @@ impl LayerRenderer for BackgroundRenderer {
         u.extra[3] = b.rect;
         u.extra[7] = [images.size[0] as f32, images.size[1] as f32, 0.0, 0.0];
         cx.pass.set_bind_group(1, group, &[]);
-        for tile in camera.covering_tiles(0, MAX_PATTERN_TILE_ZOOM, TILE_SIZE as u32) {
+        for tile in camera.covering_tiles(
+            0,
+            MAX_PATTERN_TILE_ZOOM,
+            TILE_SIZE as u32,
+            ZoomRounding::Floor,
+        ) {
             u.matrix = camera.tile_matrix(&cx.view.view_projection, tile, 1);
             for (i, image) in [(4, &a), (5, &b)] {
                 let (origin, per_unit) = pattern_placement(

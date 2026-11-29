@@ -4,7 +4,7 @@
 use sparkle::Bucket;
 use sparkle::pattern::{CrossFade, pattern_placement};
 use sparkle::style::{LayerKind, StyleLayer};
-use sparkle_view::camera::TILE_SIZE;
+use sparkle_view::camera::{TILE_SIZE, ZoomRounding};
 
 use super::pattern::crossfaded_pattern;
 use super::{BucketData, DrawContext, LayerDraw, LayerRenderer};
@@ -76,7 +76,12 @@ impl LayerRenderer for BackgroundRenderer {
         u.extra[3] = b.rect;
         u.extra[7] = [images.size[0] as f32, images.size[1] as f32, 0.0, 0.0];
         cx.pass.set_texture("atlas", &images.texture, LINEAR);
-        for tile in camera.covering_tiles(0, MAX_PATTERN_TILE_ZOOM, TILE_SIZE as u32) {
+        for tile in camera.covering_tiles(
+            0,
+            MAX_PATTERN_TILE_ZOOM,
+            TILE_SIZE as u32,
+            ZoomRounding::Floor,
+        ) {
             u.matrix = camera.tile_matrix(&cx.view.view_projection, tile, 1);
             for (i, image) in [(4, &a), (5, &b)] {
                 let (origin, per_unit) = pattern_placement(

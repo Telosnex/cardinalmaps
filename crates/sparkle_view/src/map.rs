@@ -22,7 +22,7 @@ use sparkle::style::{Source, StyleDiff};
 use sparkle::terrain::TerrainTiles;
 use sparkle::{ProcessedTile, Style, TileId};
 
-use crate::camera::{Camera, MAX_ZOOM, Placement};
+use crate::camera::{Camera, MAX_ZOOM, Placement, ZoomRounding};
 use crate::loader::{SourceTile, Tier, TileLoader, TileMessage};
 use crate::remote::TileJson;
 
@@ -149,6 +149,20 @@ impl MapSource {
 /// (`raster-dem`) are.
 pub fn looks_ahead(source: Option<&Source>) -> bool {
     !matches!(source, Some(Source::Raster(_)))
+}
+
+/// How the tile zoom of `source` follows the view's zoom. Raster imagery rounds, as in
+/// MapLibre (GL JS's `roundZoom`, Native's `coveringZoomLevel`), so it's never drawn at
+/// more than 1.41 times its size, where it would blur. Vector tiles round down: their
+/// lines and labels stay sharp magnified, and tiles half the size would mean four times
+/// the features to lay out. Elevation (`raster-dem`) rounds down too, as MapLibre Native
+/// does and GL JS does for terrain (its `usedForTerrain` source cache passes
+/// `roundZoom: false`); here one cache feeds both terrain and hillshade.
+pub fn zoom_rounding(source: Option<&Source>) -> ZoomRounding {
+    match source {
+        Some(Source::Raster(_)) => ZoomRounding::Round,
+        _ => ZoomRounding::Floor,
+    }
 }
 
 enum CacheEntry<T> {
@@ -326,10 +340,12 @@ impl<T> MapState<T> {
                 complete = false;
                 continue;
             }
+            let rounding = zoom_rounding(self.style.source(&source.id));
             let mut covering = camera.covering_tiles_with(
                 source.min_zoom,
                 source.max_zoom,
                 source.tile_size,
+                rounding,
                 &range,
             );
             if let Some(bounds) = source.bounds {
@@ -338,7 +354,8 @@ impl<T> MapState<T> {
             // Past the source's max zoom its deepest tiles are drawn magnified. They're
             // processed with the style at the zoom the view would draw otherwise, as
             // MapLibre lays out overscaled tiles, so filters and layout follow the view.
-            let deepest = camera.tile_zoom(source.min_zoom, MAX_ZOOM as u8, source.tile_size);
+            let deepest =
+                camera.tile_zoom(source.min_zoom, MAX_ZOOM as u8, source.tile_size, rounding);
             let zoom_for = |id: TileId| {
                 if id.z == source.max_zoom {
                     deepest.max(id.z)
@@ -351,6 +368,7 @@ impl<T> MapState<T> {
                     source.min_zoom,
                     source.max_zoom,
                     source.tile_size,
+                    rounding,
                     &range,
                 );
                 if let Some(bounds) = source.bounds {
