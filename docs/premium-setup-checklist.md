@@ -13,7 +13,8 @@ Names the app relies on:
 - App IDs: `com.cardinalcarto.cardinal` (Play flavor, iOS) and
   `com.cardinalcarto.cardinal.direct` (sideload flavor).
 - Dart defines: `CARDINAL_REVENUECAT_ANDROID_KEY`, `CARDINAL_REVENUECAT_SIDELOAD_KEY`,
-  `CARDINAL_REVENUECAT_IOS_KEY`.
+  `CARDINAL_REVENUECAT_IOS_KEY`, and `CARDINAL_SATELLITE_TILEJSON` for Satellite's
+  imagery (section 5).
 
 ## 1. RevenueCat
 
@@ -115,7 +116,7 @@ Names the app relies on:
 - [ ] App Review needs the privacy policy and terms (EULA) links in the App Store listing
       too. The paywall and Settings link https://cardinalcarto.com/privacy.html and
       https://cardinalcarto.com/terms.html; both pages must be live before review.
-- [ ] Update the App Privacy answers to match section 5.
+- [ ] Update the App Privacy answers to match section 6.
 
 ## 4. Stripe (Web Billing, for sideloaded APKs)
 
@@ -131,7 +132,31 @@ Names the app relies on:
       redemption is built. Until then the sideload paywall says subscriptions aren't
       available.
 
-## 5. Data safety form (Play) and privacy policy
+## 5. Stadia Maps (Satellite imagery)
+
+The app asks Stadia Maps for the imagery itself, with a key built into the app (Stadia's
+setup for mobile apps; their terms forbid proxying it). See
+`flutter/cardinal/docs/offline-mode.md` (Satellite) for what the app does with it.
+
+- [ ] A Stadia Maps account on the **Standard plan or higher**: satellite imagery isn't
+      in the lower plans.
+- [ ] **One API key per app**, as Stadia's terms require: create a property for Cardinal
+      in the client dashboard and its own key; don't reuse a key from another app or
+      site. (Whether the Play, sideload and iOS builds of Cardinal count as one app is
+      worth confirming with Stadia.)
+- [ ] Put the TileJSON URL, key included, in the build's `dart_defines.json` (gitignored;
+      for CI, the `CARDINAL_DART_DEFINES` secret):
+      `"CARDINAL_SATELLITE_TILEJSON":
+      "https://tiles.stadiamaps.com/data/imagery.json?api_key=<key>"`. Never commit the
+      key; `dart_defines.example.json` has a placeholder. A build without it shows the
+      Satellite row as "Not available in this build".
+- [ ] Accept that the key can be extracted from the APK or IPA, and that Premium's gate
+      on Satellite is in the app only: watch usage in Stadia's dashboard, and rotate the
+      key (a new build) if it's abused.
+- [ ] Check a profile build: Satellite shows imagery, and the credit line reads "©
+      OpenStreetMap · © Stadia Maps © CNES, Distribution Airbus DS, …".
+
+## 6. Data safety form (Play) and privacy policy
 
 The privacy page in the cardinalcarto.com repo (`privacy.html`, at
 https://cardinalcarto.com/privacy.html) is the source of truth; the drafts here follow it,
@@ -142,16 +167,35 @@ Google Play. RevenueCat processes it on our behalf and on our instructions, so u
 definitions it's a service provider: the data is **collected**, not **shared**. Routing
 stays on the device, so no location is collected for it.
 
+Satellite adds another: while Satellite is the map's style, the phone asks Stadia Maps
+for imagery tiles directly, so Stadia receives the user's **IP address** and, from the
+tiles asked for, the **area and zoom being viewed**, which is often around where the user
+is. Nothing goes through us, and Stadia doesn't get an account or an ID of ours.
+
 Draft answers (add to what the form already declares):
 
 | Data type | Collected | Shared | Ephemeral | Required? | Purposes |
 | --- | --- | --- | --- | --- | --- |
 | Financial info → Purchase history | Yes | No | No | Optional (only when subscribing) | App functionality, Account management |
 | Device or other IDs | Yes (RevenueCat's anonymous app user ID) | No | No | Optional (only in builds with a store) | App functionality, Account management |
+| Location → Approximate location | Yes (the area viewed in Satellite, with the IP address, sent to Stadia Maps) | Yes, to be conservative (see below) | No, unless Stadia confirms it doesn't keep request logs | Optional (only while Satellite is shown) | App functionality |
+
+- Satellite (draft, conservative; **confirm before submitting**): Play counts data sent
+  from the app to a third party's server as collected, and as shared unless the third
+  party is a service provider processing it only on our behalf. Stadia serves the tiles
+  for us, so "Shared: No" may be right if their terms or a data processing agreement say
+  they act as our processor; until that's confirmed, declare it shared. The IP address
+  isn't a data type of its own, but Play treats data that can place a user to 3 km² or
+  more as approximate location, and the tiles viewed (often around the user) with the
+  IP can, so declare **Approximate location**, not precise. Check Stadia's privacy
+  policy for how long they keep request logs before answering "Ephemeral". On the App
+  Store: **Coarse Location**, not linked to the user's identity, not used for tracking,
+  App Functionality; confirm the same way.
 
 - Precise location: **not collected** while routing stays on the device. In-house online
   routing (hosted Valinor) will come later; revisit this row before it ships.
-- Is all user data encrypted in transit? **Yes**: RevenueCat and the stores are HTTPS-only.
+- Is all user data encrypted in transit? **Yes**: RevenueCat, the stores and Stadia's
+  imagery are HTTPS-only.
 - Can users request deletion? **Yes** only once there's a way: a contact address for
   RevenueCat deletion (RevenueCat supports deleting a customer by app user ID). Confirm
   before ticking.
@@ -167,12 +211,22 @@ Privacy policy paragraph (draft):
 > enter, to send receipts and a link to manage your subscription. We don't receive your
 > payment details.
 
-## 6. Open testing track (Play)
+Privacy policy paragraph for Satellite (draft):
+
+> **Satellite imagery.** When you show the Satellite map, the app downloads imagery
+> directly from Stadia Maps, our imagery provider. Like any website you visit, Stadia
+> Maps receives your IP address and the map tiles requested, which show the area of the
+> map you're viewing. These requests don't go through us, and no account or identifier
+> of yours is sent. Imagery is kept on your device only as long as Stadia Maps allows,
+> and is never downloaded for offline use. Stadia Maps' privacy policy applies to the
+> data it receives.
+
+## 7. Open testing track (Play)
 
 - [ ] New personal developer accounts (created after 2023-11-13) first need a closed test
       with at least 12 testers opted in for 14 days and production access approved; open
       testing becomes available only after that.
-- [ ] Store listing, content rating, target audience, Data safety (section 5), app access
+- [ ] Store listing, content rating, target audience, Data safety (section 6), app access
       instructions (say that premium features need a subscription) are complete.
 - [ ] Testing → Open testing → Create track release: upload the **Play flavor** AAB
       (`flutter build appbundle --release --flavor play

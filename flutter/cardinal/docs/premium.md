@@ -84,7 +84,7 @@ nothing in the sheet moves when the offer, an error or a spinner arrives.
 | Topo row in the style picker | badge; tap opens paywall (unavailable) | badge slot reserved, badge hidden; tap opens paywall, which closes itself if the answer is `active` | badge; tap opens paywall; buying chooses Topo | no badge (slot kept); tap chooses Topo |
 | Topo's ft/m control | as the row: it chooses Topo, so it opens the paywall | as the row | as the row | sets units |
 | Satellite row in the style picker | as Topo's row | as Topo's row | as Topo's row; buying chooses Satellite | as Topo's row; tap chooses Satellite |
-| Satellite row, build without `CARDINAL_SATELLITE_URL` or offline mode on | disabled, with why under its name (below); badge as in this state; no paywall | same | same | same |
+| Satellite row, build without `CARDINAL_SATELLITE_TILEJSON` or offline mode on | disabled, with why under its name (below); badge as in this state; no paywall | same | same | same |
 | Map style at launch, stored Topo or Satellite | Streets, stored | waits for the first answer before the map starts (up to 2 s; usually RevenueCat's cache, in milliseconds); still `loading` → kept this session | Streets, stored | kept |
 | Map style at launch, stored Satellite, build without it | Streets, stored, without waiting for the store | same | same | same |
 | Map style mid-session | never changed by entitlement changes | — | — | — |
@@ -99,12 +99,15 @@ never reflow when the answer arrives.
 ### The Satellite row
 
 The third style, after Topo, in both layouts (Material rows, iOS grouped list). Premium
-exactly as Topo is; it also needs the relay (`CARDINAL_SATELLITE_URL`, its base URL) and
-the network.
+exactly as Topo is; it also needs the imagery provider's TileJSON URL, key included
+(`CARDINAL_SATELLITE_TILEJSON`), and the network. The imagery comes straight from the
+provider (Stadia Maps today), so the gate is the app's only: no server checks the
+entitlement, and the key, which ships in the app, can be extracted from it, which is
+accepted. The provider sees each viewer's IP address and the area they look at.
 
 | State | When | Shown | Tap |
 | --- | --- | --- | --- |
-| Unavailable build | no `CARDINAL_SATELLITE_URL` | faint, "Not available in this build" under the name (the wording of Settings' status line for a build without a store), badge per the entitlement | nothing |
+| Unavailable build | no `CARDINAL_SATELLITE_TILEJSON` | faint, "Not available in this build" under the name (the wording of Settings' status line for a build without a store), badge per the entitlement | nothing |
 | Locked | built with it, offline mode off, `premium` not active (`inactive`, `unavailable`, or `loading` with the badge hidden) | badge | the paywall (for `unavailable`, "Subscriptions aren't available in this build."); buying chooses Satellite |
 | Available | built with it, offline mode off, `active` | no badge (slot kept) | chooses Satellite |
 | Offline mode | built with it, offline mode on, any entitlement | faint, "Needs internet" under the name, badge per the entitlement | nothing (no paywall) |

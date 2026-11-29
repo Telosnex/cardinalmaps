@@ -70,7 +70,7 @@ Every combination of premium and network is the same:
 | Place details | Online geocoder (the device for `local:` IDs) | fails; the page says it's missing, as today |
 | Map tiles | As before: downloaded tiles first, then the tile server, cached and revalidated | As before: downloaded and cached tiles; the rest retried with backoff |
 | Transit | GTFS-RT fetched for plans and Nearby | Fetch fails quietly; timetables only |
-| Satellite | As `docs/premium.md`: active allows, else the paywall. Imagery comes from the relay as the view needs it, cached by HTTP | Imagery already in the tile cache shows; the rest is the dark ground, retried quietly (one log line, not one per tile); roads and labels, from the vector tiles, stay |
+| Satellite | As `docs/premium.md`: active allows, else the paywall. Imagery comes straight from the provider as the view needs it, cached only as long as its HTTP headers allow | Imagery in the tile cache and not yet expired shows; the rest is the dark ground, retried quietly (one log line, not one per tile); roads and labels, from the vector tiles, stay |
 
 ## Satellite
 
@@ -81,15 +81,40 @@ stops, shields and borders on top, its labels light on heavy dark halos. One loo
 light and dark mode: saved places and routes over it are in their dark versions; the
 app's chrome follows the theme.
 
-The imagery comes from the premium relay: the app passes sparkle
-`--tiles-on-demand satellite=<CARDINAL_SATELLITE_URL>/satellite.json`. Sparkle reads
-that TileJSON only once a layer draws from the source, so Streets and Topo never ask
-the relay anything; the zoom range, tile size and attribution come from it. While
+The imagery comes straight from the imagery provider, Stadia Maps today; nothing of
+ours is in between. The build's defines hold the provider's TileJSON URL, key included
+(`CARDINAL_SATELLITE_TILEJSON`, for Stadia
+`https://tiles.stadiamaps.com/data/imagery.json?api_key=…`), and the app passes it to
+sparkle as is: `--tiles-on-demand satellite=<CARDINAL_SATELLITE_TILEJSON>`, so another
+provider needs only another URL. Sparkle reads that TileJSON only once a layer draws
+from the source, so Streets and Topo never ask the provider anything; the zoom range
+and attribution come from it, and the tile size too when it says one. Stadia's doesn't,
+and its tiles are 512 pixels, so the Satellite style's source says `"tileSize": 512`
+(the style spec's default too, but the size decides how many tiles each view asks
+for, so it's stated); a TileJSON's own size would win.
+
+What that means:
+
+- **The key is in the app.** It ships in every build that has Satellite and can be
+  pulled out of the APK or IPA; that's accepted, and is Stadia's documented setup for
+  mobile apps (their terms forbid proxying the imagery). Sparkle never logs it: every
+  URL it logs or puts in an error has `api_key`, and any `key` or `token` parameter,
+  redacted (`redact` in `sparkle_view/src/remote.rs`).
+- **The Premium gate is the app's only.** The Satellite row and `unlockPremium` gate it
+  as they do Topo, but no server checks the entitlement: anyone with the key could ask
+  the provider for imagery.
+- **The provider sees who looks where.** Each imagery request goes from the phone to
+  the provider, with the user's IP address, the area and zoom viewed (the tiles asked
+  for), and the User-Agent `Cardinal/<version>`.
+
+While
 Satellite is shown, the attribution control shows the TileJSON's attribution ("©
 Stadia Maps © CNES, Distribution Airbus DS, …", as given) beside OpenStreetMap's, opens
 again when it arrives, and while Satellite is shown collapses to one line rather than
 the ⓘ: "© OpenStreetMap · © Stadia Maps © CNES, …", cut off at its end, since the
-imagery's credit must stay visible. Tapping the line opens the full credits. A relay that can't be reached is tried again, backing off, without stopping
+imagery's credit must stay visible. Stadia's credit is a link ("© Stadia Maps", to
+their attribution page) and text; the link is kept. Tapping the line opens the full
+credits. A provider that can't be reached is tried again, backing off, without stopping
 the map.
 
 The imagery provider's terms forbid storing imagery for offline use and harvesting it:
@@ -100,6 +125,17 @@ The imagery provider's terms forbid storing imagery for offline use and harvesti
   `sparkle_view/src/map.rs`): no ancestors to stand in, no ring past the edges, no tiles
   where a fling comes to rest. Only the tiles the view covers are asked for. Vector and
   elevation tiles are still loaded ahead.
-- Tiles go through sparkle's ordinary HTTP tile cache: revalidated after a day, the
-  relay's default `Cache-Control: private, max-age=86400`, and not stored at all when a
-  response says `no-store`.
+- Caching is on the device only, and no longer than the provider's HTTP caching
+  headers allow, or 7 days when they say nothing, as Stadia's terms require. Sparkle's
+  tile cache keeps a raster source's responses (tiles and the TileJSON) only that long
+  (`Keeping::AsHttpAllows` in `sparkle_view/src/remote.rs`): the lifetime is
+  `Cache-Control: max-age` less `Age`, else `Expires` less `Date`, else 7 days. A
+  response marked `no-store`, `no-cache` or `max-age=0` isn't stored. A tile still
+  fresh but cached more than a day ago is drawn and revalidated with its ETag; a 304
+  sets its lifetime anew from the 304's headers. Once expired a response is never
+  drawn, online or off: online it's fetched again, offline (or with the network down)
+  that part of the map is the dark ground. Expired responses are deleted when they're
+  next looked up, when the map starts, and at most a minute apart while tiles are
+  stored. Vector and elevation tiles, ours, are kept until the cache evicts them, as
+  before.
+- Offline mode doesn't draw imagery at all: the map shows Streets instead (above).
