@@ -269,22 +269,83 @@ fn approximate_meters(a: LatLon, b: LatLon) -> f64 {
     (dx * dx + dy * dy).sqrt() * EARTH_RADIUS_METERS
 }
 
-/// Binds `table` to `snaps`, sharing `bound`'s attachments if it is bound to the same snaps.
+/// Stop attachments built once and shared by every worker.
 ///
-/// A mode's access, egress, and transfer tables reach the same stops, and attachments are keyed
-/// by graph ID rather than by a table's own numbering, so one copy serves all three.
-fn bind_like(
-    table: &mut StopTables<&TileSets, AnyCosting>,
-    bound: &StopTables<&TileSets, AnyCosting>,
-    snaps: &Arc<StopSnaps>,
-) -> Result<(), WalkError> {
-    match bound.attachments() {
-        Some(attachments) if Arc::ptr_eq(attachments.snaps(), snaps) => {
-            table.bind_shared(Arc::clone(attachments));
-            Ok(())
+/// Attaching the stops reads the street tile of every stop. For a few feeds that is nothing.
+/// For a planet it reads tiles all over the world, so it must not happen per worker or per
+/// query: a worker that is let go would do it again.
+struct SharedAttachments {
+    /// The tile generation the attachments were built at, and one entry per stop snaps
+    /// (a travel mode of a snapshot).
+    built: Mutex<(u64, Vec<Arc<StopAttachments>>)>,
+}
+
+impl SharedAttachments {
+    /// Enough for three modes of the current snapshot and of the one replacing it.
+    const KEPT: usize = 6;
+
+    fn new() -> Self {
+        Self {
+            built: Mutex::new((0, Vec::new())),
         }
-        _ => table.bind(Arc::clone(snaps)),
     }
+
+    /// The attachments of `snaps`, built on first use.
+    ///
+    /// Holds the lock while building: queries that need the same attachments wait for one
+    /// build rather than each doing their own.
+    fn get(
+        &self,
+        tiles: &TileSets,
+        mode: TravelMode,
+        snaps: &Arc<StopSnaps>,
+    ) -> Result<Arc<StopAttachments>, StreetError> {
+        let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+        let generation = tiles.generation();
+        if built.0 != generation {
+            // Tiles arrived: a stop whose tile was missing wasn't attached.
+            built.1.clear();
+            built.0 = generation;
+        }
+        if let Some(found) = built.1.iter().find(|a| Arc::ptr_eq(a.snaps(), snaps)) {
+            return Ok(Arc::clone(found));
+        }
+        let started = std::time::Instant::now();
+        let attachments = Arc::new(StopAttachments::new(
+            tiles,
+            any_costing(mode)?,
+            Arc::clone(snaps),
+        )?);
+        tracing::info!(
+            "attached {} stops for {mode:?} in {:.1}s ({} MB)",
+            snaps.stop_count(),
+            started.elapsed().as_secs_f64(),
+            attachments.bytes() / (1024 * 1024),
+        );
+        if built.1.len() >= Self::KEPT {
+            built.1.remove(0);
+        }
+        built.1.push(Arc::clone(&attachments));
+        Ok(attachments)
+    }
+}
+
+/// Binds `table` to `snaps` with the pool's shared attachments.
+fn bind_pooled(
+    shared: &SharedAttachments,
+    tiles: &TileSets,
+    mode: TravelMode,
+    table: &mut StopTables<&TileSets, AnyCosting>,
+    snaps: &Arc<StopSnaps>,
+) -> Result<(), StreetError> {
+    if table
+        .attachments()
+        .is_some_and(|a| Arc::ptr_eq(a.snaps(), snaps))
+    {
+        return Ok(());
+    }
+    table.bind_shared(shared.get(tiles, mode, snaps)?);
+    Ok(())
 }
 
 /// One travel mode's search storage in one worker.
@@ -318,22 +379,12 @@ impl<'a> ModeWorker<'a> {
 }
 
 impl ModeWorker<'_> {
-    /// What this mode's searches keep for the next query, in bytes,
-    /// counting stop attachments that its tables share once.
+    /// What this mode's searches keep for the next query, in bytes.
+    /// Stop attachments aren't counted: the pool owns them and every worker shares them.
     fn retained_bytes(&self) -> usize {
-        let tables = [&self.access, &self.egress, &self.transfer];
-        let mut attachments: Vec<&Arc<StopAttachments>> = Vec::new();
-        for table in tables {
-            if let Some(a) = table.attachments()
-                && !attachments.iter().any(|seen| Arc::ptr_eq(seen, a))
-            {
-                attachments.push(a);
-            }
-        }
-        tables
+        [&self.access, &self.egress, &self.transfer]
             .iter()
             .map(|table| table.bytes_without_attachments())
-            .chain(attachments.iter().map(|a| a.bytes()))
             .fold(
                 self.router
                     .transfers()
@@ -432,6 +483,7 @@ struct StreetSearch<'w, 'a> {
     max_walk_seconds: u32,
     /// How the origin and destination are correlated, as stops are snapped.
     snap: SnapConfig,
+    attachments: &'w SharedAttachments,
     /// Transfers drawn so far: journeys of a window share them, and a draw is a street search.
     /// Keyed by everything a draw depends on within one query.
     transfer_paths: HashMap<(AccessSide, StopId, StopId), Option<WalkPath>>,
@@ -492,9 +544,11 @@ impl StreetSearch<'_, '_> {
         // The search that found this walk, so the drawn route matches its seconds: a walk from a
         // base stop to a GTFS-RT new stop was found by a backward search from the new stop.
         // It runs at the table's own limit, which sets the search's cost bound.
-        bind_like(
+        bind_pooled(
+            self.attachments,
+            self.tiles,
+            self.mode,
             self.mode_worker_transfer,
-            self.mode_worker_access,
             request
                 .snapshot
                 .snaps()
@@ -664,8 +718,20 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
             .ok_or(StreetError::NoSnaps)?
             .for_mode(request.mode);
         let stop_count = request.snapshot.snapshot().stop_count();
-        self.mode_worker_access.bind(Arc::clone(snaps))?;
-        bind_like(self.mode_worker_egress, self.mode_worker_access, snaps)?;
+        bind_pooled(
+            self.attachments,
+            self.tiles,
+            request.mode,
+            self.mode_worker_access,
+            snaps,
+        )?;
+        bind_pooled(
+            self.attachments,
+            self.tiles,
+            request.mode,
+            self.mode_worker_egress,
+            snaps,
+        )?;
 
         (self.probe)(PlanStage::Locate);
         let origin = correlated(self.tiles, self.costing, self.snap, request.origin)?;
@@ -724,7 +790,13 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
             .ok_or(StreetError::NoSnaps)?
             .for_mode(request.mode);
         let stop_count = request.snapshot.snapshot().stop_count();
-        self.mode_worker_access.bind(Arc::clone(snaps))?;
+        bind_pooled(
+            self.attachments,
+            self.tiles,
+            request.mode,
+            self.mode_worker_access,
+            snaps,
+        )?;
 
         (self.probe)(PlanStage::Locate);
         let origin = correlated(self.tiles, self.costing, self.snap, request.origin)?;
@@ -856,6 +928,7 @@ struct WorkerPool<'a> {
     limits: ServiceLimits,
     retention: Retention,
     snap: SnapConfig,
+    attachments: SharedAttachments,
 }
 
 impl<'a> WorkerPool<'a> {
@@ -1179,6 +1252,7 @@ impl StreetPlanner {
             limits: config.limits,
             retention: config.retention,
             snap: config.snap,
+            attachments: SharedAttachments::new(),
         });
         Ok(Self {
             cell,
@@ -1438,6 +1512,7 @@ impl StreetPlanner {
             probe: context.probe,
             max_walk_seconds: context.max_walk_seconds,
             snap: pool.snap,
+            attachments: &pool.attachments,
             transfer_paths: HashMap::new(),
         };
         Ok((router, search))
