@@ -87,8 +87,9 @@ that TileJSON only once a layer draws from the source, so Streets and Topo never
 the relay anything; the zoom range, tile size and attribution come from it. While
 Satellite is shown, the attribution control shows the TileJSON's attribution ("Powered
 by Esri | Source: …", as given) beside OpenStreetMap's, opens again when it
-arrives, and can't be collapsed while Satellite is shown: Esri requires its credit to
-stay visible. A relay that can't be reached is tried again, backing off, without stopping
+arrives, and while Satellite is shown collapses to one line rather than the ⓘ:
+"© OpenStreetMap · Powered by Esri | Source: …", cut off at its end, since Esri
+requires its credit to stay visible. Tapping the line opens the full credits. A relay that can't be reached is tried again, backing off, without stopping
 the map.
 
 Esri's terms forbid storing imagery for offline use and harvesting it:

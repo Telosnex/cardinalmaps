@@ -12,8 +12,8 @@ import 'map_control.dart';
 
 /// The map's credits (see [SparkleAttribution]), in the bottom start corner, riding the
 /// top of the sheet across from [MapButtons] and fading as they do. Its links open in
-/// the browser. Over Satellite they can't be collapsed: Esri requires its credit to stay
-/// visible.
+/// the browser. Over Satellite they collapse to one line, [satelliteCredits], instead of
+/// the ⓘ: Esri requires its credit to stay visible, and OpenStreetMap's goes with it.
 class MapAttribution extends StatelessWidget {
   const MapAttribution({super.key});
 
@@ -32,7 +32,7 @@ class MapAttribution extends StatelessWidget {
       foreground: scheme.onSurfaceVariant,
       showLabel: l10n.mapCreditsShow,
       hideLabel: l10n.mapCreditsHide,
-      pinned: style == MapStyle.satellite,
+      summary: style == MapStyle.satellite ? satelliteCredits : null,
     );
     return SheetBuilder(
       child: shown == null
@@ -63,4 +63,19 @@ class MapAttribution extends StatelessWidget {
       },
     );
   }
+}
+
+/// The one line the credits collapse to over Satellite: OpenStreetMap's, short, then
+/// the others (the imagery's: "Powered by Esri | Source: …"), so what must show comes
+/// before the line is cut off.
+String? satelliteCredits(List<String> credits) {
+  final others = [
+    for (final credit in credits)
+      if (!credit.contains('openstreetmap.org')) credit,
+  ];
+  if (others.isEmpty) return null;
+  return [
+    '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>',
+    ...others,
+  ].join(' · ');
 }

@@ -56,64 +56,96 @@ void main() {
   });
 
   group('the credits', () {
-    const credit = 'Powered by Esri | Source: Esri';
+    const map =
+        'Map style &copy; Headway authors <a href="https://openmaptiles.org/">'
+        '&copy; OpenMapTiles</a> <a href="https://www.openstreetmap.org/copyright">'
+        '&copy; OpenStreetMap contributors</a>';
+    const imagery =
+        'Powered by Esri | Source: Esri, Maxar, Earthstar Geographics, and the GIS '
+        'User Community';
+    const line = '© OpenStreetMap · Powered by Esri';
+
+    String? summary(List<String> credits) =>
+        '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>'
+        ' · ${credits.last}';
 
     Future<SparkleMapController> show(
       WidgetTester tester, {
-      required bool pinned,
+      String? Function(List<String>)? summarize,
     }) async {
-      final controller = SparkleMapController()..debugSetAttributions([credit]);
-      await tester.pumpWidget(_credits(controller, pinned: pinned));
+      final controller = SparkleMapController()
+        ..debugSetAttributions([map, imagery]);
+      await tester.pumpWidget(_credits(controller, summary: summarize));
       return controller;
     }
 
-    testWidgets('collapse once the map is touched', (tester) async {
-      final controller = await show(tester, pinned: false);
-      expect(find.text(credit), findsOneWidget);
+    testWidgets('collapse to the ⓘ once the map is touched', (tester) async {
+      final controller = await show(tester);
+      expect(find.textContaining('OpenMapTiles'), findsOneWidget);
       controller.debugTouch();
       await tester.pumpAndSettle();
-      expect(find.text(credit), findsNothing);
+      expect(find.textContaining('OpenMapTiles'), findsNothing);
+      expect(find.textContaining('Esri'), findsNothing);
       // And the ⓘ opens them again.
       await tester.tap(find.byType(GestureDetector));
       await tester.pumpAndSettle();
-      expect(find.text(credit), findsOneWidget);
+      expect(find.textContaining('OpenMapTiles'), findsOneWidget);
     });
 
-    testWidgets('pinned, stay open through touches and taps on the ⓘ', (
+    testWidgets('with a summary, collapse to it on one line', (tester) async {
+      final controller = await show(tester, summarize: summary);
+      controller.debugTouch();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('OpenMapTiles'), findsNothing);
+      final text = tester.widget<Text>(find.textContaining(line));
+      expect(text.maxLines, 1);
+      expect(text.overflow, TextOverflow.ellipsis);
+      // One line: no taller than the ⓘ's row.
+      expect(
+        tester.getSize(find.byType(SparkleAttribution)).height,
+        lessThanOrEqualTo(24),
+      );
+      // Tapping it opens them all; the next touch collapses them to it again.
+      await tester.tap(find.textContaining(line));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('OpenMapTiles'), findsOneWidget);
+      controller.debugTouch();
+      await tester.pumpAndSettle();
+      expect(find.textContaining(line), findsOneWidget);
+      expect(find.textContaining('OpenMapTiles'), findsNothing);
+    });
+
+    testWidgets('a summary of nothing collapses to the ⓘ', (tester) async {
+      final controller = await show(tester, summarize: (_) => null);
+      controller.debugTouch();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Esri'), findsNothing);
+    });
+
+    testWidgets('a summary given while collapsed shows at once', (
       tester,
     ) async {
-      final controller = await show(tester, pinned: true);
-      final size = tester.getSize(find.byType(SparkleAttribution));
+      final controller = await show(tester);
       controller.debugTouch();
       await tester.pumpAndSettle();
-      expect(find.text(credit), findsOneWidget);
-      await tester.tap(find.byType(GestureDetector), warnIfMissed: false);
+      await tester.pumpWidget(_credits(controller, summary: summary));
       await tester.pumpAndSettle();
-      expect(find.text(credit), findsOneWidget);
-      // Nothing moved.
-      expect(tester.getSize(find.byType(SparkleAttribution)), size);
-    });
-
-    testWidgets('open again when they become pinned', (tester) async {
-      final controller = await show(tester, pinned: false);
-      controller.debugTouch();
-      await tester.pumpAndSettle();
-      expect(find.text(credit), findsNothing);
-      await tester.pumpWidget(_credits(controller, pinned: true));
-      await tester.pumpAndSettle();
-      expect(find.text(credit), findsOneWidget);
+      expect(find.textContaining(line), findsOneWidget);
+      expect(find.textContaining('OpenMapTiles'), findsNothing);
     });
   });
 }
 
-Widget _credits(SparkleMapController controller, {required bool pinned}) =>
-    Directionality(
-      textDirection: TextDirection.ltr,
-      child: Align(
-        alignment: Alignment.bottomLeft,
-        child: SizedBox(
-          width: 300,
-          child: SparkleAttribution(controller: controller, pinned: pinned),
-        ),
-      ),
-    );
+Widget _credits(
+  SparkleMapController controller, {
+  String? Function(List<String>)? summary,
+}) => Directionality(
+  textDirection: TextDirection.ltr,
+  child: Align(
+    alignment: Alignment.bottomLeft,
+    child: SizedBox(
+      width: 300,
+      child: SparkleAttribution(controller: controller, summary: summary),
+    ),
+  ),
+);
