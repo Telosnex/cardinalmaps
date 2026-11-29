@@ -18,7 +18,10 @@
 //!   ([`ratios::stretches`]) for keying [`passages`].
 //! - [`stop_effects`] takes what scheduled stops cost a bus beyond dwell out of covered edges'
 //!   bus times, per stop and only for the shapes that stop ([`separated`]).
+//! - [`control_scales`] estimates how much of costing's control-delay table each controlled
+//!   approach bears, so running speeds and costing take out and charge back the same delay.
 
+pub mod control_scales;
 pub mod dwell;
 pub mod feed_profile;
 pub mod gtfs;

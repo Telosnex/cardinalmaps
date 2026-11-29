@@ -19,8 +19,12 @@
 //!   congestion ratio, for `write-separated --motorway-speeds` ([`motorway_speeds`]).
 //! - `control-facts` classifies the controlled nodes bus shapes pass as auto costing's
 //!   `valinor_control_delays` does ([`control_facts`]).
+//! - `control-scales` estimates per-approach scales on that table's delays from passages, for
+//!   the running inputs and `valinor-server --control-scales` ([`control_scales`]), and
+//!   `stamp-control-scales` ties such a file to the tiles written with them.
 
 mod control_facts;
+mod control_scales;
 mod fit_separated;
 mod match_shapes;
 mod motorway_speeds;
@@ -240,6 +244,54 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Per-approach scales on costing's control-delay table: the share of it each controlled
+    /// approach bears, from passages, shrunk toward 1 by a weight chosen out of sample.
+    ControlScales {
+        /// The tile directory `control-facts` ran on (its graph IDs are the file's keys).
+        #[arg(long)]
+        tiles: PathBuf,
+        /// `match-shapes`' `shape_edges.csv`.
+        #[arg(long)]
+        shape_edges: PathBuf,
+        /// Default speeds by edge (`edge_id,speed_kph`), for the running floor.
+        #[arg(long)]
+        bus_edge_speeds: PathBuf,
+        /// `control-facts`' output.
+        #[arg(long)]
+        control_facts: PathBuf,
+        /// The fitted table (`slot,group,delay_s`) the running inputs take out.
+        #[arg(long)]
+        control_delays: PathBuf,
+        /// `passages`' output directory (`stretches.parquet` and `passages/<day>.parquet`).
+        #[arg(long)]
+        passages: PathBuf,
+        /// The agency's time zone, for passages' local dates (week parity).
+        #[arg(long)]
+        time_zone: String,
+        /// Local dates to leave out (holidays), repeatable.
+        #[arg(long = "exclude-date")]
+        exclude_dates: Vec<jiff::civil::Date>,
+        /// A shrinkage weight in passages, instead of the out-of-sample choice.
+        #[arg(long)]
+        shrinkage: Option<f64>,
+        /// Where to write `control_scales.json`, `scales.csv`, and `report.txt`.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Record in a `control-scales` file the hashes of the tiles holding its approaches, as the
+    /// tiles written with the scaled running inputs have them, so a server refuses the scales
+    /// with other speeds.
+    StampControlScales {
+        /// `control-scales`' `control_scales.json`.
+        #[arg(long)]
+        scales: PathBuf,
+        /// The tile directory `write-separated` wrote with the scaled running inputs.
+        #[arg(long)]
+        tiles: PathBuf,
+        /// Where to write the stamped file.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Write a copy of a tile set with predicted speeds from the separated model: bus times
     /// less the bus-stop effect where buses were seen, the class's running pace plus control
     /// delays elsewhere.
@@ -424,6 +476,32 @@ fn main() -> anyhow::Result<()> {
             shape_edges,
             out,
         } => control_facts::run(&tiles, &shape_edges, &out),
+        Command::StampControlScales { scales, tiles, out } => {
+            control_scales::stamp(&scales, &tiles, &out)
+        }
+        Command::ControlScales {
+            tiles,
+            shape_edges,
+            bus_edge_speeds,
+            control_facts,
+            control_delays,
+            passages,
+            time_zone,
+            exclude_dates,
+            shrinkage,
+            out,
+        } => control_scales::run(&control_scales::Options {
+            tiles: &tiles,
+            shape_edges: &shape_edges,
+            bus_edge_speeds: &bus_edge_speeds,
+            control_facts: &control_facts,
+            control_delays: &control_delays,
+            passages: &passages,
+            time_zone: &time_zone,
+            exclude_dates: &exclude_dates,
+            shrinkage,
+            out: &out,
+        }),
         Command::WriteSeparated {
             tiles,
             ratios,
