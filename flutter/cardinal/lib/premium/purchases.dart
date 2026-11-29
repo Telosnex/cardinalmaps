@@ -12,9 +12,6 @@ enum PremiumFeature {
   /// The Cardinal Topo map style.
   topo('Unlock the Topo map, with contours and trails.'),
 
-  /// Driving routes that account for traffic, from the relay (a stub for now).
-  trafficRouting('Unlock driving routes that account for traffic.'),
-
   /// Satellite imagery, from the relay (a stub for now).
   satellite('Unlock satellite imagery.'),
 
@@ -28,8 +25,7 @@ enum PremiumFeature {
   final String pitch;
 
   /// Whether it's used on demand over the network, so offline mode turns it off (see
-  /// `docs/offline-mode.md`). Traffic routing is turned off where routes are asked
-  /// for, falling back to the device's router rather than being refused.
+  /// `docs/offline-mode.md`).
   bool get online => this == satellite;
 }
 

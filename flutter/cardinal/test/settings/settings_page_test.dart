@@ -100,6 +100,9 @@ void main() {
       await tester.tap(find.text('Subscribe'));
       await tester.pumpAndSettle();
       expect(find.byType(PaywallSheet), findsOneWidget);
+      // Topo's line: it's what premium has that's real.
+      expect(find.text(PremiumFeature.topo.pitch), findsOneWidget);
+      expect(find.textContaining('traffic'), findsNothing);
     });
 
     testWidgets('inactive: buying in the paywall turns it to Manage', (

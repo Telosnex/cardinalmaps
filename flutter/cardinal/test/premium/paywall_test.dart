@@ -415,6 +415,21 @@ void main() {
       expect(await unlocked, isTrue);
     });
 
+    test(
+      'premium is Topo, satellite and Nearby from elsewhere; not traffic',
+      () {
+        expect(PremiumFeature.values, [
+          PremiumFeature.topo,
+          PremiumFeature.satellite,
+          PremiumFeature.nearbyElsewhere,
+        ]);
+        for (final feature in PremiumFeature.values) {
+          expect(feature.pitch, startsWith('Unlock '));
+          expect(feature.pitch, isNot(contains('traffic')));
+        }
+      },
+    );
+
     testWidgets('opens the paywall for each locked stub feature', (
       tester,
     ) async {
