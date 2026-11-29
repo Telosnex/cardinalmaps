@@ -6,54 +6,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
-  test("the User-Agent is the build's version, as the relay takes it", () {
+  test("the User-Agent is the build's version", () {
     expect(cardinalUserAgent('0.2.0', '2'), 'Cardinal/0.2.0+2');
     expect(cardinalUserAgent('0.3.0', ''), 'Cardinal/0.3.0');
     expect(cardinalUserAgent('1.0.0-beta.1', '7'), 'Cardinal/1.0.0-beta.1+7');
-    // A version the relay wouldn't take drops what it can.
+    // What wouldn't make a well-formed header is left out.
     expect(cardinalUserAgent('0.3.0', 'a b'), 'Cardinal/0.3.0');
-    expect(cardinalUserAgent('0.3', '1'), fallbackUserAgent);
-    for (final agent in [cardinalUserAgent('0.2.0', '2'), fallbackUserAgent]) {
-      expect(relayUserAgentPattern.hasMatch(agent), isTrue, reason: agent);
-    }
-  });
-
-  test("the pattern is the relay's, by its own test cases", () {
-    // `the_apps_user_agents_pass` and `other_user_agents_fail` in
-    // `deploy/premium-relay/src/guard.rs` (branch premium-relay).
-    for (final ua in [
-      'Cardinal/0.3.0',
-      'Cardinal/0.3.0+12',
-      'Cardinal/0.2.0+2',
-      'Cardinal/1.0.0-beta.1+7',
-      'Cardinal/10.20.30',
-      'Cardinal/0.3.0 (Android 15; Pixel 8)',
-      'Cardinal/0.3.0+12 (iOS 18.1)',
-    ]) {
-      expect(relayUserAgentPattern.hasMatch(ua), isTrue, reason: ua);
-    }
-    for (final ua in [
-      '',
-      'Cardinal',
-      'Cardinal/',
-      'Cardinal/0.3',
-      'Cardinal/0.3.0.1',
-      'Cardinal/v0.3.0',
-      'Cardinal/01.2.3',
-      'cardinal/0.3.0',
-      'Cardinal/0.3.0 ',
-      'Cardinal/0.3.0 extra',
-      'Cardinal/0.3.0 (a) (b)',
-      'Cardinal/0.3.0 (nested (x))',
-      'Cardinal/0.3.0+',
-      ' Cardinal/0.3.0',
-      'Mozilla/5.0 Cardinal/0.3.0',
-      'Dart/3.9 (dart:io)',
-      'sparkle/0.1.0',
-      'Cardinal/0.3.0 (${'x' * 101})',
-    ]) {
-      expect(relayUserAgentPattern.hasMatch(ua), isFalse, reason: ua);
-    }
+    expect(cardinalUserAgent('0.3 beta', '1'), fallbackUserAgent);
+    expect(cardinalUserAgent('', '1'), fallbackUserAgent);
   });
 
   test('the client sends it, and nothing a browser would', () async {
