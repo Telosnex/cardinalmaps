@@ -34,6 +34,19 @@
 //! (`SeparatedFit::get_interpolated`) rather than the day type's daytime-weighted row.
 //! Classes in `--default-classes` get no speeds at all, keeping the tile's default speed.
 //!
+//! With `--motorway-speeds` (`motorway-speeds`' `motorway_edges.parquet`) and
+//! `--motorway-r-norm` (its `regional_r_norm.csv`), mainline motorway edges
+//! (`motorway::is_mainline`) take the congestion-ratio model (`valinor_traffic::motorway`) in
+//! every bin instead of the factor-class path: the file's speeds on the edges it has (from
+//! buses where a segment has a usable cell, its prior elsewhere), and the prior from the
+//! regional ratio on the rest. That holds with `--priors-only` too: the model is itself a
+//! class-level treatment of what buses saw, and its covered speeds are the point of it.
+//! Ramps and other motorway `*_link` edges are not ordinary roads in the tiles' sense and get
+//! no speeds either way (as before) unless `--ramp-ratio-cap` bounds motorway ramps by the
+//! mainline they connect to (`ramp_caps`), and other factor classes keep the factor path. Motorway
+//! speeds are written as they are: no signal time comes off them (none of them models a
+//! light's wait). Free flow and constrained flow follow from them as for every edge.
+//!
 //! Speeds are written from 1 km/h to `separated::MAX_KPH` (the motorway model has its own,
 //! higher cap), or the default speed where nothing applies. Hours become buckets as
 //! `predicted::storable_bucket_ratios` has them, and each edge's stored coefficients come from
@@ -58,7 +71,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
 use arrow_array::cast::AsArray;
@@ -66,11 +79,15 @@ use arrow_array::types::{Float64Type, UInt8Type, UInt64Type};
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde::Deserialize;
-use valhalla_graphtile::Access;
 use valhalla_graphtile::graph_tile::handles::OwnedGraphTileHandle;
 use valhalla_graphtile::graph_tile::predicted_speeds::{BUCKETS_PER_WEEK, compress_speed_buckets};
 use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile, GraphTileBuilder};
 use valhalla_graphtile::tile_provider::DirectoryGraphTileProvider;
+use valhalla_graphtile::tile_provider::GraphTileProvider as _;
+use valhalla_graphtile::{Access, GraphId};
+use valinor_traffic::motorway::{
+    MAX_MPH, MPS_PER_MPH, PRIOR_CONGESTION_GAIN, Params, car_free_flow_mps, is_mainline, prior_mps,
+};
 use valinor_traffic::predicted::{
     MIN_STORED_KPH, StoreTolerance, StoredProfile, bucket_speeds, daytime_ratio, decode_buckets,
     fit_for_storage, hours_of_week, storable_bucket_ratios, time_preserving_bucket_speeds,
@@ -83,7 +100,9 @@ use valinor_traffic::separated::{
 };
 use valinor_traffic::time_bin::{DayType, TimeBin};
 
+use crate::motorway_speeds::{MotorwayEdges, read_motorway_edges, read_r_norm};
 use crate::profile_check::{ProfileCheck, Written};
+use crate::ramp_caps::{MAX_HOPS, Ratios, is_motorway_ramp, ramp_bounds};
 use crate::tile_facts::{crosses_major, node_signal_at_end, signal_at_end, straight_next};
 use crate::write_speeds::{Bbox, bin_of, copy_tree, service_area};
 
@@ -397,6 +416,58 @@ fn for_each_edge(
     Ok(())
 }
 
+/// Calls `f(edge index, edge id, edge)` for every motorway ramp starting inside the area in a
+/// tile (`ramp_caps::is_motorway_ramp`).
+fn for_each_ramp(
+    handle: &OwnedGraphTileHandle,
+    id: GraphId,
+    area: &Bbox,
+    mut f: impl FnMut(usize, u64, &DirectedEdge),
+) -> anyhow::Result<()> {
+    let sw = handle.header().sw_corner();
+    for node in handle.nodes() {
+        let c = node.coordinate_f64(sw);
+        if !area.contains((c.x, c.y)) {
+            continue;
+        }
+        let first = node.edge_index() as usize;
+        for i in first..first + usize::from(node.edge_count()) {
+            let Some(edge) = handle.directed_edges().get(i) else {
+                bail!("node edge index {i} out of range");
+            };
+            if is_motorway_ramp(edge) {
+                f(i, id.with_feature_index(i as u64)?.value(), edge);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// With `--ramp-ratio-cap`, each motorway ramp's bound by bin (`ramp_caps`), from the
+/// motorway model's mainline speeds over their car free flow.
+fn ramp_bounds_for(
+    model: &Model<'_>,
+    args: &MotorwayArgs,
+    input: &DirectoryGraphTileProvider,
+    area: &Bbox,
+) -> anyhow::Result<Option<HashMap<u64, Ratios>>> {
+    let Some(m) = model.motorway.as_ref().filter(|_| args.ramp_ratio_cap) else {
+        return Ok(None);
+    };
+    let (bounds, unbounded) = ramp_bounds(input, area, |edge_id, edge| {
+        let base_kph = f64::from(edge.speed());
+        let free_kph = car_free_flow_mps(base_kph) * 3.6;
+        m.speeds(edge_id, base_kph, &mut HashMap::new())
+            .map(|v| (v / free_kph).min(1.0))
+    })?;
+    tracing::info!(
+        "ramp bounds for {} motorway ramps; {unbounded} with no mainline within {MAX_HOPS} ramps \
+         keep their default",
+        bounds.len()
+    );
+    Ok(Some(bounds))
+}
+
 /// The harmonic mean speed over some bins (time-weighted over equal lengths).
 fn harmonic(speeds: &[f64; TimeBin::COUNT], bins: impl Iterator<Item = TimeBin>) -> Option<f64> {
     let (mut inv, mut n) = (0.0, 0.0);
@@ -405,6 +476,124 @@ fn harmonic(speeds: &[f64; TimeBin::COUNT], bins: impl Iterator<Item = TimeBin>)
         n += 1.0;
     }
     (n > 0.0).then(|| n / inv)
+}
+
+/// `write-separated`'s options for motorway speeds from `motorway-speeds`.
+#[derive(clap::Args)]
+pub(crate) struct MotorwayArgs {
+    /// `motorway-speeds`' `motorway_edges.parquet`: mainline motorway edges take the
+    /// congestion-ratio model's speeds in every bin instead of the factor-class path.
+    #[arg(long, requires = "motorway_r_norm")]
+    pub motorway_speeds: Option<PathBuf>,
+    /// With `--motorway-speeds`, `motorway-speeds`' `regional_r_norm.csv`, for the prior on
+    /// mainline motorway edges not in the file.
+    #[arg(long, requires = "motorway_speeds")]
+    pub motorway_r_norm: Option<PathBuf>,
+    /// With `--motorway-speeds`, the prior's gain on the regional slowdown (as given to
+    /// `motorway-speeds`; checked against the file's prior bins).
+    #[arg(long, default_value_t = PRIOR_CONGESTION_GAIN)]
+    pub prior_congestion_gain: f64,
+    /// With `--motorway-speeds`, give motorway ramps speeds too: their default speed times the
+    /// congestion ratio of the mainline they connect to (`ramp_caps`), by bin, never above
+    /// their default. Off, ramps keep their default speed in every hour.
+    #[arg(long, requires = "motorway_speeds")]
+    pub ramp_ratio_cap: bool,
+}
+
+/// Mainline motorway speeds from the congestion-ratio model.
+struct MotorwayModel {
+    edges: MotorwayEdges,
+    r_norm: [f64; TimeBin::COUNT],
+    params: Params,
+}
+
+/// How far (km/h) a prior bin in `motorway_edges.parquet` may be from the prior recomputed
+/// here before the two are taken to disagree on their parameters.
+const PRIOR_TOLERANCE_KPH: f64 = 1e-6;
+
+impl MotorwayModel {
+    fn read(a: &MotorwayArgs) -> anyhow::Result<Option<Self>> {
+        let (Some(speeds), Some(r_norm)) = (&a.motorway_speeds, &a.motorway_r_norm) else {
+            return Ok(None);
+        };
+        let edges = read_motorway_edges(speeds)?;
+        let r_norm = read_r_norm(r_norm)?;
+        let params = Params {
+            prior_congestion_gain: a.prior_congestion_gain,
+            ..Params::default()
+        };
+        tracing::info!("motorway speeds for {} edges", edges.len());
+        Ok(Some(Self {
+            edges,
+            r_norm,
+            params,
+        }))
+    }
+
+    /// The prior for an edge in a bin, km/h.
+    fn prior_kph(&self, base_kph: f64, bin: usize) -> f64 {
+        prior_mps(base_kph, self.r_norm[bin], &self.params) * 3.6
+    }
+
+    /// Fails unless every prior bin of the file is the prior recomputed here, for the file's
+    /// edges as `tiles` has them: the file and these options agree on the prior's parameters
+    /// and `R_norm`.
+    fn check_priors(&self, tiles: &DirectoryGraphTileProvider) -> anyhow::Result<()> {
+        let mut checked = 0u64;
+        for (&edge_id, bins) in &self.edges {
+            let id = GraphId::try_from_id(edge_id)?;
+            let tile = tiles.get_handle_for_tile_containing(id)?;
+            let edge = tile.get_directed_edge(id)?;
+            if !is_mainline(edge) {
+                bail!("motorway speeds for edge {edge_id}, which isn't mainline motorway");
+            }
+            let base_kph = f64::from(edge.speed());
+            for (b, v) in bins.iter().enumerate() {
+                let Some((kph, covered)) = v else {
+                    bail!("edge {edge_id} has no motorway speed for bin {b}");
+                };
+                if *covered {
+                    continue;
+                }
+                let want = self.prior_kph(base_kph, b);
+                if (kph - want).abs() > PRIOR_TOLERANCE_KPH {
+                    bail!(
+                        "edge {edge_id}'s prior for bin {b} is {kph} km/h in the file but \
+                         {want} km/h here: give the same parameters and R_norm as \
+                         motorway-speeds had"
+                    );
+                }
+                checked += 1;
+            }
+        }
+        tracing::info!("motorway priors agree with the file on {checked} edge-bins");
+        Ok(())
+    }
+
+    /// A mainline edge's speeds by bin, km/h, counting where they came from.
+    fn speeds(
+        &self,
+        edge_id: u64,
+        base_kph: f64,
+        counts: &mut HashMap<&'static str, u64>,
+    ) -> [f64; TimeBin::COUNT] {
+        let own = self.edges.get(&edge_id);
+        std::array::from_fn(|b| {
+            let (kph, source) = own.and_then(|o| o[b]).map_or_else(
+                || (self.prior_kph(base_kph, b), "motorway_prior"),
+                |(kph, covered)| {
+                    let source = if covered {
+                        "motorway_covered"
+                    } else {
+                        "motorway_segment_prior"
+                    };
+                    (kph, source)
+                },
+            );
+            *counts.entry(source).or_default() += 1;
+            kph
+        })
+    }
 }
 
 /// What `write-separated` reads and writes.
@@ -423,6 +612,7 @@ pub(crate) struct Options<'a> {
     pub running_speed: bool,
     pub priors_only: bool,
     pub default_classes: &'a [String],
+    pub motorway: &'a MotorwayArgs,
     pub bus_stop_correction: BusStopCorrection,
     /// `stop-effects`' table, for [`BusStopCorrection::PerStop`].
     pub stop_effects: Option<&'a Path>,
@@ -488,6 +678,7 @@ struct Model<'a> {
     running_speed: bool,
     priors_only: bool,
     default_classes: &'a [String],
+    motorway: Option<MotorwayModel>,
     /// Per covered edge and bin, the stop pace (s/m) to take off the bus time, with the
     /// per-stop correction; `None` takes the fit's per-km effect off instead.
     stop_paces: Option<HashMap<u64, [Option<f64>; TimeBin::COUNT]>>,
@@ -540,6 +731,9 @@ impl Model<'_> {
     ) -> [f64; TimeBin::COUNT] {
         let class = format!("{:?}", edge.classification());
         let base_kph = f64::from(edge.speed());
+        if let Some(m) = self.motorway.as_ref().filter(|_| is_mainline(edge)) {
+            return m.speeds(edge_id, base_kph, counts);
+        }
         let facts = EdgeFacts {
             length_m: f64::from(edge.length()),
             base_kph,
@@ -701,7 +895,11 @@ fn profile_from_speeds(
 /// Nothing is written faster than either model's cap (or the edge's own default speed): a
 /// stored bucket above this (and above the edge's fastest intended one) is out of range.
 #[expect(clippy::cast_possible_truncation, reason = "a speed in km/h")]
-const CHECK_CEILING_KPH: f32 = MAX_KPH as f32;
+const CHECK_CEILING_KPH: f32 = if MAX_KPH > MAX_MPH * MPS_PER_MPH * 3.6 {
+    MAX_KPH
+} else {
+    MAX_MPH * MPS_PER_MPH * 3.6
+} as f32;
 
 /// Logs the stored profiles against the speeds written, failing if any decodes below 0 km/h.
 fn report_check(
@@ -893,6 +1091,7 @@ fn stop_paces_for(
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "the two passes, in order")]
 pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
     let bus = read_bus_speeds(o.ratios)?;
     let class_ratios = read_class_ratios(o.ratios)?;
@@ -902,6 +1101,10 @@ pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
     let cache = NonZeroUsize::new(64).unwrap_or(NonZeroUsize::MIN);
     let input = DirectoryGraphTileProvider::new(o.tiles.to_owned(), cache);
     let cal = calibrate(&input, o.tiles, &area, &bus)?;
+    let motorway = MotorwayModel::read(o.motorway)?;
+    if let Some(m) = &motorway {
+        m.check_priors(&input)?;
+    }
     let stop_paces = stop_paces_for(o)?;
     let model = Model {
         bus,
@@ -913,9 +1116,11 @@ pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
         running_speed: o.running_speed,
         priors_only: o.priors_only,
         default_classes: o.default_classes,
+        motorway,
         stop_paces,
         time_preserving: o.time_preserving,
     };
+    let ramps = ramp_bounds_for(&model, o.motorway, &input, &area)?;
 
     // Pass 2: write.
     copy_tree(o.tiles, o.out)?;
@@ -951,6 +1156,27 @@ pub(crate) fn run(o: &Options<'_>) -> anyhow::Result<()> {
             Ok(())
         })
         .with_context(|| format!("in {}", path.display()))?;
+        if let Some(ramps) = &ramps {
+            for_each_ramp(&handle, id, &area, |i, edge_id, edge| {
+                let Some(bound) = ramps.get(&edge_id) else {
+                    return;
+                };
+                let base_kph = f64::from(edge.speed());
+                *counts.entry("ramp_bounded").or_default() += TimeBin::COUNT as u64;
+                let p =
+                    profile_from_speeds(base_kph, &bound.map(|r| base_kph * r), o.time_preserving);
+                updates.push((i, p.free, p.constrained));
+                written.push(Written {
+                    index: i,
+                    edge_id,
+                    class: "MotorwayRamp".to_owned(),
+                    speeds: p.buckets,
+                    hours: p.hours,
+                    fallback: p.fallback,
+                });
+            })
+            .with_context(|| format!("ramps in {}", path.display()))?;
+        }
         if updates.is_empty() {
             continue;
         }
@@ -1053,6 +1279,7 @@ mod tests {
             running_speed: true,
             priors_only,
             default_classes,
+            motorway: None,
             stop_paces: None,
             time_preserving: false,
         }
@@ -1234,6 +1461,39 @@ mod tests {
         let speeds = observed.edge_speeds(edge_id, &edge, &provider, &mut counts);
         assert!(speeds.iter().all(|&v| v < 6.0), "{speeds:?}");
         assert_eq!(counts.get("observed"), Some(&(TimeBin::COUNT as u64)));
+    }
+
+    #[test]
+    fn motorway_edges_take_the_file_then_the_prior() {
+        let bin = |d, h| TimeBin::from_parts(d, h).expect("bin").index();
+        let mut r_norm = [1.0; TimeBin::COUNT];
+        r_norm[bin(DayType::Weekday, 17)] = 0.8;
+        let mut own = [None; TimeBin::COUNT];
+        own[bin(DayType::Weekday, 17)] = Some((40.0, true));
+        own[bin(DayType::Weekday, 3)] = Some((103.0, false));
+        let m = MotorwayModel {
+            edges: HashMap::from([(1, own)]),
+            r_norm,
+            params: Params::default(),
+        };
+        let mut counts = HashMap::new();
+        let in_file = m.speeds(1, 96.0, &mut counts);
+        assert!((in_file[bin(DayType::Weekday, 17)] - 40.0).abs() < 1e-12);
+        assert!((in_file[bin(DayType::Weekday, 3)] - 103.0).abs() < 1e-12);
+        // Bins the file lacks take the prior: the default speed, 96 km/h, at R_norm 1.
+        let free = 96.0;
+        assert!((in_file[bin(DayType::Sunday, 3)] - free).abs() < 1e-9);
+        assert_eq!(counts.get("motorway_covered"), Some(&1));
+        assert_eq!(counts.get("motorway_segment_prior"), Some(&1));
+        // An edge not in the file: the prior everywhere, slowed at weekday 17:00 by
+        // the regional ratio, 0.8.
+        let other = m.speeds(2, 96.0, &mut counts);
+        assert!((other[bin(DayType::Weekday, 17)] - 0.8 * free).abs() < 1e-9);
+        assert!((other[bin(DayType::Weekday, 3)] - free).abs() < 1e-9);
+        assert_eq!(
+            counts.get("motorway_prior"),
+            Some(&(2 * TimeBin::COUNT as u64 - 2))
+        );
     }
 
     #[test]

@@ -22,6 +22,7 @@
 pub mod dwell;
 pub mod feed_profile;
 pub mod gtfs;
+pub mod motorway;
 pub mod passages;
 pub mod polyline;
 pub mod predicted;

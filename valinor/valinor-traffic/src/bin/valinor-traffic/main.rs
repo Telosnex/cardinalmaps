@@ -15,16 +15,20 @@
 //! - `fit-separated` fits the separated model's regression on bus stretches
 //!   ([`fit_separated`]), and `write-separated` writes a copy of a tile set with speeds from it
 //!   ([`write_separated`]).
+//! - `motorway-speeds` turns road-segment passages into mainline motorway car speeds by
+//!   congestion ratio, for `write-separated --motorway-speeds` ([`motorway_speeds`]).
 //! - `control-facts` classifies the controlled nodes bus shapes pass as auto costing's
 //!   `valinor_control_delays` does ([`control_facts`]).
 
 mod control_facts;
 mod fit_separated;
 mod match_shapes;
+mod motorway_speeds;
 mod passages;
 mod profile_check;
 mod profile_feed;
 mod project_pings;
+mod ramp_caps;
 mod ratios;
 mod stop_effects;
 mod tile_facts;
@@ -292,6 +296,8 @@ enum Command {
         /// time where an hour is slower than its neighbours).
         #[arg(long)]
         time_preserving_profiles: bool,
+        #[command(flatten)]
+        motorway: write_separated::MotorwayArgs,
         /// How the bus-stop effect comes off covered edges' bus times: `per-stop`, what the
         /// scheduled stops of the shapes on each edge cost a bus (`--stop-effects`), or
         /// `per-km`, the fit's `bus_stop_s_per_km` on every covered kilometer (as before).
@@ -308,6 +314,9 @@ enum Command {
     /// Per edge and time bin, the pace scheduled bus stops add to `ratios`' bus time, by the
     /// shapes that stop there, for `write-separated --stop-effects`.
     StopEffects(stop_effects::Args),
+    /// Car speeds on mainline motorway edges from road-keyed passages, by bus congestion
+    /// ratio (`valinor_traffic::motorway`), for `write-separated --motorway-speeds`.
+    MotorwaySpeeds(motorway_speeds::Args),
 }
 
 #[expect(clippy::too_many_lines, reason = "one match arm per subcommand")]
@@ -422,6 +431,7 @@ fn main() -> anyhow::Result<()> {
             running_speed,
             priors_only,
             default_classes,
+            motorway,
             bus_stop_correction,
             stop_effects,
             store_tolerance,
@@ -438,6 +448,7 @@ fn main() -> anyhow::Result<()> {
             running_speed,
             priors_only,
             default_classes: &default_classes,
+            motorway: &motorway,
             bus_stop_correction,
             stop_effects: stop_effects.as_deref(),
             store_tolerance: (store_tolerance > 0.0).then_some(StoreTolerance {
@@ -448,5 +459,6 @@ fn main() -> anyhow::Result<()> {
             out: &out,
         }),
         Command::StopEffects(args) => stop_effects::run(&args),
+        Command::MotorwaySpeeds(args) => motorway_speeds::run(&args),
     }
 }
