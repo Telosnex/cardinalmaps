@@ -136,9 +136,10 @@ pub enum DirectionsRunKind {
     Stairs,
 }
 
-/// How heavy the traffic is on a segment of a route's line, as a router that knows the
-/// traffic says (Mapbox's `annotation.congestion`). A router that doesn't know says
-/// nothing at all, which is no data rather than any of these.
+/// How heavy the traffic is on a segment of a route's line, as a router that reports
+/// congestion says (OSRM's `annotation.congestion`; our own, once Valinor has GTFS-RT
+/// traffic). A router that doesn't know says nothing at all, which is no data rather
+/// than any of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectionsCongestion {
     /// The router has traffic data for the route but not for this segment.
@@ -343,8 +344,9 @@ struct OsrmAnnotation {
     /// Meters.
     #[serde(default)]
     distance: Vec<f64>,
-    /// `unknown`, `low`, `moderate`, `heavy` or `severe`, from a router that knows the
-    /// traffic (Mapbox's); none from one that doesn't (Valhalla's, Valinor's).
+    /// `unknown`, `low`, `moderate`, `heavy` or `severe`, from a router that reports
+    /// congestion (our own, once Valinor has GTFS-RT traffic); none from one that
+    /// doesn't (Valhalla's, and Valinor's today).
     congestion: Option<Vec<String>>,
 }
 
@@ -1384,15 +1386,14 @@ mod tests {
         check_runs_cover(&routes[0], &body["routes"][0]["legs"]);
     }
 
-    /// A made-up answer in the shape of Mapbox Directions' `driving-traffic`, as the
-    /// premium relay passes it on, asked for with
-    /// `annotations=congestion,speed,duration,distance,maxspeed`, `geometries=polyline6`
-    /// and `overview=full`: two routes on an invented grid of streets, the first mostly by
-    /// Cedar Street. Its congestion is low, with some moderate and some unknown, and its
-    /// intersections give no `turn_duration`. `make_synthetic_mapbox_traffic.py` writes
-    /// it; no provider's real answer may be committed, as their terms forbid storing
-    /// results.
-    const MAPBOX_TRAFFIC: &str = "fixtures/synthetic_mapbox_driving_traffic.json";
+    /// A made-up OSRM-shaped driving answer with each leg's `annotation.congestion`, as a
+    /// router that reports congestion gives it (our own, once Valinor has GTFS-RT
+    /// traffic), with a full `polyline6` line: two routes on an invented grid of streets,
+    /// the first mostly by Cedar Street. Its congestion is low, with some moderate and
+    /// some unknown, and its intersections give no `turn_duration`.
+    /// `make_synthetic_osrm_congestion.py` writes it; no router's real answer may be
+    /// committed in its place.
+    const OSRM_CONGESTION: &str = "fixtures/synthetic_osrm_congestion.json";
 
     /// The congestion of `body`'s route `route`, as its words, every leg's in order.
     fn congestion_words(body: &serde_json::Value, route: usize) -> Vec<String> {
@@ -1406,8 +1407,8 @@ mod tests {
     }
 
     #[test]
-    fn a_traffic_aware_route_has_congestion_along_its_line() {
-        let body = fixture(MAPBOX_TRAFFIC);
+    fn a_route_with_congestion_has_it_along_its_line() {
+        let body = fixture(OSRM_CONGESTION);
         let routes = parse(&body);
         assert_eq!(routes.len(), 2);
         for (index, route) in routes.iter().enumerate() {
@@ -1456,8 +1457,8 @@ mod tests {
                 )
             )));
         }
-        // Mapbox's own words for its roads aren't read as kinds of way: its runs are
-        // made from its line, as Valhalla's are.
+        // Without Valinor's leg details there are no kinds of way: its runs are made
+        // from its line, as Valhalla's are.
         assert_eq!(routes[0].road_names[0], "Cedar Street");
     }
 
@@ -1476,7 +1477,7 @@ mod tests {
 
     #[test]
     fn congestion_that_does_not_line_up_with_the_line_is_none() {
-        let mut body = fixture(MAPBOX_TRAFFIC);
+        let mut body = fixture(OSRM_CONGESTION);
         // One short of the line's segments: it can't be placed on it.
         body["routes"][0]["legs"][0]["annotation"]["congestion"]
             .as_array_mut()
@@ -1490,7 +1491,7 @@ mod tests {
         assert_eq!(routes[1].congestion.len() + 1, routes[1].geometry.len());
 
         // Words this doesn't know are unknown, not light.
-        let mut body = fixture(MAPBOX_TRAFFIC);
+        let mut body = fixture(OSRM_CONGESTION);
         body["routes"][0]["legs"][0]["annotation"]["congestion"][0] = json!("gridlock");
         let routes = parse(&body);
         assert_eq!(routes[0].congestion[0], DirectionsCongestion::Unknown);

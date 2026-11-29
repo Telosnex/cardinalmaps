@@ -35,8 +35,6 @@
    "duration": 178.515,
    "weight": 178.515,
    "weight_name": "auto",
-   "duration_typical": 151.738,
-   "weight_typical": 151.738,
    "legs": [
     {
      "steps": [
@@ -47,8 +45,6 @@
        "distance": 159.9,
        "duration": 16.153,
        "weight": 16.153,
-       "duration_typical": 13.73,
-       "weight_typical": 13.73,
        "name": "Alder Street",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -79,10 +75,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -100,10 +93,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -121,10 +111,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [
@@ -158,8 +145,6 @@
        "distance": 160.0,
        "duration": 14.544,
        "weight": 14.544,
-       "duration_typical": 12.362,
-       "weight_typical": 12.362,
        "name": "Birch Avenue",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -191,10 +176,7 @@
          ],
          "bearings": [
           270
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -212,10 +194,7 @@
          ],
          "bearings": [
           270
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -233,10 +212,7 @@
          ],
          "bearings": [
           270
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [
@@ -270,8 +246,6 @@
        "distance": 639.7,
        "duration": 75.653,
        "weight": 75.653,
-       "duration_typical": 64.305,
-       "weight_typical": 64.305,
        "name": "Cedar Street",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -303,10 +277,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -324,10 +295,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -345,10 +313,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [
@@ -382,8 +347,6 @@
        "distance": 479.9,
        "duration": 57.621,
        "weight": 57.621,
-       "duration_typical": 48.978,
-       "weight_typical": 48.978,
        "name": "Dogwood Lane",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -415,10 +378,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -436,10 +396,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -457,10 +414,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [
@@ -494,8 +448,6 @@
        "distance": 160.0,
        "duration": 14.544,
        "weight": 14.544,
-       "duration_typical": 12.362,
-       "weight_typical": 12.362,
        "name": "Elm Way",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -527,10 +479,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -548,10 +497,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -569,10 +515,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [
@@ -606,8 +549,6 @@
        "distance": 0.0,
        "duration": 0.0,
        "weight": 0.0,
-       "duration_typical": 0.0,
-       "weight_typical": 0.0,
        "name": "Elm Way",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -638,10 +579,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [],
@@ -652,8 +590,6 @@
      "distance": 1599.5,
      "duration": 178.515,
      "weight": 178.515,
-     "duration_typical": 151.738,
-     "weight_typical": 151.738,
      "admins": [
       {
        "iso_3166_1": "US",
@@ -1163,8 +1099,6 @@
    "duration": 135.416,
    "weight": 135.416,
    "weight_name": "auto",
-   "duration_typical": 115.104,
-   "weight_typical": 115.104,
    "legs": [
     {
      "steps": [
@@ -1175,8 +1109,6 @@
        "distance": 479.8,
        "duration": 45.232,
        "weight": 45.232,
-       "duration_typical": 38.447,
-       "weight_typical": 38.447,
        "name": "Alder Street",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -1207,10 +1139,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -1228,10 +1157,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -1249,10 +1175,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [
@@ -1286,8 +1209,6 @@
        "distance": 160.0,
        "duration": 14.544,
        "weight": 14.544,
-       "duration_typical": 12.362,
-       "weight_typical": 12.362,
        "name": "Fir Street",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -1319,10 +1240,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -1340,10 +1258,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -1361,10 +1276,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [
@@ -1398,8 +1310,6 @@
        "distance": 479.8,
        "duration": 61.105,
        "weight": 61.105,
-       "duration_typical": 51.939,
-       "weight_typical": 51.939,
        "name": "Grove Avenue",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -1431,10 +1341,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -1452,10 +1359,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -1473,10 +1377,7 @@
          ],
          "bearings": [
           0
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [
@@ -1510,8 +1411,6 @@
        "distance": 159.9,
        "duration": 14.535,
        "weight": 14.535,
-       "duration_typical": 12.355,
-       "weight_typical": 12.355,
        "name": "Hazel Street",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -1543,10 +1442,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -1564,10 +1460,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         },
         {
          "location": [
@@ -1585,10 +1478,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [
@@ -1622,8 +1512,6 @@
        "distance": 0.0,
        "duration": 0.0,
        "weight": 0.0,
-       "duration_typical": 0.0,
-       "weight_typical": 0.0,
        "name": "Hazel Street",
        "speedLimitSign": "mutcd",
        "speedLimitUnit": "mph",
@@ -1654,10 +1542,7 @@
          ],
          "bearings": [
           90
-         ],
-         "mapbox_streets_v8": {
-          "class": "street"
-         }
+         ]
         }
        ],
        "bannerInstructions": [],
@@ -1668,8 +1553,6 @@
      "distance": 1279.5,
      "duration": 135.416,
      "weight": 135.416,
-     "duration_typical": 115.104,
-     "weight_typical": 115.104,
      "admins": [
       {
        "iso_3166_1": "US",

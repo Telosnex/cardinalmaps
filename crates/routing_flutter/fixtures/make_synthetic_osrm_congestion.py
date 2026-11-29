@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Writes `synthetic_mapbox_driving_traffic.json`: a made-up answer in the shape of
-Mapbox Directions' `driving-traffic` profile, asked for with steps, banner and voice
-instructions, `geometries=polyline6`, `overview=full` and
-`annotations=congestion,speed,duration,distance,maxspeed`.
+"""Writes `synthetic_osrm_congestion.json`: a made-up driving answer in the OSRM shape
+the device's router answers in (`format=osrm`), with steps, banner and voice
+instructions, a full `polyline6` line, and each leg's
+`annotation.congestion`, `speed`, `duration`, `distance` and `maxspeed`: what a router
+that reports congestion gives (our own, once Valinor has GTFS-RT traffic). No router
+gives it today; it is here so routes with congestion keep being read and drawn.
 
 Everything in it is invented: the place (a grid of streets near 1°N 1°E, at sea), the
-street names, the times and the traffic. No provider's answer is in it, and none may be
-committed: providers' terms forbid storing their results.
+street names, the times and the traffic. It is no router's real answer, and none may be
+committed in its place.
 
-Two routes to the same place, as a traffic-aware answer with an alternate has, each
-with 6 or 5 steps. Their congestion is low, with stretches of moderate inside steps and
-some unknown at the start; neither has heavy or severe.
+Two routes to the same place, as an answer with an alternate has, each with 6 or 5
+steps. Their congestion is low, with stretches of moderate inside steps and some
+unknown at the start; neither has heavy or severe.
 
-    python3 make_synthetic_mapbox_traffic.py > synthetic_mapbox_driving_traffic.json
+    python3 make_synthetic_osrm_congestion.py > synthetic_osrm_congestion.json
 
 `--origin LNG,LAT` moves the grid, e.g. onto tiles you have, for local screenshots
 only.
@@ -162,7 +164,6 @@ def build_route(origin, legs, moderate, unknown_head):
                     "out": 0,
                     "entry": [True],
                     "bearings": [out_bearing],
-                    "mapbox_streets_v8": {"class": "street"},
                 }
             )
         steps.append(
@@ -173,8 +174,6 @@ def build_route(origin, legs, moderate, unknown_head):
                 "distance": dist,
                 "duration": dur,
                 "weight": dur,
-                "duration_typical": round(dur * 0.85, 3),
-                "weight_typical": round(dur * 0.85, 3),
                 "name": name,
                 "speedLimitSign": "mutcd",
                 "speedLimitUnit": "mph",
@@ -202,8 +201,6 @@ def build_route(origin, legs, moderate, unknown_head):
             "distance": 0.0,
             "duration": 0.0,
             "weight": 0.0,
-            "duration_typical": 0.0,
-            "weight_typical": 0.0,
             "name": last_name,
             "speedLimitSign": "mutcd",
             "speedLimitUnit": "mph",
@@ -225,7 +222,6 @@ def build_route(origin, legs, moderate, unknown_head):
                     "out": 0,
                     "entry": [True],
                     "bearings": [bearing(points[-2], end)],
-                    "mapbox_streets_v8": {"class": "street"},
                 }
             ],
             "bannerInstructions": [],
@@ -241,8 +237,6 @@ def build_route(origin, legs, moderate, unknown_head):
         "duration": total_t,
         "weight": total_t,
         "weight_name": "auto",
-        "duration_typical": round(total_t * 0.85, 3),
-        "weight_typical": round(total_t * 0.85, 3),
         "legs": [
             {
                 "steps": steps,
@@ -250,8 +244,6 @@ def build_route(origin, legs, moderate, unknown_head):
                 "distance": total_d,
                 "duration": total_t,
                 "weight": total_t,
-                "duration_typical": round(total_t * 0.85, 3),
-                "weight_typical": round(total_t * 0.85, 3),
                 "admins": [{"iso_3166_1": "US", "iso_3166_1_alpha3": "USA"}],
                 "annotation": {
                     "duration": seg_duration,

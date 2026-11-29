@@ -11,6 +11,8 @@ import 'package:routing/routing.dart';
 /// The tones traffic's slowdowns are marked in, wherever a route is drawn: its line on
 /// the map, in the directions and while navigating, and its graph. Light and unknown
 /// traffic, and a route without traffic data, are drawn as they'd be without them.
+/// Only routes whose router reports congestion have any (our own, once Valinor has
+/// GTFS-RT traffic); no router does yet, so every route is drawn without them today.
 ///
 /// [light] is for light map styles and sheets, [dark] for dark ones: on a dark one the
 /// tones are lighter, so the darkest still stands out from the ground. Streets and Topo

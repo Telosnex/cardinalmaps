@@ -81,9 +81,10 @@ abstract class NavigableRoute implements RustOpaqueInterface {
   List<NavStep> steps();
 }
 
-/// How heavy the traffic is on a segment of a route's line, as a router that knows the
-/// traffic says (Mapbox's `annotation.congestion`). A router that doesn't know says
-/// nothing at all, which is no data rather than any of these.
+/// How heavy the traffic is on a segment of a route's line, as a router that reports
+/// congestion says (OSRM's `annotation.congestion`; our own, once Valinor has GTFS-RT
+/// traffic). A router that doesn't know says nothing at all, which is no data rather
+/// than any of these.
 enum DirectionsCongestion {
   /// The router has traffic data for the route but not for this segment.
   unknown,

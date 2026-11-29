@@ -1,6 +1,7 @@
-// Screenshots of traffic-aware driving routes, for review: see `render.dart`. Two rows
-// of a made-up answer in the shape of Mapbox's `driving-traffic` (the routing crate's
-// `synthetic_mapbox_driving_traffic.json`), read by the routing library's real adapter,
+// Screenshots of driving routes with congestion, for review: see `render.dart`. No
+// router reports congestion today (our own will, once Valinor has GTFS-RT traffic), so
+// these are two rows of a made-up OSRM-shaped answer with it (the routing crate's
+// `synthetic_osrm_congestion.json`), read by the routing library's real adapter,
 // in light and dark, scrubbed on a slowdown; and the same with the first route's
 // traffic made heavier by hand (`-edited`), to show heavy and severe, which the answer
 // doesn't have.
@@ -9,7 +10,7 @@
 // routes' GeoJSON in it, as `map-<style>[-edited].json`, and `map-view.txt`, the
 // `lng,lat,zoom` that frames them, for `sparkle_harness --headless` to render the line.
 // The fixture's streets are invented and at sea; to see the line on a map, regenerate
-// it locally with `make_synthetic_mapbox_traffic.py --origin LNG,LAT` on tiles you
+// it locally with `make_synthetic_osrm_congestion.py --origin LNG,LAT` on tiles you
 // have (never commit that copy). From this directory:
 //
 //   ../../crates/target/release/sparkle_harness --style $DIR/map-streets.json \
@@ -39,7 +40,7 @@ import 'package:routing/src/rust/frb_generated.dart';
 import 'render.dart';
 
 const _fixture =
-    '../../crates/routing_flutter/fixtures/synthetic_mapbox_driving_traffic.json';
+    '../../crates/routing_flutter/fixtures/synthetic_osrm_congestion.json';
 
 /// A phone's width.
 const _width = 392.0;
@@ -63,7 +64,7 @@ Map<String, Object?> _edited(Map<String, Object?> answer) {
 
 Future<List<DirectionsRoute>> _parse(Map<String, Object?> answer) async {
   final adapter = DirectionsAdapter.valhalla(
-    endpointUrl: 'http://relay/route',
+    endpointUrl: 'offline:route',
     costing: TravelMode.driving.costing!,
     alternates: 1,
     language: 'en-US',
