@@ -25,7 +25,11 @@ pub(crate) const INFINITY: i32 = 1 << 30;
 /// One lane of a route on one day, in an arena.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Lane {
-    /// Start of the time grid, including the leading sentinel row.
+    /// Start of the time grid, including the leading sentinel row, in pairs of times.
+    ///
+    /// Every position holds an arrival and a departure, so a grid always starts at an even
+    /// index. Counting pairs lets one arena hold 2^33 times (32 GiB), about 20 service days of
+    /// the planet; counting times stopped at 2^32, about 9.
     pub(crate) times_start: u32,
     /// Start of the stop sequence; shared by all lanes of the route.
     pub(crate) stops_start: u32,
@@ -197,7 +201,9 @@ impl Arena {
         if self.lanes.len() >= 1 << 31 {
             return Err(BuildError::TableTooLarge);
         }
-        let times_start = offset_of(self.times.len())?;
+        // Only pairs are ever written to `times`; see `Lane::times_start`.
+        assert_eq!(self.times.len() % 2, 0, "time grids start on a pair");
+        let times_start = offset_of(self.times.len() / 2)?;
         let rules_start = offset_of(self.rules.len())?;
         let trips_start = offset_of(self.trips.len())?;
 
@@ -253,7 +259,7 @@ impl Arena {
     pub(crate) fn lane_times(&self, lane: &Lane) -> &[i32] {
         let rows = lane.trip_count as usize + 2;
         let len = rows * lane.stop_count as usize * 2;
-        &self.times.as_slice()[lane.times_start as usize..][..len]
+        &self.times.as_slice()[lane.times_start as usize * 2..][..len]
     }
 
     /// The stop sequence of a lane.

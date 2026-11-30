@@ -59,6 +59,8 @@ mod scenario_tests;
 mod street_tests;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod window_build_tests;
 
 pub use build::{BuildLoadError, BuildLoadReport, TransitBuild, default_decode_limits};
 pub use departures::{DeparturesRequest, departures, departures_pinned};

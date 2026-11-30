@@ -35,7 +35,7 @@ use tracing_subscriber::{EnvFilter, Layer};
 use valinor_router::{Router, RouterConfig};
 use valinor_sif::ControlScales;
 use valinor_thor::SharedSpeedProfile;
-use valinor_transit_plan::{ServiceLimits, StreetConfig, StreetPlanner, TransitBuild};
+use valinor_transit_plan::{ServiceLimits, StateConfig, StreetConfig, StreetPlanner, TransitBuild};
 
 mod app;
 mod profile_source;
@@ -118,6 +118,13 @@ struct Cli {
     /// heap: most of a planet's window. Use a fast local disk; the files are unlinked once mapped.
     #[arg(env, long)]
     transit_window_directory: Option<PathBuf>,
+
+    /// Service days after tomorrow that the current transit window also holds, so departures on
+    /// them don't build a window of their own (about a minute for a planet). Each day adds about
+    /// 1.7 GB to a planet's window; at most 11 for a planet. The window is rebuilt each day, in the
+    /// background.
+    #[arg(env, long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(..=11))]
+    transit_window_days_ahead: u32,
 
     /// The shared secret for feeding GTFS-RT to `PUT /transit/feeds/...`.
     /// Without one, real-time data can't be ingested and transit serves the schedule.
@@ -220,6 +227,10 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
         warn!("some transfer tiles the loaded feeds need are absent: their stops have no walks");
     }
     let config = StreetConfig {
+        state: StateConfig {
+            window_days_ahead: cli.transit_window_days_ahead,
+            ..StateConfig::default()
+        },
         limits: ServiceLimits {
             max_walk_seconds: cli.transit_max_walk_seconds,
             ..ServiceLimits::default()
