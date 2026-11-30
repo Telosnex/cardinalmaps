@@ -157,9 +157,23 @@ pub(super) fn merge_seated_trips(
     let mut links_ok = 0_usize;
     let mut conflicting: HashSet<(usize, usize)> = HashSet::new();
     let mut cut_chains: HashSet<Vec<usize>> = HashSet::new();
-    for (_, mut members) in components {
+    // Each component's type 4 rows, in file order. Both trips of a link are in
+    // one component. Scanning every row of the feed for each component and
+    // date made feeds with many rows (Switzerland: 292,598) take hours.
+    let mut links_by_component: HashMap<usize, Vec<&Link>> = HashMap::new();
+    for link in &seated_links {
+        links_by_component
+            .entry(groups.find(link.from))
+            .or_default()
+            .push(link);
+    }
+    for (component, mut members) in components {
         members.sort_unstable();
         members.dedup();
+        // This component's type 4 rows, in file order.
+        let component_links: &[&Link] = links_by_component
+            .get(&component)
+            .map_or(&[], Vec::as_slice);
         let mut dates: Vec<u32> = members
             .iter()
             .flat_map(|&t| service_days(&services[trips[t].service as usize]))
@@ -190,7 +204,7 @@ pub(super) fn merge_seated_trips(
                 }
             };
             // Type 4 rows first, then each block's trips in departure order.
-            for link_row in &seated_links {
+            for &link_row in component_links {
                 if running_set.contains(&link_row.from)
                     && running_set.contains(&link_row.to)
                     && !forbidden.contains(&(link_row.from, link_row.to))
