@@ -9,11 +9,16 @@
 //!   byte for byte: a second run on one date must not change what servers already load
 //!   (servers that start later would read the new bytes under the published name).
 //!
-//! Every file is written to a temporary name beside it and renamed, so a reader never sees half
-//! a file.
+//! Every file is written to a temporary name of its own beside it and renamed, so a reader never
+//! sees half a file, and a write that fails leaves no temporary file behind.
+//!
+//! Runs that overlap take turns: [`publish`] holds an exclusive lock on the output directory
+//! itself (no lock file, so nothing extra is synced) from reading the pointer to writing it.
+//! Without it, two runs of one date could each find nothing published and each write its own
+//! file under the published name.
 
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
@@ -63,13 +68,28 @@ fn io_error(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> Publ
     }
 }
 
-/// Writes a file whole or not at all.
+/// Writes a file whole or not at all, through a temporary file of its own in the same directory
+/// (deleted if the write fails).
 fn write_atomically(path: &Path, contents: &[u8]) -> Result<(), PublishError> {
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".partial");
-    let temporary = PathBuf::from(temporary);
-    fs::write(&temporary, contents).map_err(io_error("write", &temporary))?;
-    fs::rename(&temporary, path).map_err(io_error("rename to", path))
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".publishing-")
+        .tempfile_in(dir)
+        .map_err(io_error("create a temporary file in", dir))?;
+    temporary
+        .write_all(contents)
+        .map_err(io_error("write", temporary.path()))?;
+    temporary
+        .persist(path)
+        .map_err(|e| io_error("rename to", path)(e.error))?;
+    Ok(())
+}
+
+/// Waits for, then holds, the exclusive lock on `dir` until the returned handle is dropped.
+fn lock_directory(dir: &Path) -> Result<File, PublishError> {
+    let handle = File::open(dir).map_err(io_error("open", dir))?;
+    handle.lock().map_err(io_error("lock", dir))?;
+    Ok(handle)
 }
 
 /// The name a refused file is written under.
@@ -81,14 +101,17 @@ pub fn refused_name(file_name: &str) -> String {
     }
 }
 
-/// Writes a run's files to `dir` (see the module documentation).
+/// Writes a run's files to `dir` (see the module documentation), waiting for any other run
+/// writing there to finish first.
 ///
 /// # Errors
 ///
-/// Fails if a file can't be written or the pointer there can't be read, or if the run would
-/// replace the published file with different bytes (then nothing is written).
+/// Fails if `dir` can't be locked, a file can't be written or the pointer there can't be read,
+/// or if the run would replace the published file with different bytes (then nothing is
+/// written).
 pub fn publish(out: &JobOutput, dir: &Path) -> Result<Published, PublishError> {
     fs::create_dir_all(dir).map_err(io_error("create", dir))?;
+    let _lock = lock_directory(dir)?;
     if !out.check.passes() {
         let path = dir.join(refused_name(&out.file_name));
         write_atomically(&path, out.json.as_bytes())?;
@@ -196,6 +219,44 @@ mod tests {
         publish(&output("worse", false), fresh.path()).expect("writes aside");
         assert_eq!(read(fresh.path(), POINTER_NAME), None);
         assert_eq!(read(fresh.path(), "2026-11-29.json"), None);
+    }
+
+    #[test]
+    fn overlapping_runs_of_one_date_publish_one_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let d = dir.path();
+        // Many runs of one date with different bytes, at once: exactly one publishes, the
+        // others find it published and refuse, and the pointer names what's on disk.
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let runs: Vec<_> = (0..8)
+                .map(|i| scope.spawn(move || publish(&output(&format!("run {i}"), true), d)))
+                .collect();
+            runs.into_iter()
+                .map(|r| r.join().expect("no panic"))
+                .collect()
+        });
+        let published: Vec<_> = results.iter().filter(|r| r.is_ok()).collect();
+        assert_eq!(published.len(), 1, "{results:?}");
+        assert!(
+            results
+                .iter()
+                .filter_map(|r| r.as_ref().err())
+                .all(|e| matches!(e, PublishError::WouldReplacePublished { .. })),
+            "{results:?}"
+        );
+        assert!(
+            read(d, "2026-11-29.json")
+                .expect("the dated file")
+                .starts_with("run ")
+        );
+        assert!(read(d, POINTER_NAME).is_some());
+        // No temporary file is left behind.
+        let mut names: Vec<_> = fs::read_dir(d)
+            .expect("list")
+            .map(|e| e.expect("entry").file_name().into_string().expect("utf-8"))
+            .collect();
+        names.sort();
+        assert_eq!(names, ["2026-11-29.json", POINTER_NAME]);
     }
 
     #[test]
