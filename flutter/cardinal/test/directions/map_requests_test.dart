@@ -14,12 +14,8 @@ import '../fakes/fake_place_store.dart';
 
 const _cityHall = 'City Hall, 1 Dr Carlton B Goodlett Pl, San Francisco';
 
-Place _poi(String id, double lng, double lat, {String? name}) => Place(
-  id: id,
-  kind: 'poi',
-  name: name,
-  center: LngLat(lng, lat),
-);
+Place _poi(String id, double lng, double lat, {String? name}) =>
+    Place(id: id, kind: 'poi', name: name, center: LngLat(lng, lat));
 
 void main() {
   group('geo-navigation URLs', () {
