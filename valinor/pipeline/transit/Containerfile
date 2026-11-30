@@ -3,7 +3,7 @@
 # See README.md for how to build and run it.
 
 # The pins. These are the only places either commit is written down.
-ARG TRANSITOUS_COMMIT=1bfd87a25e144a1e29993bbd9a99a2a86d86c190
+ARG TRANSITOUS_COMMIT=c8e76a51c2431c4999ef59ac08dfab0eb2b885a8
 # The tip of main, which is what `go install ...@latest` in Transitous's CI builds:
 # the repository's tags aren't semantic versions, so Go ignores them.
 ARG GTFSCLEAN_COMMIT=013af793337b759e782c3f8919e0b535cb702944
