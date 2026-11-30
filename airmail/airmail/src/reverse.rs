@@ -12,7 +12,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use anyhow::Result;
-use geo::{Area, Closest, ClosestPoint, Distance, Geometry, Haversine, Intersects, Point};
+use geo::{Closest, ClosestPoint, Distance, Geometry, Haversine, Intersects, Point};
 use s2::{cellid::CellID, latlng::LatLng};
 use tantivy::{
     Term,
@@ -173,23 +173,7 @@ impl AirmailIndex {
                     hit,
                 });
             }
-            // By band of distance, then streets last (at a house, the house, not
-            // its street), then the more important, then the nearer, then the smaller.
-            let band = |h: &ReverseHit| (h.distance_m / NEAR_BAND_M).floor();
-            let street = |h: &ReverseHit| h.hit.kind == Kind::Street;
-            near.sort_by(|a, b| {
-                band(a)
-                    .total_cmp(&band(b))
-                    .then(street(a).cmp(&street(b)))
-                    .then(b.hit.importance.total_cmp(&a.hit.importance))
-                    .then(a.distance_m.total_cmp(&b.distance_m))
-                    .then(
-                        a.hit
-                            .geometry
-                            .unsigned_area()
-                            .total_cmp(&b.hit.geometry.unsigned_area()),
-                    )
-            });
+            rank_near(&mut near);
         }
 
         let mut areas = Vec::new();
@@ -227,6 +211,99 @@ impl AirmailIndex {
     }
 }
 
+/// A containing shape larger than this is a district or a large park: it ranks
+/// after the streets of its band. Historic Filipinotown, Los Angeles, is 147 ha.
+pub const LARGE_AREA_M2: f64 = 500_000.0;
+
+/// Tags that make a place more than a structure: a building with one of them
+/// is a destination itself (the Eiffel Tower), not only where places are.
+const PLACE_KEYS: [&str; 15] = [
+    "amenity",
+    "shop",
+    "tourism",
+    "leisure",
+    "office",
+    "craft",
+    "healthcare",
+    "historic",
+    "man_made",
+    "public_transport",
+    "railway",
+    "aeroway",
+    "sport",
+    "club",
+    "emergency",
+];
+
+/// Where a place ranks within its band of distance; lower first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// A place inside a plain building that contains the point: the store in
+    /// the apartment block tapped.
+    InBuilding,
+    Other,
+    /// At a house, the house, not its street.
+    Street,
+    /// A large shape that contains the point: a district, a large park.
+    LargeArea,
+}
+
+fn contains_point(h: &ReverseHit) -> bool {
+    h.distance_m == 0.0
+        && matches!(
+            h.hit.geometry,
+            Geometry::Polygon(_) | Geometry::MultiPolygon(_)
+        )
+}
+
+/// A building and nothing more: no tag that makes it a place of its own.
+fn is_plain_building(hit: &SearchHit) -> bool {
+    hit.tag("building").is_some_and(|v| v != "no")
+        && !PLACE_KEYS.iter().any(|key| hit.tag(key).is_some())
+}
+
+/// Orders places near a point: by band of distance, then by [`Rank`], then the
+/// more important, then the nearer, then the smaller. Large containing shapes
+/// go smallest first.
+///
+/// At 330 North Westlake Avenue, Los Angeles, importance alone put Historic
+/// Filipinotown (0.39) and the apartment block (0.13) before the Target in it
+/// (0.08). At the Eiffel Tower, the tower (0.46) must stay before its floors.
+fn rank_near(near: &mut [ReverseHit]) {
+    let area = |h: &ReverseHit| geometry::area_m2(&h.hit.geometry);
+    let buildings: Vec<Geometry<f64>> = near
+        .iter()
+        .filter(|h| contains_point(h) && area(h) <= LARGE_AREA_M2 && is_plain_building(&h.hit))
+        .map(|h| h.hit.geometry.clone())
+        .collect();
+    let rank = |h: &ReverseHit| {
+        if h.hit.kind == Kind::Street {
+            Rank::Street
+        } else if contains_point(h) && area(h) > LARGE_AREA_M2 {
+            Rank::LargeArea
+        } else if !contains_point(h) && buildings.iter().any(|b| b.intersects(&h.hit.center)) {
+            Rank::InBuilding
+        } else {
+            Rank::Other
+        }
+    };
+    let band = |h: &ReverseHit| (h.distance_m / NEAR_BAND_M).floor();
+    near.sort_by(|a, b| {
+        let (ra, rb) = (rank(a), rank(b));
+        band(a).total_cmp(&band(b)).then(ra.cmp(&rb)).then_with(|| {
+            if ra == Rank::LargeArea {
+                area(a).total_cmp(&area(b))
+            } else {
+                b.hit
+                    .importance
+                    .total_cmp(&a.hit.importance)
+                    .then(a.distance_m.total_cmp(&b.distance_m))
+                    .then(area(a).total_cmp(&area(b)))
+            }
+        })
+    });
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -254,6 +331,173 @@ mod test {
         ]));
         let d = distance_m(&line, point);
         assert!((d - 111.2).abs() < 1.0, "{d}");
+    }
+
+    fn hit(
+        name: &str,
+        tags: &[(&str, &str)],
+        kind: Kind,
+        geometry: Geometry<f64>,
+        importance: f64,
+        distance_m: f64,
+    ) -> ReverseHit {
+        use geo::Centroid;
+        ReverseHit {
+            hit: SearchHit {
+                score: 0.0,
+                kind,
+                tags: std::iter::once(("name".to_string(), name.to_string()))
+                    .chain(
+                        tags.iter()
+                            .map(|(k, v)| ((*k).to_string(), (*v).to_string())),
+                    )
+                    .collect(),
+                poi: None,
+                osm: None,
+                wof: None,
+                admin_ids: vec![],
+                center: geometry.centroid().unwrap_or(Point::new(0.0, 0.0)),
+                geometry,
+                importance,
+            },
+            distance_m,
+        }
+    }
+
+    /// A square of `half` degrees either side of (0, 0).
+    fn square(half: f64) -> Geometry<f64> {
+        Geometry::Polygon(Polygon::new(
+            LineString::from(vec![
+                (-half, -half),
+                (half, -half),
+                (half, half),
+                (-half, half),
+                (-half, -half),
+            ]),
+            vec![],
+        ))
+    }
+
+    fn at(x: f64, y: f64) -> Geometry<f64> {
+        Geometry::Point(Point::new(x, y))
+    }
+
+    fn street_at(y: f64) -> Geometry<f64> {
+        Geometry::LineString(LineString::from(vec![(-1.0, y), (1.0, y)]))
+    }
+
+    fn names(near: &[ReverseHit]) -> Vec<&str> {
+        near.iter().map(|h| h.hit.tag("name").unwrap()).collect()
+    }
+
+    /// 330 North Westlake Avenue, Los Angeles: the store, the apartment block
+    /// it is in, the bus stop, the street, then the district.
+    #[test]
+    fn a_store_comes_before_its_building_and_the_district() {
+        let mut near = vec![
+            hit(
+                "district",
+                &[("historic", "district")],
+                Kind::Poi,
+                square(0.006),
+                0.39,
+                0.0,
+            ),
+            hit(
+                "building",
+                &[("building", "apartments")],
+                Kind::Poi,
+                square(0.0003),
+                0.13,
+                0.0,
+            ),
+            hit("street", &[], Kind::Street, street_at(0.0005), 0.17, 20.0),
+            hit(
+                "bus stop",
+                &[("highway", "bus_stop")],
+                Kind::Poi,
+                at(0.0, 0.0004),
+                0.04,
+                16.7,
+            ),
+            hit(
+                "store",
+                &[("shop", "department_store")],
+                Kind::Poi,
+                at(0.0001, 0.0),
+                0.08,
+                11.0,
+            ),
+        ];
+        rank_near(&mut near);
+        assert_eq!(
+            names(&near),
+            ["store", "building", "bus stop", "street", "district"]
+        );
+    }
+
+    /// The Eiffel Tower is a place itself, not only where its floors are.
+    #[test]
+    fn a_landmark_building_stays_before_its_parts() {
+        let mut near = vec![
+            hit(
+                "2e étage",
+                &[("building:part", "yes"), ("tourism", "viewpoint")],
+                Kind::Poi,
+                at(0.0, 0.00003),
+                0.12,
+                3.0,
+            ),
+            hit(
+                "tower",
+                &[
+                    ("building", "tower"),
+                    ("man_made", "tower"),
+                    ("tourism", "attraction"),
+                ],
+                Kind::Poi,
+                square(0.0007),
+                0.46,
+                0.0,
+            ),
+            hit(
+                "restaurant",
+                &[("amenity", "restaurant")],
+                Kind::Poi,
+                at(0.0, 0.00006),
+                0.11,
+                6.4,
+            ),
+        ];
+        rank_near(&mut near);
+        assert_eq!(names(&near), ["tower", "2e étage", "restaurant"]);
+    }
+
+    /// Without a building containing the point, the order is as before: streets
+    /// last, then the more important.
+    #[test]
+    fn outside_any_building_importance_decides() {
+        let mut near = vec![
+            hit("street", &[], Kind::Street, street_at(0.0001), 0.9, 3.0),
+            hit(
+                "cafe",
+                &[("amenity", "cafe")],
+                Kind::Poi,
+                at(0.0001, 0.0),
+                0.05,
+                11.0,
+            ),
+            hit(
+                "museum",
+                &[("tourism", "museum")],
+                Kind::Poi,
+                at(0.0, 0.0001),
+                0.3,
+                11.0,
+            ),
+        ];
+        rank_near(&mut near);
+        assert_eq!(names(&near), ["museum", "cafe", "street"]);
     }
 
     #[test]
