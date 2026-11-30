@@ -10,6 +10,7 @@ import '../store/store.dart';
 import 'road_matcher.dart';
 import 'navigation_location.dart';
 import 'speech.dart';
+import 'trace_report.dart';
 import 'trip_session.dart';
 
 /// Where a trip stands, as [NavigationController] tracks it.
@@ -168,6 +169,16 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// for its own, and free drive listens again once the trip ends. The trip's matches
 /// start from free drive's recent fixes. Free drive changes nothing else: it isn't a
 /// state, and it tells [freeDrive]'s listeners, not this one's.
+///
+/// ## Measuring the drive
+///
+/// A driving trip is measured for traffic priors when [measureDrive] gives it a
+/// [DriveMeasurement] (see `trace_report.dart`): from then on its fixes are matched by
+/// the measurement, which measures the same match, rather than by the matcher. The stops
+/// the trip passes are passed on to it. It finishes, uploading what it measured, when
+/// the trip arrives or is ended, whichever comes first; a trip ended before its
+/// measurement started measures nothing. Walking and cycling are never measured, and
+/// neither is free drive.
 class NavigationController extends ChangeNotifier {
   NavigationController({
     required this._routes,
@@ -177,6 +188,7 @@ class NavigationController extends ChangeNotifier {
     required this._matcher,
     required this._settings,
     this._startSession = RustTripSession.start,
+    this._measureDrive,
   }) {
     unawaited(_readMuted());
   }
@@ -188,6 +200,13 @@ class NavigationController extends ChangeNotifier {
   final RoadMatcher _matcher;
   final TripSessionStarter _startSession;
   final SettingsStore _settings;
+  final DriveMeasurementStarter? _measureDrive;
+
+  /// The trip's measurement, once it has started; null when not measuring.
+  DriveMeasurement? _measurement;
+
+  /// [NavUpdate.stopsPassed] at the last update, to tell the measurement of each new one.
+  int _stopsPassed = 0;
 
   NavigationState get state => _state;
   NavigationState _state = NavigationState.idle;
@@ -435,7 +454,30 @@ class NavigationController extends ChangeNotifier {
     // Before the trip listens: the location channel has one listener at a time.
     _stopFreeDrive();
     _listen();
+    if (navigation == NavigationMode.driving) {
+      unawaited(_startMeasuring(_trip, DateTime.now()));
+    }
     notifyListeners();
+  }
+
+  Future<void> _startMeasuring(int trip, DateTime started) async {
+    final start = _measureDrive;
+    if (start == null) return;
+    final measurement = await start(started);
+    if (measurement == null) return;
+    if (trip != _trip || _state == NavigationState.arrived) {
+      // Ended (or arrived) before it started: it measured nothing.
+      await measurement.finish();
+      return;
+    }
+    _measurement = measurement;
+  }
+
+  /// Finishes the trip's measurement, uploading what it measured.
+  void _finishMeasuring() {
+    final measurement = _measurement;
+    _measurement = null;
+    if (measurement != null) unawaited(measurement.finish());
   }
 
   /// Ends the trip, from any state: stops the fixes, speech, and keeping the screen on.
@@ -537,11 +579,14 @@ class NavigationController extends ChangeNotifier {
           NavigationState.rerouting:
         final session = _session!;
         // [fix] is the newest to come, so the window ends with it.
-        final matched = await _matcher.match(
-          _navigationMode!,
-          _window.fixes,
-          wheelchair: _wheelchair,
-        );
+        final measurement = _measurement;
+        final matched = measurement != null
+            ? await measurement.match(_window.fixes)
+            : await _matcher.match(
+                _navigationMode!,
+                _window.fixes,
+                wheelchair: _wheelchair,
+              );
         if (trip != _trip) return;
         final update = await _call(() => session.updateLocation(fix, matched));
         if (trip != _trip) return;
@@ -558,6 +603,10 @@ class NavigationController extends ChangeNotifier {
 
   void _apply(NavUpdate update) {
     _update = update;
+    for (var stop = _stopsPassed; stop < update.stopsPassed; stop++) {
+      _measurement?.passStop();
+    }
+    _stopsPassed = update.stopsPassed;
     switch (_state) {
       case NavigationState.onRoute:
         if (update.status == TripStatus.complete) {
@@ -629,6 +678,7 @@ class NavigationController extends ChangeNotifier {
 
   void _arrive() {
     _state = NavigationState.arrived;
+    _finishMeasuring();
     _hold?.cancel();
     _hold = null;
     _waitingForInterval = false;
@@ -712,6 +762,8 @@ class NavigationController extends ChangeNotifier {
     _backoff = rerouteBackoff;
     _pending = null;
     _handling = false;
+    _finishMeasuring();
+    _stopsPassed = 0;
     final session = _session;
     _session = null;
     if (session != null) unawaited(_call(() async => session.dispose()));

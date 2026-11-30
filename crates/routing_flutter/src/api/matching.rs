@@ -51,13 +51,19 @@ impl NavigationMode {
     }
 }
 
-/// What the answer is asked to include: only what [`parse_match`] reads, so the router
-/// serializes no more than it must.
-const ATTRIBUTES: [&str; 4] = [
+/// What the answer is asked to include: only what [`parse_match`] reads, and what the
+/// measurement of a driving session reads of the same answer (`crate::trace::answer`: the
+/// path's edge IDs, how far along its edge each fix matched, and where the path breaks),
+/// so the router serializes no more than they need.
+const ATTRIBUTES: [&str; 8] = [
     "edge.end_heading",
+    "edge.id",
     "matched.point",
     "matched.type",
     "matched.edge_index",
+    "matched.distance_along_edge",
+    "matched.begin_route_discontinuity",
+    "matched.end_route_discontinuity",
 ];
 
 /// The `trace_attributes` request body matching `fixes` (oldest first, the fix to place
@@ -109,10 +115,20 @@ pub(crate) fn match_body(mode: NavigationMode, wheelchair: bool, fixes: &[NavLoc
 /// Were the last fix on an earlier edge, that edge's end would be somewhere ahead of it, so
 /// there's no heading.
 pub(crate) fn parse_match(status: u16, body: &[u8]) -> Option<MatchedPosition> {
+    last_match(&parse_answer(status, body)?)
+}
+
+/// A `trace_attributes` answer's JSON, or none for an error (any status but 200) or a body
+/// that isn't JSON: read once, for [`last_match`] and the measurement of driving.
+pub(crate) fn parse_answer(status: u16, body: &[u8]) -> Option<Value> {
     if status != 200 {
         return None;
     }
-    let answer: Value = serde_json::from_slice(body).ok()?;
+    serde_json::from_slice(body).ok()
+}
+
+/// The last fix's match in a `trace_attributes` answer, as [`parse_match`] reads it.
+pub(crate) fn last_match(answer: &Value) -> Option<MatchedPosition> {
     let last = answer["matched_points"].as_array()?.last()?;
     let kind = match last["type"].as_str()? {
         "matched" => MatchKind::Matched,

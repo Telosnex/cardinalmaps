@@ -43,6 +43,12 @@ class OfflineArea implements OfflineListener {
   /// The routing release's directory, `routing/<date>`.
   final String routing;
 
+  /// The routing release's name, as in `routing/<name>`: the release driving is measured
+  /// against.
+  String get routingRelease => routing
+      .split('/')
+      .lastWhere((part) => part.isNotEmpty, orElse: () => routing);
+
   /// The transit release's directory, `transit/<date>`, or null if no transit release
   /// is pinned: no region took any feeds, so the area has no timetables.
   final String? transitBuild;

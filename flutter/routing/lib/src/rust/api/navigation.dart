@@ -9,7 +9,7 @@ import 'matching.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `config`, `deviation_from_steps`, `deviation`, `effective`, `from_annotation`, `match_limit`, `meters_between`, `nav_step`, `new`, `past_step`, `push`, `step_line`, `step_starts`, `update`, `update`, `was_matched`, `whole_degrees`
+// These functions are ignored because they are not marked as `pub`: `config`, `deviation_from_steps`, `deviation`, `effective`, `from_annotation`, `match_limit`, `meters_between`, `moved`, `nav_step`, `new`, `past_step`, `push`, `step_line`, `step_starts`, `update_and_stops`, `update`, `update`, `was_matched`, `whole_degrees`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FedLocations`, `MatchAwareDeviation`, `MatchSelection`, `PastStepOr`, `Trip`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `check_route_deviation`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `new_instance`, `should_advance_step`, `to_js`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
@@ -534,6 +534,10 @@ class NavUpdate {
   /// unless navigating.
   final NavSpeedLimit speedLimit;
 
+  /// How many of the trip's stops (waypoints where it stops, not its destination) have
+  /// been passed since the session started, new routes included.
+  final int stopsPassed;
+
   const NavUpdate({
     required this.status,
     this.location,
@@ -548,6 +552,7 @@ class NavUpdate {
     this.spokenInstruction,
     this.progress,
     required this.speedLimit,
+    required this.stopsPassed,
   });
 
   @override
@@ -564,7 +569,8 @@ class NavUpdate {
       visualInstruction.hashCode ^
       spokenInstruction.hashCode ^
       progress.hashCode ^
-      speedLimit.hashCode;
+      speedLimit.hashCode ^
+      stopsPassed.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -583,7 +589,8 @@ class NavUpdate {
           visualInstruction == other.visualInstruction &&
           spokenInstruction == other.spokenInstruction &&
           progress == other.progress &&
-          speedLimit == other.speedLimit;
+          speedLimit == other.speedLimit &&
+          stopsPassed == other.stopsPassed;
 }
 
 /// A banner for the coming maneuver.

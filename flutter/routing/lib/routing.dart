@@ -74,6 +74,7 @@ export 'src/rust/api/offline.dart'
 export 'src/rust/api/router.dart'
     show OfflineRouter, OpenError, OpenErrorKind, RouterResponse;
 export 'src/rust/api/storage.dart' show FreeSpaceError, freeBytes;
+export 'src/rust/api/trace_report.dart' show TraceMeasurement, TraceReportError;
 export 'src/rust/api/transit.dart'
     show
         OfflineTransit,

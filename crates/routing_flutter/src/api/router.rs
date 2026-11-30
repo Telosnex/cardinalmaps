@@ -126,6 +126,11 @@ pub(crate) fn street_build(expected_build_id: Option<u32>) -> Result<Option<Buil
 }
 
 impl OfflineRouter {
+    /// The router itself, for the measurement of driving ([`super::trace_report`]).
+    pub(crate) fn inner(&self) -> &Router {
+        &self.router
+    }
+
     /// Opens tile sets (mainline `build_extract` tarballs or tile directories) as one router.
     ///
     /// Fails if they don't all come from one build (the build ID in each tile's checksum).

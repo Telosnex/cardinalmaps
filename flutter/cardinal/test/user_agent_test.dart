@@ -57,7 +57,7 @@ void main() {
         if (allowed?.contains(match[0]) ?? false) continue;
         problems.add('$path: ${match[0]}');
       }
-      if (text.contains('HttpClient()') &&
+      if (RegExp(r'\bHttpClient\(\)').hasMatch(text) &&
           !text.contains('HttpHeaders.userAgentHeader, await userAgent()')) {
         problems.add('$path: a dart:io client that never sets the User-Agent');
       }
