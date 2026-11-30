@@ -1,0 +1,15 @@
+# trace-ingest is opt-in: k8s/cardinal doesn't include it, so an overlay runs it only by
+# adding this component (and creating its secret, see k8s/README.md):
+#
+#   components:
+#     - ../cardinal/trace-ingest
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+namespace: cardinal
+resources:
+  - deployment.yaml
+  - service.yaml
+images:
+  - name: cardinal-trace-ingest
+    newName: ghcr.io/ellenhp/cardinal-trace-ingest
+    newTag: main

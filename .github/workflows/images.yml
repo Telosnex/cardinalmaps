@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/images.yml
       - poi_service/**
+      - trace_ingest/**
       - airmail/**
       - valinor/**
       - wof_service/**
@@ -46,6 +47,11 @@ jobs:
           - image: cardinal-wof-service
             context: wof_service
             file: wof_service/Dockerfile
+          - image: cardinal-trace-ingest
+            context: trace_ingest
+            file: trace_ingest/Dockerfile
+            # It uses valinor's valinor-trace-report, and the valinor workspace's manifest.
+            build-contexts: valinor=valinor
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
