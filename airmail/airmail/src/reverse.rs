@@ -173,11 +173,14 @@ impl AirmailIndex {
                     hit,
                 });
             }
-            // By band of distance, then the more important, then the nearer, then the smaller.
+            // By band of distance, then streets last (at a house, the house, not
+            // its street), then the more important, then the nearer, then the smaller.
             let band = |h: &ReverseHit| (h.distance_m / NEAR_BAND_M).floor();
+            let street = |h: &ReverseHit| h.hit.kind == Kind::Street;
             near.sort_by(|a, b| {
                 band(a)
                     .total_cmp(&band(b))
+                    .then(street(a).cmp(&street(b)))
                     .then(b.hit.importance.total_cmp(&a.hit.importance))
                     .then(a.distance_m.total_cmp(&b.distance_m))
                     .then(
