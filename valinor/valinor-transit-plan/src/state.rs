@@ -68,6 +68,13 @@ const ON_DEMAND_CACHE_SIZE: usize = 2;
 pub struct StateConfig {
     /// Passed through to the overlay builder.
     pub overlay: OverlayOptions,
+    /// Service days after tomorrow that the current window also holds, in each file's time zone.
+    ///
+    /// With none, a departure after tomorrow builds a window of its own: about a minute for a
+    /// planet. Each day adds about 1.7 GB of time grid for a planet, kept in the window
+    /// directory if there is one; see [`TransitState::keep_windows_in`]. The window holds at most
+    /// 16 days in all, so a planet, whose files span a day of time zones, can have up to 11.
+    pub window_days_ahead: u32,
 }
 
 /// Bytes for one feed, for [`TransitState::ingest`].
@@ -417,6 +424,20 @@ pub struct TransitState {
     feed_generation: AtomicU64,
     /// Where windows keep their time grids, mapped; without one they are on the heap.
     window_directory: std::sync::OnceLock<std::path::PathBuf>,
+    /// One gate per window being built, by its dates. A build holds its gate, not the writer:
+    /// a planet's window takes about a minute, and queries that need other windows, or none,
+    /// must not wait for it. A second query for the same dates waits on the gate and reuses
+    /// the window.
+    building: Mutex<HashMap<Vec<ServiceDate>, Arc<Mutex<()>>>>,
+}
+
+/// Where a newly built window goes in [`Writer::windows`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    /// First: it is used now.
+    Front,
+    /// Behind the current window, which stays first: it is for a later rollover.
+    BehindCurrent,
 }
 
 #[derive(Debug, Default)]
@@ -536,7 +557,18 @@ impl TransitState {
             base_snaps,
             feed_generation: AtomicU64::new(0),
             window_directory: std::sync::OnceLock::new(),
+            building: Mutex::new(HashMap::new()),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn data_set(&self) -> &TimetableSet {
+        &self.data.set
+    }
+
+    #[cfg(test)]
+    pub(crate) fn building_gates(&self) -> &Mutex<HashMap<Vec<ServiceDate>, Arc<Mutex<()>>>> {
+        &self.building
     }
 
     /// The feeds this timetable can take real-time data for.
@@ -581,9 +613,12 @@ impl TransitState {
         update: FeedUpdate<'_>,
         now: i64,
     ) -> Result<IngestAndRefresh, StateError> {
+        // The window first, without the writer; its failure is the rebuild's.
+        let window = self.center_window(now);
         let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let outcome = self.store_update(&mut writer, update, None)?;
-        let snapshot = self.rebuild(&mut writer, now);
+        let snapshot =
+            window.and_then(|(center, window)| self.rebuild(&mut writer, now, center, window));
         Ok(IngestAndRefresh { outcome, snapshot })
     }
 
@@ -638,24 +673,13 @@ impl TransitState {
     ///
     /// If building fails. A time outside the timetable's coverage builds nothing.
     pub fn prepare_window(&self, at: i64) -> Result<bool, StateError> {
-        let center = dates_around(&self.data.set, at);
+        let center = self.dates_around(at);
         if center.is_empty() {
             return Ok(false);
         }
-        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        if writer.windows.iter().any(|window| window.dates == center) {
-            return Ok(false);
-        }
-        let window = Arc::new(WindowData::materialize(
-            &self.data.set,
-            center,
-            self.window_directory.get().map(std::path::PathBuf::as_path),
-        )?);
-        // Behind the current window, which stays first: queries still use it until the rollover.
-        let at = writer.windows.len().min(1);
-        writer.windows.insert(at, window);
-        writer.windows.truncate(WINDOW_CACHE_SIZE);
-        Ok(true)
+        // Queries still use the current window until the rollover.
+        let (_, built) = self.obtain_window(&center, Placement::BehindCurrent)?;
+        Ok(built)
     }
 
     /// Rebuilds and publishes a snapshot for `now` from the current feeds.
@@ -667,8 +691,9 @@ impl TransitState {
     ///
     /// If `now` is outside the timetable's coverage, or building fails.
     pub fn refresh(&self, now: i64) -> Result<Arc<TransitSnapshot>, StateError> {
+        let (center, window) = self.center_window(now)?;
         let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        self.rebuild(&mut writer, now)
+        self.rebuild(&mut writer, now, center, window)
     }
 
     /// The snapshot for `now`, rebuilt first if it is out of date.
@@ -686,6 +711,12 @@ impl TransitState {
         {
             return Ok(Arc::clone(snapshot));
         }
+        // A snapshot only behind on feed bytes has the right window; one wrong at `now` needs
+        // a window, built here, before the writer is taken.
+        let window = match &current {
+            Some(snapshot) if !self.is_wrong_at(snapshot, now) => None,
+            _ => Some(self.center_window(now)?),
+        };
         let mut writer = match self.writer.try_lock() {
             Ok(writer) => writer,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -693,7 +724,7 @@ impl TransitState {
                 // A rebuild is running. If this snapshot is only behind on feed bytes,
                 // that rebuild will catch it up, and a query needn't wait for it.
                 if let Some(snapshot) = current
-                    && !Self::is_wrong_at(&self.data.set, &snapshot, now)
+                    && !self.is_wrong_at(&snapshot, now)
                 {
                     return Ok(snapshot);
                 }
@@ -706,7 +737,15 @@ impl TransitState {
         {
             return Ok(current);
         }
-        self.rebuild(&mut writer, now)
+        let (center, window) = if let Some(found) = window {
+            found
+        } else {
+            drop(writer);
+            let found = self.center_window(now)?;
+            writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+            found
+        };
+        self.rebuild(&mut writer, now, center, window)
     }
 
     /// The snapshot for a query departing between two POSIX times.
@@ -730,7 +769,7 @@ impl TransitState {
             Ok(_) | Err(StateError::DateNotCovered(_)) => {}
             Err(error) => return Err(error),
         }
-        self.pin_on_demand(now, needed)
+        self.pin_on_demand(now, &needed)
     }
 
     /// The snapshot for a query about the trips of one service date.
@@ -757,7 +796,7 @@ impl TransitState {
             let named = calendar_date(date).map_or_else(|| date.to_string(), |d| d.to_string());
             return Err(StateError::ServiceDateNotCovered(named));
         }
-        self.pin_on_demand(now, needed)
+        self.pin_on_demand(now, &needed)
     }
 
     /// A snapshot of a window of `needed` dates other than the current one: a cached one with
@@ -765,21 +804,19 @@ impl TransitState {
     fn pin_on_demand(
         &self,
         now: i64,
-        needed: Vec<ServiceDate>,
+        needed: &[ServiceDate],
     ) -> Result<Arc<TransitSnapshot>, StateError> {
-        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        // Under the lock, so this can't be newer than the feeds the build reads.
-        let generation = self.feed_generation.load(Ordering::Acquire);
-        if let Some(position) = writer.on_demand.iter().position(|snapshot| {
-            snapshot.window.dates == needed
-                && snapshot.feed_generation == generation
-                && !Self::stale_flipped(snapshot, now)
-        }) {
-            let found = writer.on_demand.remove(position);
-            writer.on_demand.insert(0, Arc::clone(&found));
+        if let Some(found) = self.cached_on_demand(needed, now) {
             return Ok(found);
         }
-        let window = self.window(&mut writer, needed)?;
+        // Built without the writer: see `TransitState::building`.
+        let (window, _) = self.obtain_window(needed, Placement::Front)?;
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = Self::take_on_demand(&mut writer, needed, self.generation(), now) {
+            return Ok(found);
+        }
+        // Under the lock, so this can't be newer than the feeds the build reads.
+        let generation = self.generation();
         let built = Arc::new(self.build_snapshot(&writer, window, None, generation, now)?);
         writer.on_demand.insert(0, Arc::clone(&built));
         writer.on_demand.truncate(ON_DEMAND_CACHE_SIZE);
@@ -804,14 +841,121 @@ impl TransitState {
     }
 
     fn is_out_of_date(&self, snapshot: &TransitSnapshot, now: i64) -> bool {
-        snapshot.feed_generation != self.feed_generation.load(Ordering::Acquire)
-            || Self::is_wrong_at(&self.data.set, snapshot, now)
+        snapshot.feed_generation != self.generation() || self.is_wrong_at(snapshot, now)
     }
 
     /// Whether a snapshot is wrong at `now`, rather than only behind the newest feed bytes.
-    fn is_wrong_at(set: &TimetableSet, snapshot: &TransitSnapshot, now: i64) -> bool {
-        snapshot.center.as_deref() != Some(dates_around(set, now).as_slice())
+    fn is_wrong_at(&self, snapshot: &TransitSnapshot, now: i64) -> bool {
+        snapshot.center.as_deref() != Some(self.dates_around(now).as_slice())
             || Self::stale_flipped(snapshot, now)
+    }
+
+    fn generation(&self) -> u64 {
+        self.feed_generation.load(Ordering::Acquire)
+    }
+
+    /// The current window's dates at `unix`.
+    fn dates_around(&self, unix: i64) -> Vec<ServiceDate> {
+        dates_around(&self.data.set, unix, self.config.window_days_ahead)
+    }
+
+    /// The current window's dates at `now`, and the window, built if need be.
+    fn center_window(&self, now: i64) -> Result<(Vec<ServiceDate>, Arc<WindowData>), StateError> {
+        let center = self.dates_around(now);
+        if center.is_empty() {
+            return Err(StateError::DateNotCovered(now));
+        }
+        let (window, _) = self.obtain_window(&center, Placement::Front)?;
+        Ok((center, window))
+    }
+
+    /// A cached on-demand snapshot of `needed` that is still right, moved to the front.
+    fn cached_on_demand(&self, needed: &[ServiceDate], now: i64) -> Option<Arc<TransitSnapshot>> {
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let generation = self.generation();
+        Self::take_on_demand(&mut writer, needed, generation, now)
+    }
+
+    fn take_on_demand(
+        writer: &mut Writer,
+        needed: &[ServiceDate],
+        generation: u64,
+        now: i64,
+    ) -> Option<Arc<TransitSnapshot>> {
+        let position = writer.on_demand.iter().position(|snapshot| {
+            snapshot.window.dates == needed
+                && snapshot.feed_generation == generation
+                && !Self::stale_flipped(snapshot, now)
+        })?;
+        let found = writer.on_demand.remove(position);
+        writer.on_demand.insert(0, Arc::clone(&found));
+        Some(found)
+    }
+
+    /// The window of `dates`: a cached one, or one built now, without the writer.
+    ///
+    /// Concurrent calls for the same dates build it once. Returns whether this call built it.
+    fn obtain_window(
+        &self,
+        dates: &[ServiceDate],
+        placement: Placement,
+    ) -> Result<(Arc<WindowData>, bool), StateError> {
+        if let Some(window) = self.cached_window(dates, placement) {
+            return Ok((window, false));
+        }
+        let gate = Arc::clone(
+            self.building
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(dates.to_vec())
+                .or_default(),
+        );
+        let result = {
+            let _building = gate.lock().unwrap_or_else(PoisonError::into_inner);
+            // Another call may have built it while this one waited at the gate.
+            if let Some(window) = self.cached_window(dates, placement) {
+                Ok((window, false))
+            } else {
+                WindowData::materialize(
+                    &self.data.set,
+                    dates.to_vec(),
+                    self.window_directory.get().map(std::path::PathBuf::as_path),
+                )
+                .map(|window| {
+                    let window = Arc::new(window);
+                    let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+                    let at = match placement {
+                        Placement::Front => 0,
+                        Placement::BehindCurrent => writer.windows.len().min(1),
+                    };
+                    writer.windows.insert(at, Arc::clone(&window));
+                    writer.windows.truncate(WINDOW_CACHE_SIZE);
+                    (window, true)
+                })
+            }
+        };
+        let mut building = self.building.lock().unwrap_or_else(PoisonError::into_inner);
+        if building.get(dates).is_some_and(|g| Arc::ptr_eq(g, &gate)) {
+            building.remove(dates);
+        }
+        result
+    }
+
+    /// A cached window of `dates`; moved to the front if `placement` says it is used now.
+    fn cached_window(
+        &self,
+        dates: &[ServiceDate],
+        placement: Placement,
+    ) -> Option<Arc<WindowData>> {
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let position = writer.windows.iter().position(|w| w.dates == dates)?;
+        if placement == Placement::Front {
+            let window = writer.windows.remove(position);
+            writer.windows.insert(0, Arc::clone(&window));
+            Some(window)
+        } else {
+            Some(Arc::clone(&writer.windows[position]))
+        }
     }
 
     /// Whether any feed's staleness differs at `now` from what the snapshot applied.
@@ -823,36 +967,17 @@ impl TransitState {
             .any(|status| status.aged_to(snapshot.built_at, now).stale != status.stale)
     }
 
-    fn rebuild(&self, writer: &mut Writer, now: i64) -> Result<Arc<TransitSnapshot>, StateError> {
-        let center = dates_around(&self.data.set, now);
-        if center.is_empty() {
-            return Err(StateError::DateNotCovered(now));
-        }
-        let window = self.window(writer, center.clone())?;
-        let generation = self.feed_generation.load(Ordering::Acquire);
+    fn rebuild(
+        &self,
+        writer: &mut Writer,
+        now: i64,
+        center: Vec<ServiceDate>,
+        window: Arc<WindowData>,
+    ) -> Result<Arc<TransitSnapshot>, StateError> {
+        let generation = self.generation();
         let built = Arc::new(self.build_snapshot(writer, window, Some(center), generation, now)?);
         *self.current.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&built));
         Ok(built)
-    }
-
-    fn window(
-        &self,
-        writer: &mut Writer,
-        dates: Vec<valinor_transit::ServiceDate>,
-    ) -> Result<Arc<WindowData>, StateError> {
-        if let Some(position) = writer.windows.iter().position(|w| w.dates == dates) {
-            let window = writer.windows.remove(position);
-            writer.windows.insert(0, Arc::clone(&window));
-            return Ok(window);
-        }
-        let window = Arc::new(WindowData::materialize(
-            &self.data.set,
-            dates,
-            self.window_directory.get().map(std::path::PathBuf::as_path),
-        )?);
-        writer.windows.insert(0, Arc::clone(&window));
-        writer.windows.truncate(WINDOW_CACHE_SIZE);
-        Ok(window)
     }
 
     fn build_snapshot(

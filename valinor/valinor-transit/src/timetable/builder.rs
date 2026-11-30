@@ -956,9 +956,11 @@ mod tests {
         }];
         let heap = materialize_parts(&parts, &days).expect("on the heap");
         let directory = tempfile::tempdir().expect("temp dir");
-        let mapped =
-            materialize_parts_in(&parts, &days, Some(directory.path())).expect("mapped");
-        assert!(mapped.arena.times.as_slice().len() > 7 * 10, "spans many chunks");
+        let mapped = materialize_parts_in(&parts, &days, Some(directory.path())).expect("mapped");
+        assert!(
+            mapped.arena.times.as_slice().len() > 7 * 10,
+            "spans many chunks"
+        );
         assert_eq!(mapped.arena.times.as_slice(), heap.arena.times.as_slice());
         for route in 0..2 {
             for day in 0..3 {

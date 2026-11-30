@@ -193,15 +193,19 @@ fn service_date_at(compiled: &CompiledTimetable<'_>, unix: i64) -> Option<Servic
         })
 }
 
-/// The window riders at `unix` need: yesterday, today, and tomorrow in each file's own time zone.
+/// The window riders at `unix` need: yesterday, today, and tomorrow in each file's own time zone,
+/// and `days_ahead` more days after tomorrow.
 ///
 /// Empty when no file covers `unix`. Files are in different time zones,
 /// so different files may be on different service dates at one moment, and all of them are kept.
-pub(crate) fn dates_around(set: &TimetableSet, unix: i64) -> Vec<ServiceDate> {
+/// Days ahead let departures on the coming days use the current window, not a window of their
+/// own; see [`crate::StateConfig::window_days_ahead`].
+pub(crate) fn dates_around(set: &TimetableSet, unix: i64, days_ahead: u32) -> Vec<ServiceDate> {
     let mut dates = BTreeSet::new();
     for part in set.parts() {
         if let Some(center) = service_date_at(part.compiled(), unix) {
-            dates.extend(dates_between(part.compiled(), center, center));
+            let last = ServiceDate::new(center.into_inner().saturating_add(days_ahead));
+            dates.extend(dates_between(part.compiled(), center, last));
         }
     }
     dates.into_iter().collect()

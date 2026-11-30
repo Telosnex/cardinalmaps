@@ -627,7 +627,7 @@ fn pin_overhead_on_washington() {
     let start = std::time::Instant::now();
     let mut days = 0;
     for offset in 0..100_000 {
-        days += dates_around(&build.set, at + offset).len();
+        days += dates_around(&build.set, at + offset, 0).len();
     }
     let elapsed = start.elapsed();
     eprintln!(
