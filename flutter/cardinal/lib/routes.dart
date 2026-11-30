@@ -5,6 +5,7 @@ import 'package:sparkle/sparkle.dart';
 
 import 'directions/directions.dart';
 import 'directions/directions_page.dart';
+import 'directions/route_source.dart' show TravelMode;
 import 'directions/steps_page.dart';
 import 'directions/trip_details_page.dart';
 import 'home/navigation_bar.dart';
@@ -44,8 +45,15 @@ final searchRequests = ValueNotifier<int>(0);
 /// parameter is the ID again.
 String placeLocation(String id) => '/place/${Uri.encodeComponent(id)}';
 
-/// The location of the screen with directions to the place with [id].
-String directionsLocation(String id) => '${placeLocation(id)}/directions';
+/// The location of the screen with directions to the place with [id]: from where you
+/// are, or from the place with ID [from]; and by [mode], or as last chosen.
+///
+/// `/place/<id>/directions?from=<id>&mode=<mode>`, with [mode] by its name.
+String directionsLocation(String id, {String? from, TravelMode? mode}) {
+  final path = '${placeLocation(id)}/directions';
+  final query = {'from': ?from, 'mode': ?mode?.name};
+  return query.isEmpty ? path : '$path?${Uri(queryParameters: query).query}';
+}
 
 /// The location of the steps of the route selected in directions to the place with
 /// [id]. The directions page pushes it with its trip, which this page shows the
@@ -180,7 +188,11 @@ List<RouteBase> sheetRoutes() => [
             pageBuilder: (context, state) => _page(
               state,
               HidesMapOverlays(
-                child: DirectionsPage(to: state.pathParameters['id']!),
+                child: DirectionsPage(
+                  to: state.pathParameters['id']!,
+                  from: state.uri.queryParameters['from'],
+                  mode: _modeOf(state),
+                ),
               ),
             ),
             routes: [
@@ -275,6 +287,10 @@ List<RouteBase> sheetRoutes() => [
     ],
   ),
 ];
+
+/// The way of traveling a directions location asks for, if any.
+TravelMode? _modeOf(GoRouterState state) =>
+    TravelMode.values.asNameMap()[state.uri.queryParameters['mode']];
 
 /// An app bar page other than search.
 GoRoute _topLevel(

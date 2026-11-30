@@ -98,7 +98,8 @@ class AdminRef {
     abbreviation: json['abbreviation'] as String?,
   );
 
-  /// `wof:<id>`.
+  /// `wof:<id>`; empty for an area known only by its name, as another app names a
+  /// place's city and region (see [pointPlace]).
   final String id;
 
   /// A Who's On First placetype, such as `locality`.
@@ -150,11 +151,13 @@ class Place {
   /// The geocoder's identifier: `poi:<id>` for POIs with a stable identifier, `wof:<id>`
   /// for administrative areas, `postcode:<country>/<code>` for postcodes, and
   /// `osm:<type>/<id>` otherwise; or, from offline search, `local:<n>` for what has none
-  /// of those (see `isLocalPlaceId`). A saved place keeps what was stored of it, so one
+  /// of those (see `isLocalPlaceId`); or `point:<lat>,<lng>` for a place known only by
+  /// where it is ([pointPlaceId]). A saved place keeps what was stored of it, so one
   /// with a `local:` ID still shows after the device's index is rebuilt without it.
   final String id;
 
-  /// `poi`, `address` or `admin`, as the geocoder says. Open: others may appear.
+  /// `poi`, `address` or `admin`, as the geocoder says, or [pointPlaceKind]. Open:
+  /// others may appear.
   final String kind;
 
   /// The OSM version of the element, for `poi:` and `osm:` places. Each `poi:` ID
@@ -235,3 +238,54 @@ class Place {
   @override
   String toString() => 'Place($id, $name, v$version)';
 }
+
+/// The kind of a place known only by where it is, with whatever else another app told
+/// of it: see [pointPlace].
+const pointPlaceKind = 'point';
+
+/// The ID of the place known only by being at [point]: `point:<lat>,<lng>`, to six
+/// decimal places (a tenth of a meter), so the same point is the same place.
+String pointPlaceId(LngLat point) =>
+    'point:${point.lat.toStringAsFixed(6)},${point.lon.toStringAsFixed(6)}';
+
+/// The point of a [pointPlaceId], or null if [id] is no such ID.
+LngLat? pointOfPlaceId(String id) {
+  const prefix = 'point:';
+  if (!id.startsWith(prefix)) return null;
+  final parts = id.substring(prefix.length).split(',');
+  if (parts.length != 2) return null;
+  final lat = double.tryParse(parts[0]);
+  final lon = double.tryParse(parts[1]);
+  if (lat == null || lon == null || lat.abs() > 90 || lon.abs() > 180) {
+    return null;
+  }
+  return LngLat(lon, lat);
+}
+
+/// A place known only by being at [point], as another app asks for one: no geocoder
+/// has it, so its ID ([pointPlaceId]) is all that's needed to make it again, with the
+/// [name], [address] and areas the app gave, if any. The areas are by name alone:
+/// [city] as a `locality` and [region] as a `region`.
+Place pointPlace(
+  LngLat point, {
+  String? name,
+  Address? address,
+  String? countryCode,
+  String? city,
+  String? region,
+}) => Place(
+  id: pointPlaceId(point),
+  kind: pointPlaceKind,
+  name: name,
+  countryCode: countryCode?.toUpperCase(),
+  center: point,
+  address: address,
+  admins: city == null && region == null
+      ? null
+      : [
+          // Smallest first.
+          if (city != null) AdminRef(id: '', placetype: 'locality', name: city),
+          if (region != null)
+            AdminRef(id: '', placetype: 'region', name: region),
+        ],
+);
