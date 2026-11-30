@@ -42,7 +42,7 @@ pub fn default_decode_limits() -> DecodeLimits {
 pub(crate) const MAX_TIMETABLE_BYTES: u64 = 4 << 30;
 
 /// The largest manifest that will be read, in bytes.
-const MAX_MANIFEST_BYTES: u64 = 256 << 20;
+const MAX_MANIFEST_BYTES: u64 = 512 << 20;
 
 /// The largest compressed transfer tile that will be read, in bytes.
 const MAX_TILE_BYTES: u64 = 256 << 20;
