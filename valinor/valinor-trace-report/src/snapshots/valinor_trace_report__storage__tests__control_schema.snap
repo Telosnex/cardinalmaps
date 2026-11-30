@@ -1,0 +1,14 @@
+---
+source: valinor-trace-report/src/storage.rs
+expression: describe(&control_schema())
+---
+week: Utf8
+routing_release: Utf8
+tile: UInt32
+district: UInt8 (nullable)
+control: Utf8
+movement: Utf8
+hour_of_week: UInt8
+count: UInt32
+queued_seconds: UInt32
+metadata valinor_trace_report.schema_version = 1

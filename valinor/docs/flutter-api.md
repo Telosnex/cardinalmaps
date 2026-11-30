@@ -72,6 +72,10 @@ pub struct RouterResponse {
   for a walk by wheelchair the routes' `pedestrian` costing of type `wheelchair`) and reads
   back the last fix's matched point and the matched road's heading there (`api/matching.rs`),
   one call a fix.
+  A driving session measured for traffic priors calls `TraceMeasurement::match_position`
+  instead (`api/trace_report.rs`): the same request with the path's edge IDs and each fix's
+  place along its edge, answered with the same match and measured from it
+  (see [traffic-priors-from-traces.md](traffic-priors-from-traces.md), Part 1).
   `valinor-router` serves every action, so `locate` or `status` can be added the same way
   when a feature needs one.
 - **Map matching's memory.** Each map matching workspace keeps the candidate grids of the bins

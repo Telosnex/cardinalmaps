@@ -23,6 +23,7 @@
 //! `serialize_trace_attributes`, as mainline's Thor does.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use valhalla_graphtile::GraphId;
@@ -35,8 +36,8 @@ use valhalla_response::{ErrorCode, ValhallaError};
 use valinor_meili::{
     EdgeSegment, MapMatcher, MatchResult, Measurement, MeiliError, Workspace as MeiliWorkspace,
 };
-use valinor_sif::AnyCosting;
 use valinor_sif::costing_options::costing_name;
+use valinor_sif::{AnyCosting, SpeedProfile};
 use valinor_tyr::AttributesController;
 use valinor_tyr::tyr::{MapMatchResult, Response, serialize_trace_attributes};
 
@@ -84,6 +85,9 @@ impl From<MeiliError> for MatchError {
 
 /// What both actions set up before matching (the start of `trace_route` and `trace_attributes`).
 struct Prepared {
+    /// The request's snapshot of the speed profile, which matching and trip building both
+    /// cost with.
+    speed_profile: Option<Arc<SpeedProfile>>,
     costing: AnyCosting,
     matcher: MapMatcher,
     trace: Vec<Measurement>,
@@ -203,12 +207,13 @@ impl<P: GraphTileProvider> Thor<P> {
                 r#type: options.costing_type,
                 ..valhalla_proto::Costing::default()
             });
-        let costing = self.costing(&proto)?;
+        let speed_profile = self.config().speed_profile.load();
+        let costing = self.costing(&proto, speed_profile.as_ref())?;
         // Mainline rethrows the matcher's `std::invalid_argument` as a `std::runtime_error`
         // (error 499 with its message).
         let matcher = self
             .matcher_factory()
-            .create(options)
+            .create_with_speed_profile(options, speed_profile.as_ref())
             .map_err(|e| match e {
                 MeiliError::TurnPenaltyFactor(_) => {
                     ThorError::Options("Expect turn penalty factor to be nonnegative".to_owned())
@@ -218,6 +223,7 @@ impl<P: GraphTileProvider> Thor<P> {
         let trace = Measurement::from_shape(&options.shape, matcher.config())
             .map_err(|_| ValhallaError::new(ErrorCode::ThorShapeParseFailed))?;
         Ok(Prepared {
+            speed_profile,
             costing,
             matcher,
             trace,
@@ -402,6 +408,7 @@ impl<P: GraphTileProvider> Thor<P> {
         &self,
         api: &mut Api,
         paths: &Paths,
+        prepared: &Prepared,
         controller: &AttributesController,
         now: Timestamp,
         interrupt: &dyn Fn() -> bool,
@@ -410,7 +417,14 @@ impl<P: GraphTileProvider> Thor<P> {
             .options
             .as_ref()
             .ok_or(ThorError::Options("the request has no options".to_owned()))?;
-        let trip = self.trip(options, paths, controller, now, interrupt)?;
+        let trip = self.trip(
+            options,
+            paths,
+            prepared.speed_profile.as_ref(),
+            controller,
+            now,
+            interrupt,
+        )?;
         let routes = &mut api.trip.get_or_insert_with(Trip::default).routes;
         routes.extend(trip.routes);
         Ok(())
@@ -472,18 +486,16 @@ impl<P: GraphTileProvider> Thor<P> {
         else {
             return Err(walk_failed());
         };
-        let paths = Paths {
-            routes: vec![Route {
-                legs: vec![leg(
-                    (0, origin_location),
-                    (destination, destination_location),
-                    path,
-                    "edge_walk",
-                    Vec::new(),
-                )],
-            }],
-        };
-        self.build_legs(api, &paths, controller, now, interrupt)
+        let paths = Paths::new(vec![Route {
+            legs: vec![leg(
+                (0, origin_location),
+                (destination, destination_location),
+                path,
+                "edge_walk",
+                Vec::new(),
+            )],
+        }]);
+        self.build_legs(api, &paths, prepared, controller, now, interrupt)
     }
 
     /// Map matching and its trip (mainline's `map_match`), returning each match's scores
@@ -558,7 +570,7 @@ impl<P: GraphTileProvider> Thor<P> {
             } else {
                 build_route(&paths, &result.segments, &results, options)?
             };
-            self.build_legs(api, &trip_paths, controller, now, interrupt)?;
+            self.build_legs(api, &trip_paths, prepared, controller, now, interrupt)?;
 
             let confidence = map_match_results
                 .first()
@@ -788,17 +800,15 @@ fn build_trace(
         dest_match.distance_from,
     );
 
-    Ok(Paths {
-        routes: vec![Route {
-            legs: vec![leg(
-                (origin_index, &shape[origin_index]),
-                (dest_index, &shape[dest_index]),
-                path_edges,
-                "map_snap",
-                trimming_of(edge_trimming),
-            )],
-        }],
-    })
+    Ok(Paths::new(vec![Route {
+        legs: vec![leg(
+            (origin_index, &shape[origin_index]),
+            (dest_index, &shape[dest_index]),
+            path_edges,
+            "map_snap",
+            trimming_of(edge_trimming),
+        )],
+    }]))
 }
 
 /// The routes of a match, for `trace_route` (mainline's `build_route`): a leg per path, and a
@@ -929,7 +939,7 @@ fn build_route(
     if let Some(done) = route {
         routes.push(done);
     }
-    Ok(Paths { routes })
+    Ok(Paths::new(routes))
 }
 
 /// A segment by index.

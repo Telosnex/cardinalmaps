@@ -1,0 +1,41 @@
+---
+source: valinor-trace-report/src/upload.rs
+expression: valid
+---
+{
+  "schema_version": 1,
+  "routing_release": "2026-11-11",
+  "speed_rows": [
+    {
+      "tile": 792230,
+      "district": 6,
+      "class": "primary",
+      "default_kph": 56,
+      "hour_of_week": 41,
+      "pace_bin": 2,
+      "metres": 1840,
+      "seconds": 162
+    },
+    {
+      "tile": 792230,
+      "district": 6,
+      "class": "primary",
+      "default_kph": 56,
+      "hour_of_week": 41,
+      "pace_bin": 4,
+      "metres": 420,
+      "seconds": 75
+    }
+  ],
+  "control_rows": [
+    {
+      "tile": 792230,
+      "district": 6,
+      "control": "signal",
+      "movement": "left",
+      "hour_of_week": 41,
+      "count": 2,
+      "queued_seconds": 71
+    }
+  ]
+}

@@ -18,9 +18,12 @@ thiserror = { workspace = true }
 valhalla-graphtile = { workspace = true }
 valhalla-proto = { workspace = true }
 valhalla-response = { workspace = true }
+# The cells, classes, and periods of a speed profile's grid, as the phone reports them.
+valinor-trace-report = { workspace = true, features = ["valhalla-graphtile"] }
 
 [dev-dependencies]
 insta = { workspace = true }
+proptest = { workspace = true }
 # To make edges of kinds the fixture tiles lack (motorway ramps) from the bytes of real ones.
 zerocopy = { workspace = true }
 

@@ -16,6 +16,7 @@
 
 use std::sync::Arc;
 
+use arc_swap::ArcSwapOption;
 use serde_json::Value;
 use thiserror::Error;
 use valhalla_proto::HierarchyLimits;
@@ -83,6 +84,64 @@ impl Default for Retention {
     }
 }
 
+/// A speed profile that can be replaced while requests run: the profile slot
+/// [`ThorConfig::speed_profile`] holds.
+///
+/// Clones share the slot, so a server keeps a clone to [`store`](Self::store) reloaded profiles
+/// in, and every request [`load`](Self::load)s the profile once, when it starts, and costs with
+/// that snapshot to the end, so a request never sees two profiles (see
+/// [`Thor::route`](crate::Thor::route) and [`Paths`](crate::Paths)).
+///
+/// The slot is an `arc_swap::ArcSwapOption`: a load is a few atomic operations and never
+/// waits, even while a store runs, and a store never waits for loads, so swapping a profile
+/// costs requests nothing. (A lock would make every request take it, and a writer wait for
+/// requests; a poisoned lock would have to be handled on every load.)
+#[derive(Clone, Default)]
+pub struct SharedSpeedProfile(Arc<ArcSwapOption<SpeedProfile>>);
+
+impl SharedSpeedProfile {
+    /// A slot holding a profile, or none.
+    #[must_use]
+    pub fn new(profile: Option<Arc<SpeedProfile>>) -> Self {
+        Self(Arc::new(ArcSwapOption::new(profile)))
+    }
+
+    /// The profile now: the snapshot a request costs with.
+    #[inline]
+    #[must_use]
+    pub fn load(&self) -> Option<Arc<SpeedProfile>> {
+        self.0.load_full()
+    }
+
+    /// Replaces the profile, for every clone of the slot. Requests that have started keep the
+    /// one they loaded.
+    pub fn store(&self, profile: Option<Arc<SpeedProfile>>) {
+        self.0.store(profile);
+    }
+}
+
+impl From<Option<Arc<SpeedProfile>>> for SharedSpeedProfile {
+    fn from(profile: Option<Arc<SpeedProfile>>) -> Self {
+        Self::new(profile)
+    }
+}
+
+/// The profile it holds now.
+impl core::fmt::Debug for SharedSpeedProfile {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("SharedSpeedProfile")
+            .field(&self.load())
+            .finish()
+    }
+}
+
+/// Equal when they hold equal profiles now, whether or not they share a slot.
+impl PartialEq for SharedSpeedProfile {
+    fn eq(&self, other: &Self) -> bool {
+        self.load() == other.load()
+    }
+}
+
 /// Thor's configuration for routes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThorConfig {
@@ -116,8 +175,9 @@ pub struct ThorConfig {
     /// regional control delays for `valinor_control_delays` where it has them
     /// (a Valinor extension: see `valinor_sif::speed_profile`), in path search, recosting,
     /// and map matching alike. `None` (the default, and what a `valhalla.json` gives) is
-    /// mainline's behaviour; the server loads one from a file it is given.
-    pub speed_profile: Option<Arc<SpeedProfile>>,
+    /// mainline's behaviour; the server loads one from a file it is given, and may replace it
+    /// while requests run (each request costs with the profile it started with).
+    pub speed_profile: SharedSpeedProfile,
     /// Per-approach scales on auto costing's `valinor_control_delays` delays (a Valinor
     /// extension: see `valinor_sif::control_scales`), in path search, recosting, and map
     /// matching alike, on whichever table applies (the compiled-in one, or a region's from
@@ -152,7 +212,7 @@ impl Default for ThorConfig {
             hierarchy_limits_unidirectional: limits(DEFAULT_EXPANSION_WITHIN_DIST),
             retention: Retention::default(),
             meili: MeiliConfig::default(),
-            speed_profile: None,
+            speed_profile: SharedSpeedProfile::default(),
             control_scales: None,
         }
     }
@@ -376,7 +436,7 @@ impl ThorConfig {
                 Some(meili) => MeiliConfig::from_meili_json(meili)?,
                 None => MeiliConfig::default(),
             },
-            speed_profile: None,
+            speed_profile: SharedSpeedProfile::default(),
             control_scales: None,
         })
     }

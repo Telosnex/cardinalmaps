@@ -5654,12 +5654,14 @@ dependencies = [
  "valhalla-graphtile",
  "valhalla-proto",
  "valhalla-response",
+ "valinor-trace-report",
 ]
 
 [[package]]
 name = "valinor-thor"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "enumset",
  "jiff",
  "serde_json",
@@ -5670,6 +5672,17 @@ dependencies = [
  "valinor-meili",
  "valinor-sif",
  "valinor-tyr",
+]
+
+[[package]]
+name = "valinor-trace-report"
+version = "0.1.0"
+dependencies = [
+ "nutype",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "valhalla-graphtile",
 ]
 
 [[package]]

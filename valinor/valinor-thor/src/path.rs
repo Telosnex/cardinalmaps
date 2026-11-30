@@ -1,8 +1,10 @@
 //! What path search produces: the edges of each leg of each route,
 //! with what trip building (mainline's `TripLegBuilder`) needs to turn them into `TripLeg`s.
 
+use std::sync::Arc;
+
 use valhalla_graphtile::GraphId;
-use valinor_sif::{Cost, TravelMode};
+use valinor_sif::{Cost, SpeedProfile, TravelMode};
 
 /// One directed edge of a path (mainline's `thor::PathInfo`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,7 +103,70 @@ pub struct Route {
 /// What path search found for a request: the best route,
 /// followed by any alternates (each with one leg; mainline only finds alternates
 /// for two locations).
+///
+/// Paths from [`Thor::route`](crate::Thor::route) also carry the speed profile their search
+/// costed with, which [`Thor::build_trip`](crate::Thor::build_trip) costs with too, so a
+/// request sees one profile even if the server replaces it between the two
+/// ([`SharedSpeedProfile`](crate::SharedSpeedProfile)). Paths made with [`Paths::new`] (or
+/// [`Default`]) carry none, and trip building takes the profile at the time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Paths {
     pub routes: Vec<Route>,
+    speed_profile: ProfileUsed,
+}
+
+impl Paths {
+    /// Paths of routes found outside Thor's path search.
+    #[must_use]
+    pub const fn new(routes: Vec<Route>) -> Self {
+        Self {
+            routes,
+            speed_profile: ProfileUsed::Unknown,
+        }
+    }
+
+    /// The paths, found with a speed profile (or none).
+    pub(crate) fn with_speed_profile(self, profile: Option<Arc<SpeedProfile>>) -> Self {
+        Self {
+            speed_profile: ProfileUsed::Used(profile),
+            ..self
+        }
+    }
+
+    /// The speed profile the paths were found with, or for paths that don't say, `current`'s.
+    pub(crate) fn speed_profile_or(
+        &self,
+        current: impl FnOnce() -> Option<Arc<SpeedProfile>>,
+    ) -> Option<Arc<SpeedProfile>> {
+        match &self.speed_profile {
+            ProfileUsed::Unknown => current(),
+            ProfileUsed::Used(p) => p.clone(),
+        }
+    }
+}
+
+/// The speed profile a search costed with, if it was Thor's.
+#[derive(Clone, Debug, Default)]
+enum ProfileUsed {
+    /// Not found by Thor's path search.
+    #[default]
+    Unknown,
+    /// Found with this profile (or none).
+    Used(Option<Arc<SpeedProfile>>),
+}
+
+/// The same profile (the same snapshot), not profiles that happen to be equal: comparing
+/// those would compare whole grids.
+impl PartialEq for ProfileUsed {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unknown, Self::Unknown) => true,
+            (Self::Used(a), Self::Used(b)) => match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
 }

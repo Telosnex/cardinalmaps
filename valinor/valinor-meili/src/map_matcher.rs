@@ -119,6 +119,21 @@ impl MapMatcherFactory {
     /// Fails if the costing can't be built, or if the merged turn penalty factor is negative
     /// (mainline: "Expect turn penalty factor to be nonnegative", which Thor reports as 499).
     pub fn create(&self, options: &Options) -> Result<MapMatcher, MeiliError> {
+        self.create_with_speed_profile(options, self.speed_profile.as_ref())
+    }
+
+    /// [`MapMatcherFactory::create`], with this speed profile (or none) in place of the
+    /// factory's: a caller whose profile can change takes one snapshot of it per request, for
+    /// matching and the rest of the request alike.
+    ///
+    /// # Errors
+    ///
+    /// As for [`MapMatcherFactory::create`].
+    pub fn create_with_speed_profile(
+        &self,
+        options: &Options,
+        speed_profile: Option<&Arc<SpeedProfile>>,
+    ) -> Result<MapMatcher, MeiliError> {
         let config = self.merge_config(options);
         let proto = options
             .costings
@@ -128,7 +143,7 @@ impl MapMatcherFactory {
                 r#type: options.costing_type,
                 ..CostingProto::default()
             });
-        let costing = AnyCosting::with_speed_profile(&proto, self.speed_profile.as_ref())?
+        let costing = AnyCosting::with_speed_profile(&proto, speed_profile)?
             .with_control_scales(self.control_scales.as_ref());
         MapMatcher::new(config, costing)
     }

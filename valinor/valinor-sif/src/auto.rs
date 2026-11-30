@@ -744,8 +744,9 @@ impl Costing for AutoCost {
 /// `out_idx`, if the node is controlled for the approach (see [`crate::control_delay`]),
 /// times the approach's scale where `scales` lists it (see [`crate::control_scales`]).
 /// The delay is the compiled-in table's, or where `profile` has a region with its own table
-/// at the node, the region's (blended with the compiled-in one across the region's taper;
-/// see "Control delays" in [`crate::speed_profile`]).
+/// at the node, the region's (blended with the compiled-in one across the region's taper),
+/// or where its grid has multipliers for the node's tiles, the compiled-in table's times
+/// theirs (see [`SpeedProfile::control_delay`]).
 ///
 /// `node` is the same intersection on the level the search is at;
 /// its signal flag and the approach's flags rule out most nodes before any lookup.
@@ -787,17 +788,11 @@ fn control_at_end<T: GraphTile, P: GraphTileProvider>(
             })??
         };
     let slot = DelaySlot::of_seconds_of_week(seconds_of_week);
-    // The region's table at the node, if one applies, and its weight.
-    let regional = at.and_then(|(tile_id, (lon, lat))| {
-        profile.and_then(|p| p.control_delays_in_tile(tile_id, lon, lat))
-    });
     Ok(classified.map(|m| {
-        let default = mode.delay(&CONTROL_DELAYS, slot, m);
-        let delay = match regional {
-            None => default,
-            Some((table, w)) if w >= 1.0 => mode.delay(table, slot, m),
-            // Across the taper, blended by the weight speeds take there, so continuous.
-            Some((table, w)) => default + w * (mode.delay(table, slot, m) - default),
+        // The compiled-in table's delay, or what the profile makes of it at the node.
+        let delay = match profile {
+            Some(p) => p.control_delay(at, mode, slot, m, seconds_of_week),
+            None => mode.delay(&CONTROL_DELAYS, slot, m),
         };
         // Without scales the delay is the table's exactly (not times 1.0, which is the same).
         let seconds = scales.map_or(delay, |s| delay * s.scale(approach, seconds_of_week));
@@ -812,15 +807,15 @@ fn control_at_end<T: GraphTile, P: GraphTileProvider>(
 /// A node's tile, and its longitude and latitude.
 type NodePlace = (GraphId, (f64, f64));
 
-/// Where a controlled node is, when `profile` may give it a regional control-delay table;
-/// `None` otherwise, without reading the node's place.
+/// Where a controlled node is, when `profile` may change its control delay (a regional table,
+/// or the grid's multipliers); `None` otherwise, without reading the node's place.
 #[inline]
 fn node_place<T: GraphTile>(
     profile: Option<&SpeedProfile>,
     tile: &T,
     node: &NodeInfo,
 ) -> Option<NodePlace> {
-    profile.filter(|p| p.has_control_delays()).map(|_| {
+    profile.filter(|p| p.places_controls()).map(|_| {
         let c = node.coordinate_f64(tile.header().sw_corner());
         (tile.graph_id(), (c.x, c.y))
     })

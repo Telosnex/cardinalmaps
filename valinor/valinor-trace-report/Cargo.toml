@@ -1,0 +1,37 @@
+[package]
+name = "valinor-trace-report"
+description = "What a phone reports about its driving for traffic priors: cells, row keys, uploads, and how rows are stored."
+version = "0.1.0"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+# The Arrow tables rows are stored as, their Parquet files, and their object keys:
+# for the ingest service and the nightly job, never the phone.
+arrow = ["dep:arrow-array", "dep:arrow-schema", "dep:parquet"]
+# Conversion from and to the road classes of `valhalla-graphtile`, for code that reads tiles
+# (the phone's measurement, and costing); the ingest service doesn't need it.
+valhalla-graphtile = ["dep:valhalla-graphtile"]
+
+[dependencies]
+arrow-array = { workspace = true, optional = true }
+arrow-schema = { workspace = true, optional = true }
+nutype = { workspace = true, features = ["serde"] }
+parquet = { workspace = true, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+valhalla-graphtile = { workspace = true, optional = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+insta = { workspace = true, features = ["json"] }
+proptest = { workspace = true }
+# To check that cells and curve regions are Valhalla's tiles, exactly.
+valhalla-graphtile = { workspace = true }
+
+[lints]
+workspace = true

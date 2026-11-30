@@ -14,8 +14,12 @@ use valhalla_graphtile::tile_provider::GraphTileProvider;
 use valhalla_proto::Costing as CostingProto;
 use valhalla_proto::costing::Type as CostingType;
 
+use valinor_trace_report::{
+    ClassGroup, Control, CurveRegion, HourOfWeek, Movement, Period, TileId,
+};
+
 use crate::control_delay::{
-    CONTROL_DELAYS, ControlDelayMode, ControlDelays, ControlledMovement, DelaySlot,
+    self, CONTROL_DELAYS, ControlDelayMode, ControlDelays, ControlledMovement, DelaySlot,
 };
 use crate::control_scales::ControlScales;
 use crate::control_scales_tests::{
@@ -23,7 +27,10 @@ use crate::control_scales_tests::{
 };
 use crate::costing_options::parse_costing;
 use crate::json::JsonValue;
-use crate::speed_profile::{CONTROL_DELAY_GROUPS, CONTROL_DELAY_SLOTS, FORMAT, Row};
+use crate::speed_profile::{
+    CONTROL_DELAY_GROUPS, CONTROL_DELAY_SLOTS, ControlMultipliers, Curve, FORMAT, Grid,
+    PeriodValues, Row, Values,
+};
 use crate::{AnyCosting, SpeedProfile};
 
 const MODES: [(&str, ControlDelayMode); 2] = [
@@ -287,5 +294,153 @@ fn across_the_taper_delays_blend_by_the_node_s_weight() {
     assert!(
         inside > 50 && tapered > 50 && outside > 50,
         "{inside} inside, {tapered} in the taper, {outside} outside"
+    );
+}
+
+/// A version 3 grid with the same control multipliers on every tile around Andorra (by
+/// period: 2 on weekday mornings, 3 on weekday afternoons, 0.5 at weekends) for every control
+/// and movement but stop signs' right turns, and a curve elsewhere (a grid must have one).
+fn multiplier_grid() -> Grid {
+    let mut b = Grid::builder();
+    let far = CurveRegion::containing(-122.3, 47.6).expect("region");
+    b.insert_curve(
+        far,
+        ClassGroup::Local,
+        Curve::new(&[0.0; 168]).expect("curve"),
+    )
+    .expect("new");
+    for &class in ClassGroup::Local.classes() {
+        let flat = PeriodValues {
+            weekday_am: 0.0,
+            weekday_pm: 0.0,
+            weekend: 0.0,
+        };
+        b.insert_region_values(far, class, Values::new(1.0, flat).expect("valid"))
+            .expect("new");
+    }
+    let multipliers = ControlMultipliers::new(PeriodValues {
+        weekday_am: 2.0,
+        weekday_pm: 3.0,
+        weekend: 0.5,
+    })
+    .expect("valid");
+    for row in 0..12 {
+        for column in 0..12 {
+            let tile =
+                TileId::containing(0.5 + 0.25 * f64::from(column), 41.5 + 0.25 * f64::from(row))
+                    .expect("tile");
+            for control in Control::ALL {
+                for movement in Movement::ALL {
+                    if (control, movement) != (Control::StopSign, Movement::Right) {
+                        b.insert_control_multipliers(tile, control, movement, multipliers)
+                            .expect("new");
+                    }
+                }
+            }
+        }
+    }
+    b.build().expect("valid")
+}
+
+/// The multiplier [`multiplier_grid`] gives a time.
+fn multiplier_at(at: Option<u32>) -> f32 {
+    match at.map(|s| HourOfWeek::of_seconds_of_week(s).period()) {
+        None => 2.5,
+        Some(Period::WeekdayAm) => 2.0,
+        Some(Period::WeekdayPm) => 3.0,
+        Some(Period::Weekend) => 0.5,
+    }
+}
+
+#[test]
+#[expect(
+    clippy::many_single_char_names,
+    reason = "costs and delays, short as in the other control-delay tests"
+)]
+fn grid_multipliers_scale_the_compiled_table_and_replace_a_region_s() {
+    let tiles = provider();
+    let all = transitions(&tiles);
+    let build = build_id(&tiles);
+    let scales = Arc::new(
+        ControlScales::from_json(&scales_json(&listed(&all, None), build)).expect("scales"),
+    );
+    let published = "2026-11-29".parse().expect("a date");
+    let grid = Arc::new(SpeedProfile::from_grid(
+        published,
+        None,
+        None,
+        multiplier_grid(),
+    ));
+    // The same grid beside a region with a table of its own: the grid's multipliers apply to
+    // the compiled-in table where they apply, and the region's table where they don't.
+    let region = profile(
+        ANDORRA,
+        0.0,
+        Some(delays_json(&CONTROL_DELAYS, |x| 2.0 * x + 1.0)),
+    );
+    let mut v: Value = serde_json::from_str(&grid.to_json().expect("writes")).expect("json");
+    let regions: Value = serde_json::from_str(&region.to_json().expect("writes")).expect("json");
+    v["regions"] = regions["regions"].clone();
+    let both = Arc::new(SpeedProfile::from_json(&v.to_string()).expect("valid"));
+    let (region_table, _) = region.control_delays(1.5, 42.5).expect("inside");
+    let (mut multiplied, mut regional) = (0u32, 0u32);
+    for (json, mode) in MODES {
+        for s in [None, Some(&scales)] {
+            let default = auto(json, None, s);
+            let with_grid = auto(json, Some(&grid), s);
+            let with_both = auto(json, Some(&both), s);
+            for t in &all {
+                for at in TIMES {
+                    let d = costs(&default, &tiles, t, at);
+                    let (g, b) = (
+                        costs(&with_grid, &tiles, t, at),
+                        costs(&with_both, &tiles, t, at),
+                    );
+                    let Some(m) = t.classified else {
+                        for c in [&g, &b] {
+                            assert_eq!(c.forward, d.forward);
+                            assert_eq!(c.reverse, d.reverse);
+                        }
+                        continue;
+                    };
+                    // The movement whose multiplier applies: straight on for every movement in
+                    // `straight_through`; stop signs' right turns have none.
+                    let unmultiplied = m.control == control_delay::Control::StopSign
+                        && m.movement == control_delay::Movement::Right
+                        && mode == ControlDelayMode::ByMovement;
+                    let dd = delay(&CONTROL_DELAYS, mode, at, m);
+                    let rd = delay(region_table, mode, at, m);
+                    let (gd, bd) = if unmultiplied {
+                        regional += 1;
+                        (dd, rd)
+                    } else {
+                        multiplied += 1;
+                        let x = (dd * multiplier_at(at)).min(300.0);
+                        (x, x)
+                    };
+                    let k = s.map_or(1.0, |s| s.scale(&t.approach, at));
+                    for (what, c, extra) in [("grid", &g, gd), ("both", &b, bd)] {
+                        let more = k * (extra - dd);
+                        for (dir, a, x) in [
+                            ("forward", d.forward, c.forward),
+                            ("reverse", d.reverse, c.reverse),
+                        ] {
+                            assert!(
+                                (x.secs - a.secs - more).abs() < 1e-3
+                                    && (x.cost - a.cost - more).abs() < 1e-3,
+                                "{what}: {} -> {} ({dir}, {mode:?}, at {at:?}): {x:?} against \
+                                 {a:?}, {more} s more",
+                                t.in_id,
+                                t.out_id
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        multiplied > 1000 && regional > 10,
+        "{multiplied} multiplied, {regional} by the region's table"
     );
 }
