@@ -10,13 +10,17 @@ import 'glass.dart';
 /// with an [action] button if there is one, the way iOS confirms what just happened:
 /// clear of the map's controls and the sheet, it fades away by itself, and a new one
 /// takes its place.
+///
+/// [overlay] is where it goes, for a caller whose [context] is above every overlay,
+/// like the root navigator's own; otherwise it's the root overlay over [context].
 void showToast(
   BuildContext context,
   String message, {
   String? action,
   VoidCallback? onAction,
+  OverlayState? overlay,
 }) {
-  final overlay = Overlay.of(context, rootOverlay: true);
+  overlay ??= Overlay.of(context, rootOverlay: true);
   _Toast.current?.dismiss(immediately: true);
   late final OverlayEntry entry;
   final toast = _Toast(

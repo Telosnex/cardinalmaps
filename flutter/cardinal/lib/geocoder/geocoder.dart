@@ -87,8 +87,8 @@ class OnlineGeocoder implements Geocoder {
 
   @override
   Future<Place?> place(String id, {String? lang, Future<void>? abort}) async {
-    // The server doesn't know the device's IDs.
-    if (isLocalPlaceId(id)) return null;
+    // The server doesn't know the device's IDs, or points other apps asked for.
+    if (isLocalPlaceId(id) || pointOfPlaceId(id) != null) return null;
     try {
       final json = await _get('/v1/place', {'id': id, 'lang': ?lang}, abort);
       return placeFromResult(json['result'] as _Json);

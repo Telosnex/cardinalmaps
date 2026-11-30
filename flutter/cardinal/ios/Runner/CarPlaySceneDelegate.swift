@@ -89,6 +89,21 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     self.window = nil
   }
 
+  // MARK: Requests from other apps
+
+  /// Directions asked for from the car, as by Siri, go to the phone's engine, which
+  /// shows them as it does any (see `MapRequests`).
+  func scene(
+    _ scene: UIScene, willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    MapRequests.shared.open(connectionOptions.urlContexts.map(\.url))
+  }
+
+  func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    MapRequests.shared.open(URLContexts.map(\.url))
+  }
+
   // MARK: The trip
 
   private func show(_ trip: [String: Any]?) {

@@ -24,5 +24,9 @@ import UIKit
       // A car's screen is told of the trip from this engine (see `CarPlayBridge`).
       CarPlayBridge.shared.attachPhone(messenger: registrar.messenger())
     }
+    // Directions and places other apps ask for (see `MapRequests`).
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "CardinalMapRequests") {
+      MapRequests.shared.attach(registrar: registrar)
+    }
   }
 }

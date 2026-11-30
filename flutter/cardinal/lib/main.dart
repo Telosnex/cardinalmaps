@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -13,6 +14,7 @@ import 'car/car_destinations.dart';
 import 'car/car_link.dart';
 import 'car/car_screen.dart';
 import 'config.dart';
+import 'directions/map_requests.dart';
 import 'directions/route_source.dart';
 import 'geocoder/geocoder.dart';
 import 'geocoder/offline_geocoder.dart';
@@ -143,6 +145,8 @@ void main() {
   );
   // It opens again with the models once they're downloaded.
   unawaited(offline.downloads.then((d) => d?.addListener(offlineGeocoder)));
+  final onlineGeocoder = OnlineGeocoder(Uri.parse(geocoderUrl));
+  final router = appRouter(map);
   runApp(
     PremiumScope(
       entitlements: entitlements,
@@ -151,7 +155,7 @@ void main() {
         child: StoreScope(
           store: store,
           child: GeocoderScope(
-            online: OnlineGeocoder(Uri.parse(geocoderUrl)),
+            online: onlineGeocoder,
             offline: offlineGeocoder,
             child: DirectionsScope(
               routes: routes,
@@ -173,7 +177,7 @@ void main() {
                     screen: NavigationScreen(),
                     child: NearbyTransitScope(
                       source: nearby,
-                      child: MainApp(router: appRouter(map)),
+                      child: MainApp(router: router),
                     ),
                   ),
                 ),
@@ -188,6 +192,29 @@ void main() {
   // wait for them, and the tab's first answer doesn't either. They open on the routing
   // library's threads.
   SchedulerBinding.instance.addPostFrameCallback((_) => nearby.prepare());
+  // Directions and places other apps ask for: from Maps, and as the default navigation
+  // app. Taken once the first frame is out, so the router has restored where the app
+  // was, and the request goes over it.
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
+    SchedulerBinding.instance.addPostFrameCallback(
+      (_) => unawaited(
+        MapRequests(
+          router: router,
+          places: store.places,
+          offline: offlineGeocoder,
+          online: onlineGeocoder,
+          offlineMode: offlineMode,
+          location: const GeolocatorSource(),
+          endTrip: () async {
+            if (navigation.state != NavigationState.idle) {
+              await navigation.end();
+            }
+          },
+          lang: PlatformDispatcher.instance.locale.toLanguageTag(),
+        ).start(),
+      ),
+    );
+  }
 }
 
 class MainApp extends StatelessWidget {

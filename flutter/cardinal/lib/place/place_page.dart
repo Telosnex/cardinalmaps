@@ -144,6 +144,11 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     _fetched = true;
     final store = StoreScope.of(context);
     final places = store.places;
+    // No geocoder has a place known only by where it is, but its ID says where.
+    if (pointOfPlaceId(widget.id) case final point?) {
+      await places.put(pointPlace(point));
+      return;
+    }
     final geocoders = GeocoderScope.of(context);
     try {
       // From where search goes: the place's ID is the one search found it by. Only the

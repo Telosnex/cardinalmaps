@@ -164,10 +164,18 @@ const structureSettle = Duration(milliseconds: 400);
 /// height in every way, and so are the buttons, so the anchors are the same in every
 /// way and state. Where no row is held, the anchors are the same without it.
 class DirectionsPage extends StatefulWidget {
-  const DirectionsPage({super.key, required this.to});
+  const DirectionsPage({super.key, required this.to, this.from, this.mode});
 
   /// The ID of the place to go to.
   final String to;
+
+  /// The ID of the place to start from, as another app asked (see `MapRequests`), or
+  /// null to start from where you are.
+  final String? from;
+
+  /// The way of traveling to show first, as another app asked, or null for the one
+  /// last chosen.
+  final TravelMode? mode;
 
   /// The trip's ends and the tabs.
   static const _headerSection = #directionsHeader;
@@ -248,6 +256,7 @@ class _DirectionsPageState extends State<DirectionsPage>
   PlaceSearch? _search;
   SettingsStore? _settings;
   StreamSubscription<Place?>? _watchTo;
+  StreamSubscription<Place?>? _watchFrom;
   StreamSubscription<SavedTree>? _watchSaved;
   StreamSubscription<UnitSystem>? _watchUnits;
 
@@ -478,6 +487,7 @@ class _DirectionsPageState extends State<DirectionsPage>
         directions.setEndpoint(RouteField.to, RouteEndpoint.place(place));
       });
     }
+    if (widget.from case final from?) _startFrom(from);
     _watchSaved = store.saved.watch().listen((tree) {
       setState(() => _saved = tree.allPlaces);
     });
@@ -522,7 +532,7 @@ class _DirectionsPageState extends State<DirectionsPage>
     directions
       ..setWheelchair(wheelchair)
       ..setTransitAccess(transitAccess(access, wheelchair: wheelchair))
-      ..setMode(mode);
+      ..setMode(widget.mode ?? mode);
     setState(() => _ready = true);
     _chrome.forward();
     _watchWheelchair = settings
@@ -530,6 +540,44 @@ class _DirectionsPageState extends State<DirectionsPage>
         .listen(_wheelchairChanged);
     await directions.startFromMyLocation();
     if (mounted) setState(() => _resumed = true);
+  }
+
+  /// Starts the trip from the place with [id] rather than from where you are. Once set,
+  /// where you are no longer takes its place (see [Directions.startFromMyLocation]).
+  void _startFrom(String id) {
+    _watchFrom?.cancel();
+    _watchFrom = null;
+    final places = StoreScope.of(context).places;
+    final cached = places.cached(id);
+    if (cached != null) {
+      _directions!.setEndpoint(RouteField.from, RouteEndpoint.place(cached));
+      return;
+    }
+    // A place known only by where it is can be made again from its ID.
+    if (pointOfPlaceId(id) case final point?) {
+      unawaited(places.put(pointPlace(point)));
+    }
+    _watchFrom = places.watch(id).listen((place) {
+      if (place == null) return;
+      _watchFrom?.cancel();
+      _watchFrom = null;
+      _directions?.setEndpoint(RouteField.from, RouteEndpoint.place(place));
+    });
+  }
+
+  /// Another app asked for directions to the same place, from another start or by
+  /// another way.
+  @override
+  void didUpdateWidget(DirectionsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final directions = _directions;
+    if (directions == null) return;
+    if (widget.from case final from? when from != oldWidget.from) {
+      _startFrom(from);
+    }
+    if (widget.mode case final mode? when mode != oldWidget.mode) {
+      directions.setMode(mode);
+    }
   }
 
   /// Walking, and getting to stops if no way has been chosen, follow the default.
@@ -544,6 +592,7 @@ class _DirectionsPageState extends State<DirectionsPage>
   @override
   void dispose() {
     _watchTo?.cancel();
+    _watchFrom?.cancel();
     _watchSaved?.cancel();
     _watchUnits?.cancel();
     _taps?.cancel();
