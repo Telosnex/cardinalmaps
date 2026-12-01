@@ -562,7 +562,7 @@ String? _noticeLine(
 /// | under the bar | the notice's subtext (what a notice in the line displaced), else its expanded line ("Next: A1") |
 /// | compact Dynamic Island | the notice's chip ("in 5 min", "3 stops", "Answer") |
 /// | minimal Dynamic Island | the bubble's number |
-/// | bar | the notice's progress: the walk done while transferring, the stops ridden while riding; none while waiting |
+/// | bar | the notice's progress: the walk done while transferring, to the ride's stop or the destination, the stops ridden while riding; none while waiting |
 /// | question | a question's alert ("Still on the 40?"), with its actions as the answers |
 /// | attention | while an [ApproachAlert] stands |
 GoActivityContent? goActivityContentOf(
@@ -632,10 +632,13 @@ GoActivityContent? goActivityContentOf(
         passed: at,
         you: at,
       );
-    } else if (choice != null) {
-      track = GoTrack.walk(stop: 1, vehicle: 1, you: at);
     } else {
-      track = GoTrack.line(ticks: const [], passed: at, you: at);
+      // To the ride's stop, the vehicle leaving there; else to the destination.
+      track = GoTrack.walk(
+        stop: 1,
+        vehicle: choice == null ? null : 1,
+        you: at,
+      );
     }
   }
 

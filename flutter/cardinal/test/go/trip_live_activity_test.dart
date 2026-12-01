@@ -213,7 +213,7 @@ void main() {
 
   test('the last walk and arriving: the destination\'s flag', () {
     fakeAsync((async, h) {
-      h.start(goTrip(secondRide: false), from: startPoint);
+      h.start(goTrip(secondRide: false, egressPath: true), from: startPoint);
       h.go.onBoard();
       h.go.gotOff();
       async.flushMicrotasks();
@@ -224,6 +224,14 @@ void main() {
       expect(content.badge.name, isNull);
       expect(content.headsign, isNull);
       expect(content.headline.sentence, h.notice.title);
+      // The walk to the destination is dotted as a walk, to its end, with no
+      // vehicle to catch.
+      final walking = content.track!;
+      expect(walking.line, isFalse);
+      expect(walking.stop, 1);
+      expect(walking.vehicle, isNull);
+      expect(walking.toMap()['kind'], 'walk');
+      expect(walking.toMap()['vehicle'], isNull);
     });
   });
 

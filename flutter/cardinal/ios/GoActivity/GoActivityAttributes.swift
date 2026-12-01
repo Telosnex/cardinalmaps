@@ -62,7 +62,8 @@ struct GoActivityAttributes: ActivityAttributes {
   }
 
   /// The bar: positions from 0 to 1. `walk` is the rider's dots to the stop and the time
-  /// to spare up to the vehicle; `line` is the route's line with its stops.
+  /// to spare up to the vehicle, or to the destination with no vehicle; `line` is the
+  /// route's line with its stops.
   struct Track: Codable, Hashable {
     var kind: String
     var stop: Double

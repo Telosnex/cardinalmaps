@@ -284,13 +284,13 @@ struct GoTrackView: View {
         if track.kind == "walk" {
           let you = at(track.you ?? 0)
           let stop = at(track.stop)
-          let vehicle = at(track.vehicle ?? 1)
-          // The time to spare, from the stop to the vehicle leaving.
-          if vehicle > stop {
+          // The time to spare, from the stop to the vehicle leaving. The walk to the
+          // destination has no vehicle: its end is the destination.
+          if let vehicle = track.vehicle, at(vehicle) > stop {
             Capsule()
               .fill(palette.live.opacity(0.38))
-              .frame(width: (vehicle - stop) * width, height: 6)
-              .position(x: (stop + vehicle) / 2 * width, y: y)
+              .frame(width: (at(vehicle) - stop) * width, height: 6)
+              .position(x: (stop + at(vehicle)) / 2 * width, y: y)
           }
           // The rider's walk, as dots, from where they are to the stop.
           Path { path in
@@ -298,8 +298,10 @@ struct GoTrackView: View {
             path.addLine(to: CGPoint(x: stop * width, y: y))
           }
           .stroke(palette.you, style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [0, 9]))
-          GoVehicleMark(badge: badge, palette: palette)
-            .position(x: vehicle * width, y: y)
+          if let vehicle = track.vehicle {
+            GoVehicleMark(badge: badge, palette: palette)
+              .position(x: at(vehicle) * width, y: y)
+          }
           GoStopMark(color: route)
             .position(x: stop * width, y: y)
           GoYouMark(palette: palette)

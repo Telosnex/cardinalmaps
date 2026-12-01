@@ -201,7 +201,8 @@ Revert `project.pbxproj` and add the target in Xcode instead:
      bar fills as the rider walks.
    - **Update:** waiting ("44 arrives in 4 min", no bar), riding ("5 stops", "Get off
      in 5 stops · Pine St", the stops faded behind the puck, "Next: …" under the bar),
-     and the last walk (the flag in compact). The minimal presentation: start a timer in
+     and the last walk (the flag in compact; its bar the rider's dots to the
+     destination's mark at the end, with no vehicle mark and no solid line). The minimal presentation: start a timer in
      Clock too.
    - **Tap:** tapping the Lock Screen card, and the compact and expanded island, opens
      the app on go mode's screen: from another page (Saved, a place), and from a page
@@ -308,7 +309,8 @@ calls. Not confirmed exactly:
   both platforms. The count layout (`GoHeadline.count`) is still in the widget for
   later.
 - The bar is the Android notification's: the walk done while transferring (from the
-  rider's dot to the stop, the vehicle at the stop: no spare-time segment), the stops
+  rider's dot to the stop, the vehicle at the stop: no spare-time segment; on the last
+  walk, to the destination, with no vehicle), the stops
   ridden while riding, none while waiting.
 - Notification permission is asked once ever, as the first trip starts, as Android's
   trip notification asks (`navigationNotificationAsked`).

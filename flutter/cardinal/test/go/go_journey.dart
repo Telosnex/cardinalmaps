@@ -195,7 +195,8 @@ Map<String, Object?> _ride({
 /// `wheelchair`.
 ///
 /// With [walkPath], the walk to stop A has its path, straight north from [startPoint]
-/// to the stop, 222 m, so how far along it the rider is can be measured.
+/// to the stop, 222 m, so how far along it the rider is can be measured; with
+/// [egressPath], the walk to the destination has its path, straight east.
 ///
 /// Its stops' time zone is [utcOffset]'s, [stopUtcOffset] unless it's given; with
 /// null, the plan doesn't say, and the app takes the device's.
@@ -217,6 +218,7 @@ GoTrip goTrip({
   String streetMode = 'walking',
   int? utcOffset = stopUtcOffset,
   bool walkPath = false,
+  bool egressPath = false,
 }) {
   // A ride the rider is on has no walk to it.
   final walksToStop = access && !fromRide;
@@ -307,6 +309,7 @@ GoTrip goTrip({
         a: (secondRide ? (transfer ? 'D' : 'E') : 'B', last),
         mode: streetMode,
         utcOffset: utcOffset,
+        path: egressPath ? [last, destination] : null,
       ),
     );
   }

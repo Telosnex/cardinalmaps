@@ -144,14 +144,12 @@ class GoHeadline {
 class GoTrack {
   /// Time on a walk or ride to the boarding stop: the rider's dots from [you] to the
   /// stop at [stop], then the time to spare up to the vehicle leaving, at [vehicle];
-  /// none to spare when [vehicle] is at or before [stop].
-  const GoTrack.walk({
-    required this.stop,
-    required double this.vehicle,
-    this.you = 0,
-  }) : ticks = const [],
-       passed = 0,
-       line = false;
+  /// none to spare when [vehicle] is at or before [stop]. The walk to the destination
+  /// has no [vehicle]: its end, at [stop], is the destination.
+  const GoTrack.walk({required this.stop, this.vehicle, this.you = 0})
+    : ticks = const [],
+      passed = 0,
+      line = false;
 
   /// A line in the route's color with its stops at [ticks], faded up to [passed]:
   /// the vehicle coming to the rider's stop, at [vehicle]; or the rider on board,
