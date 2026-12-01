@@ -13,11 +13,13 @@
 //
 // It's kept out of `test/`, whose tests never load the routing library, and out of
 // `integration_test/`, which `flutter test` runs on a device.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/navigation/road_matcher.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
+import 'package:cardinal/navigation/location_activity.dart';
 import 'package:cardinal/navigation/navigation_location.dart';
 import 'package:cardinal/navigation/shared_fixes.dart';
 import 'package:cardinal/navigation/speed_limit.dart';
@@ -68,6 +70,60 @@ class RouterRoadMatcher implements RoadMatcher {
   }
 }
 
+/// Simulated fixes along [route] that come one at a time, each when [next] is called,
+/// as [SimulatedLocationSource]'s would: a second's drive apart, stamped by [now].
+///
+/// The test paces them to the controller, which keeps only the newest fix while one is
+/// being handled: fixes on a timer would be skipped on a slow machine, and a short step
+/// with them, with its announcement.
+class PacedLocationSource extends NavigationLocationSource {
+  PacedLocationSource(this.route, {required this.now});
+
+  final NavigableRoute route;
+  final DateTime Function() now;
+  StreamController<NavLocation>? _fixes;
+  LocationSimulation? _simulation;
+  double _speed = 0;
+
+  @override
+  Stream<NavLocation> fixes(LocationActivity activity) {
+    final fixes = _fixes = StreamController<NavLocation>();
+    _speed = SimulatedLocationSource.speed(activity);
+    final simulation = _simulation = LocationSimulation(
+      route: route,
+      resampleDistance: _speed,
+      bias: SimulationBias.none,
+      biasMeters: 0,
+    );
+    fixes.add(_stamped(simulation.current(), _speed));
+    return fixes.stream;
+  }
+
+  /// Sends the next fix: the last again, standing still, once the simulation has
+  /// finished.
+  void next() {
+    final fixes = _fixes;
+    final simulation = _simulation;
+    if (fixes == null || simulation == null || fixes.isClosed) return;
+    fixes.add(
+      simulation.isFinished()
+          ? _stamped(simulation.current(), 0)
+          : _stamped(simulation.advance(), _speed),
+    );
+  }
+
+  NavLocation _stamped(NavLocation fix, double speed) => NavLocation(
+    lat: fix.lat,
+    lng: fix.lng,
+    horizontalAccuracy: SimulatedLocationSource.accuracy,
+    course: fix.course,
+    courseAccuracy: fix.course == null ? null : 10,
+    speed: speed,
+    speedAccuracy: 1,
+    timestampMs: now().millisecondsSinceEpoch,
+  );
+}
+
 void main() {
   setUpAll(() async {
     await RustLib.init(externalLibrary: ExternalLibrary.open(library()));
@@ -100,18 +156,16 @@ void main() {
     final speaker = FakeSpeaker();
     final matcher = RouterRoadMatcher(router);
     var clock = DateTime.utc(2026, 11, 14);
+    // Fixes a second's drive apart, each once the one before has been handled.
+    final source = PacedLocationSource(
+      route.navigable,
+      // Stamped a second apart, as they'd come: the matcher won't join fixes that
+      // would have taken longer to drive between than the time between them.
+      now: () => clock = clock.add(const Duration(seconds: 1)),
+    );
     final controller = NavigationController(
       routes: routes,
-      // Fixes a second's drive apart, as fast as the session takes them.
-      location: SharedFixes(
-        SimulatedLocationSource(
-          route.navigable,
-          interval: const Duration(milliseconds: 3),
-          // Stamped a second apart, as they'd come: the matcher won't join fixes that
-          // would have taken longer to drive between than the time between them.
-          now: () => clock = clock.add(const Duration(seconds: 1)),
-        ),
-      ),
+      location: SharedFixes(source),
       speaker: speaker,
       screen: FakeScreenWake(),
       settings: SettingsStore.inMemory(),
@@ -121,8 +175,14 @@ void main() {
     var updates = 0;
     var followedMatches = 0;
     final speedLimits = <SpeedLimitToShow?>{};
+    NavUpdate? handled;
     controller.addListener(() {
       final update = controller.update;
+      // Each fix handled gives a new update: then the next fix comes.
+      if (update != null && !identical(update, handled)) {
+        handled = update;
+        source.next();
+      }
       if (update != null && controller.state == NavigationState.onRoute) {
         updates++;
         if (update.matched) followedMatches++;
