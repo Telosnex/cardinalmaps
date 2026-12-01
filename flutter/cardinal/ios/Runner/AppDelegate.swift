@@ -7,6 +7,8 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Go mode's question notifications; the rest are passed on to Flutter's plugins.
+    GoLiveActivity.shared.becomeNotificationDelegate()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -41,6 +43,10 @@ import UIKit
     // Directions and places other apps ask for (see `MapRequests`).
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "CardinalMapRequests") {
       MapRequests.shared.attach(registrar: registrar)
+    }
+    // Go mode's Live Activity (see `GoLiveActivity`).
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "CardinalGoActivity") {
+      GoLiveActivity.shared.attach(messenger: registrar.messenger())
     }
   }
 }

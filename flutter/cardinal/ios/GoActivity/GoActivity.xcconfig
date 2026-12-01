@@ -1,0 +1,5 @@
+// The GoActivity widget extension's base settings: Flutter's generated ones, for the
+// app's version and build number (FLUTTER_BUILD_NAME, FLUTTER_BUILD_NUMBER), which an
+// extension's must match. Not Runner's Debug.xcconfig or Release.xcconfig: those bring
+// in the app's pods, which the extension doesn't link.
+#include "../Flutter/Generated.xcconfig"
