@@ -22,8 +22,8 @@ import UserNotifications
 ///
 /// It calls `answer` `{question, answer}` with each answer to a question, from the
 /// activity's buttons (`GoAnswerIntent`, which runs here) or a notification's actions;
-/// and `open` as an alert posted in the activity's place is tapped, for go mode's
-/// screen.
+/// and `open` as an alert or a question posted in the activity's place is tapped, for
+/// go mode's screen.
 ///
 /// A question is asked in a notification with actions when the activity can't take the
 /// answer (below iOS 17, or with no activity running) and the app isn't in front, where
@@ -280,8 +280,12 @@ final class GoLiveActivity: NSObject, UNUserNotificationCenterDelegate {
     {
       answered(question: question, answer: answers[index])
     } else {
-      // Tapped or dismissed: the app opens, if tapped, and its screen asks.
+      // Tapped or dismissed: the notification is gone either way. Tapped, the app
+      // opens on go mode's screen, which asks, as a tap on the activity shows it.
       if notified == question { notified = nil }
+      if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+        channel?.invokeMethod("open", arguments: nil)
+      }
     }
     completionHandler()
   }

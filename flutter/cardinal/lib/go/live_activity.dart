@@ -382,9 +382,9 @@ abstract interface class GoLiveActivity {
   /// Answers given from the activity's buttons, or a notification's actions.
   Stream<GoActivityAnswer> get answers;
 
-  /// Each tap on an alert posted as a notification in the activity's place
-  /// ([alert]), which opens the app: go mode's screen should show, as a tap on the
-  /// activity shows it (`cardinal:///go`).
+  /// Each tap on an alert or a question posted as a notification in the activity's
+  /// place ([alert], [update]), which opens the app: go mode's screen should show, as
+  /// a tap on the activity shows it (`cardinal:///go`).
   Stream<void> get opened;
 }
 

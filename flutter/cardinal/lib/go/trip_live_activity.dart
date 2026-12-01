@@ -25,7 +25,7 @@ import 'live_activity.dart';
 /// | a question shows ("Still on the 40?") | the update alerts, once for that question ([GoLiveActivity.update]) |
 /// | the ride's departure left ([GoController.left]) | the activity updated as ever, counting to the next of its line: no alert |
 /// | an [ApproachAlert] shows | the update alerts, once for that ride ([GoLiveActivity.alert]); with no activity showing (Live Activities off or unavailable), as a local notification in its place, in the same words |
-/// | that notification is tapped ([GoLiveActivity.opened]) | go mode's screen shown ([onOpenGo]), unless go mode has ended |
+/// | that notification, or a question's, is tapped ([GoLiveActivity.opened]) | go mode's screen shown ([onOpenGo]), unless go mode has ended |
 /// | ends (idle) | the activity ended at once, as go mode doesn't outlive the trip |
 ///
 /// While the app is in front ([foreground]), nothing alerts: go mode's screen and

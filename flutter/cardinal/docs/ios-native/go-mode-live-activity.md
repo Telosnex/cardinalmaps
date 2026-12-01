@@ -99,7 +99,8 @@ plugins (`background_downloader` listens).
   it couldn't start): a notification with the two answers as actions, but only while
   the app isn't in front, where go mode's screen asks. It's posted as the question
   comes or as the app goes to the background, and taken away when the question goes,
-  is answered, or the app comes to the front.
+  is answered, or the app comes to the front. Tapping its body opens the app on go
+  mode's screen, which asks, as a tap on the activity does.
 
 ## When the approach alert is a notification
 
@@ -237,7 +238,10 @@ Revert `project.pbxproj` and add the target in Xcode instead:
    - **The notification:** turn Live Activities off for Cardinal in Settings mid-trip,
      put the app in the background, and ride past the stop to bring "Still on the 44?"
      up: a notification with the two actions; each reaches go mode, from the Lock Screen too. Bringing the app to
-     the front takes the notification away. Turning Live Activities back on and opening
+     the front takes the notification away. Tapping the notification's body, from the
+     Lock Screen and from another app, opens the app on go mode's screen asking
+     "Still on the 44?", also with the app last left on another page (Saved, a
+     place); swiping the notification away opens nothing. Turning Live Activities back on and opening
      the app starts the activity again.
    - **The approach alert without Live Activities:** turn Live Activities off for
      Cardinal in Settings, start go mode, board, and put the app in the background
