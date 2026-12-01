@@ -1536,6 +1536,28 @@ void main() {
       expect(openChain(tester).rides.first.departures.first.tripId, 't40a-y');
     });
 
+    testWidgets('holds its journey while a finger is down, whoever gives it '
+        'a newer plan', (tester) async {
+      await openTransit(tester, plan: planOf(['-x', '-y']));
+      await openDetails(tester);
+      final journey = tester
+          .widget<TripDetailsPage>(find.byType(TripDetailsPage))
+          .journey;
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(JourneyHeader)),
+      );
+      await tester.pump();
+      final fresh = planOf(['-y'], shifts: [600]);
+      expect(journey.follow(fresh), isNull);
+      await tester.pump();
+      expect(journey.plan, isNot(same(fresh)));
+      expect(openChain(tester).rides.first.departures.first.tripId, 't40a-x');
+      await finger.up();
+      await tester.pump();
+      expect(journey.plan, same(fresh));
+      expect(openChain(tester).rides.first.departures.first.tripId, 't40a-y');
+    });
+
     testWidgets('at twice the text size, choosing a departure moves nothing '
         'above it', (tester) async {
       tester.platformDispatcher.textScaleFactorTestValue = 2;

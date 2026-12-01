@@ -5,6 +5,7 @@ import 'package:sparkle/sparkle.dart';
 
 import 'directions/directions.dart';
 import 'directions/directions_page.dart';
+import 'directions/followed_journey.dart';
 import 'directions/route_source.dart' show TravelMode;
 import 'directions/steps_page.dart';
 import 'directions/trip_details_page.dart';
@@ -214,17 +215,21 @@ List<RouteBase> sheetRoutes() => [
               GoRoute(
                 path: 'trip',
                 redirect: (context, state) => switch (state.extra) {
-                  OpenJourney(isOpen: true) => null,
+                  TripDetails(journey: FollowedJourney(closed: false)) => null,
                   _ => directionsLocation(state.pathParameters['id']!),
                 },
-                pageBuilder: (context, state) => _page(
-                  state,
-                  HidesMapOverlays(
-                    child: TripDetailsPage(
-                      journey: state.extra! as OpenJourney,
+                pageBuilder: (context, state) {
+                  final details = state.extra! as TripDetails;
+                  return _page(
+                    state,
+                    HidesMapOverlays(
+                      child: TripDetailsPage(
+                        journey: details.journey,
+                        units: details.units,
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
               GoRoute(
                 path: 'navigate',
