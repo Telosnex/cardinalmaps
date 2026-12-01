@@ -888,15 +888,16 @@ class GoController extends ChangeNotifier implements GoQuestions {
     }
     final index = line.index;
     if (index != null) {
-      final selected = chain.select(ride, index);
+      // Taken whatever the rides before say: the rider is on it.
+      final selected = chain.board(ride, index);
       if (!identical(selected, chain)) {
         _chose(ride, chain, selected);
         notifyListeners();
         return;
       }
     }
-    // It doesn't go to the alighting stop, or the trip can't take it as the rides
-    // before have it: the rest of the trip is planned from that ride.
+    // It doesn't go to the alighting stop: the rest of the trip is planned from that
+    // ride.
     notifyListeners();
     await _replan(line);
   }
@@ -1760,8 +1761,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
   ///   otherwise scheduled) is closest to [at], one that already [left] included, as a
   ///   late bus without real-time data has; the earlier on a tie.
   ///
-  /// Nothing changes if that's the one taken, or the trip can't take it. Line
-  /// correction then lists what else left the stop then, as ever.
+  /// It's taken whatever the rides before say of when the rider could be at the stop
+  /// ([ConnectionChain.board]): the rider is on it. Line correction then lists what
+  /// else left the stop then, as ever.
   void _pickBoarded(int ride, DateTime at) {
     final chain = _chain!;
     final best = boardedDeparture(
@@ -1771,7 +1773,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
       now: _clock(),
     );
     if (best == null) return;
-    final selected = chain.select(ride, best);
+    // Taken whatever the rides before say of when the rider could be at the stop:
+    // the rider is on it.
+    final selected = chain.board(ride, best);
     if (identical(selected, chain)) return;
     _chain = selected;
     _followLegs();

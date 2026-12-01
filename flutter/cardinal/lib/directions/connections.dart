@@ -399,6 +399,28 @@ class ConnectionChain {
     );
   }
 
+  /// With the rider on departure [departure] of ride [ride], as boarding says: taken
+  /// and held ([holding]) whatever the rides before say of when the rider could be at
+  /// its stop, since the rider is on it, and the rides after following from it.
+  /// Unchanged if that departure doesn't run.
+  ConnectionChain board(int ride, int departure) {
+    final choice = rides[ride];
+    if (departure < 0 ||
+        departure >= choice.departures.length ||
+        !choice.departures[departure].status.runs) {
+      return this;
+    }
+    final run = _runOf(choice.departures[departure], choice.ride);
+    return ConnectionChain._evaluate(
+      journey,
+      {..._picks, ride: run},
+      _departures,
+      now,
+      {..._held, ride: run},
+      _untimed,
+    );
+  }
+
   /// With the departures taken of the rides up to and including [through] (by index)
   /// held, and no others: each stays, whatever the departures listed later, or the
   /// rides before, say of when the rider can be at its stop, for as long as it runs

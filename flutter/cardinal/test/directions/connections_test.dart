@@ -132,6 +132,22 @@ void main() {
       expect(trips(later.holding(null)), ['40-2', 'link-3', '8-2', '2-2']);
     });
 
+    test('a departure boarded is taken though the rides before say it can\'t '
+        'be made, and the rides after follow from it', () {
+      final later = select(ConnectionChain(connectionsJourney()), 0, '40-2');
+      final link1 = indexOf(later, 1, 'link-1');
+      expect(later.rides[1].catchable[link1], isFalse);
+      expect(later.select(1, link1), same(later));
+      final boarded = later.board(1, link1);
+      expect(trips(boarded), ['40-2', 'link-1', '8-1', '2-1']);
+      expect(boarded.rides[1].chosen, isTrue);
+      expect(boarded.rides[1].held, isTrue);
+      expect(boarded.rides[1].made, isTrue);
+      // A departure that doesn't run can't be boarded.
+      final first = ConnectionChain(connectionsJourney());
+      expect(first.board(0, first.rides[0].departures.length - 1), same(first));
+    });
+
     test('a ride after keeps its suggested departure while it can be made', () {
       // The 7 at 17:43 reaches B at 17:52: the rider is at C at 17:55, as Link leaves.
       final chain = select(ConnectionChain(connectionsJourney()), 0, '7-1');

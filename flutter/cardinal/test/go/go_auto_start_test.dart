@@ -64,14 +64,15 @@ Future<void> _openTripDetails(WidgetTester tester, Picker picker) async {
   expect(find.byType(TripDetailsPage), findsOneWidget);
 }
 
-/// The rider at stop A, then [to], at the picker's time.
+/// The rider at stop A (or [at]), then [to], at the picker's time.
 Future<void> _leaveStop(
   WidgetTester tester,
   _Harness h,
   Point to, {
   double? speed,
+  Point at = stopA,
 }) async {
-  h.location.send(_fix(stopA, h.picker.now));
+  h.location.send(_fix(at, h.picker.now));
   h.picker.now = h.picker.now.add(const Duration(seconds: 20));
   h.location.send(_fix(to, h.picker.now, speed: speed));
   await tester.pumpAndSettle();
@@ -217,6 +218,33 @@ void main() {
       await _end(tester, h.picker);
     },
   );
+
+  testWidgets('a later ride boarded is ridden on the departure boarded, though '
+      'the departure chosen before it would arrive too late for it', (
+    tester,
+  ) async {
+    final h = _harness();
+    await _openTripDetails(tester, h.picker);
+    // The 40 at minute 21 chosen, which reaches C too late for the 8s at 20 and 30.
+    final journey = tester
+        .widget<GoAutoStart>(find.byType(GoAutoStart))
+        .journey;
+    journey.select(0, 3);
+    await tester.pumpAndSettle();
+    expect(journey.chain.rides[0].departure!.tripId, '40c');
+    expect(journey.chain.rides[1].departure!.tripId, '8c');
+    // The rider went to C another way, and boarded the 8 at minute 20.
+    h.picker.now = at(20);
+    await _leaveStop(tester, h, _north(stopC), at: stopC);
+    expect(find.text('Looks like you boarded the 8'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Go'));
+    await tester.pumpAndSettle();
+    final go = h.picker.go!;
+    expect(go.state, GoState.riding);
+    expect(go.ride, 1);
+    expect(go.chain!.rides[1].departure!.tripId, '8a');
+    await _end(tester, h.picker);
+  });
 
   testWidgets('Change line onto another of the ride\'s departures starts '
       'riding it', (tester) async {

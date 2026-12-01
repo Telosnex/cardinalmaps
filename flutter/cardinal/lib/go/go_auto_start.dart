@@ -74,7 +74,7 @@ class BoardingWatch {
 /// | watching | a page covers Trip details, the app goes to the background, go mode starts, or the journey is closed | fixes let go of, until it's watching again; nothing is remembered of stops the rider was at |
 /// | the dialog | Go | go mode started riding that departure, the rest re-timed, its screen in Trip details' place ([startGo]); no "On the 44?" card |
 /// | the dialog | Change line | the Change line sheet ([showChangeLine]), with every vehicle that left the stop around then |
-/// | the sheet | a line picked | go mode started riding it, if it's one of the ride's departures the trip can take; otherwise riding the departure boarded, and planned again from the line picked ([GoController.correctLine]) |
+/// | the sheet | a line picked | go mode started riding it, if it's one of the ride's departures, whatever the departures chosen before it ([ConnectionChain.board]); otherwise riding the departure boarded, and planned again from the line picked ([GoController.correctLine]) |
 /// | the dialog or the sheet | backed out | not shown again this session, for any journey ([GoController.autoStartDeclined]) |
 class GoAutoStart extends StatefulWidget {
   const GoAutoStart({super.key, required this.journey, required this.child});
@@ -259,7 +259,8 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
       at: boarding.at,
       now: _clock(),
     );
-    if (pick != null) chain = chain.select(ride, pick);
+    // Taken whatever the departures chosen before it say: the rider is on it.
+    if (pick != null) chain = chain.board(ride, pick);
     final choice = chain.rides[ride];
     final offset = choice.ride.boarding.utcOffset;
     final answer = await showBoardedDialog(
@@ -312,13 +313,13 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
           return;
         }
         final index = line.index;
-        final onIt = index == null ? chain : chain.select(ride, index);
+        final onIt = index == null ? chain : chain.board(ride, index);
         if (!identical(onIt, chain)) {
           await _start(onIt, boarding, fix);
           return;
         }
-        // It doesn't go to the alighting stop, or the trip can't take it: riding
-        // the departure boarded, planned again from the line picked.
+        // It doesn't go to the alighting stop: riding the departure boarded,
+        // planned again from the line picked.
         await _start(chain, boarding, fix);
         unawaited(go.correctLine(line));
     }

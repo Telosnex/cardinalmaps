@@ -44,10 +44,10 @@ Go mode does not combine itinerary and turn-by-turn into one screen. They stay s
     which line; Change line stays on the ride's row.
   - **Change line** opens the Change line sheet (`showChangeLine`) with every vehicle that
     left the stop around then (`GoController.linesAround`, `linesQuery`,
-    `withStopLines`, as go mode lists them). Picking one of the ride's departures that
-    the trip can take starts go mode riding it; any other starts riding the departure
-    boarded and plans again from the line picked (`correctLine`), as a line correction
-    does.
+    `withStopLines`, as go mode lists them). Picking one of the ride's departures
+    starts go mode riding it, whatever the departures chosen before it say of when
+    the rider could be at its stop; any other starts riding the departure boarded and
+    plans again from the line picked (`correctLine`), as a line correction does.
   - **Backing out** of the dialog or the sheet (dismiss, back, tap outside, Cancel) means
     it isn't shown again for the rest of the app session, for any journey
     (`GoController.autoStartDeclined`, in memory only).
@@ -191,8 +191,11 @@ trip home shouldn't start from a stale go mode screen.
   along the line, or within 100 m past it); otherwise the departure of the planned line
   whose time (real-time if known, else scheduled) is closest to the moment of boarding
   (the last fix at the stop, or the tap), one already shown as left included, the
-  earlier on a tie. The rest of the journey is re-timed from it, without a notice: the
-  rider didn't choose it, so there's no Undo, and Change line corrects it as ever.
+  earlier on a tie. It's taken whatever the rides before it say of when the rider
+  could be at its stop (`ConnectionChain.board`), as the auto-start's dialog takes it
+  too: the rider is on it. The rest of the journey is re-timed from it, without a
+  notice: the rider didn't choose it, so there's no Undo, and Change line corrects it
+  as ever, onto any of the ride's departures the same way.
   *This rule is the implementer's decision, not the user's.*
 - **Got off:** assumed as soon as the rider is within 30 m of the alighting stop along
   the ride's line, or past it, while on the line. No speed or wait: a stoplight can't be
