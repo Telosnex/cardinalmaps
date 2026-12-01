@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:routing/routing.dart' show NavLocation;
 
 import '../directions/connections.dart';
 import '../directions/transit_plan.dart';
@@ -16,7 +17,9 @@ import 'go_scope.dart';
 
 /// Go on [chain]'s journey, to [destination], getting to and from stops by [access]:
 /// starts go mode for it and opens go mode's screen, in place of the page of
-/// [context] with [replace] (Trip details), or over it.
+/// [context] with [replace] (Trip details), or over it. From the boarding dialog,
+/// [boarded] is the ride the rider is on, on the departure [chain] takes, boarded at
+/// [boardedAt], and [at] where they are ([GoController.start]).
 ///
 /// | Go mode | Then |
 /// |---|---|
@@ -33,6 +36,9 @@ Future<bool> startGo(
   required String startName,
   required String destinationName,
   bool replace = false,
+  int? boarded,
+  DateTime? boardedAt,
+  NavLocation? at,
 }) async {
   final go = GoScope.of(context).controller;
   if (go.state != GoState.idle) {
@@ -47,6 +53,9 @@ Future<bool> startGo(
       chain,
       destination: destination,
       access: access,
+      at: at,
+      boarded: boarded,
+      boardedAt: boardedAt,
       startName: startName,
       destinationName: destinationName,
     );

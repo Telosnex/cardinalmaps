@@ -1,14 +1,53 @@
-/// What go mode asks the rider in a dialog or a sheet of its own: which line they're
-/// on (Change line), and whether to end the trip under way for another.
+/// What go mode asks the rider in a dialog or a sheet of its own: whether they boarded
+/// (the boarding dialog), which line they're on (Change line), and whether to end the
+/// trip under way for another.
 library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../directions/connections.dart';
 import '../directions/transit_details.dart' show RouteBadge;
 import '../directions/transit_plan.dart';
 import '../directions/transit_sheet.dart';
 import '../ui/adaptive.dart';
 import 'go_controller.dart';
+
+/// What the rider answers the boarding dialog.
+enum BoardedAnswer {
+  /// They're on the departure assumed: go mode starts riding it.
+  go,
+
+  /// They're on another line: pick it, then go mode starts.
+  changeLine,
+}
+
+/// Asks the rider, over Trip details, whether they boarded [choice]'s departure:
+/// "Looks like you boarded the 44", with the departure assumed under it, so Change
+/// line has something to disagree with. Completes with the answer, or null when the
+/// rider backs out, after which it isn't asked again that session (its caller's to
+/// keep). [utcOffset] is the boarding stop's.
+Future<BoardedAnswer?> showBoardedDialog(
+  BuildContext context, {
+  required RideChoice choice,
+  required int? utcOffset,
+}) {
+  final route = choice.route?.name ?? 'vehicle';
+  final headsign = choice.headsign;
+  final leaves = choice.departureTime ?? choice.ride.departure;
+  final from = choice.ride.boarding.stop.name;
+  return showAppDialog<BoardedAnswer>(
+    context: context,
+    title: 'Looks like you boarded the $route',
+    message: [
+      if (headsign != null) 'To $headsign, from $from' else 'From $from',
+      ' at ${clock(context, leaves, utcOffset: utcOffset)}.',
+    ].join(),
+    actions: const [
+      AppDialogAction(label: 'Change line', value: BoardedAnswer.changeLine),
+      AppDialogAction(label: 'Go', value: BoardedAnswer.go, isDefault: true),
+    ],
+  );
+}
 
 /// Asks the rider, as a sheet, which of [lines] they're on, [assumed] chosen to begin
 /// with: every vehicle that left [stop] around [around], each saying whether it stops

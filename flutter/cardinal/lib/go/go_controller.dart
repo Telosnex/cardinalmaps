@@ -515,6 +515,16 @@ class GoController extends ChangeNotifier implements GoQuestions {
   }
 
   final SharedFixes _location;
+
+  /// The app's fixes, which go mode takes from Go until the trip ends: Trip details
+  /// takes them too, in the foreground only, to notice boarding before Go (the
+  /// auto-start).
+  SharedFixes get fixes => _location;
+
+  /// Whether the rider backed out of the boarding dialog this session: it isn't shown
+  /// again, for any journey, until the app starts again. Held in memory only.
+  bool autoStartDeclined = false;
+
   final GoPlanner _planner;
   final TransitSource _source;
   final DateTime Function() _clock;
@@ -716,7 +726,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
   /// Starts following [chain], to [destination], with the departures chosen in Trip
   /// details, getting to and from stops by [access] as it was planned. [at] is where
   /// the rider is, if known; [boarded] is the ride they're on, from the boarding
-  /// dialog. [startName] and [destinationName] are what the trip's ends are called.
+  /// dialog, on the departure [chain] takes, which they boarded at [boardedAt] (by
+  /// default now). [startName] and [destinationName] are what the trip's ends are
+  /// called.
   ///
   /// The chain is followed without the time ([ConnectionChain.untimed]), whatever it
   /// was made with: only go mode's rules miss a departure.
@@ -728,6 +740,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     required TransitAccess access,
     NavLocation? at,
     int? boarded,
+    DateTime? boardedAt,
     String startName = 'Start',
     String destinationName = 'Destination',
   }) {
@@ -741,7 +754,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _access = access;
     _lastFix = at;
     _startedAt = _clock();
-    _follow(chain.untimed, boarded: boarded);
+    _follow(chain.untimed, boarded: boarded, boardedAt: boardedAt);
     _refresher = Timer.periodic(refreshEvery, (_) => _refresh());
     notifyListeners();
   }
@@ -1556,7 +1569,12 @@ class GoController extends ChangeNotifier implements GoQuestions {
 
   /// Follows [chain] from where the rider is, as [start] does: riding [boarded] if
   /// it's given, else on the way to the first ride, or waiting for it if at its stop.
-  void _follow(ConnectionChain chain, {int? boarded, bool lines = true}) {
+  void _follow(
+    ConnectionChain chain, {
+    int? boarded,
+    DateTime? boardedAt,
+    bool lines = true,
+  }) {
     _journeys++;
     _chain = chain;
     // Live data looked up for the journey before is of other rides.
@@ -1575,7 +1593,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _notices.removeWhere((n) => n is LineCorrection);
     _correctionCheck?.cancel();
     if (boarded != null) {
-      _board(boarded, noticed: false, lines: lines);
+      _board(boarded, noticed: false, lines: lines, at: boardedAt);
     } else {
       _transfer(chain.rides.isEmpty ? null : 0);
     }
@@ -1956,8 +1974,10 @@ class GoController extends ChangeNotifier implements GoQuestions {
     }
   }
 
+  BoardedLine _assumed(RideChoice choice) => assumedLine(choice);
+
   /// The departure [choice] takes, as a vehicle that left its boarding stop.
-  BoardedLine _assumed(RideChoice choice) {
+  static BoardedLine assumedLine(RideChoice choice) {
     final index = choice.index;
     if (index != null) {
       return BoardedLine.of(choice.departures[index], choice.ride, index);
@@ -1980,29 +2000,11 @@ class GoController extends ChangeNotifier implements GoQuestions {
   void _offerCorrection(int ride, DateTime boardedAt, {required bool card}) {
     _correctionWanted = card;
     final choice = _chain!.rides[ride];
-    bool around(DateTime at) =>
-        at.difference(boardedAt).abs() <= lineCorrectionWindow;
-    _boardedLines = [
-      for (final (i, d) in choice.departures.indexed)
-        if (d.status.runs && around(d.departure))
-          BoardedLine.of(d, choice.ride, i),
-    ];
     final assumed = _assumed(choice);
-    if (!_boardedLines.any(assumed.sameRun)) {
-      _boardedLines = [..._boardedLines, assumed]
-        ..sort((a, b) => a.departure.compareTo(b.departure));
-    }
+    _boardedLines = linesAround(choice, boardedAt, assumed: assumed);
     if (card) _showCorrection(ride, assumed);
-    final boarding = choice.ride.boarding.stop;
-    final feed = boarding.feed;
-    if (feed == null) return;
-    final query = (
-      feed: feed,
-      stopId: boarding.id,
-      from: boardedAt.subtract(lineCorrectionWindow),
-      to: boardedAt.add(lineCorrectionWindow),
-      alightStopId: choice.ride.alighting.stop.id,
-    );
+    final query = linesQuery(choice, boardedAt);
+    if (query == null) return;
     final trip = _trip;
     final journeys = _journeys;
     unawaited(() async {
@@ -2019,31 +2021,81 @@ class GoController extends ChangeNotifier implements GoQuestions {
       // Another trip, journey or ride since.
       if (trip != _trip || journeys != _journeys || _ride != ride) return;
       if (_state != GoState.riding) return;
-      _addLines(ride, choice, assumed, [
-        for (final d in departures)
-          if (d.status.runs) BoardedLine.fromStop(d),
-      ]);
+      _addLines(ride, choice, assumed, departures);
     }());
   }
 
-  void _addLines(
-    int ride,
+  /// The vehicles [choice]'s own departures have leaving its boarding stop within
+  /// [lineCorrectionWindow] of [boardedAt], with [assumed], the departure taken, among
+  /// them, by departure: what Change line lists at once, before the stop's departures
+  /// are looked up ([linesQuery], [withStopLines]).
+  static List<BoardedLine> linesAround(
     RideChoice choice,
-    BoardedLine assumed,
-    Iterable<BoardedLine> lines,
+    DateTime boardedAt, {
+    required BoardedLine assumed,
+  }) {
+    bool around(DateTime at) =>
+        at.difference(boardedAt).abs() <= lineCorrectionWindow;
+    final lines = [
+      for (final (i, d) in choice.departures.indexed)
+        if (d.status.runs && around(d.departure))
+          BoardedLine.of(d, choice.ride, i),
+    ];
+    if (lines.any(assumed.sameRun)) return lines;
+    return [...lines, assumed]
+      ..sort((a, b) => a.departure.compareTo(b.departure));
+  }
+
+  /// What to ask for every vehicle that left [choice]'s boarding stop within
+  /// [lineCorrectionWindow] of [boardedAt], each saying whether it lets the rider off
+  /// at the ride's alighting stop; null when the stop's feed isn't known.
+  static StopDeparturesQuery? linesQuery(
+    RideChoice choice,
+    DateTime boardedAt,
   ) {
-    final added = [..._boardedLines];
-    for (final line in lines) {
+    final boarding = choice.ride.boarding.stop;
+    final feed = boarding.feed;
+    if (feed == null) return null;
+    return (
+      feed: feed,
+      stopId: boarding.id,
+      from: boardedAt.subtract(lineCorrectionWindow),
+      to: boardedAt.add(lineCorrectionWindow),
+      alightStopId: choice.ride.alighting.stop.id,
+    );
+  }
+
+  /// [lines] with each of [departures], the stop's looked up ([linesQuery]), that runs
+  /// and isn't among them already, by departure: one of [choice]'s own departures
+  /// outside the window as the ride lists it keeps its place among them.
+  static List<BoardedLine> withStopLines(
+    RideChoice choice,
+    List<BoardedLine> lines,
+    Iterable<StopLineDeparture> departures,
+  ) {
+    final added = [...lines];
+    for (final d in departures) {
+      if (!d.status.runs) continue;
+      final line = BoardedLine.fromStop(d);
       if (added.any(line.sameRun)) continue;
-      // One of the ride's own departures, outside the window as the ride lists it.
       final own = [
         for (final (i, d) in choice.departures.indexed)
           if (line.sameRun(BoardedLine.of(d, choice.ride, i))) i,
       ];
       added.add(own.isEmpty ? line : line._withIndex(own.first));
     }
-    if (added.length == _boardedLines.length) return;
-    added.sort((a, b) => a.departure.compareTo(b.departure));
+    if (added.length == lines.length) return lines;
+    return added..sort((a, b) => a.departure.compareTo(b.departure));
+  }
+
+  void _addLines(
+    int ride,
+    RideChoice choice,
+    BoardedLine assumed,
+    List<StopLineDeparture> departures,
+  ) {
+    final added = withStopLines(choice, _boardedLines, departures);
+    if (identical(added, _boardedLines)) return;
     _boardedLines = added;
     final showing = _notices.whereType<LineCorrection>().firstOrNull;
     if (showing != null) {

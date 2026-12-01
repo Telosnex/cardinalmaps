@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cardinal/directions/connections.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/directions/transit_details.dart';
@@ -793,6 +794,53 @@ void main() {
       expect(goPage, findsOneWidget);
       await screen.finish(tester);
     });
+  });
+
+  group('the boarding dialog', () {
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets('names the departure assumed, with Change line and Go, on '
+          '${platform.name}', (tester) async {
+        final trip = goTrip();
+        final choice = ConnectionChain(trip.journey).rides.first;
+        BoardedAnswer? answer;
+        var answered = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(platform: platform),
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  answer = await showBoardedDialog(
+                    context,
+                    choice: choice,
+                    utcOffset: null,
+                  );
+                  answered = true;
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        );
+        for (final (label, expected) in [
+          ('Go', BoardedAnswer.go),
+          ('Change line', BoardedAnswer.changeLine),
+        ]) {
+          answered = false;
+          await tester.tap(find.text('open'));
+          await tester.pumpAndSettle();
+          expect(find.text('Looks like you boarded the 40'), findsOneWidget);
+          expect(find.textContaining('To North, from A at'), findsOneWidget);
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          expect(answered, isTrue);
+          expect(answer, expected);
+        }
+        if (platform == TargetPlatform.iOS) {
+          expect(find.byType(CupertinoButton), findsNothing);
+        }
+      });
+    }
   });
 
   group('text scales', () {

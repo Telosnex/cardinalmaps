@@ -1796,6 +1796,20 @@ void main() {
       });
     });
 
+    test('on a ride boarded through the auto-start dialog', () {
+      fakeAsync((async, h) {
+        h.until(at(5, 10));
+        h.start(goTrip(), from: stopA, boarded: 0);
+        expect(h.state, GoState.riding);
+        h.until(at(12).subtract(const Duration(seconds: 1)));
+        expect(h.controller.notices, isEmpty);
+        async.elapse(const Duration(seconds: 1));
+        expect(h.controller.notices.single, isA<ApproachAlert>());
+        h.until(at(14));
+        expect(h.controller.notices.whereType<ApproachAlert>(), hasLength(1));
+      });
+    });
+
     test('none on a ride shorter than 3 min', () {
       fakeAsync((async, h) {
         h.start(goTrip(firstRideMinutes: 2), from: stopA);
