@@ -279,8 +279,8 @@ class SimulatedLocationSource extends NavigationLocationSource {
 
   /// The speed each activity is simulated at, in meters per second: 50 km/h in a car,
   /// 18 km/h on a bicycle, and 5 km/h walking, the speeds the step and arrival distances
-  /// in the routing library were chosen for; and 25 km/h on transit, a city bus's with
-  /// its stops.
+  /// in the routing library were chosen for; and 25 km/h on transit, a city bus's average
+  /// speed counting its stops.
   static double speed(LocationActivity activity) => switch (activity) {
     LocationActivity.driving => 50 / 3.6,
     LocationActivity.transit => 25 / 3.6,
