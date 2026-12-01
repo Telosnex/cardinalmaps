@@ -24,6 +24,10 @@
 //!
 //! A 0.25° tile's counts need its level 2 tile and the level 0 and 1 tiles over it.
 //! If one isn't on the phone, the tile has no counts, and no rows are reported in it.
+//! The same holds when an approach to one of its intersections can't be read (its opposing
+//! edge is in a neighbouring tile that isn't on the phone, at the edge of a download): the
+//! intersection's control is unknown, and taking it as no control could count a signal as a
+//! stop sign, and so count more stop signs than there are.
 //! (A tile with no roads of a level at all isn't in the routing release either, so such a
 //! place reports nothing: it errs toward reporting less.)
 //!
@@ -142,6 +146,9 @@ struct LevelShare {
     tile_named: [u32; CLASSES],
     signals: Vec<(PositionKey, DistrictIndex)>,
     stop_signs: Vec<(PositionKey, DistrictIndex)>,
+    /// An approach to one of the tile's intersections couldn't be read, so its controls
+    /// aren't known: the tile has no counts (see "Missing tiles").
+    incomplete: bool,
 }
 
 /// A [`LevelShare`] being counted: the names as sets.
@@ -152,6 +159,7 @@ struct Counting {
     tile_names: [HashSet<u64>; CLASSES],
     signals: Vec<(PositionKey, DistrictIndex)>,
     stop_signs: Vec<(PositionKey, DistrictIndex)>,
+    incomplete: bool,
 }
 
 impl Counting {
@@ -163,6 +171,7 @@ impl Counting {
             tile_named: self.tile_names.each_ref().map(count),
             signals: self.signals,
             stop_signs: self.stop_signs,
+            incomplete: self.incomplete,
         }
     }
 }
@@ -199,28 +208,29 @@ fn hash(text: &[u8]) -> u64 {
 }
 
 /// The controls on the way into a node over the edge opposing `outbound` (whose ID is `id`, of
-/// `tile`): a signal, and a stop sign, at the end of a drivable approach.
+/// `tile`): a signal, and a stop sign, at the end of a drivable approach. None if the opposing
+/// edge can't be read (its tile isn't on the phone): then they aren't known.
 fn inbound_controls<P: GraphTileProvider, T: GraphTile>(
     provider: &P,
     tile: &T,
     id: GraphId,
-) -> (bool, bool) {
-    let Ok(opposing) = tile.get_opp_edge_index(id) else {
-        return (false, false);
-    };
-    let Ok(opposing) = provider.graph_id_for_opposing_edge_index(opposing, tile) else {
-        return (false, false);
-    };
+) -> Option<(bool, bool)> {
+    let opposing = tile.get_opp_edge_index(id).ok()?;
+    let opposing = provider
+        .graph_id_for_opposing_edge_index(opposing, tile)
+        .ok()?;
     provider
         .with_tile_containing(opposing, |t| {
-            t.get_directed_edge(opposing)
-                .ok()
-                .filter(|e| !e.is_shortcut() && e.forward_access().contains(Access::Auto))
-                .map_or((false, false), |e| {
+            t.get_directed_edge(opposing).ok().map(|e| {
+                if !e.is_shortcut() && e.forward_access().contains(Access::Auto) {
                     (e.has_traffic_signal(), e.has_stop_sign())
-                })
+                } else {
+                    (false, false)
+                }
+            })
         })
-        .unwrap_or((false, false))
+        .ok()
+        .flatten()
 }
 
 /// The shares of every 0.25° tile in the level tile `level_tile` (only `only`'s, if given).
@@ -265,12 +275,18 @@ fn scan_level<P: GraphTileProvider>(
                         c.tile_names[ci].insert(name);
                     }
                 }
-                if !signal
-                    && let Ok(id) = base.with_feature_index(u64::from(node.edge_index()) + i as u64)
-                {
-                    let (s, t) = inbound_controls(provider, tile, id);
-                    signal |= s;
-                    stop |= t;
+                if !signal {
+                    match base
+                        .with_feature_index(u64::from(node.edge_index()) + i as u64)
+                        .ok()
+                        .and_then(|id| inbound_controls(provider, tile, id))
+                    {
+                        Some((s, t)) => {
+                            signal |= s;
+                            stop |= t;
+                        }
+                        None => c.incomplete = true,
+                    }
                 }
             }
             let at = node.coordinate_f64(tile.header().sw_corner());
@@ -429,6 +445,14 @@ impl CoverageCache {
         }
         let own = scan_level(provider, local, Some(tile)).ok()?;
         let none = LevelShare::default();
+        let complete = |share: Option<&LevelShare>| share.is_none_or(|s| !s.incomplete);
+        if !complete(own.get(&tile))
+            || !upper
+                .iter()
+                .all(|id| complete(self.levels.get(id).and_then(|s| s.get(&tile))))
+        {
+            return None;
+        }
         let shares: Vec<&LevelShare> = upper
             .iter()
             .map(|id| {

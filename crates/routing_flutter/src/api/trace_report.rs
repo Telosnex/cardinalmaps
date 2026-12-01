@@ -613,4 +613,90 @@ mod tests {
         assert_eq!(cache.tile(&tiles, far), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// `inner`'s tiles but `hidden`: a phone whose download stops at it.
+    struct Hiding<'a, P> {
+        inner: &'a P,
+        hidden: valhalla_graphtile::GraphId,
+    }
+
+    impl<P: valhalla_graphtile::tile_provider::GraphTileProvider>
+        valhalla_graphtile::tile_provider::GraphTileProvider for Hiding<'_, P>
+    {
+        type TileHandle = P::TileHandle;
+
+        fn with_tile_containing<F, T>(
+            &self,
+            graph_id: valhalla_graphtile::GraphId,
+            process: F,
+        ) -> Result<T, valhalla_graphtile::tile_provider::GraphTileProviderError>
+        where
+            F: FnOnce(&valhalla_graphtile::graph_tile::GraphTileView) -> T,
+        {
+            if graph_id.tile_base_id() == self.hidden {
+                return Err(
+                    valhalla_graphtile::tile_provider::GraphTileProviderError::TileNotAvailable(
+                        graph_id,
+                    ),
+                );
+            }
+            self.inner.with_tile_containing(graph_id, process)
+        }
+
+        fn get_handle_for_tile_containing(
+            &self,
+            graph_id: valhalla_graphtile::GraphId,
+        ) -> Result<Self::TileHandle, valhalla_graphtile::tile_provider::GraphTileProviderError>
+        {
+            if graph_id.tile_base_id() == self.hidden {
+                return Err(
+                    valhalla_graphtile::tile_provider::GraphTileProviderError::TileNotAvailable(
+                        graph_id,
+                    ),
+                );
+            }
+            self.inner.get_handle_for_tile_containing(graph_id)
+        }
+
+        fn contains_tile(
+            &self,
+            graph_id: valhalla_graphtile::GraphId,
+        ) -> Result<bool, valhalla_graphtile::tile_provider::GraphTileProviderError> {
+            Ok(graph_id.tile_base_id() != self.hidden && self.inner.contains_tile(graph_id)?)
+        }
+    }
+
+    #[test]
+    fn a_tile_whose_approaches_cant_all_be_read_has_no_coverage() {
+        use valhalla_graphtile::tile_provider::GraphTileProvider as _;
+        let router = OfflineRouter::open(vec![tiles()], None).ok().unwrap();
+        let tiles = router.inner().tiles();
+        let build = tiles.build_id();
+        let release: RoutingRelease = "2026-11-11".parse().unwrap();
+        // Andorra la Vella's tile, at 42.5° N: roads cross into the tile south of it, so
+        // some of its intersections' approaches start there.
+        let place = crate::trace::graph::Place::of(1.5211, 42.5078).unwrap();
+        let south = crate::trace::graph::Place::of(1.5211, 42.49).unwrap();
+        assert_ne!(place.tile, south.tile);
+        let south_tile = valhalla_graphtile::GraphId::try_from_components(
+            2,
+            u64::from(south.tile.into_inner()),
+            0,
+        )
+        .unwrap();
+        assert!(tiles.contains_tile(south_tile).unwrap());
+        let hiding = Hiding {
+            inner: &tiles,
+            hidden: south_tile,
+        };
+        // Without the tile south of it, its controls aren't all known: no coverage, and
+        // nothing cached, so it's counted once the neighbour is downloaded.
+        let dir = cache_dir("coverage-unread");
+        let mut cache = CoverageCache::load(&dir, release, build);
+        assert_eq!(cache.tile(&hiding, place.tile), None);
+        cache.save().unwrap();
+        let mut later = CoverageCache::load(&dir, release, build);
+        assert!(later.tile(&tiles, place.tile).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
