@@ -270,7 +270,10 @@ While Cardinal is in front, no alert interrupts: go mode's screen and bubble say
 same. Its notifications still update, quietly: on Android the alert is posted silent
 (`NavigationAlert.quiet`: no heads-up, sound or vibration); on iOS the Live Activity
 is updated without an alert configuration, and go mode's notifications show no banner.
-In the background they alert as above.
+In the background they alert as above. An alert alerts once, as it's posted: one
+posted quietly in front stays quiet as the app goes to the background, rather than
+buzzing late for what the rider already saw, and one that alerted in the background
+isn't posted again as the app comes to the front.
 
 A ride shorter than 3 minutes gets no alert: the rider just boarded and is watching.
 

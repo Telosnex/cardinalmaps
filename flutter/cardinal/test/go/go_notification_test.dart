@@ -473,6 +473,12 @@ void main() {
         expect(alert.toMap()['quiet'], isTrue);
         // Still updating quietly: the ongoing notification goes on as ever.
         expect(h.last!.chip, 'Next');
+        // An alert alerts once, as it's posted: going to the background doesn't
+        // post it again to buzz late for what the rider saw in the app.
+        h.foreground = false;
+        h.until(at(13));
+        expect(h.notifier.alerted, hasLength(1));
+        expect(h.notifier.cancelled, isEmpty);
       });
       fakeAsync((async, h) {
         h.rideFromA();
