@@ -1465,10 +1465,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(banner('Your location stopped updating'), findsOneWidget);
         expect(banner('Open settings'), findsNothing);
-        final listened = navigationLocation.modes.length;
+        final listened = navigationLocation.activities.length;
         await tester.tap(banner('Try again'));
         await tester.pumpAndSettle();
-        expect(navigationLocation.modes, hasLength(listened + 1));
+        expect(navigationLocation.activities, hasLength(listened + 1));
         expect(navigationLocation.listening, isTrue);
         // It stays until a fix comes.
         expect(banner('Your location stopped updating'), findsOneWidget);

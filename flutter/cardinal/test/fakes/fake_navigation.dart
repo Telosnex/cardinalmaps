@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cardinal/navigation/location_activity.dart';
 import 'package:cardinal/navigation/road_matcher.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_location.dart';
+import 'package:cardinal/navigation/shared_fixes.dart';
 import 'package:cardinal/navigation/speech.dart';
 import 'package:cardinal/navigation/trace_report.dart';
 import 'package:cardinal/navigation/trip_session.dart';
@@ -286,16 +288,16 @@ class FakeRoadMatcher implements RoadMatcher {
 }
 
 /// Fixes sent by the test.
-class FakeNavigationLocation implements NavigationLocationSource {
+class FakeNavigationLocation extends NavigationLocationSource {
   StreamController<NavLocation>? _controller;
-  final modes = <NavigationMode>[];
+  final activities = <LocationActivity>[];
   int cancelled = 0;
 
   bool get listening => _controller != null;
 
   @override
-  Stream<NavLocation> fixes(NavigationMode mode) {
-    modes.add(mode);
+  Stream<NavLocation> fixes(LocationActivity activity) {
+    activities.add(activity);
     final controller = StreamController<NavLocation>(sync: true);
     controller.onCancel = () {
       cancelled++;
@@ -360,9 +362,10 @@ NavigationController fakeNavigationController({
   FakeRoadMatcher? matcher,
   FakeSpeaker? speaker,
   SettingsStore? settings,
+  SharedFixes? fixes,
 }) => NavigationController(
   routes: routes ?? FakeRoutes(),
-  location: location ?? FakeNavigationLocation(),
+  location: fixes ?? SharedFixes(location ?? FakeNavigationLocation()),
   speaker: speaker ?? FakeSpeaker(),
   screen: FakeScreenWake(),
   matcher: matcher ?? FakeRoadMatcher(),

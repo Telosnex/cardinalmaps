@@ -7,8 +7,10 @@ import 'package:routing/routing.dart';
 import '../directions/route_source.dart';
 import '../l10n/lookup.dart';
 import '../store/store.dart';
+import 'location_activity.dart';
 import 'road_matcher.dart';
 import 'navigation_location.dart';
+import 'shared_fixes.dart';
 import 'speech.dart';
 import 'trace_report.dart';
 import 'trip_session.dart';
@@ -137,10 +139,12 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// There's no state for having lost your location: [lastFixAt] says how stale it is,
 /// and when fixes stop because location was turned off, permission was taken away or the
 /// service failed, [locationProblem] says why, until a fix comes again ([resumeLocation]
-/// listens again once it's fixed).
+/// starts them again once it's fixed, for everyone taking them).
 ///
-/// [end], from any state, goes to idle and stops the fixes (with the service that keeps
-/// them coming with the screen off), speech, and keeping the screen on.
+/// [end], from any state, goes to idle and stops the trip's fixes, speech, and keeping
+/// the screen on. Fixes are [SharedFixes], taken with the screen off too
+/// ([SharedFixes.background]), so others taking them, such as go mode, keep getting
+/// them.
 ///
 /// [muted] silences navigation: whatever is being said stops, and nothing more is said,
 /// "Rerouting" included, until it's unmuted. It's here rather than in the screen's
@@ -164,11 +168,11 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// With no trip, [setFreeDrive] can have it take fixes anyway, to show where you are on
 /// a car's screen: each is matched to the roads as a trip's are, driving, and
 /// [freeDrive] says where that puts you. It's here rather than beside the controller
-/// because both take the same fixes, and the platform's location channel serves one
-/// listener at a time: a trip that starts stops free drive's fixes before listening
-/// for its own, and free drive listens again once the trip ends. The trip's matches
-/// start from free drive's recent fixes. Free drive changes nothing else: it isn't a
-/// state, and it tells [freeDrive]'s listeners, not this one's.
+/// because while a trip is under way the trip's position replaces it: free drive keeps
+/// taking fixes, but passes them over and says nothing, and picks up again once the
+/// trip ends. The trip's matches start from free drive's recent fixes. Free drive
+/// changes nothing else: it isn't a state, and it tells [freeDrive]'s listeners, not
+/// this one's.
 ///
 /// ## Measuring the drive
 ///
@@ -194,7 +198,7 @@ class NavigationController extends ChangeNotifier {
   }
 
   final RouteSource _routes;
-  final NavigationLocationSource _location;
+  final SharedFixes _location;
   final Speaker _speaker;
   final ScreenWake _screen;
   final RoadMatcher _matcher;
@@ -335,61 +339,51 @@ class NavigationController extends ChangeNotifier {
   /// Whether free drive is wanted, which it's done whenever there's no trip.
   bool _freeDriveWanted = false;
 
-  /// Which run of free drive's fixes this is: each start and stop moves it on, so a
-  /// match that finishes late is dropped.
+  /// Which run of free drive's positions this is: it moves on when free drive stops and
+  /// when a trip starts, so a match that finishes late is dropped.
   int _freeRun = 0;
   StreamSubscription<NavLocation>? _freeFixes;
   NavLocation? _freePending;
   bool _freeHandling = false;
 
-  /// Takes fixes with no trip, matched to the roads, for [freeDrive], or stops. While a
-  /// trip is under way it waits, and starts as the trip ends.
+  /// Takes fixes, matched to the roads, for [freeDrive], or stops. While a trip is under
+  /// way it shows nothing, and picks up as the trip ends.
   void setFreeDrive(bool on) {
     if (on == _freeDriveWanted) return;
     _freeDriveWanted = on;
-    if (!on) {
-      _stopFreeDrive();
-    } else if (_state == NavigationState.idle) {
-      _listenFreeDrive();
+    if (on) {
+      _freeFixes = _location
+          .fixes(LocationActivity.driving)
+          .listen(
+            _onFreeFix,
+            onError: (Object error) {
+              // Nothing to show for it: the chevron stays where it was, and fixes come
+              // again once it's put right.
+              debugPrint('navigation: free drive: $error');
+            },
+          );
+    } else {
+      final fixes = _freeFixes;
+      _freeFixes = null;
+      if (fixes != null) unawaited(fixes.cancel());
+      _clearFreeDrive();
     }
   }
 
-  void _listenFreeDrive() {
-    if (_freeFixes != null) return;
-    final run = ++_freeRun;
-    _freeFixes = _location
-        .fixes(NavigationMode.driving)
-        .listen(
-          (fix) => _onFreeFix(fix, run),
-          onError: (Object error) {
-            // Nothing to show for it: the chevron stays where it was, and fixes come
-            // again if the stream goes on.
-            if (run == _freeRun) debugPrint('navigation: free drive: $error');
-          },
-          onDone: () {
-            if (run == _freeRun) _freeFixes = null;
-          },
-        );
-  }
-
-  /// Stops free drive's fixes, if it's taking them, and forgets where it put you.
-  void _stopFreeDrive() {
+  /// Forgets where free drive put you, and drops any match still to come.
+  void _clearFreeDrive() {
     _freeRun++;
-    final fixes = _freeFixes;
-    _freeFixes = null;
     _freePending = null;
     _freeHandling = false;
-    // Cancelled now, not awaited: the location channel is told to stop before anyone
-    // listens again.
-    if (fixes != null) unawaited(fixes.cancel());
     _freeDrive.value = null;
   }
 
-  void _onFreeFix(NavLocation fix, int run) {
-    if (run != _freeRun) return;
+  void _onFreeFix(NavLocation fix) {
+    // The trip takes it, and matches it with the same window.
+    if (_state != NavigationState.idle) return;
     _window.add(fix);
     _freePending = fix;
-    if (!_freeHandling) unawaited(_handleFreeFixes(run));
+    if (!_freeHandling) unawaited(_handleFreeFixes(_freeRun));
   }
 
   Future<void> _handleFreeFixes(int run) async {
@@ -448,8 +442,8 @@ class NavigationController extends ChangeNotifier {
     _state = NavigationState.acquiring;
     unawaited(_speaker.prepare(_language!));
     unawaited(_screen.keepOn());
-    // Before the trip listens: the location channel has one listener at a time.
-    _stopFreeDrive();
+    // The trip's position replaces free drive's.
+    _clearFreeDrive();
     _listen();
     if (navigation == NavigationMode.driving) {
       unawaited(_startMeasuring(_trip, DateTime.now(), route.navigable));
@@ -489,23 +483,18 @@ class NavigationController extends ChangeNotifier {
     await stopping;
   }
 
-  /// Listens for fixes again, after [locationProblem] said why they stopped and it's been
-  /// put right. [locationProblem] stays until a fix comes.
+  /// Starts fixes again, after [locationProblem] said why they stopped and it's been put
+  /// right: for everyone taking them, as they're [SharedFixes]. [locationProblem] stays
+  /// until a fix comes.
   Future<void> resumeLocation() async {
     if (_state == NavigationState.idle) return;
-    final trip = _trip;
-    final fixes = _fixes;
-    _fixes = null;
-    await fixes?.cancel();
-    // Ended, or resumed again, while the old stream stopped.
-    if (trip != _trip || _fixes != null) return;
-    _listen();
+    _location.resume();
   }
 
   void _listen() {
     final trip = _trip;
     _fixes = _location
-        .fixes(_navigationMode!)
+        .fixes(LocationActivity.of(_navigationMode!), background: true)
         .listen(
           _onFix,
           onError: (Object error) {
@@ -514,12 +503,6 @@ class NavigationController extends ChangeNotifier {
             _locationProblem = error is NavigationLocationError
                 ? error.problem
                 : LocationProblem.failed;
-            notifyListeners();
-          },
-          onDone: () {
-            if (trip != _trip) return;
-            _fixes = null;
-            _locationProblem ??= LocationProblem.failed;
             notifyListeners();
           },
         );
@@ -781,21 +764,16 @@ class NavigationController extends ChangeNotifier {
     _rerouteError = null;
     _destination = null;
     _spoken.clear();
-    final stopped = Future.wait([
+    return Future.wait([
       if (fixes != null) fixes.cancel(),
       _speaker.stop(),
       _screen.release(),
     ]);
-    // After the trip's fixes are cancelled, which tells the location channel to stop
-    // before free drive listens.
-    if (_freeDriveWanted) _listenFreeDrive();
-    return stopped;
   }
 
   @override
   void dispose() {
-    _freeDriveWanted = false;
-    _stopFreeDrive();
+    setFreeDrive(false);
     if (_state != NavigationState.idle) unawaited(_stop());
     _freeDrive.dispose();
     super.dispose();

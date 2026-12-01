@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -31,6 +30,7 @@ import 'navigation/navigation_controller.dart';
 import 'navigation/navigation_location.dart';
 import 'navigation/navigation_notification.dart';
 import 'navigation/navigation_scope.dart';
+import 'navigation/shared_fixes.dart';
 import 'navigation/speech.dart';
 import 'navigation/trace_report.dart';
 import 'offline/downloads/geometry.dart';
@@ -104,14 +104,15 @@ void main() {
     offline: offlineMode,
     cacheDirectory: () => supportFolder('trace-coverage'),
   );
-  late final NavigationController navigation;
-  navigation = NavigationController(
-    routes: routes,
-    location: simulateNavigation
-        ? simulatedTrip = SimulatedTripLocation(
-            () => navigation.route?.navigable,
-          )
+  // Turn-by-turn and go mode take the same fixes: a transfer needs both.
+  final fixes = SharedFixes(
+    simulateNavigation
+        ? simulatedTrip = SimulatedTripLocation()
         : deviceNavigationSource(),
+  );
+  final navigation = NavigationController(
+    routes: routes,
+    location: fixes,
     // flutter_tts has no Linux engine.
     speaker: defaultTargetPlatform == TargetPlatform.linux
         ? const LogSpeaker()
@@ -121,6 +122,11 @@ void main() {
     settings: store.settings,
     measureDrive: measurements.start,
   );
+  if (simulatedTrip case final simulated?) {
+    navigation.addListener(
+      () => simulated.route.value = navigation.route?.navigable,
+    );
+  }
   // On Android, the notification that keeps the trip going with the screen off.
   if (defaultTargetPlatform == TargetPlatform.android) {
     TripNotification(

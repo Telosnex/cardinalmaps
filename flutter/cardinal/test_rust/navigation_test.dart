@@ -19,6 +19,7 @@ import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/navigation/road_matcher.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_location.dart';
+import 'package:cardinal/navigation/shared_fixes.dart';
 import 'package:cardinal/navigation/speed_limit.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -102,12 +103,14 @@ void main() {
     final controller = NavigationController(
       routes: routes,
       // Fixes a second's drive apart, as fast as the session takes them.
-      location: SimulatedLocationSource(
-        route.navigable,
-        interval: const Duration(milliseconds: 3),
-        // Stamped a second apart, as they'd come: the matcher won't join fixes that
-        // would have taken longer to drive between than the time between them.
-        now: () => clock = clock.add(const Duration(seconds: 1)),
+      location: SharedFixes(
+        SimulatedLocationSource(
+          route.navigable,
+          interval: const Duration(milliseconds: 3),
+          // Stamped a second apart, as they'd come: the matcher won't join fixes that
+          // would have taken longer to drive between than the time between them.
+          now: () => clock = clock.add(const Duration(seconds: 1)),
+        ),
       ),
       speaker: speaker,
       screen: FakeScreenWake(),

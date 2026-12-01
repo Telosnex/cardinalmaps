@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cardinal/navigation/location_activity.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:fake_async/fake_async.dart';
@@ -37,7 +38,7 @@ void main() {
       expect(location.listening, isFalse);
       controller.setFreeDrive(true);
       expect(location.listening, isTrue);
-      expect(location.modes, [NavigationMode.driving]);
+      expect(location.activities, [LocationActivity.driving]);
       controller.setFreeDrive(false);
       async.flushMicrotasks();
       expect(location.listening, isFalse);
@@ -96,7 +97,7 @@ void main() {
     },
   );
 
-  test('a trip takes over the fixes, and free drive comes back after', () {
+  test('a trip takes its place on the same fixes, and it comes back after', () {
     fakeAsync((async) {
       controller.setFreeDrive(true);
       location.send(fakeFix(42.5, 1.52));
@@ -108,24 +109,53 @@ void main() {
         mode: TravelMode.driving,
         wheelchair: false,
       );
-      // Free drive's stream was cancelled before the trip's was listened to.
-      expect(location.cancelled, 1);
-      expect(location.listening, isTrue);
-      expect(location.modes, hasLength(2));
       expect(controller.freeDrive.value, isNull);
+      // Both drive, so the location service goes on as it was.
+      expect(location.activities, [LocationActivity.driving]);
+      expect(location.cancelled, 0);
+      // The trip's fixes aren't free drive's to show. Too poor for the trip to start
+      // from, it only keeps the trip's time.
+      final asked = matcher.asked.length;
+      location.send(fakeFix(42.5, 1.525, accuracy: 500));
+      async.flushMicrotasks();
+      expect(controller.freeDrive.value, isNull);
+      expect(matcher.asked, hasLength(asked));
+      expect(controller.lastFixAt, isNotNull);
 
       unawaited(controller.end());
       async.flushMicrotasks();
-      expect(location.cancelled, 2);
       expect(location.listening, isTrue);
-      expect(location.modes, hasLength(3));
+      expect(location.cancelled, 0);
       location.send(fakeFix(42.5, 1.53));
       async.flushMicrotasks();
       expect(controller.freeDrive.value?.lng, 1.53);
     });
   });
 
-  test('turned on during a trip, it waits for the trip to end', () {
+  test('a walking trip has the location service walk, and drive after', () {
+    fakeAsync((async) {
+      controller.setFreeDrive(true);
+      controller.start(
+        route: route,
+        mode: TravelMode.walking,
+        wheelchair: false,
+      );
+      expect(location.activities, [
+        LocationActivity.driving,
+        LocationActivity.walking,
+      ]);
+      unawaited(controller.end());
+      async.flushMicrotasks();
+      expect(location.activities, [
+        LocationActivity.driving,
+        LocationActivity.walking,
+        LocationActivity.driving,
+      ]);
+      expect(location.listening, isTrue);
+    });
+  });
+
+  test('turned on during a trip, it shows nothing until the trip ends', () {
     fakeAsync((async) {
       controller.start(
         route: route,
@@ -133,11 +163,15 @@ void main() {
         wheelchair: false,
       );
       controller.setFreeDrive(true);
-      expect(location.modes, hasLength(1));
+      location.send(fakeFix(42.5, 1.52, accuracy: 500));
+      async.flushMicrotasks();
+      expect(controller.freeDrive.value, isNull);
       unawaited(controller.end());
       async.flushMicrotasks();
-      expect(location.modes, hasLength(2));
       expect(location.listening, isTrue);
+      location.send(fakeFix(42.5, 1.53));
+      async.flushMicrotasks();
+      expect(controller.freeDrive.value?.lng, 1.53);
     });
   });
 

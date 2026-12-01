@@ -1,4 +1,8 @@
+import 'dart:async';
+
+import 'package:cardinal/navigation/location_activity.dart';
 import 'package:cardinal/navigation/navigation_location.dart';
+import 'package:cardinal/navigation/shared_fixes.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -76,6 +80,10 @@ void main() {
     tearDown(() {
       debugDefaultTargetPlatformOverride = null;
       messenger.setMockStreamHandler(PlatformNavigationSource.channel, null);
+      messenger.setMockMethodCallHandler(
+        PlatformNavigationSource.backgroundChannel,
+        null,
+      );
       for (final channel in geolocatorUpdates) {
         messenger.setMockStreamHandler(channel, null);
       }
@@ -125,12 +133,12 @@ void main() {
         expect(geolocatorListens, hasLength(1));
 
         final fixes = <NavLocation>[];
-        final navigation = const PlatformNavigationSource()
-            .fixes(NavigationMode.driving)
+        final navigation = PlatformNavigationSource()
+            .fixes(LocationActivity.driving)
             .listen(fixes.add);
         await pumpEventQueue();
         expect(navigationListens, [
-          {'intervalMs': 1000, 'mode': 'driving'},
+          {'intervalMs': 1000, 'activity': 'driving', 'background': false},
         ]);
         // Nothing more asked of geolocator.
         expect(geolocatorListens, hasLength(1));
@@ -149,6 +157,101 @@ void main() {
       },
     );
 
+    group('with the screen off only when asked for', () {
+      late List<Object?> listens;
+      late List<MethodCall> told;
+      late SharedFixes shared;
+
+      setUp(() {
+        listens = [];
+        told = [];
+        messenger.setMockStreamHandler(
+          PlatformNavigationSource.channel,
+          MockStreamHandler.inline(
+            onListen: (arguments, events) => listens.add(arguments),
+          ),
+        );
+        messenger.setMockMethodCallHandler(
+          PlatformNavigationSource.backgroundChannel,
+          (call) async {
+            told.add(call);
+            return null;
+          },
+        );
+        shared = SharedFixes(PlatformNavigationSource());
+      });
+
+      Object? background(Object? listen) => (listen! as Map)['background'];
+
+      test('on iOS, foreground fixes start without it, and it follows '
+          'SharedFixes.background as listeners come and go', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        // Trip details or go mode's auto-start: the foreground only.
+        final details = shared.fixes(LocationActivity.walking).listen((_) {});
+        await pumpEventQueue();
+        expect(listens.map(background), [false]);
+        expect(told, isEmpty);
+
+        // Go tapped: go mode needs them with the screen off, told at once,
+        // without listening again (the activity is the same).
+        final go = shared
+            .fixes(LocationActivity.walking, background: true)
+            .listen((_) {});
+        await pumpEventQueue();
+        expect(listens, hasLength(1));
+        expect(told.map((c) => (c.method, c.arguments)), [
+          ('setBackground', true),
+        ]);
+
+        // Go mode ends with trip details still listening: back to the foreground.
+        await go.cancel();
+        await pumpEventQueue();
+        expect(told.map((c) => c.arguments), [true, false]);
+        expect(shared.background.value, isFalse);
+
+        await details.cancel();
+        await pumpEventQueue();
+        expect(told, hasLength(2));
+      });
+
+      test('on iOS, a stream that needs it from the start says so as it '
+          'starts, and a restart for another activity keeps it', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final navigation = shared
+            .fixes(LocationActivity.walking, background: true)
+            .listen((_) {});
+        await pumpEventQueue();
+        expect(listens.map(background), [true]);
+        expect(told.map((c) => c.arguments), [true]);
+        // Go mode's on board, after the walk's turn-by-turn: transit, the
+        // stream started over for it, still with the screen off.
+        // Let go of and taken again at once, as go mode does.
+        unawaited(navigation.cancel());
+        final riding = shared
+            .fixes(LocationActivity.transit, background: true)
+            .listen((_) {});
+        await pumpEventQueue();
+        expect(listens.map(background), [true, true]);
+        expect(told.map((c) => c.arguments), [true]);
+        await riding.cancel();
+        await pumpEventQueue();
+        expect(told.map((c) => c.arguments), [true, false]);
+      });
+
+      test('on Android, nothing more is told: its foreground service follows '
+          'SharedFixes.background', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        final go = shared
+            .fixes(LocationActivity.walking, background: true)
+            .listen((_) {});
+        await pumpEventQueue();
+        expect(listens.map(background), [true]);
+        await go.cancel();
+        await pumpEventQueue();
+        expect(told, isEmpty);
+      });
+    });
+
     test('errors say why fixes stopped', () async {
       MockStreamHandlerEventSink? sink;
       messenger.setMockStreamHandler(
@@ -158,8 +261,8 @@ void main() {
         ),
       );
       final problems = <LocationProblem>[];
-      final navigation = const PlatformNavigationSource()
-          .fixes(NavigationMode.walking)
+      final navigation = PlatformNavigationSource()
+          .fixes(LocationActivity.walking)
           .listen(
             (_) {},
             onError: (Object e) =>

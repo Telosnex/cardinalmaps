@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:routing/routing.dart';
 
+import 'location_activity.dart';
+
 /// Why fixes stopped coming.
 enum LocationProblem {
   /// The device's location service is off.
@@ -37,12 +39,19 @@ class NavigationLocationError implements Exception {
 /// Fixes for navigation, behind what the controller needs, so tests and development can
 /// drive it without a location service.
 abstract class NavigationLocationSource {
-  /// Fixes while traveling by [mode], from when it's listened to until the subscription
+  const NavigationLocationSource();
+
+  /// Fixes while [activity] goes on, from when it's listened to until the subscription
   /// is cancelled, which also stops whatever keeps them coming with the screen off.
   ///
   /// When fixes stop, the stream has a [NavigationLocationError] saying why; it may also
   /// end after one, and is listened to again to start over.
-  Stream<NavLocation> fixes(NavigationMode mode);
+  Stream<NavLocation> fixes(LocationActivity activity);
+
+  /// Whether a listener needs fixes with the screen off ([SharedFixes.background]),
+  /// told as that changes, and before a stream that needs them starts. Only iOS's
+  /// [PlatformNavigationSource] acts on it; elsewhere it's nothing.
+  void keepInBackground(bool needed) {}
 }
 
 /// The device's [NavigationLocationSource]: [PlatformNavigationSource] on Android and
@@ -50,7 +59,7 @@ abstract class NavigationLocationSource {
 NavigationLocationSource deviceNavigationSource() =>
     switch (defaultTargetPlatform) {
       TargetPlatform.android ||
-      TargetPlatform.iOS => const PlatformNavigationSource(),
+      TargetPlatform.iOS => PlatformNavigationSource(),
       _ => const GeolocatorNavigationSource(),
     };
 
@@ -65,7 +74,7 @@ const androidFixInterval = Duration(seconds: 1);
 /// On Android (`NavigationFixes.kt`) they come every [androidFixInterval], from the
 /// platform's location manager rather than Google Play services'. On iOS
 /// (`NavigationFixes.swift`) they come from a Core Location manager of navigation's own,
-/// told the trip's mode, which tunes its filtering, and not paused at a long stop.
+/// told the [LocationActivity], which tunes its filtering, and not paused at a long stop.
 ///
 /// Not `geolocator`'s: it has a single position stream per app, on both platforms,
 /// which the map's location dot already holds with its own looser settings when
@@ -74,22 +83,51 @@ const androidFixInterval = Duration(seconds: 1);
 /// they stop with the screen off; on iOS without navigation's accuracy or activity
 /// type, and not allowed in the background.
 ///
-/// Fixes keep coming with the screen off: on Android while the navigation
+/// Fixes keep coming with the screen off only while a listener needs them
+/// ([keepInBackground], from [SharedFixes.background]): on Android while the navigation
 /// notification's foreground service runs (`NavigationService.kt`, see
-/// `TripNotification`), from when a trip starts until it ends; on iOS with the
-/// `location` background mode, since the trip starts in the foreground. With location
+/// `TripNotification`), which shows exactly then; on iOS with the `location` background
+/// mode, since the trip starts in the foreground, and only while Core Location is told
+/// to allow background updates, which shows the blue location indicator. That's the
+/// `background` listen argument as a stream starts, and [backgroundChannel]'s
+/// `setBackground` as the need changes while it runs, so trip details' foreground fixes
+/// stop as the app is hidden, while go mode's and turn-by-turn's carry on. With location
 /// turned off the stream stays open, with a [LocationProblem.off] error, and fixes come
 /// again once it's on.
-class PlatformNavigationSource implements NavigationLocationSource {
-  const PlatformNavigationSource();
+class PlatformNavigationSource extends NavigationLocationSource {
+  PlatformNavigationSource();
 
   static const channel = EventChannel('cardinal/navigation/fixes');
 
+  /// Where iOS is told, while fixes come, whether they're needed with the screen off.
+  /// Android needs no telling: its foreground service follows the need by itself.
+  static const backgroundChannel = MethodChannel(
+    'cardinal/navigation/background',
+  );
+
+  /// Whether fixes are needed with the screen off, as last told.
+  bool _background = false;
+
   @override
-  Stream<NavLocation> fixes(NavigationMode mode) => channel
+  void keepInBackground(bool needed) {
+    if (needed == _background) return;
+    _background = needed;
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    unawaited(
+      backgroundChannel
+          .invokeMethod<void>('setBackground', needed)
+          .catchError(
+            (Object e) => debugPrint('navigation: setBackground: $e'),
+          ),
+    );
+  }
+
+  @override
+  Stream<NavLocation> fixes(LocationActivity activity) => channel
       .receiveBroadcastStream({
         'intervalMs': androidFixInterval.inMilliseconds,
-        'mode': mode.name,
+        'activity': activity.name,
+        'background': _background,
       })
       .map(
         (event) => navLocationFromMap((event as Map).cast<String, Object?>()),
@@ -136,12 +174,12 @@ NavLocation navLocationFromMap(Map<String, Object?> fix) {
 /// [NavigationLocationSource] from `geolocator`, as precise and as often as the device can
 /// give them: on macOS and the Linux desktop. Android and iOS have
 /// [PlatformNavigationSource].
-class GeolocatorNavigationSource implements NavigationLocationSource {
+class GeolocatorNavigationSource extends NavigationLocationSource {
   const GeolocatorNavigationSource();
 
   @override
-  Stream<NavLocation> fixes(NavigationMode mode) =>
-      Geolocator.getPositionStream(locationSettings: _settings(mode))
+  Stream<NavLocation> fixes(LocationActivity activity) =>
+      Geolocator.getPositionStream(locationSettings: _settings(activity))
           .map(navLocation)
           .handleError(_explain);
 
@@ -157,13 +195,13 @@ class GeolocatorNavigationSource implements NavigationLocationSource {
     _ => throw NavigationLocationError(LocationProblem.failed, error),
   };
 
-  static LocationSettings _settings(NavigationMode mode) {
+  static LocationSettings _settings(LocationActivity activity) {
     switch (defaultTargetPlatform) {
       case TargetPlatform.iOS || TargetPlatform.macOS:
         return AppleSettings(
           accuracy: LocationAccuracy.bestForNavigation,
           distanceFilter: 0,
-          activityType: _activity(mode),
+          activityType: _activity(activity),
           // Core Location would otherwise stop updates at a long red light, and only
           // start them again when the app comes to the foreground.
           pauseLocationUpdatesAutomatically: false,
@@ -181,13 +219,15 @@ class GeolocatorNavigationSource implements NavigationLocationSource {
   }
 
   /// What Core Location is told the fixes are for, which tunes its filtering: a car stays
-  /// on roads, while a bicycle and a walker don't.
-  static ActivityType _activity(NavigationMode mode) => switch (mode) {
-    NavigationMode.driving => ActivityType.automotiveNavigation,
-    // Apple's category for navigating by any vehicle but a car.
-    NavigationMode.cycling => ActivityType.otherNavigation,
-    NavigationMode.walking => ActivityType.fitness,
-  };
+  /// on roads, while a bicycle, a train and a walker don't.
+  static ActivityType _activity(LocationActivity activity) =>
+      switch (activity) {
+        LocationActivity.driving => ActivityType.automotiveNavigation,
+        // Apple's category for navigating by any vehicle but a car.
+        LocationActivity.cycling ||
+        LocationActivity.transit => ActivityType.otherNavigation,
+        LocationActivity.walking => ActivityType.fitness,
+      };
 }
 
 /// [p] as navigation takes it, leaving out what the platform didn't measure, so that a
@@ -213,12 +253,12 @@ NavLocation navLocation(Position p) => NavLocation(
 );
 
 /// [NavigationLocationSource] that travels along [route], for development and tests: fixes
-/// a second's travel apart at a typical speed for the mode, as GPS gives them, then the
+/// a second's travel apart at a typical speed for the activity, as GPS gives them, then the
 /// last one over and over, as a phone left at the destination would give.
 ///
 /// They come every [interval]: a second, for development; tests make it shorter, to
 /// cover a route quickly with the same fixes.
-class SimulatedLocationSource implements NavigationLocationSource {
+class SimulatedLocationSource extends NavigationLocationSource {
   SimulatedLocationSource(
     this.route, {
     this.interval = const Duration(seconds: 1),
@@ -237,20 +277,23 @@ class SimulatedLocationSource implements NavigationLocationSource {
   /// What fixes are stamped with, since the simulation's own times are when it was made.
   final DateTime Function() now;
 
-  /// The speed each mode is simulated at, in meters per second: 50 km/h in a car, 18 km/h
-  /// on a bicycle, and 5 km/h walking, the speeds the step and arrival distances in the
-  /// routing library were chosen for.
-  static double speed(NavigationMode mode) => switch (mode) {
-    NavigationMode.driving => 50 / 3.6,
-    NavigationMode.cycling => 18 / 3.6,
-    NavigationMode.walking => 5 / 3.6,
+  /// The speed each activity is simulated at, in meters per second: 50 km/h in a car,
+  /// 18 km/h on a bicycle, and 5 km/h walking, the speeds the step and arrival distances
+  /// in the routing library were chosen for; and 25 km/h on transit, a city bus's with
+  /// its stops.
+  static double speed(LocationActivity activity) => switch (activity) {
+    LocationActivity.driving => 50 / 3.6,
+    LocationActivity.transit => 25 / 3.6,
+    LocationActivity.cycling => 18 / 3.6,
+    LocationActivity.walking => 5 / 3.6,
   };
 
   /// The accuracy simulated fixes claim, in meters: a phone with a clear view of the sky.
   static const accuracy = 5.0;
 
   @override
-  Stream<NavLocation> fixes(NavigationMode mode) {
+  Stream<NavLocation> fixes(LocationActivity activity) {
+    final speed = SimulatedLocationSource.speed(activity);
     Timer? timer;
     late final StreamController<NavLocation> controller;
     controller = StreamController<NavLocation>(
@@ -259,7 +302,7 @@ class SimulatedLocationSource implements NavigationLocationSource {
         try {
           simulation = LocationSimulation(
             route: route,
-            resampleDistance: speed(mode),
+            resampleDistance: speed,
             bias: bias,
             biasMeters: biasMeters,
           );
@@ -269,12 +312,12 @@ class SimulatedLocationSource implements NavigationLocationSource {
           );
           return;
         }
-        controller.add(_stamped(simulation.current(), speed(mode)));
+        controller.add(_stamped(simulation.current(), speed));
         timer = Timer.periodic(interval, (_) {
           if (simulation.isFinished()) {
             controller.add(_stamped(simulation.current(), 0));
           } else {
-            controller.add(_stamped(simulation.advance(), speed(mode)));
+            controller.add(_stamped(simulation.advance(), speed));
           }
         });
       },
@@ -297,10 +340,11 @@ class SimulatedLocationSource implements NavigationLocationSource {
 
 /// [NavigationLocationSource] that simulates each trip along the route it starts with,
 /// for driving navigation on a desktop or an emulator without moving (see
-/// `simulateNavigation` in `config.dart`). [route] is the trip's route when its fixes
-/// are listened to: the controller's, as it starts. Listened to with no trip, as free
-/// drive does (`NavigationController.setFreeDrive`), it gives no fixes: there's nowhere
-/// to simulate.
+/// `simulateNavigation` in `config.dart`). [route] is the trip's route, as whoever runs
+/// the trip sets it: a simulation starts along it when it's set while listened to, or
+/// when it's listened to with one set, and stops when it's set back to null as the trip
+/// ends. With no trip, as for free drive (`NavigationController.setFreeDrive`), it gives
+/// no fixes: there's nowhere to simulate.
 ///
 /// A new route doesn't change where the fixes go: they keep following the route the trip
 /// started with, as a driver who ignores the new route would.
@@ -309,10 +353,9 @@ class SimulatedLocationSource implements NavigationLocationSource {
 /// screen's status cards: [paused] holds the fixes back, as a tunnel would;
 /// [offsetNorth] sets them off the route; and [fail] puts an error on the fixes being
 /// listened to, as the location service does when it's turned off.
-class SimulatedTripLocation implements NavigationLocationSource {
-  SimulatedTripLocation(this.route);
-
-  final NavigableRoute? Function() route;
+class SimulatedTripLocation extends NavigationLocationSource {
+  /// The route of the trip under way, null between trips.
+  final route = ValueNotifier<NavigableRoute?>(null);
 
   /// Whether fixes are held back: the simulation goes on, but none of its fixes come
   /// while this is set.
@@ -328,16 +371,18 @@ class SimulatedTripLocation implements NavigationLocationSource {
   void fail(Object error) => _listened?.addError(error);
 
   @override
-  Stream<NavLocation> fixes(NavigationMode mode) {
+  Stream<NavLocation> fixes(LocationActivity activity) {
     StreamSubscription<NavLocation>? simulated;
     late final StreamController<NavLocation> out;
-    out = StreamController<NavLocation>(
-      onListen: () {
-        _listened = out;
-        final route = this.route();
-        if (route == null) return;
-        simulated = SimulatedLocationSource(route)
-            .fixes(mode)
+    // Starts a simulation as a trip starts, and stops it as the trip ends.
+    void follow() {
+      final trip = route.value;
+      if (trip == null) {
+        unawaited(simulated?.cancel());
+        simulated = null;
+      } else {
+        simulated ??= SimulatedLocationSource(trip)
+            .fixes(activity)
             .listen(
               (fix) {
                 if (!paused) out.add(_offset(fix));
@@ -345,9 +390,18 @@ class SimulatedTripLocation implements NavigationLocationSource {
               onError: out.addError,
               onDone: out.close,
             );
+      }
+    }
+
+    out = StreamController<NavLocation>(
+      onListen: () {
+        _listened = out;
+        route.addListener(follow);
+        follow();
       },
       onCancel: () {
         if (_listened == out) _listened = null;
+        route.removeListener(follow);
         return simulated?.cancel();
       },
     );

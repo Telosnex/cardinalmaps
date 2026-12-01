@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:cardinal/navigation/location_activity.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/navigation/road_matcher.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_location.dart';
+import 'package:cardinal/navigation/shared_fixes.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,7 +27,7 @@ class Harness {
        ], language: language) {
     controller = NavigationController(
       routes: routes,
-      location: location,
+      location: SharedFixes(location),
       speaker: speaker,
       screen: screen,
       matcher: matcher,
@@ -121,7 +123,7 @@ void main() {
         expect(h.state, NavigationState.acquiring);
         expect(h.controller.mode, TravelMode.cycling);
         expect(h.controller.route, same(h.route));
-        expect(h.location.modes, [NavigationMode.cycling]);
+        expect(h.location.activities, [LocationActivity.cycling]);
         expect(h.location.listening, isTrue);
         expect(h.screen.on, isTrue);
         expect(h.speaker.languages, ['pt-PT']);

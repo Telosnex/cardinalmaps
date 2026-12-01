@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cardinal/navigation/location_activity.dart';
 import 'package:cardinal/car/car_destinations.dart';
 import 'package:cardinal/car/car_link.dart';
 import 'package:cardinal/directions/route_source.dart';
@@ -258,7 +259,7 @@ void main() {
       expect(h.location.listening, isFalse);
       h.car(async, 'connected');
       expect(h.location.listening, isTrue);
-      expect(h.location.modes, [NavigationMode.driving]);
+      expect(h.location.activities, [LocationActivity.driving]);
       h.matcher.answer = const MatchedPosition(
         lat: 42.501,
         lng: 1.521,
