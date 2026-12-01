@@ -425,3 +425,14 @@ Map<String, Object?> vehicleAt(Point p, DateTime seen, {String trip = '40a'}) =>
       'longitude': p.$2,
       'timestamp': seen.millisecondsSinceEpoch ~/ 1000,
     };
+
+/// A plan of [journey] alone, as directions would be given it.
+TransitPlan planOf(Journey journey) {
+  final empty = TransitPlan.fromJson({'journeys': <Object>[]});
+  return TransitPlan(
+    journeys: [journey],
+    realtime: empty.realtime,
+    feedsApplied: 0,
+    feedsReported: 0,
+  );
+}

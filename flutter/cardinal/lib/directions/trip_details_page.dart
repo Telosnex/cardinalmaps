@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../go/go_auto_start.dart';
 import '../go/go_start.dart';
 import '../sheet/sheet.dart';
 import '../units.dart';
@@ -44,6 +45,7 @@ class TripDetails {
 /// | showing the journey | the leg of a departure chosen arrives | its stops listed, its line on the map |
 /// | showing the journey | back | the directions page, the sheet and its list where they were left |
 /// | showing the journey | Go | go mode follows it, with the departures chosen, and its screen takes this page's place ([startGo]); with go mode following another journey, only once the rider says to end that one |
+/// | showing the journey, on screen, go mode idle | the rider boards one of its rides, by go mode's rule | "Looks like you boarded the 44", Go and Change line, starting go mode riding it ([GoAutoStart]); backing out, never again this session |
 /// | showing the journey, a finger down anywhere | a newer plan, whoever gives it | held until no finger is down ([FollowedJourney.hold]), then shown as below |
 /// | showing the journey | transit planned again, the new plan with this journey | the same journey as that plan has it: its times and timeline ease to the new ones, the departures chosen kept, what's open of its stops still open |
 /// | showing the journey | transit planned again, the new plan with a journey of the departures taken | that journey, as the same journey planned again is shown: the departures taken kept, "Suggested" cross-fading onto their tiles, no row coming, going or changing height; the list under it selects it, the map staying where it is |
@@ -214,32 +216,35 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
         _leaving = true;
         widget.journey.close();
       },
-      child: SheetContent(
-        anchors: const [_lower],
-        freeRanges: const [_range],
-        footer: TripButtons.go(onGo: _go),
-        slivers: [
-          SliverToBoxAdapter(
-            child: JourneyHeader(
-              chain: chain,
-              now: now,
-              onBack: () => context.pop(),
+      child: GoAutoStart(
+        journey: journey,
+        child: SheetContent(
+          anchors: const [_lower],
+          freeRanges: const [_range],
+          footer: TripButtons.go(onGo: _go),
+          slivers: [
+            SliverToBoxAdapter(
+              child: JourneyHeader(
+                chain: chain,
+                now: now,
+                onBack: () => context.pop(),
+              ),
             ),
-          ),
-          JourneyItinerary(
-            chain: chain,
-            fetched: [
-              for (final choice in chain.rides)
-                journey.legs.legOf(choice, journey.access),
-            ],
-            onSelect: journey.select,
-            start: journey.from.label,
-            destination: journey.to.label,
-            units: units,
-            access: journey.access,
-            now: now,
-          ),
-        ],
+            JourneyItinerary(
+              chain: chain,
+              fetched: [
+                for (final choice in chain.rides)
+                  journey.legs.legOf(choice, journey.access),
+              ],
+              onSelect: journey.select,
+              start: journey.from.label,
+              destination: journey.to.label,
+              units: units,
+              access: journey.access,
+              now: now,
+            ),
+          ],
+        ),
       ),
     );
   }
