@@ -18,7 +18,10 @@
 /// the time ([ConnectionChain.now]): one can be made if it leaves once the rider,
 /// setting out now, can be at its stop after the streets to it, and the plan doesn't
 /// have it missed. As time passes they're missed one by one, and the rest of the
-/// journey follows as it does a choice.
+/// journey follows as it does a choice. Without the time, they're made as the plan
+/// has them, unless the chain is [ConnectionChain.untimed]: then every one that runs
+/// can be made, the plan's misses too, since only where the rider is says whether
+/// they make one.
 ///
 /// | A ride's choice | When | Then |
 /// |---|---|---|
@@ -30,6 +33,7 @@
 /// | any | none can be made | no connection, and the rides after unknown |
 /// | the first ride's, any | the clock passes the last moment it can be made | it can't be made: as for a choice that can't be |
 /// | the first ride's, any | the clock passes the last moment the last of them can be made | no connection: every departure gone, and the rides after unknown |
+/// | the first ride's, any | the chain is made [ConnectionChain.untimed] | each that runs can be made, the plan's misses too, until it's given the time again |
 /// | chosen | a new plan still lists it | it stays, if it can still be made |
 /// | any | a new plan has a journey of the departures taken ([ConnectionChain.takes]), and the chain is moved onto it | each stays, chosen if it was, and is now that journey's suggested one |
 /// | any | a new plan hasn't the journey | each ride's departures as last looked up between its two stops, if they have been ([ConnectionChain.relist]); otherwise as a ride of that plan between the same two stops lists them, or as they were if none is; a choice stays if it's still listed and can still be made |
@@ -100,8 +104,9 @@ class RideChoice {
   final DateTime? ready;
 
   /// For each of [departures], whether the rider can make it: it runs, and it leaves
-  /// once they're [ready]; or for the first ride, the plan doesn't have it missed, and
-  /// with the time given, it leaves once the rider can be at the stop, setting out then.
+  /// once they're [ready]; or for the first ride, the plan doesn't have it missed
+  /// (unless the chain is [ConnectionChain.untimed]), and with the time given, it
+  /// leaves once the rider can be at the stop, setting out then.
   final List<bool> catchable;
 
   /// The departure taken, in [departures]; null when the ride lists none (it
@@ -194,18 +199,21 @@ class ConnectionChain {
     this._departures,
     this.now,
     this._held,
+    this._untimed,
   );
 
   /// Works out each ride's choice from [picks], the departures chosen by ride, with
   /// [departures] in place of the rides' own where it's given, at [now], each ride of
   /// [held] keeping the run it holds (null for the ride's own, where it lists none)
-  /// while that runs.
+  /// while that runs. With [untimed] (and no [now]), the first ride's departures the
+  /// plan has missed can be made.
   factory ConnectionChain._evaluate(
     Journey journey,
     Map<int, DepartureRun> picks,
     List<List<RideDeparture>>? departures,
     DateTime? now, [
     Map<int, DepartureRun?> held = const {},
+    bool untimed = false,
   ]) {
     final rides = journey.rides.toList();
     final choices = <RideChoice>[];
@@ -244,11 +252,15 @@ class ConnectionChain {
         (0, null, final atStop?) => !leaves.isBefore(atStop),
         _ => true,
       };
+      // Untimed, the plan's misses of the first ride don't stand: go mode follows a
+      // journey whose first departures may have left by when it was planned, and a
+      // late bus can still be boarded.
+      final plansMisses = !(untimed && i == 0);
       final catchable = [
         for (final d in listed)
           d.status.runs &&
               (ready == null
-                  ? !d.missed && makes(d.departure)
+                  ? !(plansMisses && d.missed) && makes(d.departure)
                   : makes(d.departure)),
       ];
       int? index;
@@ -311,6 +323,7 @@ class ConnectionChain {
       departures,
       now,
       stillHeld,
+      untimed && now == null,
     );
   }
 
@@ -355,11 +368,15 @@ class ConnectionChain {
   final List<List<RideDeparture>>? _departures;
 
   /// The time the first ride's departures are made as, or null for as the plan has
-  /// them.
+  /// them (or, [untimed], as every one that runs can be).
   final DateTime? now;
 
   /// The runs held, by ride ([holding]): null for a ride's own, where it lists none.
   final Map<int, DepartureRun?> _held;
+
+  /// Whether it's [untimed]: no time, and the first ride's departures the plan has
+  /// missed can be made.
+  final bool _untimed;
 
   /// With the rider taking departure [departure] of ride [ride] (its index in
   /// [Journey.rides]), and the rides after following from it; held instead, if the
@@ -374,6 +391,7 @@ class ConnectionChain {
       _departures,
       now,
       _held.containsKey(ride) ? {..._held, ride: run} : _held,
+      _untimed,
     );
   }
 
@@ -392,19 +410,35 @@ class ConnectionChain {
           },
     };
     if (mapEquals(held, _held)) return this;
-    return ConnectionChain._evaluate(journey, _picks, _departures, now, held);
+    return ConnectionChain._evaluate(
+      journey,
+      _picks,
+      _departures,
+      now,
+      held,
+      _untimed,
+    );
   }
 
   /// The same choices at [now]: those that can still be made then stay.
   ConnectionChain at(DateTime now) =>
       ConnectionChain._evaluate(journey, _picks, _departures, now, _held);
 
-  /// The same choices without the time: the first ride's departures are made as the
-  /// plan has them, so the clock misses none, as go mode follows a journey that Trip
-  /// details made by the clock. Unchanged if it has no time.
-  ConnectionChain get untimed => now == null
+  /// The same choices without the time, as go mode follows a journey that Trip details
+  /// made by the clock: neither the clock nor the plan misses any of the first ride's
+  /// departures that run, since only where the rider is says whether they make one (a
+  /// late bus can still be boarded). Choices, newer plans and departures looked up
+  /// keep it so; [at] gives it the time again. Unchanged if it's untimed already.
+  ConnectionChain get untimed => _untimed
       ? this
-      : ConnectionChain._evaluate(journey, _picks, _departures, null, _held);
+      : ConnectionChain._evaluate(
+          journey,
+          _picks,
+          _departures,
+          null,
+          _held,
+          true,
+        );
 
   /// The same choices in [journey], a newer plan of this journey: each that it still
   /// lists, and that can still be made, stays.
@@ -416,6 +450,7 @@ class ConnectionChain {
       null,
       now,
       same ? _held : const {},
+      _untimed,
     );
   }
 
@@ -447,6 +482,7 @@ class ConnectionChain {
       ],
       now,
       _held,
+      _untimed,
     );
   }
 
@@ -475,6 +511,7 @@ class ConnectionChain {
     ],
     now,
     _held,
+    _untimed,
   );
 
   static bool _sameStops(TransitLeg a, TransitLeg b) =>

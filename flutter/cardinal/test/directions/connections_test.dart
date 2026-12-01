@@ -397,6 +397,39 @@ void main() {
       expect(chain.at(at(200)).choosesAs(chain), isTrue);
       expect(chain.at(at(301)).choosesAs(chain), isFalse);
     });
+
+    test('untimed, each of the first ride\'s departures that runs can be made, '
+        'the plan\'s misses too, as go mode boards a late bus', () {
+      // By the clock, the suggested 40 is gone.
+      final chain = ConnectionChain(connectionsJourney(), now: at(301)).untimed;
+      expect(chain.now, isNull);
+      expect(trips(chain), ['40-1', 'link-1', '8-1', '2-1']);
+      // Missed by the plan, missed, own, 7, 40, 7, 31, canceled.
+      expect(chain.rides.first.catchable, [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+      ]);
+      // The 40 at 17:30, late without real-time data, boarded.
+      final boarded = select(chain, 0, '40-0');
+      expect(trips(boarded).first, '40-0');
+      // Choices, holds and newer plans keep it untimed; the time takes it back.
+      expect(boarded.untimed, same(boarded));
+      expect(chain.holding(0).rides.first.catchable.first, isTrue);
+      expect(
+        chain.rebase(connectionsJourney()).rides.first.catchable.first,
+        isTrue,
+      );
+      expect(chain.at(at(0)).rides.first.catchable.first, isFalse);
+      // A chain read without the time keeps the plan's misses.
+      final plain = ConnectionChain(connectionsJourney());
+      expect(identical(select(plain, 0, '40-0'), plain), isTrue);
+    });
   });
 
   group('a newer plan without the journey', () {
