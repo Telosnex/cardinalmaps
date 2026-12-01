@@ -49,8 +49,8 @@ iOS needs macOS and Xcode. Pass your real backend configuration in
 `dart_defines.json` (see `dart_defines.example.json`), or use `defines:/path/to/file.json`.
 
 ```sh
-bundle exec fastlane android release   # Play Store AAB
-bundle exec fastlane android apk       # directly installable APK
+bundle exec fastlane android release   # Play Store AAB (play flavor)
+bundle exec fastlane android apk       # directly installable APK (sideload flavor)
 bundle exec fastlane ios release       # App Store IPA, on macOS
 ```
 
@@ -66,8 +66,8 @@ that file. Increment the build number before producing a new store submission.
 
 Output locations (relative to this directory):
 
-- AAB: `build/app/outputs/bundle/release/`
-- APK: `build/app/outputs/flutter-apk/`
+- AAB: `build/app/outputs/bundle/playRelease/`
+- APK: `build/app/outputs/flutter-apk/app-sideload-release.apk`
 - IPA: `build/ios/ipa/`
 
 ### GitHub Actions
@@ -107,8 +107,9 @@ value for `ANDROID_KEYSTORE_BASE64`.
 
 For iOS, initialize a private signing repository with [Fastlane Match](https://docs.fastlane.tools/actions/match/)
 from an Apple-authenticated Mac. Import existing signing assets with `match import`
-or create them with `match appstore` if needed, using the app identifier
-`com.cardinalcarto.cardinal` and the correct Apple team. The workflow uses Match in
+or create them with `match appstore` if needed, for both app identifiers,
+`com.cardinalcarto.cardinal` and its widget extension `com.cardinalcarto.cardinal.GoActivity`,
+with the correct Apple team. The workflow uses Match in
 read-only mode and does not create or revoke certificates. It builds with temporary
 manual signing settings and restores the Xcode project afterward.
 

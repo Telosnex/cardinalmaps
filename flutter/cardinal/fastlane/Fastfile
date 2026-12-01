@@ -3,6 +3,11 @@ require 'tempfile'
 
 APP_ROOT = File.expand_path('..', __dir__)
 BUNDLE_ID = 'com.cardinalcarto.cardinal'
+# Each signed iOS target and its bundle ID; every one needs its own App Store profile.
+IOS_TARGETS = {
+  'Runner' => BUNDLE_ID,
+  'GoActivity' => "#{BUNDLE_ID}.GoActivity"
+}.freeze
 
 # Both platforms use Flutter so native Rust plugins and Dart assets are built
 # exactly as they are in a normal Flutter release.
@@ -38,16 +43,18 @@ def flutter_build(format, args)
 end
 
 platform :android do
-  desc 'Build a signed Play Store Android App Bundle'
+  # The store flavors are separate app IDs with separate RevenueCat apps (see
+  # android/app/build.gradle.kts): Play gets the play flavor, direct installs the sideload one.
+  desc 'Build a signed Play Store Android App Bundle (play flavor)'
   lane :release do |options|
     android_signing!
-    flutter_build('appbundle', release_args(options))
+    flutter_build('appbundle', release_args(options) + ['--flavor', 'play'])
   end
 
-  desc 'Build a signed Android APK for direct installation'
+  desc 'Build a signed Android APK for direct installation (sideload flavor)'
   lane :apk do |options|
     android_signing!
-    flutter_build('apk', release_args(options))
+    flutter_build('apk', release_args(options) + ['--flavor', 'sideload'])
   end
 end
 
@@ -57,23 +64,26 @@ platform :ios do
     args = release_args(options)
     if is_ci
       setup_ci
-      match(type: 'appstore', app_identifier: BUNDLE_ID, readonly: true)
-      profile = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING].fetch(BUNDLE_ID)
+      match(type: 'appstore', app_identifier: IOS_TARGETS.values, readonly: true)
+      mapping = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
+      profiles = IOS_TARGETS.values.to_h { |id| [id, mapping.fetch(id)] }
       team = ENV.fetch('APPLE_TEAM_ID')
       project = File.join(APP_ROOT, 'ios/Runner.xcodeproj')
       pbxproj = File.join(project, 'project.pbxproj')
       original = File.binread(pbxproj)
       begin
-        update_code_signing_settings(
-          path: project, use_automatic_signing: false, targets: ['Runner'],
-          build_configurations: ['Release'], team_id: team,
-          code_sign_identity: 'Apple Distribution', profile_name: profile
-        )
+        IOS_TARGETS.each do |target, id|
+          update_code_signing_settings(
+            path: project, use_automatic_signing: false, targets: [target],
+            build_configurations: ['Release'], team_id: team,
+            code_sign_identity: 'Apple Distribution', profile_name: profiles.fetch(id)
+          )
+        end
         require 'plist'
         Tempfile.create(['cardinal-export', '.plist']) do |file|
           file.write(Plist::Emit.dump({
             'method' => 'app-store-connect', 'signingStyle' => 'manual',
-            'teamID' => team, 'provisioningProfiles' => { BUNDLE_ID => profile },
+            'teamID' => team, 'provisioningProfiles' => profiles,
             'manageAppVersionAndBuildNumber' => false
           }))
           file.flush

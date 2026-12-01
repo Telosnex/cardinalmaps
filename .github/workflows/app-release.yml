@@ -68,12 +68,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cardinal-android-aab
-          path: flutter/cardinal/build/app/outputs/bundle/release/*.aab
+          path: flutter/cardinal/build/app/outputs/bundle/playRelease/*.aab
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: cardinal-android-apk
-          path: flutter/cardinal/build/app/outputs/flutter-apk/app-release.apk
+          path: flutter/cardinal/build/app/outputs/flutter-apk/app-sideload-release.apk
           if-no-files-found: error
       - name: Remove signing material
         if: always()
@@ -157,5 +157,5 @@ jobs:
             exit 1
           fi
           apk="release/cardinal-${RELEASE_TAG}.apk"
-          mv release/app-release.apk "$apk"
+          mv release/app-sideload-release.apk "$apk"
           gh release create "$RELEASE_TAG" "$apk" --verify-tag --generate-notes "${flags[@]}"
