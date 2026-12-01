@@ -152,15 +152,42 @@ abstract class TransitSource {
     required TransitAccess access,
     Future<void>? abort,
   });
+
+  /// Every departure of every route from the stop [query] names, in its span, which may
+  /// reach into the past, by departure: which vehicles left a stop around a moment,
+  /// read with the rules of getting to and from stops by [access]. With an alighting
+  /// stop, each that lets the rider off there says when it gets there
+  /// ([StopLineDeparture.arrival]). Throws as [plan] does: a stop that isn't there is a
+  /// [TransitPlanError] of kind `unknown_stop` (or `unknown_feed`).
+  Future<List<StopLineDeparture>> stopDepartures({
+    required StopDeparturesQuery query,
+    required TransitAccess access,
+    Future<void>? abort,
+  });
+
+  /// Journeys to [to] for a rider aboard the ride [ride] names, getting off and to the
+  /// destination by [access]: each starts with the rest of that ride, from the stop
+  /// its vehicle left last, and has no walk to it. Throws as [plan] does; a trip that
+  /// doesn't reach the next stop is a [TransitPlanError] of kind `unknown_trip`.
+  Future<TransitPlan> planFromRide({
+    required RideOrigin ride,
+    required LngLat to,
+    required TransitAccess access,
+    Future<void>? abort,
+  });
 }
 
 /// One of a ride's departures, by what the plan gave of the ride and of it: the feed
 /// of the ride's stops, its boarding and alighting stops, and the departure's run and
 /// when it leaves the boarding stop (which tells a frequency trip's runs apart).
+///
+/// Without an alighting stop, the leg rides on from the boarding stop to where its
+/// vehicle stops carrying riders: the trip's stops and line beyond where a rider was
+/// to get off.
 typedef RideQuery = ({
   String feed,
   String boardStopId,
-  String alightStopId,
+  String? alightStopId,
   String tripId,
   String startDate,
   DateTime departure,
@@ -170,7 +197,7 @@ typedef RideQuery = ({
 Map<String, Object?> rideRequest(RideQuery query, TransitAccess access) => {
   'feed': query.feed,
   'board_stop_id': query.boardStopId,
-  'alight_stop_id': query.alightStopId,
+  'alight_stop_id': ?query.alightStopId,
   'trip_id': query.tripId,
   'start_date': query.startDate,
   'departure': query.departure.millisecondsSinceEpoch ~/ 1000,
@@ -208,6 +235,60 @@ Map<String, Object?> departuresRequest(
   'departures_after': ?query.after,
   if (query.ready case final ready?)
     'ready': ready.millisecondsSinceEpoch ~/ 1000,
+  'mode': access.mode,
+};
+
+/// The departures from one stop, of the feed [feed], from [from] to [to] (both
+/// included, at most two hours apart), each saying whether it lets the rider off at
+/// [alightStopId], a later stop of the same feed, when that's given.
+typedef StopDeparturesQuery = ({
+  String feed,
+  String stopId,
+  DateTime from,
+  DateTime to,
+  String? alightStopId,
+});
+
+/// The router's request for [query], getting to and from stops by [access].
+Map<String, Object?> stopDeparturesRequest(
+  StopDeparturesQuery query,
+  TransitAccess access,
+) => {
+  'feed': query.feed,
+  'stop_id': query.stopId,
+  'from': query.from.millisecondsSinceEpoch ~/ 1000,
+  'to': query.to.millisecondsSinceEpoch ~/ 1000,
+  'alight_stop_id': ?query.alightStopId,
+  'mode': access.mode,
+};
+
+/// A ride a rider is aboard, to plan from: the run of a trip ([tripId] on its service
+/// day [startDate], of the feed [feed]), and the next stop its vehicle reaches, with
+/// when it reaches it, if known, which tells a loop's two visits apart.
+typedef RideOrigin = ({
+  String feed,
+  String tripId,
+  String startDate,
+  String nextStopId,
+  DateTime? nextStopArrival,
+});
+
+/// The router's request for journeys to [to] from [ride], getting off and on by
+/// [access].
+Map<String, Object?> rideOriginRequest(
+  RideOrigin ride,
+  LngLat to,
+  TransitAccess access,
+) => {
+  'from_ride': {
+    'feed': ride.feed,
+    'trip_id': ride.tripId,
+    'start_date': ride.startDate,
+    'next_stop_id': ride.nextStopId,
+    if (ride.nextStopArrival case final arrival?)
+      'next_stop_arrival': arrival.millisecondsSinceEpoch ~/ 1000,
+  },
+  'destination': {'lat': to.lat, 'lon': to.lon},
   'mode': access.mode,
 };
 
@@ -470,6 +551,46 @@ class OfflineTransitSource implements TransitSource {
   }
 
   @override
+  Future<TransitPlan> planFromRide({
+    required RideOrigin ride,
+    required LngLat to,
+    required TransitAccess access,
+    Future<void>? abort,
+  }) async {
+    final cancel = TransitCancel();
+    unawaited(abort?.then((_) => cancel.cancel()));
+    return abortable(_planFromRide(ride, to, access, cancel), abort);
+  }
+
+  Future<TransitPlan> _planFromRide(
+    RideOrigin ride,
+    LngLat to,
+    TransitAccess access,
+    TransitCancel cancel,
+  ) async {
+    final area = await needOfflineArea(_area);
+    if (!await area.covers(to.lat, to.lon)) throw const OutsideOfflineArea();
+    // Real-time messages are fetched while the timetables open, as for any plan.
+    final fetching = _realtime(area).fresh();
+    final opening = area.transit;
+    final feeds = await fetching;
+    await opening;
+    final request = utf8.encode(
+      jsonEncode(rideOriginRequest(ride, to, access)),
+    );
+    final watch = Stopwatch()..start();
+    final response = await area.useTransit(
+      (transit) => transit.plan(request: request, feeds: feeds, cancel: cancel),
+    );
+    debugPrint(
+      'cardinal-timing: transit plan from a ride ${access.mode} '
+      '${watch.elapsedMilliseconds} ms (${response.status}, '
+      '${feeds.length} new real-time messages)',
+    );
+    return TransitPlan.decode(transitAnswer(response));
+  }
+
+  @override
   Future<TransitLeg> ride({
     required RideQuery query,
     required TransitAccess access,
@@ -537,6 +658,46 @@ class OfflineTransitSource implements TransitSource {
     return RideDeparture.decodeLookup(
       departuresAnswer(response.status, response.body),
     );
+  }
+
+  @override
+  Future<List<StopLineDeparture>> stopDepartures({
+    required StopDeparturesQuery query,
+    required TransitAccess access,
+    Future<void>? abort,
+  }) async {
+    final cancel = TransitCancel();
+    unawaited(abort?.then((_) => cancel.cancel()));
+    return abortable(_stopDepartures(query, access, cancel), abort);
+  }
+
+  Future<List<StopLineDeparture>> _stopDepartures(
+    StopDeparturesQuery query,
+    TransitAccess access,
+    TransitCancel cancel,
+  ) async {
+    final area = await needOfflineArea(_area);
+    await area.transit;
+    // What has arrived since the last question, without waiting for more, as for a
+    // ride.
+    final feeds = _realtime(area).arrived().feeds;
+    final request = utf8.encode(
+      jsonEncode(stopDeparturesRequest(query, access)),
+    );
+    final watch = Stopwatch()..start();
+    final response = await area.useTransit(
+      (transit) => transit.stopDepartures(
+        request: request,
+        feeds: feeds,
+        cancel: cancel,
+      ),
+    );
+    debugPrint(
+      'cardinal-timing: transit stop departures ${access.mode} '
+      '${watch.elapsedMilliseconds} ms (${response.status}, '
+      '${feeds.length} new real-time messages)',
+    );
+    return StopLineDeparture.decodeLookup(transitAnswer(response));
   }
 }
 

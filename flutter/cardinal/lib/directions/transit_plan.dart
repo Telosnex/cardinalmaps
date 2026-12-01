@@ -771,6 +771,40 @@ class RideDeparture extends StopDeparture {
   final bool lastOfDay;
 }
 
+/// One departure of any route from a stop, as a lookup of a stop's departures
+/// (`POST /transit/stop_departures`) lists it: with its route, and, when the lookup
+/// named an alighting stop, whether it lets the rider off there, and when.
+class StopLineDeparture extends StopDeparture {
+  StopLineDeparture._(Map<String, Object?> json, List<LegAlert> alerts)
+    : route = json['route'] == null
+          ? null
+          : TransitRoute.fromJson(_map(json['route'])),
+      arrival = _optionalTime(json['arrival']),
+      scheduledArrival = _optionalTime(json['scheduled_arrival']),
+      super._(json, StopDeparture._indexed(json['alerts'], alerts));
+
+  /// The departures of a stop lookup's answer, in the order it lists them: by
+  /// departure, then service day and trip.
+  static List<StopLineDeparture> decodeLookup(List<int> body) {
+    final answer = _map(jsonDecode(utf8.decode(body)));
+    final alerts = [
+      for (final a in _list(answer['alerts'])) LegAlert.fromJson(_map(a)),
+    ];
+    return [
+      for (final d in _list(answer['departures']))
+        StopLineDeparture._(_map(d), alerts),
+    ];
+  }
+
+  /// The route it boards.
+  final TransitRoute? route;
+
+  /// When it reaches the alighting stop the lookup named; null when it doesn't let the
+  /// rider off there, or none was named.
+  final DateTime? arrival;
+  final DateTime? scheduledArrival;
+}
+
 /// A vehicle real-time data names: the one running a ride, or one on a route.
 class TransitVehicle {
   TransitVehicle.fromJson(Map<String, Object?> json)

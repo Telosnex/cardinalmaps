@@ -16,6 +16,10 @@
 /// | known | another chain takes it | known, not asked again |
 /// | known | a newer plan whose chain still takes it | fetching again, the leg it had standing in until the answer |
 /// | any | a new plan whose chain doesn't take it | not known |
+///
+/// Go mode follows a journey under way that no plan has any more, whose real-time data
+/// moves on all the same: it has the plan's own departures' legs fetched too ([own]),
+/// and each of its refreshes stands for a newer plan, so every leg is fetched again.
 library;
 
 import 'dart:async';
@@ -35,7 +39,7 @@ typedef DepartureLegKey = ({RideQuery query, TransitAccess access});
 typedef _Run = ({
   String feed,
   String boardStopId,
-  String alightStopId,
+  String? alightStopId,
   String tripId,
   String startDate,
   TransitAccess access,
@@ -51,33 +55,38 @@ _Run _runOf(DepartureLegKey key) => (
 );
 
 /// The departure [choice] takes, as the transit source looks it up, unless it's the
-/// plan's own or what's needed isn't known.
-RideQuery? rideQueryOf(RideChoice choice) {
+/// plan's own (but with [own]) or what's needed isn't known.
+RideQuery? rideQueryOf(RideChoice choice, {bool own = false}) {
+  if (!choice.made || (choice.suggested && !own)) return null;
   final departure = choice.departure;
-  if (departure == null || choice.suggested || !choice.made) return null;
   final ride = choice.ride;
   final feed = ride.boarding.stop.feed;
+  final tripId = departure?.tripId ?? ride.tripId;
   // The planner leaves out a departure's service day when it's the ride's own.
-  final startDate = departure.startDate ?? ride.startDate;
-  if (feed == null || startDate == null) return null;
+  final startDate = departure?.startDate ?? ride.startDate;
+  if (feed == null || tripId == null || startDate == null) return null;
   return (
     feed: feed,
     boardStopId: ride.boarding.stop.id,
     alightStopId: ride.alighting.stop.id,
-    tripId: departure.tripId,
+    tripId: tripId,
     startDate: startDate,
-    departure: departure.departure,
+    departure: departure?.departure ?? ride.departure,
   );
 }
 
 /// See the library's description.
 class DepartureLegs extends ChangeNotifier {
-  DepartureLegs(this._source);
+  DepartureLegs(this._source, {this.own = false});
 
   final TransitSource _source;
 
-  /// The plan the legs are of.
-  TransitPlan? _plan;
+  /// Whether the plan's own departures' legs are fetched too, as go mode has them
+  /// fetched for newer real-time data than the plan's.
+  final bool own;
+
+  /// What the legs are of: the plan, or go mode's refresh.
+  Object? _plan;
   final _legs = <DepartureLegKey, TransitLeg>{};
 
   /// The legs an older plan's chain took and this one's still does, each standing in
@@ -92,7 +101,7 @@ class DepartureLegs extends ChangeNotifier {
   /// The leg of the departure [choice] takes, of a plan made getting to stops by
   /// [access], if it's another than the plan's own and has been fetched.
   TransitLeg? legOf(RideChoice choice, TransitAccess access) {
-    final query = rideQueryOf(choice);
+    final query = rideQueryOf(choice, own: own);
     if (query == null) return null;
     final key = (query: query, access: access);
     return _legs[key] ?? _standIns[_runOf(key)];
@@ -103,14 +112,24 @@ class DepartureLegs extends ChangeNotifier {
   bool fetching(RideQuery query, TransitAccess access) =>
       _fetching.containsKey((query: query, access: access));
 
-  /// Fetches the leg of each departure [chain] takes but the plan's own, of [plan],
-  /// made getting to stops by [access], and stops fetching those it no longer takes.
-  /// A null [chain] takes none.
-  void follow(TransitPlan plan, ConnectionChain? chain, TransitAccess access) {
+  /// Fetches the leg of each departure [chain] takes but the plan's own (unless
+  /// [own]), of [plan], made getting to stops by [access], and stops fetching those it
+  /// no longer takes. A null [chain] takes none; with [rides], only those rides' (by
+  /// index) are taken.
+  ///
+  /// [plan] is told from the one before by identity: a plan, or each of go mode's
+  /// refreshes of a journey under way.
+  void follow(
+    Object plan,
+    ConnectionChain? chain,
+    TransitAccess access, {
+    Set<int>? rides,
+  }) {
     final wanted = <DepartureLegKey>{
-      for (final choice in chain?.rides ?? const <RideChoice>[])
-        if (rideQueryOf(choice) case final query?)
-          (query: query, access: access),
+      for (final (i, choice) in (chain?.rides ?? const <RideChoice>[]).indexed)
+        if (rides == null || rides.contains(i))
+          if (rideQueryOf(choice, own: own) case final query?)
+            (query: query, access: access),
     };
     if (!identical(plan, _plan)) {
       // Another plan's real-time data may have moved its departures: each is fetched

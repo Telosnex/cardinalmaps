@@ -21,6 +21,9 @@
 /// | asking | a newer plan without the journey is shown | dropped, its answer ignored; asking again for that plan |
 /// | looked up | a newer plan without the journey is shown | asking again, the list looked up standing in, rather than one the plan lends |
 /// | any | a plan has the journey again, or one of the departures taken; or the journey is closed | not asked for, nothing looked up: the plan's own lists are the journey's |
+///
+/// Go mode follows a journey no plan has once it's under way: each of its refreshes is
+/// asked for as a newer plan without the journey is, for the rides still ahead.
 library;
 
 import 'dart:async';
@@ -76,8 +79,8 @@ class DepartureLists extends ChangeNotifier {
   /// Whether the source has said it can't be asked.
   bool get unsupported => _unsupported[_source] ?? false;
 
-  /// The plan the rides were last asked for under.
-  TransitPlan? _plan;
+  /// The plan the rides were last asked for under, or go mode's refresh.
+  Object? _plan;
 
   /// Each ride's list as last looked up, by its index among the journey's rides, as
   /// the source gave it: every departure saying its own route, headsign and day.
@@ -98,20 +101,24 @@ class DepartureLists extends ChangeNotifier {
   @visibleForTesting
   bool asking(int ride) => _asking.containsKey(ride);
 
-  /// Asks for the departures of each of [chain]'s rides, of a journey [plan] hasn't,
-  /// made getting to stops by [access], as the clock has it at [now]: once for each
-  /// plan, giving up on what an older one was asked.
+  /// Asks for the departures of each of [chain]'s rides (or with [rides], of those, by
+  /// index), of a journey [plan] hasn't, made getting to stops by [access], as the
+  /// clock has it at [now]: once for each plan, giving up on what an older one was
+  /// asked. [plan] is told from the one before by identity: a plan, or each of go
+  /// mode's refreshes of a journey under way.
   void ask(
-    TransitPlan plan,
+    Object plan,
     ConnectionChain chain,
     TransitAccess access,
-    DateTime now,
-  ) {
+    DateTime now, {
+    Set<int>? rides,
+  }) {
     if (identical(plan, _plan)) return;
     _plan = plan;
     _giveUp();
     if (unsupported) return;
     for (final (i, choice) in chain.rides.indexed) {
+      if (rides != null && !rides.contains(i)) continue;
       final query = departuresQueryOf(choice, now: now);
       if (query != null) unawaited(_ask(i, query, access));
     }
