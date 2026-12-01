@@ -28,7 +28,8 @@ const ERROR_BODY: usize = 512;
 /// A failure to write an object.
 #[derive(Debug, Error)]
 pub enum StoreError {
-    /// The request didn't complete (connection, TLS, timeout).
+    /// The request didn't complete (connection, TLS, timeout). Without its URL: a presigned
+    /// URL carries the request's signature, which must not reach a log.
     #[error("send the part to object storage: {0}")]
     Request(#[source] reqwest::Error),
     /// The store refused the object.
@@ -132,13 +133,23 @@ impl ObjectStore for S3Store {
             .body(body)
             .send()
             .await
-            .map_err(StoreError::Request)?;
+            .map_err(|e| StoreError::Request(e.without_url()))?;
         let status = response.status();
         if status.is_success() {
             return Ok(());
         }
-        // The body of an S3 error names its code; keep the start of it for the log.
-        let mut body = response.text().await.unwrap_or_default();
+        // The body of an S3 error names its code; keep the start of it for the log, reading no
+        // more than that of a body that may be any size.
+        let mut response = response;
+        let mut kept = Vec::with_capacity(ERROR_BODY);
+        while kept.len() < ERROR_BODY {
+            let Ok(Some(chunk)) = response.chunk().await else {
+                break;
+            };
+            let take = chunk.len().min(ERROR_BODY - kept.len());
+            kept.extend_from_slice(&chunk[..take]);
+        }
+        let mut body = String::from_utf8_lossy(&kept).into_owned();
         if body.len() > ERROR_BODY {
             let mut end = ERROR_BODY;
             while !body.is_char_boundary(end) {
@@ -226,6 +237,11 @@ mod tests {
 
     /// An S3 server on a local port that records requests and answers with `status`.
     async fn fake_s3(status: StatusCode) -> (Url, Seen) {
+        fake_s3_answering(status, "<Error><Code>SlowDown</Code></Error>".into()).await
+    }
+
+    /// An S3 server on a local port that records requests and answers with `status` and `body`.
+    async fn fake_s3_answering(status: StatusCode, answer: String) -> (Url, Seen) {
         let seen: Seen = Arc::default();
         let app = Router::new()
             .route(
@@ -236,20 +252,23 @@ mod tests {
                           Path(path): Path<String>,
                           RawQuery(query): RawQuery,
                           headers: HeaderMap,
-                          body: Bytes| async move {
-                        let content_type = headers
-                            .get("content-type")
-                            .and_then(|v| v.to_str().ok())
-                            .unwrap_or_default()
-                            .to_owned();
-                        lock(&seen).push((
-                            method,
-                            path,
-                            query.unwrap_or_default(),
-                            content_type,
-                            body.to_vec(),
-                        ));
-                        (status, "<Error><Code>SlowDown</Code></Error>")
+                          body: Bytes| {
+                        let answer = answer.clone();
+                        async move {
+                            let content_type = headers
+                                .get("content-type")
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or_default()
+                                .to_owned();
+                            lock(&seen).push((
+                                method,
+                                path,
+                                query.unwrap_or_default(),
+                                content_type,
+                                body.to_vec(),
+                            ));
+                            (status, answer)
+                        }
                     },
                 ),
             )
@@ -335,6 +354,35 @@ mod tests {
             .await
             .expect_err("no server");
         assert!(matches!(err, StoreError::Request(_)), "{err}");
+        // Neither the URL nor its signature reaches the error, however it's printed.
+        let mut printed = vec![err.to_string(), format!("{err:?}")];
+        let mut source = std::error::Error::source(&err);
+        while let Some(e) = source {
+            printed.extend([e.to_string(), format!("{e:?}")]);
+            source = e.source();
+        }
+        let printed = printed.join(" ");
+        assert!(!printed.contains("X-Amz"), "{printed}");
+        assert!(!printed.contains("example-bucket"), "{printed}");
+    }
+
+    #[tokio::test]
+    async fn a_long_refusal_keeps_only_the_start_of_its_body() {
+        // An error page of 8 MiB: only the start is read and kept.
+        let answer = format!(
+            "<Error><Code>SlowDown</Code></Error>{}",
+            "x".repeat(8 << 20)
+        );
+        let (endpoint, _) = fake_s3_answering(StatusCode::SERVICE_UNAVAILABLE, answer).await;
+        let err = store(endpoint)
+            .put(&key(), b"PAR1".to_vec())
+            .await
+            .expect_err("refused");
+        let StoreError::Status { body, .. } = err else {
+            panic!("{err}");
+        };
+        assert!(body.starts_with("<Error><Code>SlowDown</Code>"), "{body}");
+        assert_eq!(body.len(), ERROR_BODY);
     }
 
     #[tokio::test]
