@@ -74,7 +74,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1272764188;
+  int get rustContentHash => -589005348;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -303,14 +303,11 @@ abstract class RustLibApi extends BaseApi {
     required int utcOffsetSeconds,
   });
 
-  void crateApiTraceReportTraceMeasurementPassWaypoint({
-    required TraceMeasurement that,
-  });
-
   TraceMeasurement crateApiTraceReportTraceMeasurementStart({
     required String routingRelease,
     required String cacheDir,
     required PlatformInt64 startedMs,
+    required NavigableRoute route,
   });
 
   void crateApiTransitTransitCancelCancel({required TransitCancel that});
@@ -1965,41 +1962,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  void crateApiTraceReportTraceMeasurementPassWaypoint({
-    required TraceMeasurement that,
-  }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-            that,
-            serializer,
-          );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
-          decodeErrorData: null,
-        ),
-        constMeta: kCrateApiTraceReportTraceMeasurementPassWaypointConstMeta,
-        argValues: [that],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiTraceReportTraceMeasurementPassWaypointConstMeta =>
-      const TaskConstMeta(
-        debugName: "TraceMeasurement_pass_waypoint",
-        argNames: ["that"],
-      );
-
-  @override
   TraceMeasurement crateApiTraceReportTraceMeasurementStart({
     required String routingRelease,
     required String cacheDir,
     required PlatformInt64 startedMs,
+    required NavigableRoute route,
   }) {
     return handler.executeSync(
       SyncTask(
@@ -2008,7 +1975,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(routingRelease, serializer);
           sse_encode_String(cacheDir, serializer);
           sse_encode_i_64(startedMs, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigableRoute(
+            route,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2016,7 +1987,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_trace_report_error,
         ),
         constMeta: kCrateApiTraceReportTraceMeasurementStartConstMeta,
-        argValues: [routingRelease, cacheDir, startedMs],
+        argValues: [routingRelease, cacheDir, startedMs, route],
         apiImpl: this,
       ),
     );
@@ -2025,7 +1996,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiTraceReportTraceMeasurementStartConstMeta =>
       const TaskConstMeta(
         debugName: "TraceMeasurement_start",
-        argNames: ["routingRelease", "cacheDir", "startedMs"],
+        argNames: ["routingRelease", "cacheDir", "startedMs", "route"],
       );
 
   @override
@@ -2038,7 +2009,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2066,7 +2037,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 44,
             port: port_,
           );
         },
@@ -2091,7 +2062,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 45)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2114,7 +2085,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_i_64,
@@ -2136,7 +2107,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_i_64,
@@ -2158,7 +2129,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_i_64,
@@ -2194,7 +2165,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 49,
             port: port_,
           );
         },
@@ -2225,7 +2196,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 50,
             port: port_,
           );
         },
@@ -2253,7 +2224,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 51,
             port: port_,
           );
         },
@@ -2289,7 +2260,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 53,
+            funcId: 52,
             port: port_,
           );
         },
@@ -3354,8 +3325,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NavUpdate dco_decode_nav_update(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return NavUpdate(
       status: dco_decode_trip_status(arr[0]),
       location: dco_decode_opt_box_autoadd_nav_location(arr[1]),
@@ -3374,7 +3345,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ),
       progress: dco_decode_opt_box_autoadd_nav_progress(arr[11]),
       speedLimit: dco_decode_nav_speed_limit(arr[12]),
-      stopsPassed: dco_decode_u_32(arr[13]),
     );
   }
 
@@ -5062,7 +5032,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_decode_opt_box_autoadd_nav_spoken_instruction(deserializer);
     var var_progress = sse_decode_opt_box_autoadd_nav_progress(deserializer);
     var var_speedLimit = sse_decode_nav_speed_limit(deserializer);
-    var var_stopsPassed = sse_decode_u_32(deserializer);
     return NavUpdate(
       status: var_status,
       location: var_location,
@@ -5077,7 +5046,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       spokenInstruction: var_spokenInstruction,
       progress: var_progress,
       speedLimit: var_speedLimit,
-      stopsPassed: var_stopsPassed,
     );
   }
 
@@ -6807,7 +6775,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     sse_encode_opt_box_autoadd_nav_progress(self.progress, serializer);
     sse_encode_nav_speed_limit(self.speedLimit, serializer);
-    sse_encode_u_32(self.stopsPassed, serializer);
   }
 
   @protected
@@ -7829,11 +7796,6 @@ class TraceMeasurementImpl extends RustOpaque implements TraceMeasurement {
     fixes: fixes,
     utcOffsetSeconds: utcOffsetSeconds,
   );
-
-  /// Notes that the trip passed one of its stops (not its destination), so the driving
-  /// either side of it is left out.
-  void passWaypoint() => RustLib.instance.api
-      .crateApiTraceReportTraceMeasurementPassWaypoint(that: this);
 }
 
 @sealed

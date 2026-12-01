@@ -30,20 +30,18 @@ abstract class DriveMeasurement {
   /// be matched. Never throws.
   Future<MatchedPosition?> match(List<NavLocation> fixes);
 
-  /// The trip passed one of its stops (not its destination): the driving either side of
-  /// it is left out.
-  void passStop();
-
   /// Ends the session and uploads what it measured, if anything. Nothing else may be
   /// called after. Never throws.
   Future<void> finish();
 }
 
-/// Starts measuring a driving session that started at [started]; null if it isn't to be
-/// measured. Fixes from before [started] (free drive's, still in the match window) aren't
-/// measured.
+/// Starts measuring a driving session of [route] that started at [started]; null if it
+/// isn't to be measured. Fixes from before [started] (free drive's, still in the match
+/// window) aren't measured, and no road near one of [route]'s stops or ends counts,
+/// whenever navigation says it passed them: [route] is the one the trip started with.
 typedef DriveMeasurementStarter = Future<DriveMeasurement?> Function(
   DateTime started,
+  NavigableRoute route,
 );
 
 /// Whether offline mode has been on at any moment since this was made, from its
@@ -86,7 +84,10 @@ class OfflineDriveMeasurements {
   /// A [DriveMeasurementStarter]: a session's measurement, or null without an upload URL,
   /// in offline mode (or if it was on while starting), or without an offline area to
   /// measure on.
-  Future<DriveMeasurement?> start(DateTime started) async {
+  Future<DriveMeasurement?> start(
+    DateTime started,
+    NavigableRoute route,
+  ) async {
     if (!_uploads.enabled) return null;
     final offline = OfflineSince(_offline);
     TraceMeasurement? measurement;
@@ -105,6 +106,7 @@ class OfflineDriveMeasurements {
         routingRelease: area.routingRelease,
         cacheDir: await _cacheDirectory(),
         startedMs: started.millisecondsSinceEpoch,
+        route: route,
       );
       if (offline.seen) {
         measurement.dispose();
@@ -177,9 +179,6 @@ class _RustDriveMeasurement implements DriveMeasurement {
       return null;
     }
   }
-
-  @override
-  void passStop() => _measurement?.passWaypoint();
 
   void _stop() {
     final measurement = _measurement;

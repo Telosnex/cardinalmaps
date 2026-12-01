@@ -21,7 +21,7 @@ use ferrostar::deviation_detection::{
 use ferrostar::models::{
     CourseOverGround, DrivingSide, LaneInfo, ManeuverModifier as FerrostarModifier,
     ManeuverType as FerrostarManeuverType, Route, RouteStep, Speed, SpokenInstruction,
-    UserLocation, VisualInstruction, VisualInstructionContent, WaypointKind,
+    UserLocation, VisualInstruction, VisualInstructionContent,
 };
 use ferrostar::navigation_controller::models::{
     CourseFiltering, NavState, NavigationControllerConfig, TripState, WaypointAdvanceMode,
@@ -1033,9 +1033,6 @@ pub struct NavUpdate {
     /// The speed limit on the stretch of the route at the snapped location; unknown
     /// unless navigating.
     pub speed_limit: NavSpeedLimit,
-    /// How many of the trip's stops (waypoints where it stops, not its destination) have
-    /// been passed since the session started, new routes included.
-    pub stops_passed: u32,
 }
 
 /// A trip along one route: Ferrostar's controller, and the state it threads through fixes.
@@ -1045,8 +1042,6 @@ struct Trip {
     /// [`step_starts`] of the route.
     step_starts: Vec<usize>,
     state: NavState,
-    /// How many stops the trip had yet to pass at its last update while navigating.
-    stops_left: usize,
 }
 
 impl Trip {
@@ -1059,65 +1054,47 @@ impl Trip {
         let route = route.route.clone();
         let navigator = create_navigator(route.clone(), mode.config(fed), false);
         let state = navigator.get_initial_state(location.into());
-        let mut trip = Self {
+        Self {
             navigator,
             step_starts: step_starts(&route),
             route,
             state,
-            stops_left: 0,
-        };
-        trip.stops_left = trip.update_and_stops().1.unwrap_or(0);
-        trip
+        }
     }
 
     fn update(&self) -> NavUpdate {
-        self.update_and_stops().0
-    }
-
-    /// The trip's update, and while navigating, how many stops (waypoints of kind break,
-    /// not the destination) it has yet to pass: from one look at Ferrostar's state, which
-    /// is a copy of the remaining route.
-    fn update_and_stops(&self) -> (NavUpdate, Option<usize>) {
         let last_point = self.route.geometry.len().saturating_sub(1) as u32;
         match self.state.trip_state() {
-            TripState::Idle { user_location } => (
-                NavUpdate {
-                    status: TripStatus::Idle,
-                    location: user_location.map(Into::into),
-                    effective_location: user_location.map(Into::into),
-                    matched: false,
-                    snapped_location: None,
-                    step_index: 0,
-                    geometry_index: 0,
-                    deviation: NavDeviation::OnRoute,
-                    deviation_meters: 0.0,
-                    visual_instruction: None,
-                    spoken_instruction: None,
-                    progress: None,
-                    speed_limit: NavSpeedLimit::UNKNOWN,
-                    stops_passed: 0,
-                },
-                None,
-            ),
-            TripState::Complete { user_location, .. } => (
-                NavUpdate {
-                    status: TripStatus::Complete,
-                    location: Some(user_location.into()),
-                    effective_location: Some(user_location.into()),
-                    matched: false,
-                    snapped_location: None,
-                    step_index: self.route.steps.len() as u32,
-                    geometry_index: last_point,
-                    deviation: NavDeviation::OnRoute,
-                    deviation_meters: 0.0,
-                    visual_instruction: None,
-                    spoken_instruction: None,
-                    progress: None,
-                    speed_limit: NavSpeedLimit::UNKNOWN,
-                    stops_passed: 0,
-                },
-                None,
-            ),
+            TripState::Idle { user_location } => NavUpdate {
+                status: TripStatus::Idle,
+                location: user_location.map(Into::into),
+                effective_location: user_location.map(Into::into),
+                matched: false,
+                snapped_location: None,
+                step_index: 0,
+                geometry_index: 0,
+                deviation: NavDeviation::OnRoute,
+                deviation_meters: 0.0,
+                visual_instruction: None,
+                spoken_instruction: None,
+                progress: None,
+                speed_limit: NavSpeedLimit::UNKNOWN,
+            },
+            TripState::Complete { user_location, .. } => NavUpdate {
+                status: TripStatus::Complete,
+                location: Some(user_location.into()),
+                effective_location: Some(user_location.into()),
+                matched: false,
+                snapped_location: None,
+                step_index: self.route.steps.len() as u32,
+                geometry_index: last_point,
+                deviation: NavDeviation::OnRoute,
+                deviation_meters: 0.0,
+                visual_instruction: None,
+                spoken_instruction: None,
+                progress: None,
+                speed_limit: NavSpeedLimit::UNKNOWN,
+            },
             TripState::Navigating {
                 current_step_geometry_index,
                 user_location,
@@ -1128,18 +1105,8 @@ impl Trip {
                 visual_instruction,
                 spoken_instruction,
                 annotation_json,
-                remaining_waypoints,
                 ..
             } => {
-                let stops_left =
-                    remaining_waypoints
-                        .split_last()
-                        .map_or(0, |(_destination, stops)| {
-                            stops
-                                .iter()
-                                .filter(|w| w.kind == WaypointKind::Break)
-                                .count()
-                        });
                 let step_index = self.route.steps.len() - remaining_steps.len();
                 let geometry_index = (self.step_starts[step_index]
                     + current_step_geometry_index.unwrap_or(0) as usize)
@@ -1159,30 +1126,26 @@ impl Trip {
                             },
                     } => (NavDeviation::OffRoute, deviation_from_route_line),
                 };
-                (
-                    NavUpdate {
-                        status: TripStatus::Navigating,
-                        location: Some(user_location.into()),
-                        effective_location: Some(user_location.into()),
-                        matched: false,
-                        snapped_location: Some(snapped_user_location.into()),
-                        step_index: step_index as u32,
-                        geometry_index: geometry_index as u32,
-                        deviation,
-                        deviation_meters,
-                        visual_instruction: visual_instruction.map(Into::into),
-                        spoken_instruction: spoken_instruction.map(Into::into),
-                        progress: Some(NavProgress {
-                            distance_to_next_maneuver: progress.distance_to_next_maneuver,
-                            duration_to_next_maneuver: progress.duration_to_next_maneuver,
-                            distance_remaining: progress.distance_remaining,
-                            duration_remaining: progress.duration_remaining,
-                        }),
-                        speed_limit: NavSpeedLimit::from_annotation(annotation_json.as_deref()),
-                        stops_passed: 0,
-                    },
-                    Some(stops_left),
-                )
+                NavUpdate {
+                    status: TripStatus::Navigating,
+                    location: Some(user_location.into()),
+                    effective_location: Some(user_location.into()),
+                    matched: false,
+                    snapped_location: Some(snapped_user_location.into()),
+                    step_index: step_index as u32,
+                    geometry_index: geometry_index as u32,
+                    deviation,
+                    deviation_meters,
+                    visual_instruction: visual_instruction.map(Into::into),
+                    spoken_instruction: spoken_instruction.map(Into::into),
+                    progress: Some(NavProgress {
+                        distance_to_next_maneuver: progress.distance_to_next_maneuver,
+                        duration_to_next_maneuver: progress.duration_to_next_maneuver,
+                        distance_remaining: progress.distance_remaining,
+                        duration_remaining: progress.duration_remaining,
+                    }),
+                    speed_limit: NavSpeedLimit::from_annotation(annotation_json.as_deref()),
+                }
             }
         }
     }
@@ -1202,8 +1165,6 @@ pub struct NavigationSession {
     /// What the trip's deviation detector looks up, shared with every trip of the session.
     fed: Arc<FedLocations>,
     selection: MatchSelection,
-    /// The stops passed, over every trip of the session ([`NavUpdate::stops_passed`]).
-    stops_passed: u32,
     /// The latest fix, as it came.
     raw: NavLocation,
     /// Where navigation put you for it, and whether that's its match.
@@ -1227,7 +1188,6 @@ impl NavigationSession {
             trip: Trip::new(route, mode, location, fed.clone()),
             fed,
             selection: MatchSelection::default(),
-            stops_passed: 0,
             raw: location,
             effective: location,
             matched: false,
@@ -1240,30 +1200,7 @@ impl NavigationSession {
             location: Some(self.raw),
             effective_location: Some(self.effective),
             matched: self.matched,
-            stops_passed: self.stops_passed,
             ..self.trip.update()
-        }
-    }
-
-    /// Moves the trip on to `state`, counting the stops it passed, and gives its update.
-    ///
-    /// A stop is passed when it leaves the trip's stops left while the trip is still under
-    /// way; those left as the trip completes aren't counted, since a trip can complete
-    /// without reaching every stop (skipping to the end, say).
-    fn moved(&mut self, state: NavState) -> NavUpdate {
-        self.trip.state = state;
-        let (update, stops_left) = self.trip.update_and_stops();
-        if let Some(left) = stops_left {
-            let passed = self.trip.stops_left.saturating_sub(left);
-            self.stops_passed = self.stops_passed.saturating_add(passed as u32);
-            self.trip.stops_left = left;
-        }
-        NavUpdate {
-            location: Some(self.raw),
-            effective_location: Some(self.effective),
-            matched: self.matched,
-            stops_passed: self.stops_passed,
-            ..update
         }
     }
 
@@ -1301,21 +1238,19 @@ impl NavigationSession {
         self.raw = location;
         self.effective = effective;
         self.matched = is_matched;
-        let trip = &self.trip;
-        let state = trip
+        let trip = &mut self.trip;
+        trip.state = trip
             .navigator
             .update_user_location(effective.into(), trip.state.clone());
-        self.moved(state)
+        self.update()
     }
 
     /// Skips to the next step, or finishes the trip from the last, whatever the fixes say:
     /// for when they can't be trusted, as in a tunnel.
     pub fn advance(&mut self) -> NavUpdate {
-        let state = self
-            .trip
-            .navigator
-            .advance_to_next_step(self.trip.state.clone());
-        self.moved(state)
+        let trip = &mut self.trip;
+        trip.state = trip.navigator.advance_to_next_step(trip.state.clone());
+        self.update()
     }
 
     /// Where a new route would start from now: the latest fix's matched position, with the
@@ -1781,44 +1716,6 @@ mod tests {
         }
         assert_eq!(session.current().status, TripStatus::Complete);
         assert!(session.reroute_request(&adapter).is_err());
-    }
-
-    #[test]
-    fn stops_passed_are_counted_but_via_points_and_the_destination_are_not() {
-        // A via point is no stop.
-        let via = capture("ferrostar_auto_via", "auto");
-        let updates = simulate(&via, NavigationMode::Driving);
-        assert!(updates.iter().all(|u| u.stops_passed == 0));
-        assert_eq!(updates.last().unwrap().status, TripStatus::Complete);
-
-        // The same route stopping there: one stop passed, once, and not the destination.
-        let mut stop = via.clone();
-        stop.route.waypoints[1].kind = WaypointKind::Break;
-        let updates = simulate(&stop, NavigationMode::Driving);
-        let passed: Vec<u32> = updates.iter().map(|u| u.stops_passed).collect();
-        let first = passed.iter().position(|p| *p == 1).unwrap();
-        assert!(passed[..first].iter().all(|p| *p == 0));
-        assert!(passed[first..].iter().all(|p| *p == 1), "{passed:?}");
-        assert_eq!(updates.last().unwrap().status, TripStatus::Complete);
-        // It was passed near the stop.
-        let at = stop.route.waypoints[1].coordinate;
-        let where_passed = updates[first].location.unwrap();
-        assert!(
-            meters_between(where_passed.lat, where_passed.lng, at.lat, at.lng) < 50.0,
-            "{where_passed:?} for {at:?}"
-        );
-
-        // A new route keeps the count, as the session's.
-        let mut simulation =
-            LocationSimulation::new(&stop, Some(5.0), SimulationBias::None, 0.0).unwrap();
-        let mut session =
-            NavigationSession::start(&stop, NavigationMode::Driving, simulation.current());
-        while session.current().stops_passed == 0 {
-            session.update_location(simulation.advance(), None);
-        }
-        let update = session.replace_route(&via, simulation.advance());
-        assert_eq!(update.stops_passed, 1);
-        assert_eq!(session.current().stops_passed, 1);
     }
 
     #[test]

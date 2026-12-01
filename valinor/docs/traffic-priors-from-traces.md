@@ -174,10 +174,14 @@ Also built: the measurement on the phone (`crates/routing_flutter`'s `trace` mod
   so a position wandering while the car stands adds no distance.
 - **Fixes from before the session** (free drive's, still in the match window) help the match
   but aren't measured.
-- **Trims** are measured in distance driven.
+- **Trims** at the start and end are measured in distance driven.
   Across a break the phone takes the straight line, which is never more than was driven.
   An edge only partly inside a trim is dropped whole.
-- **Stops along the trip** are waypoints of kind break. Navigation counts them as it passes them.
+- **Stops along the trip** are the waypoints of the route the trip started with, its ends included.
+  No edge any part of which is within 300 m of one, in a straight line, counts:
+  at least 300 m driven either side, and more on a winding road.
+  This doesn't wait for navigation to say a stop was passed,
+  which comes late or not at all for a stop a reroute passes through mid-step.
 - **The hour** is the phone's local time when the car entered the edge,
   in the time zone the phone was in at that fix.
 - **Cells** are chosen at the end of the session, from counts the phone makes of its own tiles.

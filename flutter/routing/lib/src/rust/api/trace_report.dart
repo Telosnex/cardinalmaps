@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'directions.dart';
 import 'matching.dart';
 import 'navigation.dart';
 
@@ -49,24 +50,25 @@ abstract class TraceMeasurement implements RustOpaqueInterface {
     required int utcOffsetSeconds,
   });
 
-  /// Notes that the trip passed one of its stops (not its destination), so the driving
-  /// either side of it is left out.
-  void passWaypoint();
-
-  /// Starts measuring a session on the tiles of `routing_release` (its name, as in
-  /// `routing/<name>/`), caching coverage under `cache_dir`. The session started at
+  /// Starts measuring a session of `route` on the tiles of `routing_release` (its name, as
+  /// in `routing/<name>/`), caching coverage under `cache_dir`. The session started at
   /// `started_ms` (milliseconds since the epoch): fixes from before then, such as free
-  /// drive's still in navigation's window, are matched with but not measured.
+  /// drive's still in navigation's window, are matched with but not measured. No road near
+  /// one of the route's waypoints counts (see `trace::measure`, "Stops"), whatever
+  /// navigation later says of them: give the route the trip started with, not a reroute,
+  /// whose first waypoint is wherever the car was.
   ///
   /// Fails if `routing_release` isn't a release's name.
   static TraceMeasurement start({
     required String routingRelease,
     required String cacheDir,
     required PlatformInt64 startedMs,
+    required NavigableRoute route,
   }) => RustLib.instance.api.crateApiTraceReportTraceMeasurementStart(
     routingRelease: routingRelease,
     cacheDir: cacheDir,
     startedMs: startedMs,
+    route: route,
   );
 }
 

@@ -992,18 +992,13 @@ void main() {
       }, measurements: measurements);
     });
 
-    test('each stop passed is passed on', () {
+    test('the measurement is of the route the trip started with', () {
       final measurements = measuring();
       fakeAsync((async, h) {
         h.onRoute(async);
-        final m = measurements.last;
-        h.session.next = fakeUpdate(stopsPassed: 1);
         h.fix(async);
-        h.fix(async);
-        expect(m.stops, 1);
-        h.session.next = fakeUpdate(stopsPassed: 3);
-        h.fix(async);
-        expect(m.stops, 3);
+        // Its stops are trimmed by where they are, from this route.
+        expect(measurements.routes.single, same(h.route.navigable));
       }, measurements: measurements);
     });
 

@@ -15,7 +15,7 @@
 //! | State | What it holds |
 //! |---|---|
 //! | Unanchored | No fix to measure from: at the start, and after a break. |
-//! | Partway | The last fix, on an edge the car was already on when it was anchored there (or that a long standstill or a waypoint spoiled). The edge can't count. |
+//! | Partway | The last fix, on an edge the car was already on when it was anchored there (or that a long standstill spoiled). The edge can't count. |
 //! | Whole | The last fix, on an edge the car entered at a seen moment. |
 //!
 //! # Transitions
@@ -27,23 +27,33 @@
 //! | Partway or Whole | the same | A step along the same edge. |
 //! | Partway or Whole | Whole | A step onto a later edge: the edge left is completed, and so is each edge the step crossed whole. |
 //! | Whole | Partway | The car stood still on the edge for over [`STANDSTILL_SECONDS`], without creeping [`CREEP_METRES`]. |
-//! | Whole | Partway | A waypoint is passed ([`Measurement::pass_waypoint`]). |
 //! | Partway or Whole | Unanchored, then Partway if the fix is confident | A break: the fix isn't confident; the path between it and the last is broken; the last fix's match moved to another edge (the matcher changed its mind); fix times didn't go forward; or a gap (see "Gaps") is too long or its path in doubt. |
 //! | any | (done) | [`Measurement::finish`]. |
 //!
 //! A completed edge *counts* if it is whole, its road class is reported
 //! ([`valinor_trace_report::reportable_class`]), it has a default speed, and it starts at least
-//! [`TRIM_METRES`] after the session's start (or the last waypoint). It then waits as
+//! [`TRIM_METRES`] after the session's start, and no part of it is within [`TRIM_METRES`] of
+//! one of the trip's stops (see "Stops"). It then waits as
 //! *pending* until the car has driven [`TRIM_METRES`] past its end, and only then is counted
 //! for good:
 //!
 //! | Pending edge | Becomes | When |
 //! |---|---|---|
 //! | pending | counted | The car is [`TRIM_METRES`] past its end. |
-//! | pending | dropped | A later window's path doesn't hold it (the matcher changed its mind about it), a waypoint is passed, or the session finishes. |
+//! | pending | dropped | A later window's path doesn't hold it (the matcher changed its mind about it), or the session finishes. |
 //!
-//! So the first and last [`TRIM_METRES`] of a session, and as much either side of each waypoint,
+//! So the first and last [`TRIM_METRES`] of a session, and as much around each stop,
 //! are left out, and an edge only partly within them is left out whole.
+//!
+//! # Stops
+//!
+//! The trip's stops are given when the session starts, and an edge counts only if no part
+//! of its shape is within [`TRIM_METRES`] of one, in a straight line, which leaves out at
+//! least as much as [`TRIM_METRES`] driven either side, and more on a winding road.
+//! This doesn't wait for navigation to say a stop was passed: navigation says so late, or
+//! not at all, for a stop the route passes through mid-step (one left after a reroute), and
+//! the edges before the stop would by then have counted. An edge whose distance can't be
+//! read doesn't count.
 //!
 //! # Confidence
 //!
@@ -100,8 +110,9 @@ use std::collections::VecDeque;
 use valhalla_graphtile::GraphId;
 use valinor_trace_report::{Control, HourOfWeek, Movement, RoadClass};
 
-/// How far from the session's start, its end, and each waypoint edges are left out, in metres
-/// driven. Provisional ("The start, the end, and waypoints are left out").
+/// How far from the session's start and end, in metres driven, and from each stop, in a
+/// straight line, edges are left out. Provisional ("The start, the end, and waypoints are
+/// left out").
 pub(crate) const TRIM_METRES: f64 = 300.0;
 
 /// How long the car may stand still on an edge before the edge is left out, in seconds.
@@ -260,8 +271,11 @@ pub(crate) struct Measurement {
     last_seen: Option<NavLocation>,
     anchor: Option<Anchor>,
     /// Edges starting before this odometer reading don't count: [`TRIM_METRES`] after the
-    /// start or the last waypoint.
+    /// start.
     counting_from: f64,
+    /// The trip's stops, as (longitude, latitude): no edge within [`TRIM_METRES`] of one
+    /// counts.
+    stops: Vec<(f64, f64)>,
     /// The odometer at the last break, since which driving was unbroken.
     continuous_from: f64,
     pending: VecDeque<Pending>,
@@ -284,6 +298,7 @@ impl Default for Measurement {
             last_seen: None,
             anchor: None,
             counting_from: TRIM_METRES,
+            stops: Vec::new(),
             continuous_from: 0.0,
             pending: VecDeque::new(),
             slices: VecDeque::new(),
@@ -313,11 +328,12 @@ fn ms(fix: &NavLocation) -> f64 {
 
 impl Measurement {
     /// The measurement of a session that started at `started_ms` (milliseconds since the
-    /// epoch): fixes before then aren't measured, nor driven for the trims, though they may
-    /// be in the window navigation matches with.
-    pub(crate) fn new(started_ms: i64) -> Self {
+    /// epoch), of a trip to `stops` (longitude, latitude): fixes before then aren't measured,
+    /// nor driven for the trims, though they may be in the window navigation matches with.
+    pub(crate) fn new(started_ms: i64, stops: Vec<(f64, f64)>) -> Self {
         Self {
             started_ms,
+            stops,
             ..Self::default()
         }
     }
@@ -445,17 +461,6 @@ impl Measurement {
         }
         self.last_seen = Some(*newest);
         self.release();
-    }
-
-    /// Notes that the car passed a waypoint: the edges before it within [`TRIM_METRES`] are
-    /// dropped, those after it count only from [`TRIM_METRES`] on, and the edge the car is on
-    /// can't count.
-    pub(crate) fn pass_waypoint(&mut self) {
-        self.pending.clear();
-        self.counting_from = self.odo + TRIM_METRES;
-        if let Some(anchor) = &mut self.anchor {
-            anchor.run.entered = None;
-        }
     }
 
     /// What the session counted. The edges within [`TRIM_METRES`] of its end, and the edge
@@ -738,6 +743,14 @@ impl Measurement {
         if run.start_odo < self.counting_from {
             return;
         }
+        // Near a stop, or not known not to be.
+        if self.stops.iter().any(|&(lng, lat)| {
+            graph
+                .distance(run.edge, lng, lat)
+                .is_none_or(|metres| metres < TRIM_METRES)
+        }) {
+            return;
+        }
         let Some(place) = graph.place(run.edge) else {
             return;
         };
@@ -840,6 +853,8 @@ mod tests {
     struct Line {
         facts: HashMap<GraphId, EdgeFacts>,
         controls: HashMap<GraphId, ControlAt>,
+        /// Whether edges' shapes can't be read, as if their tiles weren't there.
+        shapeless: bool,
     }
 
     impl Line {
@@ -850,6 +865,7 @@ mod tests {
             Self {
                 facts,
                 controls: HashMap::new(),
+                shapeless: false,
             }
         }
 
@@ -874,6 +890,19 @@ mod tests {
 
         fn place(&self, id: GraphId) -> Option<Place> {
             self.facts.contains_key(&id).then(place)
+        }
+
+        fn distance(&self, id: GraphId, lng: f64, lat: f64) -> Option<f64> {
+            // Road 0 runs east along the equator from 0°, the others 15 m north of it.
+            if self.shapeless || !self.facts.contains_key(&id) {
+                return None;
+            }
+            let road = id.tile_id() - 1000;
+            let start = id.feature_index() as f64 * EDGE_METRES;
+            let (x, y) = (lng * METRES_PER_DEGREE, lat * METRES_PER_DEGREE);
+            let dx = x - x.clamp(start, start + EDGE_METRES);
+            let dy = y - if road == 0 { 0.0 } else { 15.0 };
+            Some(dx.hypot(dy))
         }
 
         fn control(&self, from: GraphId, _to: GraphId) -> Option<ControlAt> {
@@ -915,7 +944,7 @@ mod tests {
         fn new(line: Line) -> Self {
             Self {
                 line,
-                m: Measurement::new(0),
+                m: Measurement::new(0, Vec::new()),
                 sent: Vec::new(),
                 window: Vec::new(),
                 far: std::collections::HashSet::new(),
@@ -1366,21 +1395,38 @@ mod tests {
     }
 
     #[test]
-    fn a_waypoint_drops_the_edges_either_side() {
+    fn a_stop_leaves_out_the_edges_near_it() {
+        // A stop at 1005 m along the road, which navigation never says was passed.
         let mut d = Drive::new(Line::new(1));
-        d.drive(0.0, 1005.0, 10.0);
-        let before = d.counted().drives.len();
-        // Edges ending after 705 m are pending; passing a waypoint drops them, and the edge
-        // the car is on.
-        d.m.pass_waypoint();
-        assert!(d.m.pending.is_empty());
-        assert_eq!(d.m.anchor.unwrap().run.entered, None);
-        d.drive(1005.0, 2205.0, 10.0);
+        d.m = Measurement::new(0, vec![(1005.0 / METRES_PER_DEGREE, 0.0)]);
+        d.drive(0.0, 2205.0, 10.0);
         let c = d.finish();
-        // Before: edges 3 to 6 (ending by 705 m). After: from 1305 m (edge 14) to 1905 m
-        // (edge 18 ends at 1900 m).
-        assert_eq!(before, 4);
+        // Edges 3 to 6 (ending by 700 m, 305 m before it) and 14 to 18 (from 1400 m, 395 m
+        // after it, to the end trim at 1905 m); edges 7 to 13 come within 300 m of it.
         assert_eq!(c.drives.len(), 4 + 5, "{c:?}");
+        // A stop 15 m off the road, on the next street, leaves out as much.
+        let mut d = Drive::new(Line::new(2));
+        d.m = Measurement::new(
+            0,
+            vec![(1005.0 / METRES_PER_DEGREE, 15.0 / METRES_PER_DEGREE)],
+        );
+        d.drive(0.0, 2205.0, 10.0);
+        assert_eq!(d.finish().drives.len(), 4 + 5);
+        // Without the stop, all of edges 3 to 18 count.
+        let mut d = Drive::new(Line::new(1));
+        d.drive(0.0, 2205.0, 10.0);
+        assert_eq!(d.finish().drives.len(), 16);
+    }
+
+    #[test]
+    fn an_edge_whose_distance_to_a_stop_cant_be_read_doesnt_count() {
+        let mut line = Line::new(1);
+        line.shapeless = true;
+        let mut d = Drive::new(line);
+        // A stop far away, but no edge's distance to it can be read.
+        d.m = Measurement::new(0, vec![(1.0, 1.0)]);
+        d.drive(0.0, 2205.0, 10.0);
+        assert_eq!(d.finish().drives.len(), 0);
     }
 
     #[test]
@@ -1621,7 +1667,7 @@ mod tests {
     fn fixes_from_before_the_session_are_not_measured() {
         let mut d = Drive::new(Line::new(1));
         // Free drive's fixes for the first 30 s are in the window when the trip starts.
-        d.m = Measurement::new(d.now_ms + 30_000);
+        d.m = Measurement::new(d.now_ms + 30_000, Vec::new());
         d.drive(0.0, 450.0, 10.0);
         assert!((d.m.odometer() - 150.0).abs() < 1e-6, "{}", d.m.odometer());
         d.drive(450.0, 1505.0, 10.0);

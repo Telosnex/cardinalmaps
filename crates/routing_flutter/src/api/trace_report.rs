@@ -6,6 +6,7 @@
 //! The measurement itself is [`crate::trace`]'s; this is its bridge, and the one place that
 //! reads the router's tiles for it.
 
+use super::directions::NavigableRoute;
 use super::matching::{self, MatchedPosition};
 use super::navigation::{NavLocation, NavigationMode};
 use super::router::OfflineRouter;
@@ -47,10 +48,13 @@ pub struct TraceMeasurement {
 }
 
 impl TraceMeasurement {
-    /// Starts measuring a session on the tiles of `routing_release` (its name, as in
-    /// `routing/<name>/`), caching coverage under `cache_dir`. The session started at
+    /// Starts measuring a session of `route` on the tiles of `routing_release` (its name, as
+    /// in `routing/<name>/`), caching coverage under `cache_dir`. The session started at
     /// `started_ms` (milliseconds since the epoch): fixes from before then, such as free
-    /// drive's still in navigation's window, are matched with but not measured.
+    /// drive's still in navigation's window, are matched with but not measured. No road near
+    /// one of the route's waypoints counts (see `trace::measure`, "Stops"), whatever
+    /// navigation later says of them: give the route the trip started with, not a reroute,
+    /// whose first waypoint is wherever the car was.
     ///
     /// Fails if `routing_release` isn't a release's name.
     #[frb(sync)]
@@ -58,6 +62,7 @@ impl TraceMeasurement {
         routing_release: String,
         cache_dir: String,
         started_ms: i64,
+        route: &NavigableRoute,
     ) -> Result<TraceMeasurement, TraceReportError> {
         let release = routing_release
             .parse::<RoutingRelease>()
@@ -68,7 +73,15 @@ impl TraceMeasurement {
             release,
             cache_dir: PathBuf::from(cache_dir),
             build: None,
-            measurement: Some(Measurement::new(started_ms)),
+            measurement: Some(Measurement::new(
+                started_ms,
+                route
+                    .route
+                    .waypoints
+                    .iter()
+                    .map(|w| (w.coordinate.lng, w.coordinate.lat))
+                    .collect(),
+            )),
         })
     }
 
@@ -136,15 +149,6 @@ impl TraceMeasurement {
             }
         }
         matched
-    }
-
-    /// Notes that the trip passed one of its stops (not its destination), so the driving
-    /// either side of it is left out.
-    #[frb(sync)]
-    pub fn pass_waypoint(&mut self) {
-        if let Some(measurement) = self.measurement.as_mut() {
-            measurement.pass_waypoint();
-        }
     }
 
     /// Ends the session: the upload's JSON for `POST /v1/trace-report`, or none if nothing
@@ -299,14 +303,14 @@ mod tests {
     }
 
     /// Fixes a second apart along the car's route from `from` to `to` at `speed` m/s, from
-    /// `start_ms`, each claiming 5 m of accuracy, and the route's length.
+    /// `start_ms`, each claiming 5 m of accuracy, the route's length, and the route.
     fn drive(
         router: &OfflineRouter,
         from: DirectionsPoint,
         to: DirectionsPoint,
         speed: f64,
         start_ms: i64,
-    ) -> (Vec<NavLocation>, f64) {
+    ) -> (Vec<NavLocation>, f64, NavigableRoute) {
         let adapter = DirectionsAdapter::valhalla(
             "offline:route".into(),
             "auto".into(),
@@ -342,11 +346,11 @@ mod tests {
             fix.timestamp_ms = start_ms + 1000 * fixes.len() as i64;
             fixes.push(fix);
         }
-        (fixes, length)
+        (fixes, length, route)
     }
 
     /// From the west of Andorra la Vella to Encamp, over its arterials.
-    fn across_andorra(router: &OfflineRouter) -> (Vec<NavLocation>, f64) {
+    fn across_andorra(router: &OfflineRouter) -> (Vec<NavLocation>, f64, NavigableRoute) {
         drive(
             router,
             DirectionsPoint {
@@ -383,12 +387,16 @@ mod tests {
     #[test]
     fn a_drive_is_measured_and_uploaded() {
         let router = OfflineRouter::open(vec![tiles()], None).ok().unwrap();
-        let (fixes, length) = across_andorra(&router);
+        let (fixes, length, route) = across_andorra(&router);
         let dir = cache_dir("upload");
-        let mut measurement =
-            TraceMeasurement::start("2026-11-11".into(), dir.to_string_lossy().into_owned(), 0)
-                .ok()
-                .unwrap();
+        let mut measurement = TraceMeasurement::start(
+            "2026-11-11".into(),
+            dir.to_string_lossy().into_owned(),
+            0,
+            &route,
+        )
+        .ok()
+        .unwrap();
         measure(&router, &mut measurement, &fixes);
         let m = measurement.measurement.as_ref().unwrap();
         // The odometer follows the matched path, which is the route: `distance_along_edge`
@@ -523,12 +531,16 @@ mod tests {
     #[test]
     fn a_short_session_uploads_nothing() {
         let router = OfflineRouter::open(vec![tiles()], None).ok().unwrap();
-        let (fixes, _) = across_andorra(&router);
+        let (fixes, _, route) = across_andorra(&router);
         let dir = cache_dir("short");
-        let mut measurement =
-            TraceMeasurement::start("2026-11-11".into(), dir.to_string_lossy().into_owned(), 0)
-                .ok()
-                .unwrap();
+        let mut measurement = TraceMeasurement::start(
+            "2026-11-11".into(),
+            dir.to_string_lossy().into_owned(),
+            0,
+            &route,
+        )
+        .ok()
+        .unwrap();
         // 40 s at 12 m/s: within the trims.
         measure(&router, &mut measurement, &fixes[..40]);
         assert_eq!(measurement.finish(&router), None);
@@ -538,7 +550,9 @@ mod tests {
 
     #[test]
     fn a_release_name_is_needed() {
-        let error = TraceMeasurement::start("latest".into(), "/tmp".into(), 0)
+        let router = OfflineRouter::open(vec![tiles()], None).ok().unwrap();
+        let (_, _, route) = across_andorra(&router);
+        let error = TraceMeasurement::start("latest".into(), "/tmp".into(), 0, &route)
             .err()
             .unwrap();
         assert!(error.message.contains("latest"), "{}", error.message);

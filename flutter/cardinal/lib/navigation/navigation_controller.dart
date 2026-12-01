@@ -205,9 +205,6 @@ class NavigationController extends ChangeNotifier {
   /// The trip's measurement, once it has started; null when not measuring.
   DriveMeasurement? _measurement;
 
-  /// [NavUpdate.stopsPassed] at the last update, to tell the measurement of each new one.
-  int _stopsPassed = 0;
-
   NavigationState get state => _state;
   NavigationState _state = NavigationState.idle;
 
@@ -455,15 +452,19 @@ class NavigationController extends ChangeNotifier {
     _stopFreeDrive();
     _listen();
     if (navigation == NavigationMode.driving) {
-      unawaited(_startMeasuring(_trip, DateTime.now()));
+      unawaited(_startMeasuring(_trip, DateTime.now(), route.navigable));
     }
     notifyListeners();
   }
 
-  Future<void> _startMeasuring(int trip, DateTime started) async {
+  Future<void> _startMeasuring(
+    int trip,
+    DateTime started,
+    NavigableRoute route,
+  ) async {
     final start = _measureDrive;
     if (start == null) return;
-    final measurement = await start(started);
+    final measurement = await start(started, route);
     if (measurement == null) return;
     if (trip != _trip || _state == NavigationState.arrived) {
       // Ended (or arrived) before it started: it measured nothing.
@@ -603,10 +604,6 @@ class NavigationController extends ChangeNotifier {
 
   void _apply(NavUpdate update) {
     _update = update;
-    for (var stop = _stopsPassed; stop < update.stopsPassed; stop++) {
-      _measurement?.passStop();
-    }
-    _stopsPassed = update.stopsPassed;
     switch (_state) {
       case NavigationState.onRoute:
         if (update.status == TripStatus.complete) {
@@ -763,7 +760,6 @@ class NavigationController extends ChangeNotifier {
     _pending = null;
     _handling = false;
     _finishMeasuring();
-    _stopsPassed = 0;
     final session = _session;
     _session = null;
     if (session != null) unawaited(_call(() async => session.dispose()));

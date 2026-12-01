@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1272764188;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -589005348;
 
 // Section: executor
 
@@ -2227,54 +2227,6 @@ fn wire__crate__api__trace_report__TraceMeasurement_match_position_impl(
         },
     )
 }
-fn wire__crate__api__trace_report__TraceMeasurement_pass_waypoint_impl(
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "TraceMeasurement_pass_waypoint",
-            port: None,
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_that = <RustOpaqueMoi<
-                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TraceMeasurement>,
-            >>::sse_decode(&mut deserializer);
-            deserializer.end();
-            transform_result_sse::<_, ()>((move || {
-                let mut api_that_guard = None;
-                let decode_indices_ =
-                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
-                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
-                            &api_that, 0, true,
-                        ),
-                    ]);
-                for i in decode_indices_ {
-                    match i {
-                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
-                        _ => unreachable!(),
-                    }
-                }
-                let mut api_that_guard = api_that_guard.unwrap();
-                let output_ok = Ok::<_, ()>({
-                    crate::api::trace_report::TraceMeasurement::pass_waypoint(&mut *api_that_guard);
-                })?;
-                std::result::Result::Ok(output_ok)
-            })())
-        },
-    )
-}
 fn wire__crate__api__trace_report__TraceMeasurement_start_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2299,12 +2251,30 @@ fn wire__crate__api__trace_report__TraceMeasurement_start_impl(
             let api_routing_release = <String>::sse_decode(&mut deserializer);
             let api_cache_dir = <String>::sse_decode(&mut deserializer);
             let api_started_ms = <i64>::sse_decode(&mut deserializer);
+            let api_route = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<NavigableRoute>,
+            >>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, crate::api::trace_report::TraceReportError>((move || {
+                let mut api_route_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_route, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_route_guard = Some(api_route.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_route_guard = api_route_guard.unwrap();
                 let output_ok = crate::api::trace_report::TraceMeasurement::start(
                     api_routing_release,
                     api_cache_dir,
                     api_started_ms,
+                    &*api_route_guard,
                 )?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -3750,7 +3720,6 @@ impl SseDecode for crate::api::navigation::NavUpdate {
         let mut var_progress =
             <Option<crate::api::navigation::NavProgress>>::sse_decode(deserializer);
         let mut var_speedLimit = <crate::api::navigation::NavSpeedLimit>::sse_decode(deserializer);
-        let mut var_stopsPassed = <u32>::sse_decode(deserializer);
         return crate::api::navigation::NavUpdate {
             status: var_status,
             location: var_location,
@@ -3765,7 +3734,6 @@ impl SseDecode for crate::api::navigation::NavUpdate {
             spoken_instruction: var_spokenInstruction,
             progress: var_progress,
             speed_limit: var_speedLimit,
-            stops_passed: var_stopsPassed,
         };
     }
 }
@@ -4466,15 +4434,15 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        45 => {
+        44 => {
             wire__crate__api__transit__TransitCancel_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        50 => {
+        49 => {
             wire__crate__api__offline__check_transfer_tile_impl(port, ptr, rust_vec_len, data_len)
         }
-        51 => wire__crate__api__storage__free_bytes_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
-        53 => {
+        50 => wire__crate__api__storage__free_bytes_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
+        52 => {
             wire__crate__api__offline__unpack_transfer_range_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -4553,19 +4521,14 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__trace_report__TraceMeasurement_pass_waypoint_impl(
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        43 => {
+        42 => {
             wire__crate__api__trace_report__TraceMeasurement_start_impl(ptr, rust_vec_len, data_len)
         }
-        44 => wire__crate__api__transit__TransitCancel_cancel_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__transit__TransitCancel_new_impl(ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__offline__archive_first_fetch_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__offline__archive_gap_bytes_impl(ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__offline__archive_max_range_bytes_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__transit__TransitCancel_cancel_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__transit__TransitCancel_new_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__offline__archive_first_fetch_impl(ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__offline__archive_gap_bytes_impl(ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__offline__archive_max_range_bytes_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5459,7 +5422,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::navigation::NavUpdate {
             self.spoken_instruction.into_into_dart().into_dart(),
             self.progress.into_into_dart().into_dart(),
             self.speed_limit.into_into_dart().into_dart(),
-            self.stops_passed.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6781,7 +6743,6 @@ impl SseEncode for crate::api::navigation::NavUpdate {
         );
         <Option<crate::api::navigation::NavProgress>>::sse_encode(self.progress, serializer);
         <crate::api::navigation::NavSpeedLimit>::sse_encode(self.speed_limit, serializer);
-        <u32>::sse_encode(self.stops_passed, serializer);
     }
 }
 

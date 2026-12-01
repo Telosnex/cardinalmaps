@@ -1,11 +1,13 @@
 //! What the measurement reads of the routing graph: an edge's length, default speed, and
-//! reportable class, where it is, and the control at its end.
+//! reportable class, where it is, how near it comes to a point, and the control at its end.
 //!
 //! [`Graph`] is a trait so that the measurement's state machine can be tested on a graph made
 //! up in the test; [`Tiles`] answers it from the offline router's tiles.
 
 use valhalla_graphtile::GraphId;
+use valhalla_graphtile::graph_reader::shape;
 use valhalla_graphtile::graph_tile::{GraphTile, NodeInfo};
+use valhalla_graphtile::midgard::PointLL;
 use valhalla_graphtile::tile_provider::GraphTileProvider;
 use valinor_sif::control_delay::{self, controlled_movement};
 use valinor_trace_report::{
@@ -66,6 +68,10 @@ pub(crate) trait Graph {
     /// None if its tile can't be read, or the node is off the grid.
     fn place(&self, id: GraphId) -> Option<Place>;
 
+    /// How near, in metres, any part of an edge's shape comes to the point at `lng`, `lat`;
+    /// none if its tile can't be read.
+    fn distance(&self, id: GraphId, lng: f64, lat: f64) -> Option<f64>;
+
     /// The control at the end of `from` for a car going on to `to`, classified as costing
     /// classifies it ([`controlled_movement`]); none if the node isn't controlled for the
     /// approach, or its tiles can't be read.
@@ -104,6 +110,19 @@ impl<P: GraphTileProvider> Graph for Tiles<P> {
                     )
                     .filter(|n| index < n.edge_index() + u32::from(n.edge_count()))?;
                 Place::of_node(tile, node)
+            })
+            .ok()
+            .flatten()
+    }
+
+    fn distance(&self, id: GraphId, lng: f64, lat: f64) -> Option<f64> {
+        self.0
+            .with_tile_containing(id, |tile| {
+                let edge = tile.get_directed_edge(id).ok()?;
+                let line = shape(&tile.get_edge_info(edge).ok()?).ok()?;
+                PointLL::new(lng, lat)
+                    .closest_point(&line)
+                    .map(|(_, metres, _)| metres)
             })
             .ok()
             .flatten()

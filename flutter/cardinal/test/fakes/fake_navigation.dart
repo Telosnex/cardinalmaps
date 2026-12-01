@@ -44,7 +44,6 @@ NavUpdate fakeUpdate({
   NavVisualInstruction? visual,
   double? toManeuver,
   NavSpeedLimit speedLimit = const NavSpeedLimit(kind: SpeedLimitKind.unknown),
-  int stopsPassed = 0,
 }) => NavUpdate(
   status: status,
   location: location,
@@ -66,7 +65,6 @@ NavUpdate fakeUpdate({
           durationRemaining: toManeuver / 10 + 100,
         ),
   speedLimit: speedLimit,
-  stopsPassed: stopsPassed,
 );
 
 /// A step of a navigated route along [roadName], with nothing else to it but how its
@@ -376,7 +374,6 @@ NavigationController fakeNavigationController({
 class FakeDriveMeasurement implements DriveMeasurement {
   MatchedPosition? answer;
   final matched = <List<NavLocation>>[];
-  int stops = 0;
   int finished = 0;
 
   @override
@@ -384,9 +381,6 @@ class FakeDriveMeasurement implements DriveMeasurement {
     matched.add(fixes);
     return answer;
   }
-
-  @override
-  void passStop() => stops++;
 
   @override
   Future<void> finish() async => finished++;
@@ -405,7 +399,11 @@ class FakeDriveMeasurements {
   /// When each measurement asked for started.
   final startedAt = <DateTime>[];
 
-  Future<DriveMeasurement?> call(DateTime at) async {
+  /// The route each measurement asked for was of.
+  final routes = <NavigableRoute>[];
+
+  Future<DriveMeasurement?> call(DateTime at, NavigableRoute route) async {
+    routes.add(route);
     asked++;
     startedAt.add(at);
     await hold?.future;
