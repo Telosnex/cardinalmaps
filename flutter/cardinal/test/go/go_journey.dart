@@ -93,6 +93,7 @@ Map<String, Object?> _departure(
   int departs,
   int ride, {
   bool suggested = false,
+  bool missed = false,
   int delay = 0,
   Map<String, Object?>? route,
 }) => {
@@ -106,6 +107,7 @@ Map<String, Object?> _departure(
   'scheduled_arrival': departs + ride,
   if (delay != 0) ...{'delay_seconds': delay, 'realtime': true},
   if (suggested) 'suggested': true,
+  if (missed) 'missed': true,
 };
 
 Map<String, Object?> _ride({
@@ -153,8 +155,9 @@ Map<String, Object?> _ride({
 /// The 40 leaves A at minute 5 ([firstRideDelay] seconds late, by real-time data)
 /// and takes [firstRideMinutes], stopping at A1 and A2 on the way. It lists its own
 /// run (`40a`) and three others between A and B: the 7 at minute 6 (`7a`), and the
-/// 40 at 13 (`40b`) and 21 (`40c`). With [vehicle], real-time data places its
-/// vehicle.
+/// 40 at 13 (`40b`) and 21 (`40c`). With [missedEarlier], it lists first the 40 at
+/// minute 2 (`40z`), which the plan has the rider miss by the walk to A. With
+/// [vehicle], real-time data places its vehicle.
 ///
 /// The 8 leaves at minute 20 (`8a`), then 30 (`8b`) and 40 (`8c`), taking 8 minutes;
 /// it's ready three minutes after the 40 arrives (one without [transfer]).
@@ -174,6 +177,7 @@ GoTrip goTrip({
   int firstRideDelay = 0,
   int firstRideMinutes = 10,
   String firstRideTrip = '40a',
+  bool missedEarlier = false,
   Map<String, Object?>? vehicle,
   String streetMode = 'walking',
 }) {
@@ -196,6 +200,7 @@ GoTrip goTrip({
       departures: fromRide
           ? const []
           : [
+              if (missedEarlier) _departure('40z', m(2), ride1, missed: true),
               _departure(
                 firstRideTrip,
                 m(5),

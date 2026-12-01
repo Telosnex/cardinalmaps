@@ -2167,8 +2167,9 @@ class GoController extends ChangeNotifier {
     if (_movedOn(line, replanned.ride, replanned.journeys)) return;
     _replanError = null;
     final journey = replanned.journey;
+    // Untimed, as [start] has it: only go mode's rules miss a departure.
     _follow(
-      ConnectionChain(journey),
+      ConnectionChain(journey).untimed,
       boarded: line == null || journey.rides.isEmpty ? null : 0,
       lines: false,
     );

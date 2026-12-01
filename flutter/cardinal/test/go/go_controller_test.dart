@@ -494,6 +494,33 @@ void main() {
       });
     });
 
+    test('the late bus the plan has the rider miss: boarded, that one, '
+        'whether the journey was Go\'s or planned again', () {
+      for (final again in [false, true]) {
+        fakeAsync((async, h) {
+          h.start(goTrip(missedEarlier: !again), from: startPoint);
+          if (again) {
+            h.until(at(1));
+            h.send(startPoint);
+            h.planner.answer = goTrip(missedEarlier: true).journey;
+            unawaited(h.controller.replan());
+            async.flushMicrotasks();
+          }
+          expect(h.chain.rides[0].departures.first.missed, isTrue);
+          // The 40 at 2 comes late, without real-time data, as the rider
+          // reaches A, and they leave on it.
+          h.until(at(3));
+          h.board(stopA);
+          expect(h.state, GoState.riding, reason: 'again: $again');
+          expect(
+            h.chain.rides[0].departure!.tripId,
+            '40z',
+            reason: 'again: $again',
+          );
+        });
+      }
+    });
+
     test('boarded nearer the next one of the line: that one, what follows '
         're-timed', () {
       fakeAsync((async, h) {
