@@ -47,10 +47,21 @@ const route7 = {'route_id': '7', 'short_name': '7', 'route_type': 3};
 const route44 = {'route_id': '44', 'short_name': '44', 'route_type': 3};
 const route8 = {'route_id': '8', 'short_name': '8', 'route_type': 3};
 
+/// The stops' time zone's offset from UTC, in seconds, as a plan gives it: Pacific
+/// standard time, so [t0] is 9:00 AM at the stops whatever the device's zone, and
+/// clock times are tested the same anywhere.
+const stopUtcOffset = -8 * 3600;
+
 /// A journey and where it ends.
 typedef GoTrip = ({Journey journey, LngLat destination});
 
-Map<String, Object?> _stop(String name, Point p, int time, {int delay = 0}) => {
+Map<String, Object?> _stop(
+  String name,
+  Point p,
+  int time, {
+  int delay = 0,
+  int? utcOffset = stopUtcOffset,
+}) => {
   'feed': 'test',
   'stop_id': name,
   'name': name,
@@ -64,6 +75,7 @@ Map<String, Object?> _stop(String name, Point p, int time, {int delay = 0}) => {
     'predicted_arrival': time + delay,
     'predicted_departure': time + delay,
   },
+  'utc_offset_seconds': ?utcOffset,
 };
 
 Map<String, Object?> _walk(
@@ -73,6 +85,7 @@ Map<String, Object?> _walk(
   (String, Point)? a,
   (String, Point)? b,
   String mode = 'walking',
+  int? utcOffset = stopUtcOffset,
 }) => {
   'type': type,
   'mode': mode,
@@ -80,11 +93,11 @@ Map<String, Object?> _walk(
   'duration_seconds': to - from,
   'departure': from,
   'arrival': to,
-  if (type == 'access') 'stop': _stop(b!.$1, b.$2, to),
-  if (type == 'egress') 'stop': _stop(a!.$1, a.$2, from),
+  if (type == 'access') 'stop': _stop(b!.$1, b.$2, to, utcOffset: utcOffset),
+  if (type == 'egress') 'stop': _stop(a!.$1, a.$2, from, utcOffset: utcOffset),
   if (type == 'transfer') ...{
-    'from': _stop(a!.$1, a.$2, from),
-    'to': _stop(b!.$1, b.$2, to),
+    'from': _stop(a!.$1, a.$2, from, utcOffset: utcOffset),
+    'to': _stop(b!.$1, b.$2, to, utcOffset: utcOffset),
   },
 };
 
@@ -120,6 +133,7 @@ Map<String, Object?> _ride({
   int? transfer,
   int delay = 0,
   Map<String, Object?>? vehicle,
+  int? utcOffset = stopUtcOffset,
 }) {
   final last = stops.length - 1;
   return {
@@ -135,7 +149,13 @@ Map<String, Object?> _ride({
     'trip': {'trip_id': trip, 'start_date': '20261130', 'headsign': 'North'},
     'stops': [
       for (final (i, (name, p)) in stops.indexed)
-        _stop(name, p, departs + seconds * i ~/ last, delay: delay),
+        _stop(
+          name,
+          p,
+          departs + seconds * i ~/ last,
+          delay: delay,
+          utcOffset: utcOffset,
+        ),
     ],
     'shape': polyline6([
       for (final (_, p) in stops) [p.$2, p.$1],
@@ -165,6 +185,9 @@ Map<String, Object?> _ride({
 /// The walks are by [streetMode], as the plan names it: `walking`, `cycling` or
 /// `wheelchair`.
 ///
+/// Its stops' time zone is [utcOffset]'s, [stopUtcOffset] unless it's given; with
+/// null, the plan doesn't say, and the app takes the device's.
+///
 /// With [fromRide], the journey is one planned from a ride the rider is on: it starts
 /// with the 40 (on [firstRideTrip]), which lists no departures, as the rest of that
 /// ride.
@@ -180,6 +203,7 @@ GoTrip goTrip({
   bool missedEarlier = false,
   Map<String, Object?>? vehicle,
   String streetMode = 'walking',
+  int? utcOffset = stopUtcOffset,
 }) {
   // A ride the rider is on has no walk to it.
   final walksToStop = access && !fromRide;
@@ -188,7 +212,14 @@ GoTrip goTrip({
   final firstArrives = m(5) + ride1 + firstRideDelay;
   final legs = <Map<String, Object?>>[
     if (walksToStop)
-      _walk('access', m(0), m(3), b: ('A', stopA), mode: streetMode),
+      _walk(
+        'access',
+        m(0),
+        m(3),
+        b: ('A', stopA),
+        mode: streetMode,
+        utcOffset: utcOffset,
+      ),
     _ride(
       route: route40,
       trip: firstRideTrip,
@@ -197,6 +228,7 @@ GoTrip goTrip({
       seconds: ride1,
       delay: firstRideDelay,
       vehicle: vehicle,
+      utcOffset: utcOffset,
       departures: fromRide
           ? const []
           : [
@@ -228,6 +260,7 @@ GoTrip goTrip({
           a: ('B', stopB),
           b: ('C', stopC),
           mode: streetMode,
+          utcOffset: utcOffset,
         ),
       );
     }
@@ -239,6 +272,7 @@ GoTrip goTrip({
         departs: m(20),
         seconds: 480,
         transfer: transfer ? 180 : 60,
+        utcOffset: utcOffset,
         departures: [
           _departure('8a', m(20), 480, suggested: true),
           _departure('8b', m(30), 480),
@@ -258,6 +292,7 @@ GoTrip goTrip({
         lastArrives + 180,
         a: (secondRide ? (transfer ? 'D' : 'E') : 'B', last),
         mode: streetMode,
+        utcOffset: utcOffset,
       ),
     );
   }

@@ -163,9 +163,10 @@ class Harness {
     send((stop.$1 + meters / metersPerDegree, stop.$2), speed: speed);
   }
 
-  /// Started from the start, waiting at stop A at minute 4.
-  void waitAtA() {
-    start(goTrip(), from: startPoint);
+  /// Started from the start on [trip] (by default [goTrip]'s), waiting at stop A at
+  /// minute 4.
+  void waitAtA([GoTrip? trip]) {
+    start(trip ?? goTrip(), from: startPoint);
     until(at(4));
     send(stopA);
     expect(state, GoState.waiting);
@@ -755,52 +756,63 @@ void main() {
       });
     });
 
-    test(
-      'the look ahead goes on span after span to the end of the service day, '
-      'and only then says none',
-      () {
-        fakeAsync((async, h) {
-          h.waitAtA();
-          h.until(at(22, 30));
-          expect(h.controller.left, isNull);
-          pendingStopDepartures(h.transit).single.answer.complete(const []);
-          async.flushMicrotasks();
-          // Still looking: nothing said yet.
-          expect(h.controller.left, isNull);
-          final second = pendingStopDepartures(h.transit).single;
-          expect(second.query.from, at(21, 30).add(stopDeparturesSpan));
-          second.answer.complete(
-            stopDepartures([
-              stopDeparture(
-                '40z',
-                second.query.from.add(const Duration(minutes: 30)),
-                route: route40,
-                arrives: second.query.from.add(const Duration(minutes: 40)),
-              ),
-            ]),
-          );
-          async.flushMicrotasks();
-          expect(h.controller.left?.nextDeparture?.tripId, '40z');
-        });
-        fakeAsync((async, h) {
-          h.waitAtA();
-          h.until(at(22, 30));
-          expect(h.controller.left, isNull);
-          answerNoStopDeparturesNow(h.transit, async.flushMicrotasks);
-          expect(h.controller.left?.nextDeparture, isNull);
-          expect(h.controller.left?.nextUnknown, isFalse);
-          expect(h.controller.left?.noMoreToday, isTrue);
-          // To the end of the ride's service day, 2026-11-30, with the stop's time
-          // zone unknown: the device's.
-          expect(
-            h.transit.stopDeparturesAsked.last.query.to,
-            DateTime(2026, 11, 30).add(serviceDayLength),
-          );
-          async.elapse(refreshEvery * 3);
-          expect(pendingStopDepartures(h.transit), isEmpty);
-        });
-      },
-    );
+    test('the look ahead goes on span after span to the end of the service day, '
+        'and only then says none', () {
+      fakeAsync((async, h) {
+        h.waitAtA();
+        h.until(at(22, 30));
+        expect(h.controller.left, isNull);
+        pendingStopDepartures(h.transit).single.answer.complete(const []);
+        async.flushMicrotasks();
+        // Still looking: nothing said yet.
+        expect(h.controller.left, isNull);
+        final second = pendingStopDepartures(h.transit).single;
+        expect(second.query.from, at(21, 30).add(stopDeparturesSpan));
+        second.answer.complete(
+          stopDepartures([
+            stopDeparture(
+              '40z',
+              second.query.from.add(const Duration(minutes: 30)),
+              route: route40,
+              arrives: second.query.from.add(const Duration(minutes: 40)),
+            ),
+          ]),
+        );
+        async.flushMicrotasks();
+        expect(h.controller.left?.nextDeparture?.tripId, '40z');
+      });
+      fakeAsync((async, h) {
+        h.waitAtA();
+        h.until(at(22, 30));
+        expect(h.controller.left, isNull);
+        answerNoStopDeparturesNow(h.transit, async.flushMicrotasks);
+        expect(h.controller.left?.nextDeparture, isNull);
+        expect(h.controller.left?.nextUnknown, isFalse);
+        expect(h.controller.left?.noMoreToday, isTrue);
+        // To the end of the ride's service day, 2026-11-30, in the stop's time
+        // zone.
+        expect(
+          h.transit.stopDeparturesAsked.last.query.to,
+          DateTime.utc(2026, 11, 30)
+              .subtract(const Duration(seconds: stopUtcOffset))
+              .add(serviceDayLength),
+        );
+        async.elapse(refreshEvery * 3);
+        expect(pendingStopDepartures(h.transit), isEmpty);
+      });
+      fakeAsync((async, h) {
+        h.waitAtA(goTrip(utcOffset: null));
+        h.until(at(22, 30));
+        expect(h.controller.left, isNull);
+        answerNoStopDeparturesNow(h.transit, async.flushMicrotasks);
+        expect(h.controller.left?.noMoreToday, isTrue);
+        // With the stop's time zone unknown: the device's.
+        expect(
+          h.transit.stopDeparturesAsked.last.query.to,
+          DateTime(2026, 11, 30).add(serviceDayLength),
+        );
+      });
+    });
 
     test(
       'a look ahead that fails says only that it left, not that none run, and '
