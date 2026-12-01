@@ -19,6 +19,7 @@ import 'package:cardinal/store/store.dart';
 import 'package:cardinal/units.dart';
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -268,6 +269,58 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(GoPage, skipOffstage: false), findsOneWidget);
       await screen.finish(tester);
+    });
+  });
+
+  group('the Live Activity\'s link', () {
+    /// The platform opening the app with [link], as a tap on the Live Activity does.
+    Future<void> openLink(WidgetTester tester, String link) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/navigation',
+        SystemChannels.navigation.codec.encodeMethodCall(
+          MethodCall('pushRouteInformation', {'location': link}),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('back to go mode\'s screen under the page showing', (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      unawaited(screen.router.push('/saved'));
+      await tester.pumpAndSettle();
+      await openLink(tester, goLink);
+      expect(find.byType(GoPage, skipOffstage: false), findsOneWidget);
+      expect(screen.router.state.uri.path, goLocation);
+      // Back: what go mode's screen was opened over.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(screen.router.state.uri.path, '/');
+      await screen.finish(tester);
+    });
+
+    testWidgets('go mode\'s screen over the page, with none in the stack', (
+      tester,
+    ) async {
+      final screen = await _openAway(tester, goTrip());
+      screen.router.go('/transit');
+      await tester.pumpAndSettle();
+      await openLink(tester, goLink);
+      expect(goPage, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(screen.router.state.uri.path, '/transit');
+      await screen.finish(tester);
+    });
+
+    testWidgets('nothing while go mode is idle', (tester) async {
+      final router = await pumpFakeApp(tester, location: '/transit');
+      await openLink(tester, goLink);
+      expect(find.byType(GoPage, skipOffstage: false), findsNothing);
+      expect(router.state.uri.path, '/transit');
     });
   });
 

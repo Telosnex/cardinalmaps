@@ -7,6 +7,7 @@ import 'package:cardinal/go/go_bubble.dart';
 import 'package:cardinal/go/go_controller.dart';
 import 'package:cardinal/go/go_directions.dart';
 import 'package:cardinal/go/go_scope.dart';
+import 'package:cardinal/go/go_start.dart';
 import 'package:cardinal/navigation/shared_fixes.dart';
 
 import 'package:cardinal/directions/route_source.dart';
@@ -195,6 +196,10 @@ Future<GoRouter> pumpFakeApp(
     ],
   );
   addTearDown(router.dispose);
+  // Ahead of the router, as `main.dart` adds it.
+  final link = GoLinkObserver(router: router, go: goController);
+  WidgetsBinding.instance.addObserver(link);
+  addTearDown(() => WidgetsBinding.instance.removeObserver(link));
   await tester.pumpWidget(
     PremiumScope(
       // A build without a store, unless the test gives entitlements.

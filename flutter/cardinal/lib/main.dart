@@ -23,6 +23,8 @@ import 'go/go_directions.dart';
 import 'go/go_planner.dart';
 import 'go/go_scope.dart';
 import 'go/go_start.dart';
+import 'go/live_activity.dart';
+import 'go/trip_live_activity.dart';
 import 'l10n/app_localizations.dart';
 import 'l10n/lookup.dart';
 import 'map/location.dart';
@@ -194,6 +196,15 @@ void main() {
       settings: store.settings,
     )..start();
   }
+  // On iOS, go mode's Live Activity, worded as the Android notification is.
+  TripLiveActivity? tripLiveActivity;
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
+    tripLiveActivity = TripLiveActivity(
+      go: go,
+      activity: ChannelGoLiveActivity(),
+      settings: store.settings,
+    )..start();
+  }
   final nearby = OfflineNearbySource(offline.area, realtime);
   final offlineGeocoder = OfflineGeocoder(
     index: offline.search,
@@ -205,6 +216,10 @@ void main() {
   unawaited(offline.downloads.then((d) => d?.addListener(offlineGeocoder)));
   final onlineGeocoder = OnlineGeocoder(Uri.parse(geocoderUrl));
   final router = appRouter(map);
+  // A tap on go mode's iOS Live Activity, which opens the app with go mode's link.
+  WidgetsBinding.instance.addObserver(GoLinkObserver(router: router, go: go));
+  // A tap on the approach alert posted in the Live Activity's place, without one.
+  tripLiveActivity?.onOpenGo = () => showGoScreen(router);
   if (tripNotification case final notification?) {
     notification
       ..onOpenGo = (() => showGoScreen(router))

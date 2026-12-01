@@ -93,3 +93,33 @@ void openGo(BuildContext context, {bool replace = false}) {
     unawaited(context.push(goLocation));
   }
 }
+
+/// Takes [goLink] when the platform opens the app with it, as a tap on go mode's iOS
+/// Live Activity does: go mode's screen shown as [showGoScreen] shows it, back to the
+/// one in the stack or over the page showing, rather than in place of every page as
+/// the router takes a deep link. Nothing while [go] is idle, as when an activity left
+/// from a run that's over is tapped. Other links go on to the router.
+///
+/// Added to the binding before the app runs, so it hears links before the router does.
+/// (The router's own `onEnter` could take the link too, but having one makes every
+/// navigation wait a microtask, which moves pages a frame late.)
+class GoLinkObserver with WidgetsBindingObserver {
+  GoLinkObserver({required this.router, required this.go});
+
+  final GoRouter router;
+  final GoController go;
+
+  @override
+  Future<bool> didPushRouteInformation(
+    RouteInformation routeInformation,
+  ) async {
+    final uri = routeInformation.uri;
+    final link = Uri.parse(goLink);
+    final path = uri.path.endsWith('/') && uri.path.length > 1
+        ? uri.path.substring(0, uri.path.length - 1)
+        : uri.path;
+    if (uri.scheme != link.scheme || path != link.path) return false;
+    if (go.state != GoState.idle) showGoScreen(router);
+    return true;
+  }
+}

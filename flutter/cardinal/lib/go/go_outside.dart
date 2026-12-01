@@ -1,5 +1,7 @@
-/// What go mode says outside the app: on Android the ongoing notification, as a Live
-/// Update on Android 16, and its alerts (`TripNotification` shows them).
+/// What go mode says outside the app, worded once for both platforms: on Android the
+/// ongoing notification, as a Live Update on Android 16, and its alerts
+/// (`TripNotification` shows them); on iOS the Live Activity, laid out from the same
+/// words ([goActivityContentOf], which `TripLiveActivity` shows).
 library;
 
 import 'dart:async';
@@ -13,8 +15,10 @@ import '../directions/transit_sheet.dart' show streetIcon, vehicleIcon;
 import '../l10n/app_localizations.dart';
 import '../navigation/navigation_notification.dart';
 import '../transit/countdown.dart';
+import 'go_answers.dart' as answers;
 import 'go_controller.dart';
 import 'go_signals.dart';
+import 'live_activity.dart';
 
 /// Writes a clock time, [hour] and [minute], as the rider's settings have it.
 typedef ClockFormat = String Function(int hour, int minute);
@@ -43,7 +47,7 @@ const _step = 100;
 /// title, the walk in the text.
 ///
 /// A departure that left is shown that way and nothing more: no alert, sound or
-/// heads-up; the notification just updates.
+/// heads-up, on either platform; the notification and the Live Activity just update.
 ///
 /// A [TightConnection] takes the text's place, with what it displaces in the subtext,
 /// at the notification's own ordinary priority, never as an alert. The chip says
@@ -545,3 +549,125 @@ String? _noticeLine(
   }
   return null;
 }
+
+/// What go mode's iOS Live Activity shows for [go]'s trip at [now]: [goNoticeOf]'s
+/// words and [goAlertsOf]'s questions, laid out as the activity lays them out, so
+/// both platforms say the same and nothing is worded twice. Null when idle.
+///
+/// | Activity | From |
+/// |---|---|
+/// | badge | the ride's route, in its colors; the destination's flag on the way there and once arrived |
+/// | headsign | where the ride's vehicle is headed |
+/// | headline | the notice's title as a sentence ("40 leaves in 5 min"), its text under it |
+/// | under the bar | the notice's subtext (what a notice in the line displaced), else its expanded line ("Next: A1") |
+/// | compact Dynamic Island | the notice's chip ("in 5 min", "3 stops", "Answer") |
+/// | minimal Dynamic Island | the bubble's number |
+/// | bar | the notice's progress: the walk done while transferring, the stops ridden while riding; none while waiting |
+/// | question | a question's alert ("Still on the 40?"), with its actions as the answers |
+/// | attention | while an [ApproachAlert] stands |
+GoActivityContent? goActivityContentOf(
+  GoController go, {
+  required AppLocalizations words,
+  required DateTime now,
+  required ClockFormat clock,
+}) {
+  final notice = goNoticeOf(go, words: words, now: now, clock: clock);
+  final chain = go.chain;
+  if (notice == null || chain == null) return null;
+  final ride = go.ride;
+  final choice = ride == null || go.state == GoState.arrived
+      ? null
+      : chain.rides[ride];
+  final route = choice == null ? null : choice.route ?? choice.ride.route;
+  final GoBadge badge;
+  if (choice == null) {
+    badge = const GoBadge(GoGlyph.destination);
+  } else {
+    final named = notice.badge;
+    badge = GoBadge(
+      _activityGlyph(route?.kind ?? VehicleKind.other),
+      name: named?.text ?? _routeName(route),
+      color: named?.color ?? route?.color,
+      textColor: named?.textColor ?? route?.textColor,
+    );
+  }
+
+  final alerts = goAlertsOf(go, words: words, now: now, clock: clock);
+  GoQuestion? question;
+  for (final asked in go.notices) {
+    final id = answers.goQuestionId(asked);
+    final key = goAlertKey(asked);
+    if (id == null || key == null) continue;
+    final alert = alerts.where((a) => a.key == key).firstOrNull;
+    if (alert == null) continue;
+    final given = answers.goAnswersTo(asked);
+    question = GoQuestion(
+      id: id,
+      text: alert.title,
+      choices: [
+        for (var i = 0; i < given.length && i < alert.actions.length; i++)
+          (given[i], alert.actions[i].label),
+      ],
+    );
+    break;
+  }
+
+  final bubble = go.bubble;
+  final minimal = question != null
+      ? '?'
+      : switch (bubble) {
+          GoStops(:final stops) => '$stops',
+          GoMinutes(:final minutes) when minutes > 0 => '$minutes',
+          GoMinutes() => words.goChipNow,
+          null => '',
+        };
+
+  GoTrack? track;
+  final progress = notice.progress;
+  if (progress != null && progress.length > 0) {
+    final at = (progress.progress / progress.length).clamp(0.0, 1.0);
+    if (go.state == GoState.riding) {
+      track = GoTrack.line(
+        ticks: [for (final p in progress.points) p / progress.length],
+        passed: at,
+        you: at,
+      );
+    } else if (choice != null) {
+      track = GoTrack.walk(stop: 1, vehicle: 1, you: at);
+    } else {
+      track = GoTrack.line(ticks: const [], passed: at, you: at);
+    }
+  }
+
+  final under = notice.subText ?? notice.detail;
+  return GoActivityContent(
+    badge: badge,
+    headsign: choice?.headsign,
+    compact: GoSpan(
+      notice.chip ?? '',
+      tone: question != null ? GoTone.accent : GoTone.plain,
+    ),
+    minimal: minimal,
+    headline: GoHeadline.sentence(
+      notice.title,
+      detail: [
+        if (notice.text case final text?) GoSpan(text, tone: GoTone.secondary),
+      ],
+    ),
+    track: track,
+    trackStart: [if (under != null) GoSpan(under, tone: GoTone.secondary)],
+    question: question,
+    attention: go.notices.any((n) => n is ApproachAlert),
+  );
+}
+
+/// The activity's glyph for a vehicle of [kind].
+GoGlyph _activityGlyph(VehicleKind kind) => switch (kind) {
+  VehicleKind.bus => GoGlyph.bus,
+  VehicleKind.tram => GoGlyph.tram,
+  VehicleKind.subway => GoGlyph.subway,
+  VehicleKind.rail => GoGlyph.rail,
+  VehicleKind.ferry => GoGlyph.ferry,
+  VehicleKind.cableway => GoGlyph.cableway,
+  VehicleKind.other => GoGlyph.transit,
+};

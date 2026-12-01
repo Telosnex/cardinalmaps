@@ -12,6 +12,7 @@ import '../navigation/location_activity.dart';
 import '../navigation/shared_fixes.dart';
 import '../store/store.dart' show LngLat;
 import '../transit/countdown.dart';
+import 'go_answers.dart';
 import 'go_signals.dart';
 
 /// Where a trip stands, as [GoController] follows it.
@@ -497,7 +498,7 @@ abstract class GoPlanner {
 /// When the state changes the activity, the fixes are taken again for the new one, as
 /// the change is made: nothing the trip holds is lost or done twice, and no fix is
 /// passed on twice, since [SharedFixes] passes each on as it comes.
-class GoController extends ChangeNotifier {
+class GoController extends ChangeNotifier implements GoQuestions {
   /// Takes fixes from [location], plans again with [planner], and looks up the rides'
   /// live data, the boarding stop's departures and a ride's trip on past its stop
   /// from [source].
@@ -626,6 +627,7 @@ class GoController extends ChangeNotifier {
   }
 
   /// What there is to tell the rider, oldest first.
+  @override
   List<GoNotice> get notices => List.unmodifiable(_notices);
   final _notices = <GoNotice>[];
 
@@ -889,6 +891,7 @@ class GoController extends ChangeNotifier {
   /// Takes [notice] away, once the rider has seen it.
   /// For a [RodePastPrompt], that's the rider saying they got off: the ride's line is
   /// no longer watched.
+  @override
   void dismiss(GoNotice notice) {
     if (!_notices.remove(notice)) return;
     if (notice is LineCorrection) _correctionCheck?.cancel();
@@ -899,6 +902,7 @@ class GoController extends ChangeNotifier {
   /// Answers [prompt]: the rider is still on its ride. They're riding it again, and
   /// the rest of the trip is planned from it ([GoPlanner.fromRide]); if that fails,
   /// they stay on it, with [replanError] saying why.
+  @override
   Future<void> stillOn(RodePastPrompt prompt) async {
     if (!_notices.remove(prompt)) return;
     final chain = _chain!;

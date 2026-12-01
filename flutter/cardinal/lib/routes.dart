@@ -80,6 +80,11 @@ const goLocation = '/go';
 /// trip go mode follows, over go mode's screen.
 const goNavigationLocation = '$goLocation/navigate';
 
+/// The link that opens go mode's screen from outside the app: tapping go mode's iOS
+/// Live Activity opens the app with it (`GoActivityWidget.swift`'s `widgetURL`), and
+/// `GoLinkObserver` takes it.
+const goLink = 'cardinal:///go';
+
 /// The location of a nearby route's detail: [routeId] of [feed] from [stopId], on the
 /// page of [headsigns] (none for the departures without one).
 ///
