@@ -14,12 +14,12 @@ use std::sync::Arc;
 use crate::TIME_LIMIT;
 use crate::ids::{DaySlot, Direction, RouteId, Seconds, ServiceDate, ServiceDay, StopId, Time};
 use crate::journey::{Journey, Leg};
-use crate::raptor::{Router, TransitQuery};
+use crate::raptor::{OnBoard, OnBoardQuery, Router, TransitQuery};
 use crate::snapshot::Snapshot;
 use crate::stop_table::{RouteFilter, StopTable};
 use crate::timetable::{
-    BaseWindow, FORBIDDEN_WALK, PairRule, ResolvedBlock, ResolvedTrip, RouteAttributes, StopRules,
-    StopTime, Timetable, TimetableBuilder,
+    BaseWindow, FORBIDDEN_WALK, PairRule, ResolvedBlock, ResolvedTrip, RouteAttributes, StopEvent,
+    StopRules, StopTime, Timetable, TimetableBuilder,
 };
 use crate::transfer::{
     Clock, TransferArrival, TransferOutcome, TransferRequest, TransferSearch, TransferSink,
@@ -452,22 +452,109 @@ pub(crate) fn oracle(
         (&net.access, &net.egress)
     };
     let n = net.min_change.len();
-    let mut trip = vec![INF; n];
     let mut foot = vec![INF; n];
     for s in 0..n {
         if let Some(cost) = seeding.cost(StopId::new(u32::try_from(s).expect("few stops"))) {
             foot[s] = start + cost.as_i32();
         }
     }
-    let walk = |u: usize, v: usize| {
-        if back {
-            net.walk_cost(v, u)
-        } else {
-            net.walk_cost(u, v)
-        }
-    };
+    oracle_rounds(
+        net,
+        filter,
+        back,
+        (vec![INF; n], foot),
+        target,
+        max_trips,
+        INF,
+    )
+}
 
-    let mut best = INF;
+/// The results of a search from a ride the rider is on, by exhaustively applying the rules:
+/// `(further trips, arrival)`, round zero being the ride alone.
+///
+/// The ride's stops from `first_alight` on that let a rider off (and for a wheelchair, that a
+/// wheelchair may use) are reached by trip at the times `events` gives them, `stops` being the
+/// trip's route's stops.
+pub(crate) fn oracle_on_board(
+    net: &TestNet,
+    filter: RouteFilter,
+    (stops, events): (&[StopId], &[StopEvent]),
+    first_alight: usize,
+    max_further_trips: u8,
+) -> Results {
+    let n = net.min_change.len();
+    let mut trip = vec![INF; n];
+    for (stop, event) in stops.iter().zip(events).skip(first_alight) {
+        let usable = !filter.is_wheelchair() || net.stop_access[stop.index()];
+        if event.rules.drop_off && usable {
+            trip[stop.index()] = trip[stop.index()].min(event.arrival.into_inner());
+        }
+    }
+    let mut foot = vec![INF; n];
+    walk_from(net, false, &trip, &mut foot);
+    let mut results = Vec::new();
+    let reached = reached_target(&trip, &net.egress);
+    if reached < INF {
+        results.push((0, reached));
+    }
+    results.extend(oracle_rounds(
+        net,
+        filter,
+        false,
+        (trip, foot),
+        &net.egress,
+        max_further_trips,
+        reached,
+    ));
+    results
+}
+
+/// Walks from every stop reached by trip, improving `foot`.
+fn walk_from(net: &TestNet, back: bool, trip: &[i32], foot: &mut [i32]) {
+    let n = net.min_change.len();
+    for u in 0..n {
+        if trip[u] >= INF {
+            continue;
+        }
+        for v in 0..n {
+            let cost = if back {
+                net.walk_cost(v, u)
+            } else {
+                net.walk_cost(u, v)
+            };
+            if let Some(cost) = cost {
+                foot[v] = foot[v].min(trip[u] + cost);
+            }
+        }
+    }
+}
+
+/// The earliest clock at the target from the stops reached by trip.
+fn reached_target(trip: &[i32], target: &StopTable) -> i32 {
+    let mut reached = INF;
+    for (s, &time) in trip.iter().enumerate() {
+        let id = StopId::new(u32::try_from(s).expect("few stops"));
+        if time < INF
+            && let Some(cost) = target.cost(id)
+        {
+            reached = reached.min(time + cost.as_i32());
+        }
+    }
+    reached
+}
+
+/// Rounds of rides and walks from labels by trip and on foot, reporting each round that
+/// improves on `best`.
+fn oracle_rounds(
+    net: &TestNet,
+    filter: RouteFilter,
+    back: bool,
+    (mut trip, mut foot): (Vec<i32>, Vec<i32>),
+    target: &StopTable,
+    max_trips: u8,
+    mut best: i32,
+) -> Results {
+    let n = net.min_change.len();
     let mut results = Vec::new();
     for round in 1..=max_trips {
         let board: Vec<i32> = (0..n)
@@ -521,25 +608,8 @@ pub(crate) fn oracle(
             }
         }
         trip = improved_trip;
-        for u in 0..n {
-            if trip[u] >= INF {
-                continue;
-            }
-            for v in 0..n {
-                if let Some(cost) = walk(u, v) {
-                    foot[v] = foot[v].min(trip[u] + cost);
-                }
-            }
-        }
-        let mut reached = INF;
-        for s in 0..n {
-            let id = StopId::new(u32::try_from(s).expect("few stops"));
-            if trip[s] < INF
-                && let Some(cost) = target.cost(id)
-            {
-                reached = reached.min(trip[s] + cost.as_i32());
-            }
-        }
+        walk_from(net, back, &trip, &mut foot);
+        let reached = reached_target(&trip, target);
         if reached < best {
             best = reached;
             results.push((round, if back { -reached } else { reached }));
@@ -550,17 +620,43 @@ pub(crate) fn oracle(
 
 /// Checks a journey against the network's definition, leg by leg.
 pub(crate) fn check_journey(net: &TestNet, journey: &Journey<Vec<u32>>) {
-    let mut legs = journey.legs.iter();
-    let Some(Leg::Access {
-        stop: access_stop,
-        duration: access,
-    }) = legs.next()
-    else {
-        panic!("a journey starts with access: {journey:?}");
-    };
-    assert_eq!(net.access.cost(*access_stop), Some(*access));
+    check_journey_from(net, journey, None);
+}
 
-    let mut position_stop = *access_stop;
+/// [`check_journey`] for a journey from `on_board`, a ride the rider is already on, when given:
+/// it begins with a ride on that trip from the ride's boarding position, without access.
+pub(crate) fn check_journey_from(
+    net: &TestNet,
+    journey: &Journey<Vec<u32>>,
+    on_board: Option<OnBoard>,
+) {
+    let mut legs = journey.legs.iter().peekable();
+    let (access_stop, access) = match on_board {
+        None => {
+            let Some(Leg::Access {
+                stop: access_stop,
+                duration: access,
+            }) = legs.next()
+            else {
+                panic!("a journey starts with access: {journey:?}");
+            };
+            assert_eq!(net.access.cost(*access_stop), Some(*access));
+            (*access_stop, *access)
+        }
+        Some(on_board) => {
+            let Some(Leg::Ride(ride)) = legs.peek() else {
+                panic!("a journey from a ride starts with it: {journey:?}");
+            };
+            assert_eq!((ride.lane, ride.row), (on_board.lane, on_board.row));
+            assert_eq!(ride.board_position, on_board.board_position);
+            assert!(ride.alight_position >= on_board.first_alight);
+            (ride.board_stop, Seconds::ZERO)
+        }
+    };
+    // The rider was on the first ride already: wherever it boarded, they didn't board there.
+    let mut boarded_already = on_board.is_some();
+
+    let mut position_stop = access_stop;
     let mut previous_alight: Option<i32> = None;
     let mut walked = 0;
     let mut foot = true;
@@ -598,7 +694,11 @@ pub(crate) fn check_journey(net: &TestNet, journey: &Journey<Vec<u32>>) {
                 assert!(ride.board_position < ride.alight_position);
                 assert_eq!(route.stops[ride.board_position as usize], ride.board_stop);
                 assert_eq!(route.stops[ride.alight_position as usize], ride.alight_stop);
-                assert!(board.rules.pickup, "boarded where pickup is forbidden");
+                assert!(
+                    board.rules.pickup || boarded_already,
+                    "boarded where pickup is forbidden"
+                );
+                boarded_already = false;
                 assert!(
                     alight.rules.drop_off,
                     "alighted where drop-off is forbidden"
@@ -674,6 +774,75 @@ pub(crate) fn check_journey(net: &TestNet, journey: &Journey<Vec<u32>>) {
     assert_eq!(
         last_alight.expect("has a ride") + egress.expect("has egress"),
         journey.arrival.into_inner()
+    );
+}
+
+/// The trip a ride rides, among the network's, and its route.
+fn ridden_trip<'n>(
+    net: &'n TestNet,
+    ride: &crate::journey::Ride,
+) -> (&'n TestRoute, &'n ResolvedTrip) {
+    let route = &net.routes[ride.route.index()];
+    let trip = route
+        .days
+        .iter()
+        .enumerate()
+        .find_map(|(day, trips)| {
+            (net.snapshot.days()[day].date == ride.trip.date)
+                .then(|| trips.iter().find(|t| t.trip == ride.trip.trip))
+                .flatten()
+        })
+        .expect("the ridden trip exists");
+    (route, trip)
+}
+
+/// Checks that a journey from a ride leaves it at the latest stop from which the rider still
+/// boards the journey's next trip, by trying every stop of the ride against every boarding of
+/// that trip under the network's rules. A journey with no next ride is left alone.
+pub(crate) fn check_seated(net: &TestNet, filter: RouteFilter, journey: &Journey<Vec<u32>>) {
+    let rides: Vec<_> = journey
+        .legs
+        .iter()
+        .filter_map(|leg| match leg {
+            Leg::Ride(ride) => Some(*ride),
+            _ => None,
+        })
+        .collect();
+    let [ride, onward, ..] = rides[..] else {
+        return;
+    };
+    let (route, trip) = ridden_trip(net, &ride);
+    let (onward_route, onward_trip) = ridden_trip(net, &onward);
+    let usable = |stop: StopId| !filter.is_wheelchair() || net.stop_access[stop.index()];
+    let catches = |position: usize| {
+        let stop = route.stops[position];
+        let event = trip.events[position];
+        if !event.rules.drop_off || !usable(stop) {
+            return false;
+        }
+        let arrival = event.arrival.into_inner();
+        (0..onward.alight_position as usize).any(|board| {
+            let to = onward_route.stops[board];
+            let departs = onward_trip.events[board];
+            if !departs.rules.pickup || !usable(to) {
+                return false;
+            }
+            let departure = departs.departure.into_inner();
+            if to == stop {
+                !net.no_change[stop.index()] && arrival + net.min_change[stop.index()] <= departure
+            } else {
+                net.walk_cost(stop.index(), to.index())
+                    .is_some_and(|cost| arrival + cost <= departure)
+            }
+        })
+    };
+    let latest = (ride.alight_position as usize..route.stops.len())
+        .rev()
+        .find(|&position| catches(position));
+    assert_eq!(
+        Some(ride.alight_position as usize),
+        latest,
+        "the ride is left at the latest stop that still makes the change: {journey:?}"
     );
 }
 
@@ -1021,4 +1190,81 @@ pub(crate) fn day_slot(slot: u8) -> DaySlot {
 /// Lays out a block of trips.
 pub(crate) fn block_of(trips: Vec<ResolvedTrip>) -> ResolvedBlock {
     ResolvedBlock::from_trips(trips).expect("valid trips")
+}
+
+/// The ride on the `index`-th trip of `route` on day slot `day`, as a search from it takes it:
+/// its lane and row in the network's snapshot, boarded at the stop before `first_alight`.
+pub(crate) fn on_board_ride(
+    net: &TestNet,
+    (route, day, index): (usize, usize, usize),
+    first_alight: u32,
+) -> Option<OnBoard> {
+    let trip = net.routes.get(route)?.days.get(day)?.get(index)?.trip;
+    let date = net.snapshot.days().get(day)?.date;
+    let route_id = RouteId::new(u32::try_from(route).ok()?);
+    for lane in net
+        .snapshot
+        .block_lanes(route_id, DaySlot::new(u8::try_from(day).ok()?))?
+    {
+        for row in 0..net.snapshot.lane_trip_count(lane)? {
+            let key = net.snapshot.trip_key(lane, row)?;
+            if key.trip == trip && key.date == date {
+                return Some(OnBoard {
+                    lane,
+                    row,
+                    board_position: first_alight.checked_sub(1)?,
+                    first_alight,
+                });
+            }
+        }
+    }
+    None
+}
+
+/// A search from a ride, against the oracle: `(further trips, arrival)` of each result, with
+/// every journey checked against the network's definition.
+pub(crate) fn on_board_results(
+    net: &TestNet,
+    (route, day, index): (usize, usize, usize),
+    first_alight: u32,
+    filter: RouteFilter,
+    max_further_trips: u8,
+) -> Results {
+    let ride = on_board_ride(net, (route, day, index), first_alight).expect("the ride is there");
+    let mut router = net.router();
+    let query = OnBoardQuery {
+        snapshot: Arc::clone(&net.snapshot),
+        ride,
+        egress: &net.egress,
+        filter,
+        max_further_trips,
+    };
+    let profile = router.on_board(&query, &|| false).expect("search");
+    let results: Results = profile
+        .entries
+        .iter()
+        .map(|entry| {
+            assert_eq!(entry.trips, entry.journey.trips);
+            assert_eq!(
+                (entry.departure, entry.arrival),
+                (entry.journey.departure, entry.journey.arrival)
+            );
+            check_journey_from(net, &entry.journey, Some(ride));
+            check_seated(net, filter, &entry.journey);
+            (entry.trips - 1, entry.arrival.into_inner())
+        })
+        .collect();
+    let trip = &net.routes[route].days[day][index];
+    assert_eq!(
+        results,
+        oracle_on_board(
+            net,
+            filter,
+            (&net.routes[route].stops, &trip.events),
+            first_alight as usize,
+            max_further_trips
+        ),
+        "a search from the ride against the oracle"
+    );
+    results
 }

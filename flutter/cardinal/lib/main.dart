@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -19,6 +18,13 @@ import 'directions/map_requests.dart';
 import 'directions/route_source.dart';
 import 'geocoder/geocoder.dart';
 import 'geocoder/offline_geocoder.dart';
+import 'go/go_controller.dart';
+import 'go/go_directions.dart';
+import 'go/go_planner.dart';
+import 'go/go_scope.dart';
+import 'go/go_start.dart';
+import 'go/live_activity.dart';
+import 'go/trip_live_activity.dart';
 import 'l10n/app_localizations.dart';
 import 'l10n/lookup.dart';
 import 'map/location.dart';
@@ -31,6 +37,8 @@ import 'navigation/navigation_controller.dart';
 import 'navigation/navigation_location.dart';
 import 'navigation/navigation_notification.dart';
 import 'navigation/navigation_scope.dart';
+import 'navigation/shared_fixes.dart';
+import 'navigation/trip_notification.dart';
 import 'navigation/speech.dart';
 import 'navigation/trace_report.dart';
 import 'offline/downloads/geometry.dart';
@@ -50,6 +58,11 @@ import 'user_agent.dart';
 /// The simulated trip navigation follows, with `CARDINAL_SIMULATE_NAVIGATION`, for
 /// development tools to steer (see [SimulatedTripLocation]); null otherwise.
 SimulatedTripLocation? simulatedTrip;
+
+/// The trip's Android notification, on Android; null elsewhere. A tap on it while go
+/// mode runs shows go mode's screen, and its Directions turn-by-turn for the leg on the
+/// streets the rider is on ([TripNotification.onOpenGo], [TripNotification.onDirections]).
+TripNotification? tripNotification;
 
 /// What the engine that draws a car's screen runs in [main]'s place (see
 /// `car_screen.dart`); `CarPlaySceneDelegate.swift` and `CarMapSurface.kt` start it by
@@ -104,14 +117,15 @@ void main() {
     offline: offlineMode,
     cacheDirectory: () => supportFolder('trace-coverage'),
   );
-  late final NavigationController navigation;
-  navigation = NavigationController(
-    routes: routes,
-    location: simulateNavigation
-        ? simulatedTrip = SimulatedTripLocation(
-            () => navigation.route?.navigable,
-          )
+  // Turn-by-turn and go mode take the same fixes: a transfer needs both.
+  final fixes = SharedFixes(
+    simulateNavigation
+        ? simulatedTrip = SimulatedTripLocation()
         : deviceNavigationSource(),
+  );
+  final navigation = NavigationController(
+    routes: routes,
+    location: fixes,
     // flutter_tts has no Linux engine.
     speaker: defaultTargetPlatform == TargetPlatform.linux
         ? const LogSpeaker()
@@ -121,13 +135,10 @@ void main() {
     settings: store.settings,
     measureDrive: measurements.start,
   );
-  // On Android, the notification that keeps the trip going with the screen off.
-  if (defaultTargetPlatform == TargetPlatform.android) {
-    TripNotification(
-      controller: navigation,
-      notifier: AndroidNavigationNotifier(),
-      settings: store.settings,
-    ).start();
+  if (simulatedTrip case final simulated?) {
+    navigation.addListener(
+      () => simulated.route.value = navigation.route?.navigable,
+    );
   }
   // A car's screen shows the trip too, when one's connected: CarPlay or Android Auto.
   // Android Auto also shows where you are with no trip, and starts trips to saved and
@@ -157,8 +168,43 @@ void main() {
           : null,
     ).start();
   }
-  // Directions and nearby transit share each area's real-time messages.
+  // Directions, go mode and nearby transit share each area's real-time messages.
   final realtime = AreaRealtimeFeeds(offline: offlineMode.current);
+  final transit = OfflineTransitSource(offline.area, realtime);
+  // Go mode follows a transit trip on the same fixes as turn-by-turn, planning on the
+  // device as directions do.
+  final go = GoController(
+    location: fixes,
+    planner: TransitGoPlanner(transit),
+    source: transit,
+  );
+  // Turn-by-turn for go mode's walks and rides on the streets, closed as go mode takes
+  // the rider past them.
+  final goDirections = GoDirections(
+    go: go,
+    navigation: navigation,
+    routes: routes,
+  );
+  // On Android, the notification that keeps turn-by-turn and go mode going with the
+  // screen off, and go mode's alerts.
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    tripNotification = TripNotification(
+      controller: navigation,
+      fixes: fixes,
+      go: go,
+      notifier: AndroidNavigationNotifier(),
+      settings: store.settings,
+    )..start();
+  }
+  // On iOS, go mode's Live Activity, worded as the Android notification is.
+  TripLiveActivity? tripLiveActivity;
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
+    tripLiveActivity = TripLiveActivity(
+      go: go,
+      activity: ChannelGoLiveActivity(),
+      settings: store.settings,
+    )..start();
+  }
   final nearby = OfflineNearbySource(offline.area, realtime);
   final offlineGeocoder = OfflineGeocoder(
     index: offline.search,
@@ -170,6 +216,15 @@ void main() {
   unawaited(offline.downloads.then((d) => d?.addListener(offlineGeocoder)));
   final onlineGeocoder = OnlineGeocoder(Uri.parse(geocoderUrl));
   final router = appRouter(map);
+  // A tap on go mode's iOS Live Activity, which opens the app with go mode's link.
+  WidgetsBinding.instance.addObserver(GoLinkObserver(router: router, go: go));
+  // A tap on the approach alert posted in the Live Activity's place, without one.
+  tripLiveActivity?.onOpenGo = () => showGoScreen(router);
+  if (tripNotification case final notification?) {
+    notification
+      ..onOpenGo = (() => showGoScreen(router))
+      ..onDirections = (() => openGoDirections(router, goDirections));
+  }
   runApp(
     PremiumScope(
       entitlements: entitlements,
@@ -182,7 +237,7 @@ void main() {
             offline: offlineGeocoder,
             child: DirectionsScope(
               routes: routes,
-              transit: OfflineTransitSource(offline.area, realtime),
+              transit: transit,
               location: const GeolocatorSource(),
               child: MapScope(
                 controller: map,
@@ -198,9 +253,13 @@ void main() {
                   child: NavigationScope(
                     controller: navigation,
                     screen: NavigationScreen(),
-                    child: NearbyTransitScope(
-                      source: nearby,
-                      child: MainApp(router: router),
+                    child: GoScope(
+                      controller: go,
+                      directions: goDirections,
+                      child: NearbyTransitScope(
+                        source: nearby,
+                        child: MainApp(router: router),
+                      ),
                     ),
                   ),
                 ),

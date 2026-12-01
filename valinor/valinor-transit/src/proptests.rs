@@ -14,7 +14,8 @@ use crate::snapshot::Snapshot;
 use crate::stop_table::{RouteFilter, StopTable};
 use crate::testing::{
     Graph, Results, SyntheticSearch, TestNet, TestRoute, Triples, block_of, brute_force_profile,
-    check_journey, day_slot, oracle, oracle_every_second, routes_from_timetable, secs, t,
+    check_journey, day_slot, on_board_results, oracle, oracle_every_second, routes_from_timetable,
+    secs, t,
 };
 use crate::timetable::{
     FORBIDDEN_WALK, PairRule, ResolvedBlock, ResolvedLane, ResolvedTrip, RouteAttributes,
@@ -928,6 +929,44 @@ fn check_both_filters(net: &TestNet, raw: &RawNet) {
     check_network(net, RouteFilter::WHEELCHAIR, raw.max_trips, raw.shift);
 }
 
+/// A search from a ride against the oracle, under every filter: `pick` chooses the trip, among
+/// every trip of every day, and the next stop it reaches.
+///
+/// The ride is a trip of the network as it is, overlay and all, at the times the snapshot has.
+///
+/// Returns the results with every route allowed.
+fn check_on_board(
+    net: &TestNet,
+    (ride_pick, stop_pick): (u16, u8),
+    max_further_trips: u8,
+) -> Results {
+    let rides: Vec<(usize, usize, usize, usize)> = net
+        .routes
+        .iter()
+        .enumerate()
+        .flat_map(|(r, route)| {
+            route.days.iter().enumerate().flat_map(move |(d, trips)| {
+                (0..trips.len()).map(move |i| (r, d, i, route.stops.len()))
+            })
+        })
+        .filter(|&(.., stops)| stops >= 2)
+        .collect();
+    if rides.is_empty() {
+        return Results::new();
+    }
+    let (route, day, index, stops) = rides[usize::from(ride_pick) % rides.len()];
+    let first_alight = 1 + usize::from(stop_pick) % (stops - 1);
+    let first_alight = u32::try_from(first_alight).expect("few stops");
+    let ride = (route, day, index);
+    for filter in [
+        RouteFilter::requiring(RouteAttributes::BIKES_ALLOWED),
+        RouteFilter::WHEELCHAIR,
+    ] {
+        on_board_results(net, ride, first_alight, filter, max_further_trips);
+    }
+    on_board_results(net, ride, first_alight, RouteFilter::ALL, max_further_trips)
+}
+
 proptest! {
     // Case counts come from proptest's default, which `PROPTEST_CASES` overrides for longer runs.
     #![proptest_config(ProptestConfig {
@@ -980,6 +1019,21 @@ proptest! {
         overlay.added_route = Some(route);
         let net = apply_overlay(&base, &overlay);
         check_both_filters(&net, &raw);
+    }
+
+    /// A search from a ride matches the oracle seeded with the ride's later stops, on base and
+    /// overlaid networks, and each journey begins with the ride and obeys every rule after it.
+    #[test]
+    fn on_board_searches_match_the_oracle(
+        raw in raw_net(),
+        overlay in raw_overlay(),
+        pick in (any::<u16>(), any::<u8>()),
+    ) {
+        let base = build_net(&raw);
+        check_on_board(&base, pick, raw.max_trips);
+        check_on_board(&base, pick, 0);
+        let overlaid = apply_overlay(&base, &overlay);
+        check_on_board(&overlaid, pick, raw.max_trips);
     }
 
     /// One router serves snapshots of different sizes in turn, as a worker does when
@@ -1277,5 +1331,36 @@ fn generated_networks_are_not_trivial() {
     assert!(
         profiles_with_several > 20,
         "only {profiles_with_several} had two or more entries"
+    );
+}
+
+/// Guards against searches from a ride that never find a journey, or never a further trip.
+#[test]
+fn generated_rides_are_not_trivial() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+
+    let mut runner = TestRunner::deterministic();
+    let strategy = (raw_net(), (any::<u16>(), any::<u8>()));
+    let (mut with_results, mut with_further) = (0, 0);
+    let samples = 400;
+    for _ in 0..samples {
+        let (raw, pick) = strategy.new_tree(&mut runner).expect("sample").current();
+        let results = check_on_board(&build_net(&raw), pick, raw.max_trips);
+        if !results.is_empty() {
+            with_results += 1;
+        }
+        if results.iter().any(|&(further, _)| further >= 1) {
+            with_further += 1;
+        }
+    }
+    println!("of {samples}: results {with_results}, further trips {with_further}");
+    assert!(
+        with_results > samples / 10,
+        "only {with_results} of {samples} rides had any journey"
+    );
+    assert!(
+        with_further > 10,
+        "only {with_further} of {samples} rides took a further trip"
     );
 }

@@ -121,6 +121,235 @@ class AppLocalizationsEn extends AppLocalizations {
   String get navigationNotificationChannel => 'Navigation';
 
   @override
+  String goNotificationLeavesIn(String route, int minutes) {
+    return '$route leaves in $minutes min';
+  }
+
+  @override
+  String goNotificationLeavesNow(String route) {
+    return '$route leaves now';
+  }
+
+  @override
+  String goNotificationArrivesIn(String route, int minutes) {
+    return '$route arrives in $minutes min';
+  }
+
+  @override
+  String goNotificationArrivesNow(String route) {
+    return '$route is arriving';
+  }
+
+  @override
+  String goNotificationGetOffInStops(int stops, String stop) {
+    String _temp0 = intl.Intl.pluralLogic(
+      stops,
+      locale: localeName,
+      other: '$stops stops',
+      one: '1 stop',
+    );
+    return 'Get off in $_temp0 · $stop';
+  }
+
+  @override
+  String goNotificationGetOffInMinutes(int minutes, String stop) {
+    return 'Get off in $minutes min · $stop';
+  }
+
+  @override
+  String goNotificationGetOffNow(String stop) {
+    return 'Get off at $stop';
+  }
+
+  @override
+  String goNotificationArriveIn(int minutes) {
+    return 'Arrive in $minutes min';
+  }
+
+  @override
+  String get goNotificationArriveNow => 'Arriving now';
+
+  @override
+  String goNotificationStreet(String mode, int minutes, String place) {
+    String _temp0 = intl.Intl.selectLogic(mode, {
+      'cycling': 'Cycle',
+      'wheelchair': 'Go',
+      'other': 'Walk',
+    });
+    return '$_temp0 $minutes min to $place';
+  }
+
+  @override
+  String goNotificationToSpare(String line, int minutes) {
+    return '$line · $minutes min to spare';
+  }
+
+  @override
+  String goNotificationAt(String stop, String time) {
+    return '$stop · $time';
+  }
+
+  @override
+  String goNotificationLate(String line, int minutes) {
+    return '$line, $minutes min late';
+  }
+
+  @override
+  String goNotificationEarly(String line, int minutes) {
+    return '$line, $minutes min early';
+  }
+
+  @override
+  String goNotificationOnTime(String line) {
+    return '$line, on time';
+  }
+
+  @override
+  String goNotificationRiding(String headsign, int minutes, String time) {
+    return '$headsign · there in $minutes min, $time';
+  }
+
+  @override
+  String goNotificationNextStop(String stop) {
+    return 'Next: $stop';
+  }
+
+  @override
+  String goNotificationThen(String line, String step) {
+    return '$line, then $step';
+  }
+
+  @override
+  String goNotificationThenStreetToRide(
+    String mode,
+    int minutes,
+    String route,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(mode, {
+      'cycling': 'cycle',
+      'wheelchair': 'go',
+      'other': 'walk',
+    });
+    return '$_temp0 $minutes min to the $route';
+  }
+
+  @override
+  String goNotificationThenRide(String route) {
+    return 'the $route';
+  }
+
+  @override
+  String goNotificationThenStreetTo(String mode, int minutes, String place) {
+    String _temp0 = intl.Intl.selectLogic(mode, {
+      'cycling': 'cycle',
+      'wheelchair': 'go',
+      'other': 'walk',
+    });
+    return '$_temp0 $minutes min to $place';
+  }
+
+  @override
+  String goNotificationTight(String route) {
+    return 'Tight connection: the $route may leave before you get there';
+  }
+
+  @override
+  String goNotificationNextLeavesIn(String route, int minutes) {
+    return 'Next $route leaves in $minutes min';
+  }
+
+  @override
+  String goNotificationNextLeavesNow(String route) {
+    return 'Next $route leaves now';
+  }
+
+  @override
+  String goNotificationNextArrivesIn(String route, int minutes) {
+    return 'Next $route arrives in $minutes min';
+  }
+
+  @override
+  String goNotificationNextArrivesNow(String route) {
+    return 'Next $route is arriving';
+  }
+
+  @override
+  String get goNotificationNoMoreToday => 'No more departures today';
+
+  @override
+  String goNotificationLeft(String stop, String time) {
+    return '$stop · Left $time';
+  }
+
+  @override
+  String goNotificationRouteLeft(String route, String time) {
+    return '$route left at $time';
+  }
+
+  @override
+  String get goNotificationEnd => 'End trip';
+
+  @override
+  String get goNotificationDirections => 'Directions';
+
+  @override
+  String goChipMinutes(int minutes) {
+    return 'in $minutes min';
+  }
+
+  @override
+  String get goChipNow => 'now';
+
+  @override
+  String goChipStops(int stops) {
+    String _temp0 = intl.Intl.pluralLogic(
+      stops,
+      locale: localeName,
+      other: '$stops stops',
+      one: '1 stop',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get goChipNext => 'Next';
+
+  @override
+  String get goChipAnswer => 'Answer';
+
+  @override
+  String get goAlertChannel => 'Transit alerts';
+
+  @override
+  String goAlertApproach(String stop, int minutes) {
+    return 'Get off at $stop in $minutes min';
+  }
+
+  @override
+  String goAlertStopAfter(String headsign, String stop) {
+    return '$headsign · the stop after $stop';
+  }
+
+  @override
+  String get goAlertOnIt => 'I\'m on it';
+
+  @override
+  String goAlertStillOn(String route) {
+    return 'Still on the $route?';
+  }
+
+  @override
+  String goAlertPassed(String stop) {
+    return 'Your stop was $stop';
+  }
+
+  @override
+  String get goAlertGotOff => 'I got off';
+
+  @override
+  String get goBoardedNotNow => 'Not now';
+
+  @override
   String get navigationWaitingForGps => 'Waiting for GPS…';
 
   @override

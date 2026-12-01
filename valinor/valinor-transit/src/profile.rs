@@ -185,9 +185,12 @@ pub(crate) fn run_profile<S: TransferSearch>(
             if departure < latest_seconds && seen_departures.insert(departure) {
                 departures.push(departure);
             }
-            let Some(trace) =
-                trace_journey(query, &router.backward, Direction::Backward, result.trips)
-            else {
+            let Some(trace) = trace_journey(
+                query.ends(),
+                &router.backward,
+                Direction::Backward,
+                result.trips,
+            ) else {
                 continue;
             };
             let beaten = found
@@ -281,7 +284,8 @@ pub(crate) fn run_leave_at<S: TransferSearch>(
             continue;
         };
         known.add(result.time.into_inner(), arrival, trips);
-        let Some(trace) = trace_journey(&limited, &router.backward, Direction::Backward, trips)
+        let Some(trace) =
+            trace_journey(limited.ends(), &router.backward, Direction::Backward, trips)
         else {
             continue;
         };

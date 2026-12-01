@@ -1,205 +1,42 @@
-/// A transit journey in detail, as a page pushed over the directions page, and what the
-/// two pages share of it.
+/// A transit journey in detail, as a page pushed over the directions page.
 library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/gestures.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../go/go_auto_start.dart';
+import '../go/go_start.dart';
 import '../sheet/sheet.dart';
 import '../units.dart';
 import 'connections.dart';
-import 'departure_legs.dart';
-import 'departure_lists.dart';
-import 'directions.dart';
+import 'followed_journey.dart';
 import 'route_source.dart';
 import 'transit_details.dart';
-import 'transit_plan.dart';
+import 'trip_buttons.dart';
 
-/// The transit journey open in Trip details, kept by the directions page under it,
-/// which draws it on the map: the departures chosen of the journey's rides while it's
-/// open, the legs fetched of the departures chosen other than the plan's, and, while
-/// no plan has the journey, each ride's departures looked up between its two stops.
-///
-/// | In | When | Then |
-/// |---|---|---|
-/// | closed | a journey is opened | open: each ride's departure the plan's own, the first ride's made as the clock has it |
-/// | open | a departure is chosen | open: the rest of the journey re-timed by it |
-/// | open | the clock passes the last moment one of the first ride's departures can be made | open: that one missed, and the journey re-timed as for a choice that can't be made; with none left, every departure gone |
-/// | open | transit is planned again, and the new plan has a journey whose rides are the departures taken (the same trips, between the same stops, in order), with every ride connected | open, on that journey, which is the one open from then on: the choices kept, as far as they can be, now that journey's own |
-/// | open | transit is planned again, and the new plan has the journey (and none as above) | open, on the journey as that plan has it: the choices kept, as far as they can be |
-/// | open | transit is planned again, and the new plan hasn't the journey | open, on the journey as it was: each ride's departures as last looked up, if they have been, and otherwise as the new plan lists them between its two stops, or as they were where it lists none; the choices kept, as far as they can be. Each ride's departures are asked for between its two stops ([DepartureLists]) |
-/// | open, on a journey the plan hasn't | a ride's departures looked up arrive | open: that ride's departures are those, the choices kept, as far as they can be; a first ride whose departures were all gone has those still to come, and the journey is made again if one can be |
-/// | open, on a journey the plan hasn't | a lookup answers with no departures, fails, or can't be asked | open, as it was |
-/// | open | transit is asked again for a changed trip | closed |
-/// | open | closed by the page that opened it | closed |
-///
-/// The directions page says which of those a new plan is, in that order: a journey is
-/// the same one from plan to plan by its rides' trips and stops ([JourneyIdentity]),
-/// and one is of the departures taken as [ConnectionChain.takes] has it. It says too
-/// when the clock has passed, and the time, as it does a new plan, and when
-/// departures looked up are to be taken ([relist]): once no finger is down.
-///
-/// Departures looked up are forgotten, and what's being asked given up on, once a
-/// plan has the journey again (or one of the departures taken), and when the journey
-/// is closed.
-///
-/// The legs are kept while the plan lasts, so a departure chosen again, in this
-/// opening or another, isn't fetched again; under a newer plan each is fetched again,
-/// what was known standing in until then. The choices start afresh each opening.
-class OpenJourney extends ChangeNotifier {
-  OpenJourney({
-    required this.directions,
-    required this.legs,
-    required this.lists,
-  });
+/// What Trip details is opened on: the journey it shows, held for it alone, and the
+/// app's `unitSystem` setting as whoever opens it follows it, so it shows its distances
+/// from its first frame.
+@immutable
+class TripDetails {
+  const TripDetails({required this.journey, required this.units});
 
-  /// The trip, which the directions page owns.
-  final Directions directions;
-
-  /// The legs of the departures chosen other than the plan's.
-  final DepartureLegs legs;
-
-  /// Each ride's departures looked up between its stops, while no plan has the
-  /// journey.
-  final DepartureLists lists;
-
-  /// How many of [lists]' the open journey has taken ([DepartureLists.revision]).
-  int _listsTaken = 0;
-
-  /// The open journey with the departures looked up that it hasn't yet taken.
-  ConnectionChain _withLists(ConnectionChain chain) {
-    if (lists.revision == _listsTaken) return chain;
-    _listsTaken = lists.revision;
-    return chain.relist(lists.lists);
-  }
-
-  void _forgetLists() {
-    lists.forget();
-    _listsTaken = lists.revision;
-  }
-
-  /// The app's `unitSystem` setting, as the directions page follows it, so this page
-  /// shows its distances from its first frame.
-  UnitSystem get units => _units;
-  UnitSystem _units = UnitSystem.locale;
-  set units(UnitSystem units) {
-    if (units == _units) return;
-    _units = units;
-    notifyListeners();
-  }
-
-  /// The open journey, with the departures chosen of its rides; null while none is
-  /// open.
-  ConnectionChain? get chain => _chain;
-  ConnectionChain? _chain;
-
-  bool get isOpen => _chain != null;
-
-  /// How many times a journey has been opened, so an opening is closed only by
-  /// whatever opened it.
-  int _opens = 0;
-
-  /// Opens [journey], each ride on the plan's own departure and the first ride's made
-  /// as the clock has it at [now], and says which opening this is, for [close].
-  int open(Journey journey, {DateTime? now}) {
-    _opens++;
-    _forgetLists();
-    _chain = ConnectionChain(journey, now: now);
-    notifyListeners();
-    return _opens;
-  }
-
-  /// The opening [open] last said.
-  int get opening => _opens;
-
-  /// Takes [departure] of the ride at [ride] of the open journey.
-  void select(int ride, int departure) {
-    final chain = _chain;
-    if (chain == null) return;
-    _chain = chain.select(ride, departure);
-    notifyListeners();
-  }
-
-  /// Moves the open journey's choices onto [journey], a newer plan of it, as far as
-  /// they can be, at [now] if it's given.
-  void rebase(Journey journey, {DateTime? now}) {
-    final chain = _chain;
-    if (chain == null || identical(chain.journey, journey)) return;
-    // The plan lists its rides' departures itself.
-    _forgetLists();
-    final rebased = chain.rebase(journey);
-    _chain = now == null ? rebased : rebased.at(now);
-    notifyListeners();
-  }
-
-  /// Keeps the open journey as it is, for a newer plan without it: each ride's
-  /// departures as last looked up, if they have been, and otherwise as that plan's
-  /// [journeys] list them between its stops, where they do, at [now] if it's given.
-  void refresh(List<Journey> journeys, {DateTime? now}) {
-    final chain = _chain;
-    if (chain == null) return;
-    final refreshed = _withLists(chain)
-        .refresh(journeys, keep: lists.lists.keys.toSet());
-    _chain = now == null ? refreshed : refreshed.at(now);
-    notifyListeners();
-  }
-
-  /// Asks for each ride's departures between its stops, for the open journey, which
-  /// [plan] hasn't, as it's taken getting to stops by [access] at [now].
-  void lookUp(TransitPlan plan, TransitAccess access, DateTime now) {
-    final chain = _chain;
-    if (chain != null) lists.ask(plan, chain, access, now);
-  }
-
-  /// Takes the departures looked up since the last were taken, at [now] if it's
-  /// given; listeners are told only if there were any.
-  void relist({DateTime? now}) {
-    final chain = _chain;
-    if (chain == null || lists.revision == _listsTaken) return;
-    final relisted = _withLists(chain);
-    _chain = now == null ? relisted : relisted.at(now);
-    notifyListeners();
-  }
-
-  /// Makes the first ride's departures as the clock has it at [now]; listeners are told
-  /// only if that changes a choice.
-  void at(DateTime now) {
-    final chain = _chain;
-    if (chain == null) return;
-    final timed = chain.at(now);
-    final changed = !timed.choosesAs(chain);
-    _chain = timed;
-    if (changed) notifyListeners();
-  }
-
-  /// Closes the journey if [opening] is still the one open, or with none, whichever
-  /// is.
-  void close([int? opening]) {
-    if (_disposed || _chain == null || (opening != null && opening != _opens)) {
-      return;
-    }
-    _chain = null;
-    _forgetLists();
-    notifyListeners();
-  }
-
-  /// Whether the directions page has gone, as it may before the page over it.
-  bool _disposed = false;
-
-  @override
-  void dispose() {
-    _disposed = true;
-    legs.dispose();
-    lists.dispose();
-    super.dispose();
-  }
+  final FollowedJourney journey;
+  final ValueListenable<UnitSystem> units;
 }
 
-/// The journey open in [journey], pushed over the directions page: when it leaves and
-/// arrives, its timeline, and its legs from top to bottom, with each ride's departures
-/// to choose from.
+/// [journey], pushed over the directions page: when it leaves and arrives, its
+/// timeline, and its legs from top to bottom, with each ride's departures to choose
+/// from. It follows the journey as its holder does ([FollowedJourney]), which is held
+/// for this page alone and closed as it leaves. Go mode's journey is never shown here:
+/// go mode's screen shows it.
+///
+/// While a finger is down anywhere in the window, the page holds the journey
+/// ([FollowedJourney.hold]), so a newer plan waits until none is.
 ///
 /// | In | When | Then |
 /// |---|---|---|
@@ -207,6 +44,9 @@ class OpenJourney extends ChangeNotifier {
 /// | showing the journey | a departure is chosen | the rest of the journey re-timed, nothing above the departure moving |
 /// | showing the journey | the leg of a departure chosen arrives | its stops listed, its line on the map |
 /// | showing the journey | back | the directions page, the sheet and its list where they were left |
+/// | showing the journey | Go | go mode follows it, with the departures chosen, and its screen takes this page's place ([startGo]); with go mode following another journey, only once the rider says to end that one |
+/// | showing the journey, on screen, go mode idle | the rider boards one of its rides, by go mode's rule | "Looks like you boarded the 44", Go and Change line, starting go mode riding it ([GoAutoStart]); backing out, never again this session |
+/// | showing the journey, a finger down anywhere | a newer plan, whoever gives it | held until no finger is down ([FollowedJourney.hold]), then shown as below |
 /// | showing the journey | transit planned again, the new plan with this journey | the same journey as that plan has it: its times and timeline ease to the new ones, the departures chosen kept, what's open of its stops still open |
 /// | showing the journey | transit planned again, the new plan with a journey of the departures taken | that journey, as the same journey planned again is shown: the departures taken kept, "Suggested" cross-fading onto their tiles, no row coming, going or changing height; the list under it selects it, the map staying where it is |
 /// | showing the journey | transit planned again without this journey | the same journey as it was: each ride's tiles those last looked up between its two stops, if any were, and otherwise those the new plan lists between them, or as they were; the departures chosen kept while they're listed and can be made; times and timeline ease to what that makes |
@@ -221,7 +61,8 @@ class OpenJourney extends ChangeNotifier {
 /// and how many of the departures it lists run, and holds for the opening, so no row
 /// comes or goes above a ride's departures whatever the clock, a choice or a newer
 /// list does.
-/// | showing the journey | transit asked again for a changed trip | the directions page, as for back |
+/// | showing the journey | the journey closed by the directions page under it, as when transit is asked again for a changed trip | the directions page, as for back |
+/// | showing the journey, a newer plan held or not | taken away with the directions page under it, without back (as Settings opens) | gone with it, the journey closed first and any plan held dropped |
 ///
 /// The notice under the first ride's tiles says "No more departures today" when the
 /// last of them that runs is the day's last between its stops, and "No departures
@@ -230,10 +71,18 @@ class OpenJourney extends ChangeNotifier {
 /// From the 40% anchor up the sheet rests wherever it's let go, and a fling up carries
 /// on into scrolling the journey, so reading through it is one long scroll.
 class TripDetailsPage extends StatefulWidget {
-  const TripDetailsPage({super.key, required this.journey});
+  const TripDetailsPage({
+    super.key,
+    required this.journey,
+    required this.units,
+  });
 
-  /// The journey, which the directions page under this one keeps.
-  final OpenJourney journey;
+  /// The journey, held for this page alone: the directions page under it gives it
+  /// newer plans, and leaving this page closes it.
+  final FollowedJourney journey;
+
+  /// The app's `unitSystem` setting, as whoever opened this page follows it.
+  final ValueListenable<UnitSystem> units;
 
   @override
   State<TripDetailsPage> createState() => _TripDetailsPageState();
@@ -252,22 +101,27 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
   /// How often "Go in" and the like are shown again, as the directions page does.
   static const _tick = Duration(seconds: 30);
 
-  /// The opening this page shows.
-  late final int _opening = widget.journey.opening;
-
-  /// What's shown: the open journey, or, once it's closed and this page is on its way
-  /// out, the journey as it last was.
-  late ConnectionChain _shown = widget.journey.chain!;
+  /// What's shown: the journey, or, once it's closed and this page is on its way out,
+  /// the journey as it last was.
+  late ConnectionChain _shown = widget.journey.chain;
 
   /// Whether this page has been popped, or is popping itself.
   bool _leaving = false;
 
+  /// Whether this page is in the tree: not when it's taken away without its back,
+  /// with the directions page under it, which closes the journey as it goes.
+  bool _active = true;
+
   Timer? _clock;
+
+  /// The fingers down anywhere in the window, and the journey's hold while any is.
+  final _pointers = <int>{};
+  VoidCallback? _release;
 
   late final Listenable _watched = Listenable.merge([
     widget.journey,
     widget.journey.legs,
-    widget.journey.directions,
+    widget.units,
   ]);
 
   @override
@@ -277,67 +131,120 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
     _clock = Timer.periodic(_tick, (_) {
       if (mounted) setState(() {});
     });
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _active = true;
+  }
+
+  @override
+  void deactivate() {
+    _active = false;
+    super.deactivate();
   }
 
   @override
   void dispose() {
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
     _clock?.cancel();
     _watched.removeListener(_changed);
-    widget.journey.close(_opening);
+    // Closed before the hold is let go of, so a plan held for a finger still down
+    // is dropped, not followed by a page on its way out.
+    widget.journey.close();
+    _release?.call();
+    _release = null;
     super.dispose();
+  }
+
+  /// A finger went down or lifted, anywhere: the journey is held while any is down.
+  void _pointer(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _pointers.add(event.pointer);
+      _release ??= widget.journey.hold();
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _pointers.remove(event.pointer);
+      if (_pointers.isNotEmpty) return;
+      final release = _release;
+      _release = null;
+      release?.call();
+    }
   }
 
   void _changed() {
     final journey = widget.journey;
-    final chain = journey.chain;
-    if (chain != null && journey.opening == _opening) {
-      setState(() => _shown = chain);
+    if (!journey.closed) {
+      setState(() => _shown = journey.chain);
       return;
     }
-    // Another trip closed it: back to the journeys.
-    if (_leaving) return;
+    // Closed by the directions page under it: back to what's under this page,
+    // unless both are being taken away.
+    if (_leaving || !_active) return;
     _leaving = true;
     context.pop();
   }
 
+  /// Go on the journey as it's shown, with the departures chosen: go mode follows it,
+  /// and its screen takes this page's place ([startGo]).
+  void _go() {
+    final journey = widget.journey;
+    if (journey.closed) return;
+    unawaited(
+      startGo(
+        context,
+        chain: journey.chain,
+        destination: journey.to.point,
+        access: journey.access,
+        startName: journey.from.label,
+        destinationName: journey.to.label,
+        replace: true,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final open = widget.journey;
-    final directions = open.directions;
-    final units = open.units.onDevice;
+    final journey = widget.journey;
+    final units = widget.units.value.onDevice;
     final now = DirectionsScope.of(context).clock();
     final chain = _shown;
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) return;
         _leaving = true;
-        open.close(_opening);
+        widget.journey.close();
       },
-      child: SheetContent(
-        anchors: const [_lower],
-        freeRanges: const [_range],
-        slivers: [
-          SliverToBoxAdapter(
-            child: JourneyHeader(
-              chain: chain,
-              now: now,
-              onBack: () => context.pop(),
+      child: GoAutoStart(
+        journey: journey,
+        child: SheetContent(
+          anchors: const [_lower],
+          freeRanges: const [_range],
+          footer: TripButtons.go(onGo: _go),
+          slivers: [
+            SliverToBoxAdapter(
+              child: JourneyHeader(
+                chain: chain,
+                now: now,
+                onBack: () => context.pop(),
+              ),
             ),
-          ),
-          JourneyItinerary(
-            chain: chain,
-            fetched: [
-              for (final choice in chain.rides)
-                open.legs.legOf(choice, directions.transitAccess),
-            ],
-            onSelect: open.select,
-            start: directions.from?.label ?? 'Start',
-            destination: directions.to?.label ?? 'Destination',
-            units: units,
-            access: directions.transitAccess,
-            now: now,
-          ),
-        ],
+            JourneyItinerary(
+              chain: chain,
+              fetched: [
+                for (final choice in chain.rides)
+                  journey.legs.legOf(choice, journey.access),
+              ],
+              onSelect: journey.select,
+              start: journey.from.label,
+              destination: journey.to.label,
+              units: units,
+              access: journey.access,
+              now: now,
+            ),
+          ],
+        ),
       ),
     );
   }

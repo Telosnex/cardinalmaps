@@ -26,6 +26,8 @@ import '../map/route_layer.dart';
 import '../map/selection.dart';
 import '../navigation/navigation_scope.dart';
 import '../offline/offline_mode.dart';
+import '../go/go_scope.dart';
+import '../go/go_start.dart';
 import '../routes.dart';
 import '../saved/saved_feedback.dart';
 import '../saved/saved_names.dart';
@@ -36,10 +38,11 @@ import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../units.dart';
 import 'callouts.dart';
+import 'connections.dart';
 import 'departure_legs.dart';
-import 'departure_lists.dart';
 import 'directions.dart';
 import 'fade_layers.dart';
+import 'followed_journey.dart';
 import 'format.dart';
 import 'journey_list.dart';
 import 'mode_tabs.dart';
@@ -207,7 +210,7 @@ class DirectionsPage extends StatefulWidget {
 }
 
 class _DirectionsPageState extends State<DirectionsPage>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, RouteAware {
   /// Ends under the last row the sheet first opens to show.
   static const _opening = #directionsOpening;
 
@@ -395,22 +398,25 @@ class _DirectionsPageState extends State<DirectionsPage>
   Journey? _shownJourney;
   (int, JourneyKey)? _shownKey;
 
-  /// Which journey is open in Trip details, of which plan, of which of the times
-  /// transit has been asked.
-  JourneyKey? _openKey;
-  TransitPlan? _openPlan;
+  /// Which of the times transit has been asked the journey open in Trip details is
+  /// of.
   int _openQuestion = 0;
-
-  /// Whether a journey was open in Trip details as the open journey last changed.
-  bool _wasOpen = false;
 
   /// Runs out when one of the open journey's first ride's departures can no longer be
   /// made.
   Timer? _missTimer;
 
   /// The journey open in Trip details, if one is, with the departures chosen of its
-  /// rides and the legs of those other than the plan's, for the map to draw.
-  late final OpenJourney _open;
+  /// rides, for the map to draw. This page holds it while Trip details is open, and
+  /// closes it when transit is asked again for a changed trip.
+  FollowedJourney? _open;
+
+  /// The legs of the departures Trip details' journeys take other than the plan's,
+  /// kept from one opening to the next while the plan lasts.
+  late final DepartureLegs _legs;
+
+  /// The app's `unitSystem` setting, for Trip details.
+  final _tripUnits = ValueNotifier(UnitSystem.locale);
 
   List<SavedPlace> _saved = const [];
 
@@ -431,6 +437,12 @@ class _DirectionsPageState extends State<DirectionsPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _map = MapScope.of(context);
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      sheetPages.unsubscribe(this);
+      if (route is PageRoute<Object?>) sheetPages.subscribe(this, route);
+      _route = route;
+    }
     final navigation = NavigationScope.of(context).screen;
     if (navigation != _navigation) {
       _navigation?.removeListener(_navigationChanged);
@@ -467,14 +479,8 @@ class _DirectionsPageState extends State<DirectionsPage>
       transit: scope.transit,
       location: scope.location,
     )..addListener(_changed);
-    _open = OpenJourney(
-      directions: directions,
-      legs: DepartureLegs(scope.transit),
-      lists: DepartureLists(scope.transit),
-    )..addListener(_chainChanged);
-    _open.lists.addListener(_relist);
     // The map draws one that's arrived along its own line.
-    _open.legs.addListener(_drawRoutes);
+    _legs = DepartureLegs(scope.transit)..addListener(_drawRoutes);
     // The place's card under this page has it, or is fetching it.
     final cached = store.places.cached(widget.to);
     if (cached != null) {
@@ -492,7 +498,7 @@ class _DirectionsPageState extends State<DirectionsPage>
       setState(() => _saved = tree.allPlaces);
     });
     _watchUnits = store.settings.watch(unitSystem).listen((units) {
-      _open.units = units;
+      _tripUnits.value = units;
       if (units != _units) setState(() => _units = units);
     });
     _taps = routeTaps.stream.listen(directions.select);
@@ -591,6 +597,7 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   @override
   void dispose() {
+    sheetPages.unsubscribe(this);
     _watchTo?.cancel();
     _watchFrom?.cancel();
     _watchSaved?.cancel();
@@ -618,7 +625,15 @@ class _DirectionsPageState extends State<DirectionsPage>
       ..setGeoJson(transitSource, empty)
       ..setGeoJson(scrubSource, empty);
     _directions?.dispose();
-    _open.dispose();
+    // Trip details over this page may outlast it, as when the sheet's pages are taken
+    // away without their back: its journey is closed before the legs it follows are
+    // let go of, so nothing it does from here on asks for any.
+    _open
+      ?..removeListener(_chainChanged)
+      ..lookedUp.removeListener(_relist)
+      ..close();
+    _legs.dispose();
+    _tripUnits.dispose();
     _search?.dispose();
     _focus.dispose();
     _text.dispose();
@@ -685,7 +700,7 @@ class _DirectionsPageState extends State<DirectionsPage>
       // selects is drawn where the map is too, which pans only to follow the marker.
       // Trip details' journey stays the map's subject while it's open, whatever's
       // selected under it.
-      if (key != _shownKey && _scrubbing == null && !_open.isOpen) {
+      if (key != _shownKey && _scrubbing == null && _open == null) {
         _showJourney();
       }
       _shownKey = key;
@@ -701,40 +716,19 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// on the journey as it was, with the departures the newer plan lists between its
   /// rides' stops, if that plan doesn't have it; closed if the trip is another.
   void _followOpen() {
-    if (!_open.isOpen) return;
+    final open = _open;
+    if (open == null) return;
     final directions = _directions!;
     final plan = directions.plan;
     if (plan == null || directions.transitQuestion != _openQuestion) {
-      _open.close();
+      open.close();
       return;
     }
-    if (identical(plan, _openPlan)) return;
-    _openPlan = plan;
-    final now = DirectionsScope.of(context).clock();
-    final keys = journeyKeys(plan.journeys);
-    // The journey of the departures now taken, as the clock or the rider has
-    // re-timed it, is the one open from now on; otherwise the one opened.
-    final chain = _open.chain!;
-    final taken = plan.journeys.indexWhere(chain.takes);
-    if (taken >= 0) {
-      final adopted = keys[taken] != _openKey;
-      _openKey = keys[taken];
-      _open.rebase(plan.journeys[taken], now: now);
-      // The list under it follows another journey adopted, so back lands on it,
-      // and the map, which draws the open journey, doesn't move.
-      if (adopted && directions.selectedJourney != taken) {
-        directions.selectJourney(taken);
-      }
-      return;
-    }
-    final index = keys.indexOf(_openKey!);
-    if (index < 0) {
-      // What the plan lists between each ride's stops stands in until the ride's own
-      // departures, asked for now, arrive.
-      _open.refresh(plan.journeys, now: now);
-      _open.lookUp(plan, directions.transitAccess, now);
-    } else {
-      _open.rebase(plan.journeys[index], now: now);
+    final adopted = open.follow(plan);
+    // The list under it follows another journey adopted, so back lands on it, and
+    // the map, which draws the open journey, doesn't move.
+    if (adopted != null && directions.selectedJourney != adopted) {
+      directions.selectJourney(adopted);
     }
   }
 
@@ -742,8 +736,9 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// no finger is down and [structureSettle] after, as a newer plan is shown: a tile
   /// may turn Missed, and the rides re-time.
   void _retime() {
-    if (!mounted || !_open.isOpen || _touched) return;
-    _open.at(DirectionsScope.of(context).clock());
+    final open = _open;
+    if (!mounted || open == null || _touched) return;
+    open.at();
     _scheduleMiss();
   }
 
@@ -751,8 +746,9 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// once no finger is down and [structureSettle] after, as a newer plan is shown:
   /// tiles may come and go, and the rides re-time.
   void _relist() {
-    if (!mounted || !_open.isOpen || _touched) return;
-    _open.relist(now: DirectionsScope.of(context).clock());
+    final open = _open;
+    if (!mounted || open == null || _touched) return;
+    open.relist();
   }
 
   /// Sets [_retime] to run when the next of the open journey's first ride's
@@ -760,7 +756,7 @@ class _DirectionsPageState extends State<DirectionsPage>
   void _scheduleMiss() {
     _missTimer?.cancel();
     _missTimer = null;
-    final at = _open.chain?.missesAt;
+    final at = _open?.chain.missesAt;
     if (at == null || !mounted) return;
     final wait = at.difference(DirectionsScope.of(context).clock());
     _missTimer = Timer(wait.isNegative ? Duration.zero : wait, () {
@@ -880,7 +876,7 @@ class _DirectionsPageState extends State<DirectionsPage>
     final directions = _directions!;
     if (directions.mode != TravelMode.transit) return false;
     final plan = directions.plan;
-    if (plan == null || _open.isOpen) return true;
+    if (plan == null || _open != null) return true;
     return !listEquals(journeyKeys(plan.journeys), journeyKeys(fresh.journeys));
   }
 
@@ -959,7 +955,7 @@ class _DirectionsPageState extends State<DirectionsPage>
     final directions = _directions!;
     final plan = directions.plan;
     if (plan == null) return;
-    _open.legs.follow(plan, _open.chain, directions.transitAccess);
+    _legs.follow(plan, _open?.chain, directions.transitAccess);
   }
 
   /// How the map draws each ride of the open journey that takes another departure than
@@ -968,7 +964,7 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// in the departure's route's colors.
   Map<int, DrawnRide> _chosenRides() {
     final journey = _drawnJourney;
-    final chain = _open.chain;
+    final chain = _open?.chain;
     if (journey == null ||
         chain == null ||
         !identical(chain.journey, journey)) {
@@ -979,7 +975,7 @@ class _DirectionsPageState extends State<DirectionsPage>
       for (final (i, leg) in journey.legs.indexed)
         if (chain.forLeg(i) case final choice?
             when choice.made && !choice.suggested)
-          i: switch (_open.legs.legOf(choice, access)) {
+          i: switch (_legs.legOf(choice, access)) {
             final fetched? => (shape: fetched.shape, route: fetched.route),
             null => (shape: leg.shape, route: choice.route),
           },
@@ -988,7 +984,7 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// The transit journey the map draws: Trip details', while it's open, which may be
   /// one a newer plan hasn't; otherwise the one selected.
-  Journey? get _drawnJourney => _open.chain?.journey ?? _shownJourney;
+  Journey? get _drawnJourney => _open?.chain.journey ?? _shownJourney;
 
   /// Makes the transit journey the map's subject.
   void _showJourney() {
@@ -1163,27 +1159,82 @@ class _DirectionsPageState extends State<DirectionsPage>
     unawaited(_settings!.set(lastTransitAccess, access));
   }
 
+  /// This page's route, as [sheetPages] is told of it.
+  ModalRoute<Object?>? _route;
+
+  /// A page over this one went back to it, go mode's screen say, which draws its own
+  /// journey: the map draws this page's again.
+  @override
+  void didPopNext() => _drawRoutes();
+
+  /// Go on the selected journey: go mode follows it, its screen over this page
+  /// ([startGo]).
+  void _go() {
+    final directions = _directions!;
+    final journey = directions.journey;
+    final from = directions.from;
+    final to = directions.to;
+    if (journey == null || from == null || to == null) return;
+    unawaited(
+      startGo(
+        context,
+        chain: ConnectionChain(journey),
+        destination: to.point,
+        access: directions.transitAccess,
+        startName: from.label,
+        destinationName: to.label,
+      ),
+    );
+  }
+
   /// Opens the selected journey's Trip details over this page, which bring the sheet
-  /// low enough for the map to show it.
+  /// low enough for the map to show it; or for the journey go mode follows, go mode's
+  /// screen, as no journey has two screens that could disagree.
   void _openDetails() {
     final directions = _directions!;
     final plan = directions.plan;
     final journey = directions.journey;
     if (plan == null || journey == null) return;
-    _openKey = journeyKeys(plan.journeys)[directions.selectedJourney];
-    _openPlan = plan;
+    if (GoScope.maybeOf(context)?.controller.follows(journey) ?? false) {
+      openGo(context);
+      return;
+    }
+    _open?.close();
     _openQuestion = directions.transitQuestion;
-    _open.open(journey, now: DirectionsScope.of(context).clock());
-    unawaited(context.push(tripDetailsLocation(widget.to), extra: _open));
+    final scope = DirectionsScope.of(context);
+    final open = _open = FollowedJourney(
+      plan: plan,
+      index: directions.selectedJourney,
+      from: directions.from!,
+      to: directions.to!,
+      access: directions.transitAccess,
+      legs: _legs,
+      source: scope.transit,
+      clock: scope.clock,
+    );
+    open
+      ..addListener(_chainChanged)
+      ..lookedUp.addListener(_relist);
+    _chainChanged();
+    unawaited(
+      context.push(
+        tripDetailsLocation(widget.to),
+        extra: TripDetails(journey: open, units: _tripUnits),
+      ),
+    );
   }
 
   /// The journey open in Trip details, or the departures chosen of it, changed: fetch
   /// the legs they need, and draw them. Once it's closed, the journey selected under it
   /// is the map's subject again, if that's another.
   void _chainChanged() {
-    final open = _open.isOpen;
-    if (_wasOpen && !open && _shownKey?.$2 != _openKey) _showJourney();
-    _wasOpen = open;
+    if (_open case final open? when open.closed) {
+      open
+        ..removeListener(_chainChanged)
+        ..lookedUp.removeListener(_relist);
+      _open = null;
+      if (_shownKey?.$2 != open.key) _showJourney();
+    }
     _followChain();
     _drawRoutes();
     _scheduleMiss();
@@ -1337,14 +1388,12 @@ class _DirectionsPageState extends State<DirectionsPage>
                             onOffline: () => context.go('/offline'),
                           )
                         : transit
-                        ? TripButtons.details(
+                        ? TripButtons.transit(
                             key: const ValueKey(#details),
-                            onDetails:
-                                directions.journey == null ||
-                                    directions.loading ||
-                                    _waiting(directions)
-                                ? null
-                                : _openDetails,
+                            onDetails: _journeyReady(directions)
+                                ? _openDetails
+                                : null,
+                            onGo: _journeyReady(directions) ? _go : null,
                           )
                         : TripButtons(
                             key: const ValueKey(#street),
@@ -1371,6 +1420,12 @@ class _DirectionsPageState extends State<DirectionsPage>
       ),
     );
   }
+
+  /// Whether there's a journey selected for Trip details and Go to act on.
+  bool _journeyReady(Directions directions) =>
+      directions.journey != null &&
+      !directions.loading &&
+      !_waiting(directions);
 
   /// What shows of the trip, and the slot of it the sheet holds: the ends and tabs,
   /// and under them the rows of the way that's showing.

@@ -43,9 +43,10 @@ void startNavigation(
 
 /// Steps and Start along the bottom of the window, acting on the selected route:
 /// Start the main action, twice as wide. Null disables either. [TripButtons.start] has
-/// Start alone, the width of the window, and [TripButtons.details] has Trip details
-/// alone, which acts on the selected transit journey. [TripButtons.offline] opens
-/// the Offline tab when the trip needs downloaded maps.
+/// Start alone, the width of the window; [TripButtons.transit] has Trip details and
+/// Go, which act on the selected transit journey, Go the main one; [TripButtons.go]
+/// has Go alone, as Trip details has it. [TripButtons.offline] opens the Offline tab
+/// when the trip needs downloaded maps.
 ///
 /// Whichever they are, they're one height at a text size, so one set can take
 /// another's place without the sheet's anchors moving.
@@ -55,36 +56,46 @@ void startNavigation(
 /// from under them.
 class TripButtons extends StatelessWidget {
   const TripButtons({super.key, required this.onSteps, required this.onStart})
-    : _steps = true,
+    : _minor = 'Steps',
       _main = 'Start';
 
   const TripButtons.start({super.key, required this.onStart})
     : onSteps = null,
-      _steps = false,
+      _minor = null,
       _main = 'Start';
 
-  const TripButtons.details({super.key, required VoidCallback? onDetails})
+  const TripButtons.transit({
+    super.key,
+    required VoidCallback? onDetails,
+    required VoidCallback? onGo,
+  }) : onSteps = onDetails,
+       onStart = onGo,
+       _minor = 'Trip details',
+       _main = 'Go';
+
+  const TripButtons.go({super.key, required VoidCallback? onGo})
     : onSteps = null,
-      onStart = onDetails,
-      _steps = false,
-      _main = 'Trip details';
+      onStart = onGo,
+      _minor = null,
+      _main = 'Go';
 
   const TripButtons.offline({super.key, required VoidCallback onOffline})
     : onSteps = null,
       onStart = onOffline,
-      _steps = false,
+      _minor = null,
       _main = 'Offline maps';
 
+  /// What the lesser button does: Steps, or Trip details.
   final VoidCallback? onSteps;
 
-  /// What the main button does: Start, or Trip details.
+  /// What the main button does: Start, or Go.
   final VoidCallback? onStart;
 
   /// What the main button says.
   final String _main;
 
-  /// Whether there's a Steps button.
-  final bool _steps;
+  /// What the lesser button says, or null for none.
+  final String? _minor;
 
   /// The least a button is tall on Android, and on iOS.
   static const _material = 48.0, _cupertino = 50.0;
@@ -163,7 +174,7 @@ class TripButtons extends StatelessWidget {
         minimumSize: size,
         borderRadius: radius,
         onPressed: onSteps,
-        child: label('Steps'),
+        child: label(_minor ?? ''),
       );
       start = CupertinoButton.filled(
         minimumSize: size,
@@ -178,7 +189,7 @@ class TripButtons extends StatelessWidget {
       steps = FilledButton.tonal(
         style: style,
         onPressed: onSteps,
-        child: label('Steps'),
+        child: label(_minor ?? ''),
       );
       start = FilledButton(
         style: style,
@@ -206,7 +217,7 @@ class TripButtons extends StatelessWidget {
             child: Row(
               spacing: 10,
               children: [
-                if (_steps) Expanded(child: steps),
+                if (_minor != null) Expanded(child: steps),
                 Expanded(flex: 2, child: start),
               ],
             ),

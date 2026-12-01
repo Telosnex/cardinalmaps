@@ -6,53 +6,34 @@ import 'package:cardinal/navigation/maneuver_icon.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_location.dart';
 import 'package:cardinal/navigation/navigation_notification.dart';
+import 'package:cardinal/navigation/shared_fixes.dart';
+import 'package:cardinal/navigation/trip_notification.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/units.dart';
 import 'package:fake_async/fake_async.dart';
-import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:flutter/material.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:routing/routing.dart';
 
 import '../fakes/fake_navigation.dart';
+import '../fakes/fake_notifier.dart';
 import '../fakes/fake_routes.dart';
-
-/// Writes down what it's told to show, and when it's asked for permission.
-class FakeNotifier implements NavigationNotifier {
-  final shown = <NavigationNotice>[];
-  int hidden = 0;
-  int asked = 0;
-  VoidCallback? end;
-
-  @override
-  Future<void> show(NavigationNotice notice) async => shown.add(notice);
-
-  @override
-  Future<void> hide() async => hidden++;
-
-  @override
-  Future<bool> requestPermission() async {
-    asked++;
-    return false;
-  }
-
-  @override
-  set onEnd(VoidCallback? onEnd) => end = onEnd;
-}
 
 final words = lookupAppLocalizations(const Locale('en'));
 
 class Harness {
   Harness({SettingsStore? settings})
     : settings = settings ?? SettingsStore.inMemory() {
+    fixes = SharedFixes(location);
     controller = fakeNavigationController(
-      location: location,
+      fixes: fixes,
       sessions: sessions,
       routes: routes,
       settings: this.settings,
     );
     notification = TripNotification(
       controller: controller,
+      fixes: fixes,
       notifier: notifier,
       settings: this.settings,
       words: () => words,
@@ -64,6 +45,7 @@ class Harness {
   final sessions = FakeSessions();
   final routes = FakeRoutes();
   final notifier = FakeNotifier();
+  late final SharedFixes fixes;
   late final NavigationController controller;
   late final TripNotification notification;
 

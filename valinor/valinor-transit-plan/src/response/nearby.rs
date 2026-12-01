@@ -310,7 +310,7 @@ struct Page<'s> {
 
 /// Every pattern a query with `filter` may board at `stop`, at each position some later stop
 /// follows, so a trip ending there isn't a departure.
-fn boardings(snapshot: &Snapshot, filter: RouteFilter, stop: StopId) -> Vec<Pair> {
+pub(super) fn boardings(snapshot: &Snapshot, filter: RouteFilter, stop: StopId) -> Vec<Pair> {
     snapshot
         .route_occurrences(stop)
         .filter(|&(route, board)| {
@@ -330,7 +330,7 @@ fn boardings(snapshot: &Snapshot, filter: RouteFilter, stop: StopId) -> Vec<Pair
 }
 
 /// A POSIX time on the window clock, saturating at its ends.
-fn window_clock(origin: i64, unix: i64) -> i32 {
+pub(super) fn window_clock(origin: i64, unix: i64) -> i32 {
     i32::try_from(unix.saturating_sub(origin)).unwrap_or(if unix < origin {
         i32::MIN
     } else {
@@ -787,7 +787,7 @@ impl RideDescriber<'_> {
     }
 
     /// A departure from `stop` as JSON, with its alerts in `pool`.
-    fn stop_departure(
+    pub(super) fn stop_departure(
         &self,
         stop: StopId,
         access: Accessibility,
@@ -1227,7 +1227,11 @@ impl RideDescriber<'_> {
     /// A departure ridden from `stop` to where its vehicle stops carrying riders: the last stop
     /// of its GTFS trip, or of the last trip of its stay-seated chain that does (see
     /// [`Self::chain_end`]), so a ride on a combined trip is one ride in segments, as a plan's.
-    fn ride_to_end(&self, stop: StopId, candidate: &Candidate) -> Option<valinor_transit::Ride> {
+    pub(super) fn ride_to_end(
+        &self,
+        stop: StopId,
+        candidate: &Candidate,
+    ) -> Option<valinor_transit::Ride> {
         let pair = candidate.pair;
         let boarded = self.boarded_at(candidate.key, pair)?;
         let last = self.chain_end(candidate, &boarded);
@@ -1290,7 +1294,7 @@ impl RideDescriber<'_> {
 }
 
 /// A departure as a ride boarding at `stop` and alighting there, for describing it.
-fn boarding_ride(stop: StopId, candidate: &Candidate) -> valinor_transit::Ride {
+pub(super) fn boarding_ride(stop: StopId, candidate: &Candidate) -> valinor_transit::Ride {
     valinor_transit::Ride {
         route: candidate.pair.route,
         lane: candidate.lane,

@@ -18,7 +18,10 @@
 /// the time ([ConnectionChain.now]): one can be made if it leaves once the rider,
 /// setting out now, can be at its stop after the streets to it, and the plan doesn't
 /// have it missed. As time passes they're missed one by one, and the rest of the
-/// journey follows as it does a choice.
+/// journey follows as it does a choice. Without the time, they're made as the plan
+/// has them, unless the chain is [ConnectionChain.untimed]: then every one that runs
+/// can be made, the plan's misses too, since only where the rider is says whether
+/// they make one.
 ///
 /// | A ride's choice | When | Then |
 /// |---|---|---|
@@ -30,13 +33,21 @@
 /// | any | none can be made | no connection, and the rides after unknown |
 /// | the first ride's, any | the clock passes the last moment it can be made | it can't be made: as for a choice that can't be |
 /// | the first ride's, any | the clock passes the last moment the last of them can be made | no connection: every departure gone, and the rides after unknown |
+/// | the first ride's, any | the chain is made [ConnectionChain.untimed] | each that runs can be made, the plan's misses too, until it's given the time again |
 /// | chosen | a new plan still lists it | it stays, if it can still be made |
 /// | any | a new plan has a journey of the departures taken ([ConnectionChain.takes]), and the chain is moved onto it | each stays, chosen if it was, and is now that journey's suggested one |
 /// | any | a new plan hasn't the journey | each ride's departures as last looked up between its two stops, if they have been ([ConnectionChain.relist]); otherwise as a ride of that plan between the same two stops lists them, or as they were if none is; a choice stays if it's still listed and can still be made |
 /// | any | a ride's departures are looked up between its two stops, for a journey no plan has | that ride's departures are those; a choice stays if it's still listed and can still be made, and a ride with no connection has one again if one of them can be made |
+/// | held ([ConnectionChain.holding]) | anything above makes it one that can't be made by when the rider is ready | it stays while it runs, [RideChoice.tight], the rides after following from it |
+/// | held | the rider chooses another they can make | that one, held in its place |
+///
+/// Holding rides is for go mode, whose rider has taken them, or is on the way to the
+/// last held one's stop, or at it: the data says when the rider can be there, but only
+/// where they are says whether they make it. Trip details holds none, and nothing
+/// above changes without a hold.
 library;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 
 import 'transit_plan.dart';
 
@@ -73,6 +84,7 @@ class RideChoice {
     required this.index,
     required this.chosen,
     required this.connection,
+    this.held = false,
   });
 
   final TransitLeg ride;
@@ -92,8 +104,9 @@ class RideChoice {
   final DateTime? ready;
 
   /// For each of [departures], whether the rider can make it: it runs, and it leaves
-  /// once they're [ready]; or for the first ride, the plan doesn't have it missed, and
-  /// with the time given, it leaves once the rider can be at the stop, setting out then.
+  /// once they're [ready]; or for the first ride, the plan doesn't have it missed
+  /// (unless the chain is [ConnectionChain.untimed]), and with the time given, it
+  /// leaves once the rider can be at the stop, setting out then.
   final List<bool> catchable;
 
   /// The departure taken, in [departures]; null when the ride lists none (it
@@ -105,7 +118,16 @@ class RideChoice {
   final bool chosen;
   final RideConnection connection;
 
+  /// Whether the departure taken is held ([ConnectionChain.holding]): it stays while
+  /// it runs, whether or not it can be made.
+  final bool held;
+
   bool get made => connection == RideConnection.made;
+
+  /// Whether the departure taken is held though it can't be made: it leaves before the
+  /// rider can be at the stop, as the data has it. Never for a ride that lists no
+  /// departures.
+  bool get tight => made && index != null && !catchable[index!];
 
   /// The departure taken, if the ride lists its departures.
   RideDeparture? get departure => index == null ? null : departures[index!];
@@ -138,21 +160,25 @@ class RideChoice {
   bool get realtime =>
       suggested ? ride.realtime : departure?.realtime ?? ride.realtime;
 
-  /// The leg of the departure taken, with its stops and trips, when it's known: the
-  /// ride's own for the suggested one, whose leg the plan has; for another, [fetched]
-  /// if it's that departure's, looked up apart from the plan. Null otherwise, when only
-  /// its boarding and alighting stops are known.
+  /// The leg of the departure taken, with its stops and trips, when it's known:
+  /// [fetched] if it's that departure's, looked up apart from the plan (for the
+  /// suggested one too, as go mode looks it up again for newer real-time data); else
+  /// the ride's own for the suggested one, whose leg the plan has. Null otherwise,
+  /// when only its boarding and alighting stops are known.
   TransitLeg? legTaken(TransitLeg? fetched) {
-    if (suggested) return ride;
+    if (!made) return null;
     final departure = this.departure;
-    if (departure == null || fetched == null || !made) return null;
+    final tripId = departure?.tripId ?? ride.tripId;
     // The planner leaves out a departure's service day when it's the ride's own.
-    final startDate = departure.startDate ?? ride.startDate;
+    final startDate = departure?.startDate ?? ride.startDate;
     final same =
+        fetched != null &&
+        tripId != null &&
         fetched.stops.length >= 2 &&
-        fetched.tripId == departure.tripId &&
+        fetched.tripId == tripId &&
         (fetched.startDate == null || fetched.startDate == startDate);
-    return same ? fetched : null;
+    if (same) return fetched;
+    return suggested ? ride : null;
   }
 
   /// Seconds waited at the boarding stop for the departure taken: from when the rider
@@ -176,19 +202,27 @@ class ConnectionChain {
     this._picks,
     this._departures,
     this.now,
+    this._held,
+    this._untimed,
   );
 
   /// Works out each ride's choice from [picks], the departures chosen by ride, with
-  /// [departures] in place of the rides' own where it's given, at [now].
+  /// [departures] in place of the rides' own where it's given, at [now], each ride of
+  /// [held] keeping the run it holds (null for the ride's own, where it lists none)
+  /// while that runs. With [untimed] (and no [now]), the first ride's departures the
+  /// plan has missed can be made.
   factory ConnectionChain._evaluate(
     Journey journey,
     Map<int, DepartureRun> picks,
     List<List<RideDeparture>>? departures,
-    DateTime? now,
-  ) {
+    DateTime? now, [
+    Map<int, DepartureRun?> held = const {},
+    bool untimed = false,
+  ]) {
     final rides = journey.rides.toList();
     final choices = <RideChoice>[];
     final kept = <int, DepartureRun>{};
+    final stillHeld = <int, DepartureRun?>{};
     DateTime? before;
     var broken = false;
     // Whether every ride so far takes its suggested departure, so the rider reaches
@@ -222,19 +256,39 @@ class ConnectionChain {
         (0, null, final atStop?) => !leaves.isBefore(atStop),
         _ => true,
       };
+      // Untimed, the plan's misses of the first ride don't stand: go mode follows a
+      // journey whose first departures may have left by when it was planned, and a
+      // late bus can still be boarded.
+      final plansMisses = !(untimed && i == 0);
       final catchable = [
         for (final d in listed)
           d.status.runs &&
               (ready == null
-                  ? !d.missed && makes(d.departure)
+                  ? !(plansMisses && d.missed) && makes(d.departure)
                   : makes(d.departure)),
       ];
       int? index;
       var chosen = false;
-      final made = listed.isEmpty
-          ? makes(ride.departure)
-          : catchable.contains(true);
-      if (listed.isNotEmpty && made) {
+      // A held run stays while it runs, whether the rider can make it or not.
+      final holds = held.containsKey(i);
+      final heldAt = !holds || listed.isEmpty
+          ? -1
+          : listed.indexWhere(
+              (d) => d.status.runs && _runOf(d, ride) == held[i],
+            );
+      final keepsHold = holds && (listed.isEmpty || heldAt >= 0);
+      if (keepsHold) stillHeld[i] = held[i];
+      final made =
+          keepsHold ||
+          (listed.isEmpty ? makes(ride.departure) : catchable.contains(true));
+      if (heldAt >= 0) {
+        index = heldAt;
+        final pick = picks[i];
+        if (pick != null && pick == held[i]) {
+          chosen = true;
+          kept[i] = pick;
+        }
+      } else if (listed.isNotEmpty && made) {
         final pick = picks[i];
         final picked = pick == null
             ? -1
@@ -259,13 +313,22 @@ class ConnectionChain {
         index: index,
         chosen: chosen,
         connection: made ? RideConnection.made : RideConnection.none,
+        held: keepsHold,
       );
       choices.add(choice);
       asPlanned = asPlanned && choice.suggested;
       before = choice.arrival;
       broken = !made;
     }
-    return ConnectionChain._(journey, choices, kept, departures, now);
+    return ConnectionChain._(
+      journey,
+      choices,
+      kept,
+      departures,
+      now,
+      stillHeld,
+      untimed && now == null,
+    );
   }
 
   /// How long the streets to [journey]'s first ride take: its legs before that ride.
@@ -309,35 +372,113 @@ class ConnectionChain {
   final List<List<RideDeparture>>? _departures;
 
   /// The time the first ride's departures are made as, or null for as the plan has
-  /// them.
+  /// them (or, [untimed], as every one that runs can be).
   final DateTime? now;
 
+  /// The runs held, by ride ([holding]): null for a ride's own, where it lists none.
+  final Map<int, DepartureRun?> _held;
+
+  /// Whether it's [untimed]: no time, and the first ride's departures the plan has
+  /// missed can be made.
+  final bool _untimed;
+
   /// With the rider taking departure [departure] of ride [ride] (its index in
-  /// [Journey.rides]), and the rides after following from it. Unchanged if they can't
-  /// make that one.
+  /// [Journey.rides]), and the rides after following from it; held instead, if the
+  /// ride is. Unchanged if they can't make that one.
   ConnectionChain select(int ride, int departure) {
     final choice = rides[ride];
     if (!choice.made || !choice.catchable[departure]) return this;
+    final run = _runOf(choice.departures[departure], choice.ride);
     return ConnectionChain._evaluate(
       journey,
-      {..._picks, ride: _runOf(choice.departures[departure], choice.ride)},
+      {..._picks, ride: run},
       _departures,
       now,
+      _held.containsKey(ride) ? {..._held, ride: run} : _held,
+      _untimed,
+    );
+  }
+
+  /// With the rider on departure [departure] of ride [ride], as boarding says: taken
+  /// and held ([holding]) whatever the rides before say of when the rider could be at
+  /// its stop, since the rider is on it, and the rides after following from it.
+  /// Unchanged if that departure doesn't run.
+  ConnectionChain board(int ride, int departure) {
+    final choice = rides[ride];
+    if (departure < 0 ||
+        departure >= choice.departures.length ||
+        !choice.departures[departure].status.runs) {
+      return this;
+    }
+    final run = _runOf(choice.departures[departure], choice.ride);
+    return ConnectionChain._evaluate(
+      journey,
+      {..._picks, ride: run},
+      _departures,
+      now,
+      {..._held, ride: run},
+      _untimed,
+    );
+  }
+
+  /// With the departures taken of the rides up to and including [through] (by index)
+  /// held, and no others: each stays, whatever the departures listed later, or the
+  /// rides before, say of when the rider can be at its stop, for as long as it runs
+  /// ([RideChoice.tight] says when it can't be made). A ride with no connection isn't
+  /// held; a null [through] holds none. Unchanged if that's as it is.
+  ConnectionChain holding(int? through) {
+    final held = <int, DepartureRun?>{
+      for (final (i, choice) in rides.indexed)
+        if (through != null && i <= through && choice.made)
+          i: switch (choice.departure) {
+            final d? => _runOf(d, choice.ride),
+            null => null,
+          },
+    };
+    if (mapEquals(held, _held)) return this;
+    return ConnectionChain._evaluate(
+      journey,
+      _picks,
+      _departures,
+      now,
+      held,
+      _untimed,
     );
   }
 
   /// The same choices at [now]: those that can still be made then stay.
   ConnectionChain at(DateTime now) =>
-      ConnectionChain._evaluate(journey, _picks, _departures, now);
+      ConnectionChain._evaluate(journey, _picks, _departures, now, _held);
+
+  /// The same choices without the time, as go mode follows a journey that Trip details
+  /// made by the clock: neither the clock nor the plan misses any of the first ride's
+  /// departures that run, since only where the rider is says whether they make one (a
+  /// late bus can still be boarded). Choices, newer plans and departures looked up
+  /// keep it so; [at] gives it the time again. Unchanged if it's untimed already.
+  ConnectionChain get untimed => _untimed
+      ? this
+      : ConnectionChain._evaluate(
+          journey,
+          _picks,
+          _departures,
+          null,
+          _held,
+          true,
+        );
 
   /// The same choices in [journey], a newer plan of this journey: each that it still
   /// lists, and that can still be made, stays.
-  ConnectionChain rebase(Journey journey) => ConnectionChain._evaluate(
-    journey,
-    journey.rides.length == rides.length ? _picks : const {},
-    null,
-    now,
-  );
+  ConnectionChain rebase(Journey journey) {
+    final same = journey.rides.length == rides.length;
+    return ConnectionChain._evaluate(
+      journey,
+      same ? _picks : const {},
+      null,
+      now,
+      same ? _held : const {},
+      _untimed,
+    );
+  }
 
   /// The same choices with the departures of a newer plan's [journeys], none of them
   /// this journey: each ride's as the first ride among them between the same two
@@ -350,18 +491,25 @@ class ConnectionChain {
     Set<int> keep = const {},
   }) {
     final others = [for (final j in journeys) ...j.rides];
-    return ConnectionChain._evaluate(journey, _picks, [
-      for (final (i, choice) in rides.indexed)
-        switch (keep.contains(i)
-            ? null
-            : others.where((o) => _sameStops(o, choice.ride)).firstOrNull) {
-          final other? => [
-            for (final d in other.departures)
-              d.relisted(from: other, to: choice.ride),
-          ],
-          null => choice.departures,
-        },
-    ], now);
+    return ConnectionChain._evaluate(
+      journey,
+      _picks,
+      [
+        for (final (i, choice) in rides.indexed)
+          switch (keep.contains(i)
+              ? null
+              : others.where((o) => _sameStops(o, choice.ride)).firstOrNull) {
+            final other? => [
+              for (final d in other.departures)
+                d.relisted(from: other, to: choice.ride),
+            ],
+            null => choice.departures,
+          },
+      ],
+      now,
+      _held,
+      _untimed,
+    );
   }
 
   /// The same choices with the departures of [lists], by ride (its index in [rides]),
@@ -372,17 +520,25 @@ class ConnectionChain {
   /// departures can be made.
   ConnectionChain relist(
     Map<int, List<RideDeparture>> lists,
-  ) => ConnectionChain._evaluate(journey, _picks, [
-    for (final (i, choice) in rides.indexed)
-      switch (lists[i]) {
-        final list? => [
-          // Each says everything of itself, so the ride it's listed with says
-          // nothing for it.
-          for (final d in list) d.relisted(from: choice.ride, to: choice.ride),
-        ],
-        null => choice.departures,
-      },
-  ], now);
+  ) => ConnectionChain._evaluate(
+    journey,
+    _picks,
+    [
+      for (final (i, choice) in rides.indexed)
+        switch (lists[i]) {
+          final list? => [
+            // Each says everything of itself, so the ride it's listed with says
+            // nothing for it.
+            for (final d in list)
+              d.relisted(from: choice.ride, to: choice.ride),
+          ],
+          null => choice.departures,
+        },
+    ],
+    now,
+    _held,
+    _untimed,
+  );
 
   static bool _sameStops(TransitLeg a, TransitLeg b) =>
       a.boarding.stop.id == b.boarding.stop.id &&

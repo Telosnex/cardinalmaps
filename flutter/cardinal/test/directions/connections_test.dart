@@ -114,6 +114,40 @@ void main() {
       expect(chain.suggested, isFalse);
     });
 
+    test('a held ride keeps its departure though it can\'t be made, and is '
+        'tight; let go, it re-times', () {
+      final held = ConnectionChain(connectionsJourney()).holding(1);
+      expect(held.rides.map((r) => r.held), [true, true, false, false]);
+      expect(held.holding(1), same(held));
+      expect(held.rides[1].tight, isFalse);
+      final later = select(held, 0, '40-2');
+      expect(trips(later), ['40-2', 'link-1', '8-1', '2-1']);
+      expect(later.rides[1].tight, isTrue);
+      expect(later.rides[1].catchable[later.rides[1].index!], isFalse);
+      // Its next option is still there to switch to, held in its place.
+      final switched = select(later, 1, 'link-3');
+      expect(trips(switched), ['40-2', 'link-3', '8-2', '2-2']);
+      expect(switched.rides[1].tight, isFalse);
+      expect(switched.rides[1].held, isTrue);
+      expect(trips(later.holding(null)), ['40-2', 'link-3', '8-2', '2-2']);
+    });
+
+    test('a departure boarded is taken though the rides before say it can\'t '
+        'be made, and the rides after follow from it', () {
+      final later = select(ConnectionChain(connectionsJourney()), 0, '40-2');
+      final link1 = indexOf(later, 1, 'link-1');
+      expect(later.rides[1].catchable[link1], isFalse);
+      expect(later.select(1, link1), same(later));
+      final boarded = later.board(1, link1);
+      expect(trips(boarded), ['40-2', 'link-1', '8-1', '2-1']);
+      expect(boarded.rides[1].chosen, isTrue);
+      expect(boarded.rides[1].held, isTrue);
+      expect(boarded.rides[1].made, isTrue);
+      // A departure that doesn't run can't be boarded.
+      final first = ConnectionChain(connectionsJourney());
+      expect(first.board(0, first.rides[0].departures.length - 1), same(first));
+    });
+
     test('a ride after keeps its suggested departure while it can be made', () {
       // The 7 at 17:43 reaches B at 17:52: the rider is at C at 17:55, as Link leaves.
       final chain = select(ConnectionChain(connectionsJourney()), 0, '7-1');
@@ -378,6 +412,39 @@ void main() {
       final chain = ConnectionChain(connectionsJourney(), now: at(0));
       expect(chain.at(at(200)).choosesAs(chain), isTrue);
       expect(chain.at(at(301)).choosesAs(chain), isFalse);
+    });
+
+    test('untimed, each of the first ride\'s departures that runs can be made, '
+        'the plan\'s misses too, as go mode boards a late bus', () {
+      // By the clock, the suggested 40 is gone.
+      final chain = ConnectionChain(connectionsJourney(), now: at(301)).untimed;
+      expect(chain.now, isNull);
+      expect(trips(chain), ['40-1', 'link-1', '8-1', '2-1']);
+      // Missed by the plan, missed, own, 7, 40, 7, 31, canceled.
+      expect(chain.rides.first.catchable, [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+      ]);
+      // The 40 at 17:30, late without real-time data, boarded.
+      final boarded = select(chain, 0, '40-0');
+      expect(trips(boarded).first, '40-0');
+      // Choices, holds and newer plans keep it untimed; the time takes it back.
+      expect(boarded.untimed, same(boarded));
+      expect(chain.holding(0).rides.first.catchable.first, isTrue);
+      expect(
+        chain.rebase(connectionsJourney()).rides.first.catchable.first,
+        isTrue,
+      );
+      expect(chain.at(at(0)).rides.first.catchable.first, isFalse);
+      // A chain read without the time keeps the plan's misses.
+      final plain = ConnectionChain(connectionsJourney());
+      expect(identical(select(plain, 0, '40-0'), plain), isTrue);
     });
   });
 

@@ -42,8 +42,30 @@ class DeparturesQuestion {
   var aborted = false;
 }
 
+/// The departures from a stop [FakeTransit] was asked for, waiting to be answered.
+class StopDeparturesQuestion {
+  StopDeparturesQuestion(this.query, this.access, this.abort);
+
+  final StopDeparturesQuery query;
+  final TransitAccess access;
+  final Future<void>? abort;
+  final answer = Completer<List<StopLineDeparture>>();
+}
+
+/// A plan from a ride [FakeTransit] was asked for, waiting to be answered.
+class RidePlanQuestion {
+  RidePlanQuestion(this.ride, this.to, this.access, this.abort);
+
+  final RideOrigin ride;
+  final LngLat to;
+  final TransitAccess access;
+  final Future<void>? abort;
+  final answer = Completer<TransitPlan>();
+}
+
 /// Transit plans answered by the test, or at once with [immediately] if it's set; and
-/// departures' legs, and the departures between two stops, answered by the test.
+/// departures' legs, the departures between two stops or from one, and plans from a
+/// ride, answered by the test.
 class FakeTransit implements TransitSource {
   FakeTransit({this.immediately});
 
@@ -51,6 +73,8 @@ class FakeTransit implements TransitSource {
   final asked = <TransitQuestion>[];
   final rides = <RideQuestion>[];
   final departuresAsked = <DeparturesQuestion>[];
+  final stopDeparturesAsked = <StopDeparturesQuestion>[];
+  final ridePlansAsked = <RidePlanQuestion>[];
   var prepared = 0;
 
   @override
@@ -74,6 +98,29 @@ class FakeTransit implements TransitSource {
     final question = RideQuestion(query, access, abort);
     unawaited(abort?.then((_) => question.aborted = true));
     rides.add(question);
+    return question.answer.future;
+  }
+
+  @override
+  Future<List<StopLineDeparture>> stopDepartures({
+    required StopDeparturesQuery query,
+    required TransitAccess access,
+    Future<void>? abort,
+  }) {
+    final question = StopDeparturesQuestion(query, access, abort);
+    stopDeparturesAsked.add(question);
+    return question.answer.future;
+  }
+
+  @override
+  Future<TransitPlan> planFromRide({
+    required RideOrigin ride,
+    required LngLat to,
+    required TransitAccess access,
+    Future<void>? abort,
+  }) {
+    final question = RidePlanQuestion(ride, to, access, abort);
+    ridePlansAsked.add(question);
     return question.answer.future;
   }
 

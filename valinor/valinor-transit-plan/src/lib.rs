@@ -9,12 +9,15 @@
 //!   It has no runtime, network access, or clock; `now` is always an argument,
 //!   so a server and a phone use it identically.
 //! - [`plan`] answers a [`TransitRequest`] over one pinned snapshot, using an
-//!   [`AccessEgressSearch`] for stop tables and a [`valinor_transit::TransferSearch`] for walks.
+//!   [`AccessEgressSearch`] for stop tables and a [`valinor_transit::TransferSearch`] for walks,
+//!   and [`plan_from_ride()`] answers a [`RidePlanRequest`] alike, for a rider already on a trip.
 //! - [`nearby()`] answers which routes a rider can catch near a place, a page per headsign,
 //!   and [`route_detail()`] one page of them from one stop, over a pinned snapshot alike.
 //! - [`ride()`] describes one of a plan ride's departures as the plan's leg on it would be,
 //!   and [`departures()`] lists every route's departures between two stops around a moment,
 //!   as a plan's ride lists them around its own.
+//! - [`stop_departures()`] lists every route's departures from one stop in a span of time,
+//!   which may reach into the past, for a rider who has just boarded one of them.
 //! - [`PlanResponse`] is the rider-facing JSON answer, with its own endpoint's schema
 //!   rather than Valhalla's.
 //! - [`CompiledLookup`] is the bridge that lets the GTFS-RT overlay builder see compiled GTFS.
@@ -26,9 +29,11 @@ mod json;
 mod lookup;
 mod nearby;
 mod plan;
+mod plan_from_ride;
 pub mod response;
 mod ride;
 mod state;
+mod stop_departures;
 mod street;
 mod window;
 
@@ -60,7 +65,7 @@ pub use departures::{DeparturesRequest, departures, departures_pinned};
 pub use error::{Missing, NotRunning, PlanError, StateError};
 pub use json::{
     DeparturesRequestBody, JsonCoordinate, JsonResponse, NearbyRequestBody, PlanRequestBody,
-    RideRequestBody, RouteRequestBody,
+    RideOriginBody, RideRequestBody, RouteRequestBody, StopDeparturesRequestBody,
 };
 pub use lookup::CompiledLookup;
 pub use nearby::{
@@ -69,18 +74,22 @@ pub use nearby::{
 };
 pub use plan::{
     AccessEgressRequest, AccessEgressSearch, AccessEgressTables, AccessRequest, DepartureRange,
-    DirectSearch, MAX_DEPARTURE_WINDOW_SECONDS, MAX_RANGE_DEPARTURES, PlanStage, TransitOptions,
-    TransitRequest, TravelMode, plan, plan_pinned,
+    DirectSearch, EgressRequest, MAX_DEPARTURE_WINDOW_SECONDS, MAX_RANGE_DEPARTURES, PlanStage,
+    TransitOptions, TransitRequest, TravelMode, plan, plan_pinned,
 };
+pub use plan_from_ride::{RideOrigin, RidePlanRequest, plan_from_ride, plan_from_ride_pinned};
 pub use response::{
-    Accessibility, DepartureStatus, DeparturesResponse, NearbyResponse, PlanResponse,
-    RideDeparture, RideResponse, RouteDetailResponse, StopMovedNotice, Vehicle, VehicleUpdate,
-    WalkManeuver, WalkPath,
+    Accessibility, DepartureFromStop, DepartureStatus, DeparturesResponse, NearbyResponse,
+    PlanResponse, RideDeparture, RideResponse, RouteDetailResponse, StopDeparturesResponse,
+    StopMovedNotice, Vehicle, VehicleUpdate, WalkManeuver, WalkPath,
 };
 pub use ride::{RideRequest, ride, ride_pinned};
 pub use state::{
     FeedUpdate, IngestAndRefresh, IngestOutcome, ModeSnaps, StateConfig, StopLocation, StopSnapper,
     TransitSnapshot, TransitState,
+};
+pub use stop_departures::{
+    MAX_STOP_DEPARTURES_SECONDS, StopDeparturesRequest, stop_departures, stop_departures_pinned,
 };
 pub use street::{
     OpenPlannerError, ServiceLimits, StreetConfig, StreetError, StreetPlanError, StreetPlanner,

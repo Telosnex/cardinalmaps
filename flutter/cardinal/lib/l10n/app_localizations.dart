@@ -256,6 +256,270 @@ abstract class AppLocalizations {
   /// **'Navigation'**
   String get navigationNotificationChannel;
 
+  /// The title of go mode's Android notification while the rider walks or cycles to the next ride: the route's name, and whole minutes until it leaves. The verb comes before the number.
+  ///
+  /// In en, this message translates to:
+  /// **'{route} leaves in {minutes} min'**
+  String goNotificationLeavesIn(String route, int minutes);
+
+  /// The title of go mode's Android notification while the rider walks or cycles to the next ride, in the minute it leaves or once it's due.
+  ///
+  /// In en, this message translates to:
+  /// **'{route} leaves now'**
+  String goNotificationLeavesNow(String route);
+
+  /// The title of go mode's Android notification while the rider waits at the stop: the route's name, and whole minutes until its vehicle comes.
+  ///
+  /// In en, this message translates to:
+  /// **'{route} arrives in {minutes} min'**
+  String goNotificationArrivesIn(String route, int minutes);
+
+  /// The title of go mode's Android notification while the rider waits at the stop, in the minute the vehicle is due or once it is.
+  ///
+  /// In en, this message translates to:
+  /// **'{route} is arriving'**
+  String goNotificationArrivesNow(String route);
+
+  /// The title of go mode's Android notification while riding: stops left, the stop to get off at included, and that stop's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Get off in {stops, plural, =1{1 stop} other{{stops} stops}} · {stop}'**
+  String goNotificationGetOffInStops(int stops, String stop);
+
+  /// The title of go mode's Android notification while riding when the stops left aren't known: whole minutes to the stop to get off at, and its name.
+  ///
+  /// In en, this message translates to:
+  /// **'Get off in {minutes} min · {stop}'**
+  String goNotificationGetOffInMinutes(int minutes, String stop);
+
+  /// The title of go mode's Android notification while riding, as the vehicle reaches the stop to get off at.
+  ///
+  /// In en, this message translates to:
+  /// **'Get off at {stop}'**
+  String goNotificationGetOffNow(String stop);
+
+  /// The title of go mode's Android notification on the way from the last stop to the destination: whole minutes until arriving.
+  ///
+  /// In en, this message translates to:
+  /// **'Arrive in {minutes} min'**
+  String goNotificationArriveIn(int minutes);
+
+  /// The title of go mode's Android notification on the way from the last stop to the destination, in the last minute.
+  ///
+  /// In en, this message translates to:
+  /// **'Arriving now'**
+  String get goNotificationArriveNow;
+
+  /// A line of go mode's Android notification: how long the walk, bike ride or wheelchair trip left takes, and where to. mode is walking, cycling or wheelchair, and is not shown.
+  ///
+  /// In en, this message translates to:
+  /// **'{mode, select, cycling{Cycle} wheelchair{Go} other{Walk}} {minutes} min to {place}'**
+  String goNotificationStreet(String mode, int minutes, String place);
+
+  /// A line of go mode's Android notification: goNotificationStreet's line, then whole minutes left over at the stop before the vehicle leaves.
+  ///
+  /// In en, this message translates to:
+  /// **'{line} · {minutes} min to spare'**
+  String goNotificationToSpare(String line, int minutes);
+
+  /// The line of go mode's Android notification while waiting: the stop, and when the vehicle leaves it, as a clock time.
+  ///
+  /// In en, this message translates to:
+  /// **'{stop} · {time}'**
+  String goNotificationAt(String stop, String time);
+
+  /// goNotificationAt's line, when real-time data has the vehicle late by whole minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{line}, {minutes} min late'**
+  String goNotificationLate(String line, int minutes);
+
+  /// goNotificationAt's line, when real-time data has the vehicle early by whole minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{line}, {minutes} min early'**
+  String goNotificationEarly(String line, int minutes);
+
+  /// goNotificationAt's line, when real-time data has the vehicle on time.
+  ///
+  /// In en, this message translates to:
+  /// **'{line}, on time'**
+  String goNotificationOnTime(String line);
+
+  /// The line of go mode's Android notification while riding: where the vehicle is headed, whole minutes to the stop to get off at, and the clock time it gets there.
+  ///
+  /// In en, this message translates to:
+  /// **'{headsign} · there in {minutes} min, {time}'**
+  String goNotificationRiding(String headsign, int minutes, String time);
+
+  /// The expanded line of go mode's Android notification while riding: the next stop the vehicle reaches.
+  ///
+  /// In en, this message translates to:
+  /// **'Next: {stop}'**
+  String goNotificationNextStop(String stop);
+
+  /// goNotificationNextStop's line, then what comes after getting off: one of goNotificationThenStreetToRide, goNotificationThenRide or goNotificationThenStreetTo.
+  ///
+  /// In en, this message translates to:
+  /// **'{line}, then {step}'**
+  String goNotificationThen(String line, String step);
+
+  /// After getting off, the walk, bike ride or wheelchair trip to the next ride. mode is walking, cycling or wheelchair, and is not shown.
+  ///
+  /// In en, this message translates to:
+  /// **'{mode, select, cycling{cycle} wheelchair{go} other{walk}} {minutes} min to the {route}'**
+  String goNotificationThenStreetToRide(String mode, int minutes, String route);
+
+  /// After getting off, the next ride, boarded at the same stop.
+  ///
+  /// In en, this message translates to:
+  /// **'the {route}'**
+  String goNotificationThenRide(String route);
+
+  /// After getting off, the walk, bike ride or wheelchair trip to the destination. mode is walking, cycling or wheelchair, and is not shown.
+  ///
+  /// In en, this message translates to:
+  /// **'{mode, select, cycling{cycle} wheelchair{go} other{walk}} {minutes} min to {place}'**
+  String goNotificationThenStreetTo(String mode, int minutes, String place);
+
+  /// The line of go mode's Android notification when real-time data has the next ride leaving before the rider can be at its stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Tight connection: the {route} may leave before you get there'**
+  String goNotificationTight(String route);
+
+  /// The title of go mode's Android notification while the rider walks or cycles to the next ride, once the departure they planned on has left: the route's name, and whole minutes until the next departure of the same route leaves. Never say they missed it.
+  ///
+  /// In en, this message translates to:
+  /// **'Next {route} leaves in {minutes} min'**
+  String goNotificationNextLeavesIn(String route, int minutes);
+
+  /// goNotificationNextLeavesIn in the minute the next departure leaves or once it's due.
+  ///
+  /// In en, this message translates to:
+  /// **'Next {route} leaves now'**
+  String goNotificationNextLeavesNow(String route);
+
+  /// The title of go mode's Android notification while the rider waits at the stop, once the departure they planned on has left: the route's name, and whole minutes until the next departure of the same route comes. Never say they missed it.
+  ///
+  /// In en, this message translates to:
+  /// **'Next {route} arrives in {minutes} min'**
+  String goNotificationNextArrivesIn(String route, int minutes);
+
+  /// goNotificationNextArrivesIn in the minute the next departure is due or once it is.
+  ///
+  /// In en, this message translates to:
+  /// **'Next {route} is arriving'**
+  String goNotificationNextArrivesNow(String route);
+
+  /// The title of go mode's Android notification once the departure the rider planned on has left and the timetable has no later one of the same route for the rest of the service day.
+  ///
+  /// In en, this message translates to:
+  /// **'No more departures today'**
+  String get goNotificationNoMoreToday;
+
+  /// The line of go mode's Android notification once the departure the rider planned on has left with none of its route after it: the stop, and the clock time it left. Never say they missed it.
+  ///
+  /// In en, this message translates to:
+  /// **'{stop} · Left {time}'**
+  String goNotificationLeft(String stop, String time);
+
+  /// The title of go mode's Android notification once the departure the rider planned on has left and whether later ones of the same route run that day isn't known (the timetable couldn't be looked up): the route's name, and the clock time it left. Say nothing about later service. Never say they missed it.
+  ///
+  /// In en, this message translates to:
+  /// **'{route} left at {time}'**
+  String goNotificationRouteLeft(String route, String time);
+
+  /// The action on go mode's Android notification that ends go mode.
+  ///
+  /// In en, this message translates to:
+  /// **'End trip'**
+  String get goNotificationEnd;
+
+  /// The action on go mode's Android notification, while the rider walks or cycles to a stop or the destination, that opens turn-by-turn directions for that walk or ride.
+  ///
+  /// In en, this message translates to:
+  /// **'Directions'**
+  String get goNotificationDirections;
+
+  /// The text of the status bar chip of go mode's Android Live Update, beside the vehicle's icon: whole minutes until it leaves, or until arriving on the last walk. About 7 characters fit.
+  ///
+  /// In en, this message translates to:
+  /// **'in {minutes} min'**
+  String goChipMinutes(int minutes);
+
+  /// The status bar chip of go mode's Android Live Update in the minute the vehicle leaves or arrives.
+  ///
+  /// In en, this message translates to:
+  /// **'now'**
+  String get goChipNow;
+
+  /// The status bar chip of go mode's Android Live Update while riding: stops left. About 7 characters fit.
+  ///
+  /// In en, this message translates to:
+  /// **'{stops, plural, =1{1 stop} other{{stops} stops}}'**
+  String goChipStops(int stops);
+
+  /// The status bar chip of go mode's Android Live Update once the stop to get off at is next.
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get goChipNext;
+
+  /// The status bar chip of go mode's Android Live Update while a question waits on the rider's answer.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer'**
+  String get goChipAnswer;
+
+  /// The name of the Android notification channel for go mode's alerts (time to get off, and its questions), as the system's notification settings list it.
+  ///
+  /// In en, this message translates to:
+  /// **'Transit alerts'**
+  String get goAlertChannel;
+
+  /// The title of go mode's alert a few minutes before the stop to get off at.
+  ///
+  /// In en, this message translates to:
+  /// **'Get off at {stop} in {minutes} min'**
+  String goAlertApproach(String stop, int minutes);
+
+  /// The line of the alert before the stop to get off at: where the vehicle is headed, and the stop before it.
+  ///
+  /// In en, this message translates to:
+  /// **'{headsign} · the stop after {stop}'**
+  String goAlertStopAfter(String headsign, String stop);
+
+  /// The action on go mode's alerts that says the rider is aboard the vehicle.
+  ///
+  /// In en, this message translates to:
+  /// **'I\'m on it'**
+  String get goAlertOnIt;
+
+  /// The title of go mode's alert when the rider looks to have stayed on past the stop to get off at.
+  ///
+  /// In en, this message translates to:
+  /// **'Still on the {route}?'**
+  String goAlertStillOn(String route);
+
+  /// The line of the still-on alert: the stop the rider was to get off at.
+  ///
+  /// In en, this message translates to:
+  /// **'Your stop was {stop}'**
+  String goAlertPassed(String stop);
+
+  /// The action on the still-on alert that says the rider got off.
+  ///
+  /// In en, this message translates to:
+  /// **'I got off'**
+  String get goAlertGotOff;
+
+  /// On iOS, the cancel action of the dialog that asks, over Trip details, whether the rider boarded a bus or train it noticed them board, beside Go and Change line. Tapping it closes the dialog without starting go mode, and the dialog isn't shown again until the app is next started.
+  ///
+  /// In en, this message translates to:
+  /// **'Not now'**
+  String get goBoardedNotNow;
+
   /// The navigation screen's status card, where the maneuver banner goes, after the trip starts and before the first location fix good enough to start from.
   ///
   /// In en, this message translates to:

@@ -1,15 +1,21 @@
 //! Scenario tests: each pins down one rule on a hand-made network.
 
+use std::sync::Arc;
+
 use crate::ids::{Direction, TripId};
 use crate::overlay::OverlayBuilder;
 use crate::stop_table::RouteFilter;
 use crate::testing::{
-    Scenario, ScenarioTrip, TestNet, block_of, check_journey, day_slot, oracle, t,
+    Scenario, ScenarioTrip, TestNet, block_of, check_journey, day_slot, on_board_results,
+    on_board_ride, oracle, t,
 };
 use crate::timetable::{
     ResolvedBlock, ResolvedLane, ResolvedTrip, RouteAttributes, StopEvent, StopRules,
 };
-use crate::{Journey, Leg, MAX_TRIPS, QueryError, Router, SearchError, StopTable};
+use crate::{
+    Journey, Leg, MAX_TRIPS, OnBoard, OnBoardQuery, ProfileOptions, QueryError, Router,
+    SearchError, StopId, StopTable,
+};
 
 fn arrivals(net: &TestNet, departure: i32) -> Vec<(u8, i32)> {
     let query = net.query(4, RouteFilter::ALL);
@@ -1012,4 +1018,428 @@ fn the_response_layer_reads_the_timetable_as_the_scan_does() {
     );
     assert_eq!(changed.base_block_lanes(crate::RouteId::new(2), day), None);
     assert!(!changed.block_changed(crate::RouteId::new(2), day));
+}
+
+// Searches from a ride the rider is already on: route 0's first trip, boarded at the stop
+// before `first_alight`.
+
+/// A search from the first trip of route 0, with every journey checked, as `(trips, arrival)`
+/// counting the ride itself.
+fn from_ride(net: &TestNet, first_alight: u32, max_further_trips: u8) -> Vec<(u8, i32)> {
+    on_board_results(
+        net,
+        (0, 0, 0),
+        first_alight,
+        RouteFilter::ALL,
+        max_further_trips,
+    )
+    .into_iter()
+    .map(|(further, arrival)| (further + 1, arrival))
+    .collect()
+}
+
+/// The journeys of a search from the first trip of route 0.
+fn journeys_from_ride(net: &TestNet, first_alight: u32) -> Vec<Journey<Vec<u32>>> {
+    journeys_from_ride_with(net, first_alight, RouteFilter::ALL)
+}
+
+/// [`journeys_from_ride`] under `filter`.
+fn journeys_from_ride_with(
+    net: &TestNet,
+    first_alight: u32,
+    filter: RouteFilter,
+) -> Vec<Journey<Vec<u32>>> {
+    let ride = on_board_ride(net, (0, 0, 0), first_alight).expect("the ride");
+    let mut router = net.router();
+    let query = OnBoardQuery {
+        snapshot: Arc::clone(&net.snapshot),
+        ride,
+        egress: &net.egress,
+        filter,
+        max_further_trips: 4,
+    };
+    router
+        .on_board(&query, &|| false)
+        .expect("search")
+        .entries
+        .into_iter()
+        .map(|entry| entry.journey)
+        .collect()
+}
+
+/// `(board, alight)` stops of a journey's rides, by scenario stop number.
+fn rides_of(journey: &Journey<Vec<u32>>, ids: &[StopId]) -> Vec<(usize, usize)> {
+    let number = |stop: StopId| ids.iter().position(|&id| id == stop).expect("a stop");
+    journey
+        .legs
+        .iter()
+        .filter_map(|leg| match leg {
+            Leg::Ride(ride) => Some((number(ride.board_stop), number(ride.alight_stop))),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_rider_stays_on_to_the_stop_nearest_the_target_for_nothing_more() {
+    let (net, ids) = Scenario::new(3)
+        .route(&[0, 1, 2], &[ScenarioTrip::simple(1, &[100, 200, 300])])
+        .egress(1, 500)
+        .egress(2, 10)
+        .build();
+    // Staying on to `2` is one trip, the ride itself, and arrives first.
+    assert_eq!(from_ride(&net, 1, 4), vec![(1, 310)]);
+    let journeys = journeys_from_ride(&net, 1);
+    assert_eq!(rides_of(&journeys[0], &ids), [(0, 2)]);
+    assert!(
+        !matches!(journeys[0].legs[0], Leg::Access { .. }),
+        "a journey from a ride has no access"
+    );
+    // It leaves when the ride left its boarding stop.
+    assert_eq!(journeys[0].departure, t(100));
+    // With no further trips allowed, the ride alone still answers.
+    assert_eq!(from_ride(&net, 1, 0), vec![(1, 310)]);
+}
+
+#[test]
+fn a_ride_seeds_only_its_stops_from_the_next_one_on() {
+    let (net, ids) = Scenario::new(4)
+        .route(
+            &[0, 1, 2, 3],
+            &[ScenarioTrip::simple(1, &[100, 200, 300, 400])],
+        )
+        .egress(1, 0)
+        .egress(3, 0)
+        .build();
+    assert_eq!(from_ride(&net, 1, 2), vec![(1, 200)]);
+    // Past `1`, the rider can't get off there any more.
+    assert_eq!(from_ride(&net, 2, 2), vec![(1, 400)]);
+    assert_eq!(rides_of(&journeys_from_ride(&net, 2)[0], &ids), [(1, 3)]);
+}
+
+#[test]
+fn a_ride_isnt_left_where_it_lets_no_one_off() {
+    let mut trip = ScenarioTrip::simple(1, &[100, 200, 300]);
+    trip.rules[1] = StopRules {
+        pickup: true,
+        drop_off: false,
+    };
+    let (net, _) = Scenario::new(3)
+        .route(&[0, 1, 2], &[trip])
+        .egress(1, 0)
+        .build();
+    assert_eq!(from_ride(&net, 1, 2), vec![]);
+}
+
+#[test]
+fn leaving_a_ride_for_another_waits_for_the_change_time() {
+    let (net, ids) = Scenario::new(4)
+        .route(&[0, 1, 2], &[ScenarioTrip::simple(1, &[100, 200, 300])])
+        .route(
+            &[1, 3],
+            &[
+                ScenarioTrip::simple(2, &[230, 300]),
+                ScenarioTrip::simple(3, &[270, 330]),
+            ],
+        )
+        .min_change(1, 60)
+        .egress(3, 0)
+        .build();
+    // The 230 leaves before the change at `1` is done.
+    assert_eq!(from_ride(&net, 1, 2), vec![(2, 330)]);
+    let journeys = journeys_from_ride(&net, 1);
+    assert_eq!(rides_of(&journeys[0], &ids), [(0, 1), (1, 3)]);
+
+    // Where changing is forbidden, the rider can't change there at all.
+    let (net, _) = Scenario::new(4)
+        .route(&[0, 1, 2], &[ScenarioTrip::simple(1, &[100, 200, 300])])
+        .route(&[1, 3], &[ScenarioTrip::simple(3, &[270, 330])])
+        .forbid_change(1)
+        .egress(3, 0)
+        .build();
+    assert_eq!(from_ride(&net, 1, 2), vec![]);
+}
+
+#[test]
+fn a_rider_walks_from_a_later_stop_of_the_ride_to_another_route() {
+    let (net, ids) = Scenario::new(5)
+        .route(&[0, 1, 2], &[ScenarioTrip::simple(1, &[100, 200, 300])])
+        .walk(2, 3, 60)
+        .route(&[3, 4], &[ScenarioTrip::simple(2, &[400, 500])])
+        .egress(4, 5)
+        .egress(1, 1000)
+        .build();
+    // Getting off at `1` and going on foot arrives at 1200; staying on to `2`, walking to `3`,
+    // and riding on arrives at 505 with one more trip.
+    assert_eq!(from_ride(&net, 1, 2), vec![(1, 1200), (2, 505)]);
+    let journeys = journeys_from_ride(&net, 1);
+    assert_eq!(rides_of(&journeys[1], &ids), [(0, 2), (3, 4)]);
+    assert!(
+        journeys[1]
+            .legs
+            .iter()
+            .any(|leg| matches!(leg, Leg::Transfer { .. }))
+    );
+}
+
+#[test]
+fn a_rider_stays_on_to_the_latest_stop_that_makes_the_same_change() {
+    // The ride passes `1` and `2`, both on route 1, and `3`, a walk from route 1's `5`.
+    let (net, ids) = Scenario::new(6)
+        .route(
+            &[0, 1, 2, 3],
+            &[ScenarioTrip::simple(1, &[100, 200, 300, 400])],
+        )
+        .route(
+            &[1, 2, 5, 4],
+            &[ScenarioTrip::simple(2, &[500, 520, 550, 600])],
+        )
+        .walk(3, 5, 60)
+        .egress(4, 0)
+        .build();
+    // The search catches the 500 at `1`, the first stop it can; staying on to `3` and walking to
+    // `5` catches the same trip, arriving as early with as many trips.
+    assert_eq!(from_ride(&net, 1, 2), vec![(2, 600)]);
+    let journeys = journeys_from_ride(&net, 1);
+    assert_eq!(rides_of(&journeys[0], &ids), [(0, 3), (5, 4)]);
+    assert!(matches!(
+        journeys[0].legs[1],
+        Leg::Transfer { from, to, .. } if (from, to) == (ids[3], ids[5])
+    ));
+    assert_eq!(
+        (
+            journeys[0].departure,
+            journeys[0].arrival,
+            journeys[0].trips
+        ),
+        (t(100), t(600), 2)
+    );
+
+    // Without the walk, the latest is `2`, changing there.
+    let (net, ids) = Scenario::new(6)
+        .route(
+            &[0, 1, 2, 3],
+            &[ScenarioTrip::simple(1, &[100, 200, 300, 400])],
+        )
+        .route(
+            &[1, 2, 5, 4],
+            &[ScenarioTrip::simple(2, &[500, 520, 550, 600])],
+        )
+        .min_change(2, 120)
+        .egress(4, 0)
+        .build();
+    assert_eq!(from_ride(&net, 1, 2), vec![(2, 600)]);
+    let journeys = journeys_from_ride(&net, 1);
+    assert_eq!(rides_of(&journeys[0], &ids), [(0, 2), (2, 4)]);
+    assert_eq!(journeys[0].legs.len(), 3, "no walk: {:?}", journeys[0]);
+    assert_eq!(
+        (
+            journeys[0].departure,
+            journeys[0].arrival,
+            journeys[0].trips
+        ),
+        (t(100), t(600), 2)
+    );
+}
+
+#[test]
+fn a_rider_leaves_the_ride_early_when_only_that_makes_the_change() {
+    let ride = || ScenarioTrip::simple(1, &[100, 200, 300, 400]);
+    let onward = || ScenarioTrip::simple(2, &[500, 520, 600]);
+    let expect_first_stop = |net: &TestNet, ids: &[StopId]| {
+        assert_eq!(from_ride(net, 1, 2), vec![(2, 600)]);
+        let journeys = journeys_from_ride(net, 1);
+        assert_eq!(rides_of(&journeys[0], ids), [(0, 1), (1, 4)]);
+        assert_eq!(
+            (
+                journeys[0].departure,
+                journeys[0].arrival,
+                journeys[0].trips
+            ),
+            (t(100), t(600), 2)
+        );
+    };
+    // The ride reaches `2` at 300, after route 1 has left it at 280.
+    let (net, ids) = Scenario::new(5)
+        .route(&[0, 1, 2, 3], &[ride()])
+        .route(&[1, 2, 4], &[ScenarioTrip::simple(2, &[250, 280, 600])])
+        .egress(4, 0)
+        .build();
+    expect_first_stop(&net, &ids);
+    // The ride lets no one off at `2`.
+    let mut no_drop_off = ride();
+    no_drop_off.rules[2] = StopRules {
+        pickup: true,
+        drop_off: false,
+    };
+    let (net, ids) = Scenario::new(5)
+        .route(&[0, 1, 2, 3], &[no_drop_off])
+        .route(&[1, 2, 4], &[onward()])
+        .egress(4, 0)
+        .build();
+    expect_first_stop(&net, &ids);
+    // Changing at `2` is forbidden.
+    let (net, ids) = Scenario::new(5)
+        .route(&[0, 1, 2, 3], &[ride()])
+        .route(&[1, 2, 4], &[onward()])
+        .forbid_change(2)
+        .egress(4, 0)
+        .build();
+    expect_first_stop(&net, &ids);
+    // The change time at `2` is longer than the wait.
+    let (net, ids) = Scenario::new(5)
+        .route(&[0, 1, 2, 3], &[ride()])
+        .route(&[1, 2, 4], &[onward()])
+        .min_change(2, 300)
+        .egress(4, 0)
+        .build();
+    expect_first_stop(&net, &ids);
+    // Route 1 lets no one on at `2`.
+    let mut no_pickup = onward();
+    no_pickup.rules[1] = StopRules {
+        pickup: false,
+        drop_off: true,
+    };
+    let (net, ids) = Scenario::new(5)
+        .route(&[0, 1, 2, 3], &[ride()])
+        .route(&[1, 2, 4], &[no_pickup])
+        .egress(4, 0)
+        .build();
+    expect_first_stop(&net, &ids);
+    // Walking from `3` back to `1` would make it, but that walk is forbidden, as is changing
+    // at `2`.
+    let (net, ids) = Scenario::new(5)
+        .route(&[0, 1, 2, 3], &[ride()])
+        .route(&[1, 2, 4], &[onward()])
+        .walk(3, 1, 10)
+        .forbid_walk(3, 1)
+        .forbid_change(2)
+        .egress(4, 0)
+        .build();
+    expect_first_stop(&net, &ids);
+    // A rider in a wheelchair can't use `2`.
+    let (net, ids) = Scenario::new(5)
+        .route(&[0, 1, 2, 3], &[ride()])
+        .route_with(
+            &[1, 2, 4],
+            RouteAttributes::WHEELCHAIR_ACCESSIBLE,
+            &[onward()],
+        )
+        .inaccessible(2)
+        .egress(4, 0)
+        .build();
+    let results = on_board_results(&net, (0, 0, 0), 1, RouteFilter::WHEELCHAIR, 2);
+    assert_eq!(results, vec![(1, 600)]);
+    let journeys = journeys_from_ride_with(&net, 1, RouteFilter::WHEELCHAIR);
+    assert_eq!(rides_of(&journeys[0], &ids), [(0, 1), (1, 4)]);
+    // Without the wheelchair, the rider stays on to `2`.
+    assert_eq!(
+        rides_of(&journeys_from_ride(&net, 1)[0], &ids),
+        [(0, 2), (2, 4)]
+    );
+}
+
+#[test]
+fn a_rider_walking_to_the_target_from_the_ride_keeps_the_searchs_stop() {
+    // Getting off at `1` or `2` arrives at 400 either way; the search's stop is kept.
+    let (net, ids) = Scenario::new(3)
+        .route(&[0, 1, 2], &[ScenarioTrip::simple(1, &[100, 200, 300])])
+        .egress(1, 200)
+        .egress(2, 100)
+        .build();
+    assert_eq!(from_ride(&net, 1, 2), vec![(1, 400)]);
+    assert_eq!(rides_of(&journeys_from_ride(&net, 1)[0], &ids), [(0, 1)]);
+}
+
+#[test]
+fn a_search_from_a_ride_refuses_a_ride_it_cant_have() {
+    let (net, _) = Scenario::new(3)
+        .route(&[0, 1, 2], &[ScenarioTrip::simple(1, &[100, 200, 300])])
+        .egress(2, 0)
+        .build();
+    let ride = on_board_ride(&net, (0, 0, 0), 1).expect("the ride");
+    let mut router = net.router();
+    let refused = |ride, max_further_trips| {
+        let query = OnBoardQuery {
+            snapshot: Arc::clone(&net.snapshot),
+            ride,
+            egress: &net.egress,
+            filter: RouteFilter::ALL,
+            max_further_trips,
+        };
+        net.router().on_board(&query, &|| false).err()
+    };
+    for bad in [
+        OnBoard {
+            board_position: 1,
+            ..ride
+        },
+        OnBoard {
+            first_alight: 3,
+            board_position: 2,
+            ..ride
+        },
+        OnBoard { row: 1, ..ride },
+    ] {
+        assert_eq!(
+            refused(bad, 2),
+            Some(SearchError::Query(QueryError::OnBoard)),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(
+        refused(ride, MAX_TRIPS + 1),
+        Some(SearchError::Query(QueryError::MaxTrips(MAX_TRIPS + 1)))
+    );
+    let query = OnBoardQuery {
+        snapshot: Arc::clone(&net.snapshot),
+        ride,
+        egress: &net.egress,
+        filter: RouteFilter::ALL,
+        max_further_trips: 2,
+    };
+    assert!(router.on_board(&query, &|| false).is_ok());
+}
+
+/// An ordinary plan's journeys come from backward searches, which leave a ride at the latest
+/// stop that still makes the change: the mirror of a forward search boarding the next trip at
+/// the first stop it can.
+#[test]
+fn an_ordinary_plan_stays_on_to_the_latest_stop_that_makes_the_change() {
+    for walk in [false, true] {
+        let mut scenario = Scenario::new(6)
+            .route(
+                &[0, 1, 2, 3],
+                &[ScenarioTrip::simple(1, &[100, 200, 300, 400])],
+            )
+            .route(
+                &[1, 2, 5, 4],
+                &[ScenarioTrip::simple(2, &[500, 520, 550, 600])],
+            )
+            .access(0, 0)
+            .egress(4, 0);
+        if walk {
+            scenario = scenario.walk(3, 5, 60);
+        }
+        let (net, ids) = scenario.build();
+        let latest = if walk { (0, 3) } else { (0, 2) };
+        let query = net.query(3, RouteFilter::ALL);
+        let mut router = net.router();
+        let profile = router
+            .profile(&query, t(0), t(150), &|| false)
+            .expect("profile");
+        let leave_at = router
+            .leave_at(&query, t(50), ProfileOptions::default(), &|| false)
+            .expect("leave at");
+        for entries in [profile.entries, leave_at.entries] {
+            assert_eq!(entries.len(), 1);
+            let journey = &entries[0].journey;
+            check_journey(&net, journey);
+            assert_eq!(
+                rides_of(journey, &ids)[0],
+                latest,
+                "walk {walk}: {journey:?}"
+            );
+        }
+    }
 }

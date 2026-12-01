@@ -1,9 +1,14 @@
 //! Journeys: what the searches found, with enough identity for a response layer to expand.
 
 use crate::ids::{Direction, LaneRef, RouteId, Seconds, StopId, Time, TripKey};
-use crate::raptor::{LabelKind, Labels, TransitQuery};
+use crate::raptor::{LabelKind, Labels};
+use crate::snapshot::Snapshot;
+use crate::stop_table::StopTable;
 
 /// A journey: one or more rides, joined by walks.
+///
+/// A journey from a ride the rider is already on ([`crate::Router::on_board`]) begins with that
+/// ride and has no [`Leg::Access`].
 ///
 /// `W` is the transfer search's [`TransferSearch::Walk`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,11 +128,22 @@ impl<P: Copy> Journey<P> {
     }
 }
 
+/// The tables a journey's ends were searched with.
+///
+/// `access` is `None` for a search from a ride the rider is on, whose journeys begin with that
+/// ride rather than with an access leg.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct JourneyEnds<'a> {
+    pub(crate) snapshot: &'a Snapshot,
+    pub(crate) access: Option<&'a StopTable>,
+    pub(crate) egress: &'a StopTable,
+}
+
 /// Reads the journey the labels hold for `trips`, if the search found one.
 ///
 /// Its walks are still the transfer search's handles; see [`Journey::resolve_walks`].
 pub(crate) fn trace_journey<P: Copy>(
-    query: &TransitQuery<'_>,
+    ends: JourneyEnds<'_>,
     labels: &Labels<P>,
     direction: Direction,
     trips: u8,
@@ -137,40 +153,7 @@ pub(crate) fn trace_journey<P: Copy>(
         return None;
     }
 
-    // Walk from the search's target back to its seeding table.
-    let mut chain = Vec::new();
-    let mut stop = target.stop.index();
-    let mut round = trips;
-    let mut kind = LabelKind::Trip;
-    loop {
-        match kind {
-            LabelKind::Trip => {
-                let cell = labels.trip_cell(round, stop)?;
-                chain.push(ChainStep::Ride { round, stop });
-                let lane = query.snapshot.lane(cell.lane)?;
-                let arena = query.snapshot.arena(cell.lane.arena());
-                stop = arena.lane_stops(lane).get(cell.board_pos as usize)?.index();
-                round = cell.origin_round;
-                kind = cell.origin_kind;
-            }
-            LabelKind::Foot => {
-                let cell = labels.foot_cell(round, stop)?;
-                let Some(parent) = cell.parent else {
-                    // An access entry of round zero: the chain is complete.
-                    break;
-                };
-                let trip_time = labels.trip_time(round, cell.source.index())?;
-                chain.push(ChainStep::Walk {
-                    reached: stop,
-                    source: cell.source,
-                    duration: cell.time - trip_time,
-                    parent,
-                });
-                stop = cell.source.index();
-                kind = LabelKind::Trip;
-            }
-        }
-    }
+    let (mut chain, stop, on_board) = label_chain(ends.snapshot, labels, target.stop, trips)?;
     let seed_stop = StopId::new(u32::try_from(stop).ok()?);
 
     // The chain runs from the search's target to its seed: travel order when searching backward,
@@ -183,21 +166,28 @@ pub(crate) fn trace_journey<P: Copy>(
         Direction::Forward => (seed_stop, target.stop),
         Direction::Backward => (target.stop, seed_stop),
     };
-    let access = query.access.cost(access_stop)?;
-    let egress = query.egress.cost(egress_stop)?;
+    // A journey from a ride begins with it, at the time it left its boarding stop.
+    let access = if on_board {
+        None
+    } else {
+        Some(ends.access?.cost(access_stop)?)
+    };
+    let egress = ends.egress.cost(egress_stop)?;
 
     let mut legs = Vec::with_capacity(chain.len() + 2);
-    legs.push(Leg::Access {
-        stop: access_stop,
-        duration: access,
-    });
+    if let Some(access) = access {
+        legs.push(Leg::Access {
+            stop: access_stop,
+            duration: access,
+        });
+    }
     let mut first_board = None;
     let mut last_alight = None;
     let mut ride_count = 0_u8;
     for step in chain {
         match step {
             ChainStep::Ride { round, stop } => {
-                let ride = ride_from_cell(query, labels, direction, round, stop)?;
+                let ride = ride_from_cell(ends.snapshot, labels, direction, round, stop)?;
                 first_board.get_or_insert(ride.board_time);
                 last_alight = Some(ride.alight_time);
                 legs.push(Leg::Ride(ride));
@@ -228,7 +218,7 @@ pub(crate) fn trace_journey<P: Copy>(
         duration: egress,
     });
 
-    let departure = first_board?.into_inner() - access.as_i32();
+    let departure = first_board?.into_inner() - access.map_or(0, Seconds::as_i32);
     let arrival = last_alight?.into_inner() + egress.as_i32();
     Some(Journey {
         departure: Time::try_new(departure).ok()?,
@@ -238,17 +228,63 @@ pub(crate) fn trace_journey<P: Copy>(
     })
 }
 
+/// The steps from a search's target back to what seeded it, in chain order, the stop the chain
+/// starts from, and whether that is a ride the rider was already on rather than a seeding
+/// table's entry.
+fn label_chain<P: Copy>(
+    snapshot: &Snapshot,
+    labels: &Labels<P>,
+    target: StopId,
+    trips: u8,
+) -> Option<(Vec<ChainStep<P>>, usize, bool)> {
+    let mut chain = Vec::new();
+    let mut stop = target.index();
+    let mut round = trips;
+    let mut kind = LabelKind::Trip;
+    loop {
+        match kind {
+            LabelKind::Trip => {
+                let cell = labels.trip_cell(round, stop)?;
+                chain.push(ChainStep::Ride { round, stop });
+                let lane = snapshot.lane(cell.lane)?;
+                let arena = snapshot.arena(cell.lane.arena());
+                stop = arena.lane_stops(lane).get(cell.board_pos as usize)?.index();
+                round = cell.origin_round;
+                kind = cell.origin_kind;
+            }
+            LabelKind::Foot => {
+                let cell = labels.foot_cell(round, stop)?;
+                let Some(parent) = cell.parent else {
+                    // An access entry of round zero: the chain is complete.
+                    return Some((chain, stop, false));
+                };
+                let trip_time = labels.trip_time(round, cell.source.index())?;
+                chain.push(ChainStep::Walk {
+                    reached: stop,
+                    source: cell.source,
+                    duration: cell.time - trip_time,
+                    parent,
+                });
+                stop = cell.source.index();
+                kind = LabelKind::Trip;
+            }
+            // The ride the rider was on, whose boarding stop `stop` now is: nothing led to it.
+            LabelKind::OnBoard => return Some((chain, stop, true)),
+        }
+    }
+}
+
 /// Reads the real-time facts of a ride from its label.
 fn ride_from_cell<P: Copy>(
-    query: &TransitQuery<'_>,
+    snapshot: &Snapshot,
     labels: &Labels<P>,
     direction: Direction,
     round: u8,
     stop: usize,
 ) -> Option<Ride> {
     let cell = labels.trip_cell(round, stop)?;
-    let lane = query.snapshot.lane(cell.lane)?;
-    let arena = query.snapshot.arena(cell.lane.arena());
+    let lane = snapshot.lane(cell.lane)?;
+    let arena = snapshot.arena(cell.lane.arena());
     let (board_position, alight_position) = match direction {
         Direction::Forward => (cell.board_pos, cell.alight_pos),
         Direction::Backward => (cell.alight_pos, cell.board_pos),
@@ -265,7 +301,7 @@ fn ride_from_cell<P: Copy>(
         route: lane.route,
         lane: cell.lane,
         row: real_row,
-        trip: query.snapshot.trip_key(cell.lane, real_row)?,
+        trip: snapshot.trip_key(cell.lane, real_row)?,
         board_stop: *stops.get(board_position as usize)?,
         board_position,
         board_time,

@@ -36,6 +36,33 @@ void main() {
     expect(transit.rides, isEmpty);
   });
 
+  test('with own, as go mode has it, asks for the plan\'s own too, only of the '
+      'rides given, and each refresh asks again', () async {
+    final own = DepartureLegs(transit, own: true);
+    addTearDown(own.dispose);
+    final refresh = Object();
+    own.follow(refresh, chain, walking, rides: const {});
+    expect(transit.rides, isEmpty);
+    own.follow(refresh, chain, walking, rides: const {0});
+    final question = transit.rides.single;
+    expect(question.query.tripId, chain.rides[0].ride.tripId);
+    expect(question.query.alightStopId, chain.rides[0].ride.alighting.stop.id);
+    final leg = fakeRideLeg(chain.rides[0].ride.tripId!, const [
+      [0.6, 2.1],
+      [0.9, 3.2],
+    ], departure: fakeStart + 600);
+    question.answer.complete(leg);
+    await pumpEventQueue();
+    final fetched = own.legOf(chain.rides[0], walking);
+    expect(fetched, same(leg));
+    // The plan's own ride gives way to it.
+    expect(chain.rides[0].legTaken(fetched), same(leg));
+
+    own.follow(Object(), chain, walking, rides: const {0});
+    expect(transit.rides, hasLength(2));
+    expect(own.legOf(chain.rides[0], walking), same(leg));
+  });
+
   test('keeps what it fetched, and tells its listeners', () async {
     var told = 0;
     legs.addListener(() => told++);

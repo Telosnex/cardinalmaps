@@ -3,6 +3,7 @@
 use crate::error::SearchError;
 use crate::ids::{Direction, LaneRef, StopId};
 use crate::raptor::labels::Labels;
+use crate::raptor::router::OnBoard;
 use crate::raptor::scan::scan_lane;
 use crate::snapshot::Snapshot;
 use crate::stop_table::{RouteFilter, StopTable};
@@ -18,12 +19,22 @@ pub const MAX_TRIPS: u8 = 32;
 /// How many route scans run between interrupt checks.
 const INTERRUPT_SCAN_INTERVAL: u32 = 1024;
 
+/// What a search starts from.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Seeding<'a> {
+    /// A table of stops reached on foot: access when forward, egress when backward.
+    Table(&'a StopTable),
+    /// A ride the rider is on, which they can leave at any later stop it lets them off at:
+    /// forward only, see [`seed_on_board`].
+    OnBoard(OnBoard),
+}
+
 /// What one search reads.
 pub(super) struct SearchInput<'a> {
     pub(super) snapshot: &'a Snapshot,
     pub(super) filter: RouteFilter,
-    /// The table that seeds the search: access when forward, egress when backward.
-    pub(super) seeding: &'a StopTable,
+    /// What seeds the search.
+    pub(super) seeding: Seeding<'a>,
     /// The table leading to the search's target: egress when forward, access when backward.
     pub(super) target: &'a StopTable,
     pub(super) max_trips: u8,
@@ -52,17 +63,14 @@ pub(super) fn run<const BACK: bool, S: TransferSearch>(
     };
     transfers.begin_run(direction);
 
-    // Round zero: the access table is already complete, so it needs no transfer search.
-    for (stop, cost) in input.seeding.entries() {
-        labels.seed_access(stop, start + cost);
-    }
+    let target_costs = input.target.costs();
+    let mut previous_upper_bound =
+        seed::<BACK, S>(input, labels, start, direction, transfers, interrupt)?;
 
     let arenas = snapshot.arenas();
     let day_count = snapshot.days().len();
-    let target_costs = input.target.costs();
     let masks = input.filter.rule_masks::<BACK>();
     let mut scans = 0_u32;
-    let mut previous_upper_bound = INFINITY;
 
     for round in 1..=input.max_trips {
         if labels.marked.is_empty() {
@@ -150,6 +158,99 @@ pub(super) fn run<const BACK: bool, S: TransferSearch>(
         }
     }
     Ok(())
+}
+
+/// Seeds round zero, returning the bound the round's walks ran under, if they ran.
+fn seed<const BACK: bool, S: TransferSearch>(
+    input: &SearchInput<'_>,
+    labels: &mut Labels<S::Parent>,
+    start: i32,
+    direction: Direction,
+    transfers: &mut S,
+    interrupt: &dyn Fn() -> bool,
+) -> Result<i32, SearchError<S::Error>> {
+    let snapshot = input.snapshot;
+    match input.seeding {
+        // The access table is already complete, so it needs no transfer search.
+        Seeding::Table(table) => {
+            for (stop, cost) in table.entries() {
+                labels.seed_access(stop, start + cost);
+            }
+            Ok(INFINITY)
+        }
+        // The ride the rider is on reaches its later stops as any ride does, and leaving it at
+        // one is a change like any other, so walks leave from them in this round.
+        Seeding::OnBoard(ride) => {
+            debug_assert!(!BACK, "a search from a ride runs forward");
+            seed_on_board(snapshot, ride, input.filter, input.target.costs(), labels);
+            labels.commit_trips(0, &snapshot.min_change);
+            // A walk after round zero only serves boardings of round one.
+            if input.max_trips == 0 {
+                labels.improved.clear();
+                return Ok(INFINITY);
+            }
+            let walk_bound = input.bounds.get(1).copied().unwrap_or(INFINITY);
+            let upper_bound = labels.best_target.min(walk_bound);
+            let outcome = run_transfers(
+                labels, 0, direction, walk_bound, snapshot, transfers, interrupt,
+            )
+            .map_err(SearchError::Transfer)?;
+            if outcome == TransferOutcome::Interrupted {
+                return Err(SearchError::Interrupted);
+            }
+            Ok(upper_bound)
+        }
+    }
+}
+
+/// Seeds a forward search with a ride the rider is on: a round-zero trip label at each stop
+/// from `ride.first_alight` on that the trip lets a rider off at, under `filter`'s rules,
+/// at the time the trip reaches it in the snapshot (its real-time time, when there is one).
+///
+/// Nothing here is in the route scan: the ride is labels at stops, as an access table is.
+fn seed_on_board<P: Copy>(
+    snapshot: &Snapshot,
+    ride: OnBoard,
+    filter: RouteFilter,
+    target_costs: &[i32],
+    labels: &mut Labels<P>,
+) {
+    let Some(lane) = snapshot.lane(ride.lane) else {
+        return;
+    };
+    let arena = snapshot.arena(ride.lane.arena());
+    let stops = arena.lane_stops(lane);
+    let rules = arena.lane_rules(lane);
+    let stride = lane.stop_count as usize * 2;
+    // Row zero of the grid is the leading sentinel.
+    let grid_row = ride.row as usize + 1;
+    let Some(times) = arena
+        .lane_times(lane)
+        .get(grid_row * stride..(grid_row + 1) * stride)
+    else {
+        return;
+    };
+    let (can_alight, _) = filter.rule_masks::<false>();
+    for position in ride.first_alight..lane.stop_count {
+        let index = position as usize;
+        let (Some(&flags), Some(&stop), Some(&arrival)) =
+            (rules.get(index), stops.get(index), times.get(2 * index))
+        else {
+            continue;
+        };
+        if flags & can_alight == 0 {
+            continue;
+        }
+        let stop = stop.index();
+        labels.seed_on_board(
+            stop,
+            arrival,
+            ride.lane,
+            ride.row + 1,
+            (ride.board_position, position),
+            target_costs.get(stop).copied().unwrap_or(INFINITY),
+        );
+    }
 }
 
 /// Turns the stops marked last round into the routes to scan and where to start on each.

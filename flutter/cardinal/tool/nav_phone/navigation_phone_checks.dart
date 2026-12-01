@@ -40,11 +40,13 @@ import 'package:cardinal/config.dart' show simulateNavigation;
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/main.dart' as app;
 import 'package:cardinal/map/map.dart';
+import 'package:cardinal/navigation/location_activity.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_location.dart';
 import 'package:cardinal/navigation/navigation_page.dart';
 import 'package:cardinal/navigation/navigation_scope.dart';
 import 'package:cardinal/navigation/road_matcher.dart';
+import 'package:cardinal/navigation/shared_fixes.dart';
 import 'package:cardinal/navigation/speech.dart';
 import 'package:cardinal/offline/offline_area.dart';
 import 'package:cardinal/offline/offline_scope.dart';
@@ -461,7 +463,7 @@ Future<void> _voice(BuildContext context) async {
   );
   final second = NavigationController(
     routes: routes,
-    location: deviating,
+    location: SharedFixes(deviating),
     speaker: PlatformSpeaker(),
     screen: _NoScreen(),
     matcher: OfflineRoadMatcher(() async => offline),
@@ -545,7 +547,7 @@ Future<bool> _until(bool Function() test, Duration within) async {
 
 /// Simulated fixes along a route that, once [deviating] is set, carry on 150 m to the
 /// right of it, as a driver who missed a turn onto a parallel street would be.
-class _DeviatingLocation implements NavigationLocationSource {
+class _DeviatingLocation extends NavigationLocationSource {
   _DeviatingLocation(this.route);
 
   final NavigableRoute route;
@@ -559,8 +561,8 @@ class _DeviatingLocation implements NavigationLocationSource {
   double? _dLat, _dLng;
 
   @override
-  Stream<NavLocation> fixes(NavigationMode mode) {
-    final speed = SimulatedLocationSource.speed(mode);
+  Stream<NavLocation> fixes(LocationActivity activity) {
+    final speed = SimulatedLocationSource.speed(activity);
     Timer? timer;
     late final StreamController<NavLocation> controller;
     controller = StreamController<NavLocation>(

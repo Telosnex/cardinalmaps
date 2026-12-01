@@ -54,14 +54,16 @@ use crate::nearby::{
 };
 use crate::plan::{
     AccessEgressRequest, AccessEgressSearch, AccessEgressTables, AccessRequest, DirectSearch,
-    PlanStage, TransitRequest, TravelMode, plan_pinned, validated_latest,
+    EgressRequest, PlanStage, TransitRequest, TravelMode, plan_pinned, validated_latest,
 };
+use crate::plan_from_ride::{RidePlanRequest, plan_from_ride_pinned, validated_ride_plan};
 use crate::response::{
     DeparturesResponse, NearbyResponse, PlanResponse, RideResponse, RouteDetailResponse,
-    VehicleUpdate, WalkManeuver, WalkPath, lower,
+    StopDeparturesResponse, VehicleUpdate, WalkManeuver, WalkPath, lower,
 };
 use crate::ride::{RideRequest, ride};
 use crate::state::{StateConfig, StopSnapper, TransitSnapshot, TransitState};
+use crate::stop_departures::{StopDeparturesRequest, stop_departures};
 
 /// The farthest an origin or destination may be from a usable street, in meters.
 const LOCATION_SEARCH_CUTOFF_M: u32 = 500;
@@ -744,6 +746,39 @@ impl AccessEgressSearch for StreetSearch<'_, '_> {
         Ok(access.unwrap_or_else(|| StopTable::new(stop_count)))
     }
 
+    fn egress_table(
+        &mut self,
+        request: &EgressRequest<'_>,
+        interrupt: &dyn Fn() -> bool,
+    ) -> Result<StopTable, StreetError> {
+        let snaps = request
+            .snapshot
+            .snaps()
+            .ok_or(StreetError::NoSnaps)?
+            .for_mode(request.mode);
+        let stop_count = request.snapshot.snapshot().stop_count();
+        self.mode_worker_egress.bind(Arc::clone(snaps))?;
+
+        (self.probe)(PlanStage::Locate);
+        let destination = correlated(self.tiles, self.costing, self.snap, request.destination)?;
+        let seeds = seeds_of(&destination);
+        if seeds.is_empty() {
+            return Err(StreetError::NoStreetNearby("destination"));
+        }
+        (self.probe)(PlanStage::EgressTable);
+        let egress = self.mode_worker_egress.compute(
+            stop_count,
+            &TableRequest {
+                side: AccessSide::Egress,
+                seeds: &seeds,
+                max_seconds: self.max_walk_seconds,
+                interrupt,
+            },
+        )?;
+        // Interrupted: an empty table, and the caller reports the interrupt.
+        Ok(egress.unwrap_or_else(|| StopTable::new(stop_count)))
+    }
+
     fn access_path(
         &mut self,
         request: &AccessEgressRequest<'_>,
@@ -1220,6 +1255,68 @@ impl StreetPlanner {
         })
     }
 
+    /// Plans from a ride the rider is on, with real streets, narrating maneuvers in `language`.
+    ///
+    /// # Errors
+    ///
+    /// If the request is invalid or names what isn't there, real-time data took the ride away
+    /// from its next stop, `interrupt` asks to stop, or a search or leg expansion fails.
+    pub fn plan_from_ride(
+        &self,
+        request: &RidePlanRequest,
+        language: &str,
+        interrupt: &dyn Fn() -> bool,
+    ) -> Result<PlanResponse, StreetPlanError> {
+        self.plan_from_ride_probed(request, language, interrupt, &|_| {})
+    }
+
+    /// [`Self::plan_from_ride`], telling `probe` as each stage of the work begins.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::plan_from_ride`].
+    pub fn plan_from_ride_probed(
+        &self,
+        request: &RidePlanRequest,
+        language: &str,
+        interrupt: &dyn Fn() -> bool,
+        probe: &dyn Fn(PlanStage),
+    ) -> Result<PlanResponse, StreetPlanError> {
+        probe(PlanStage::Setup);
+        if request.options.max_walk_seconds > self.limits.max_walk_seconds {
+            return Err(PlanError::InvalidRequest(
+                "max_walk_seconds exceeds the service limit",
+            ));
+        }
+        require_mode_built(request.mode, self.has_wheelchair)?;
+        let date = validated_ride_plan::<WalkError, StreetError>(request)?;
+        let snapshot = self.state.pin_for_service_date(request.now, date)?;
+        let now = Timestamp::from_second(request.now)
+            .map_err(|_| PlanError::InvalidRequest("now is out of range"))?;
+        self.cell.with_dependent(|_, pool| {
+            let mut worker = pool.take().map_err(PlanError::AccessEgress)?;
+            let result = Self::with_router(
+                pool,
+                &mut worker,
+                &snapshot,
+                QueryContext {
+                    mode: request.mode,
+                    language,
+                    max_walk_seconds: request.options.max_walk_seconds,
+                    now,
+                    interrupt,
+                    probe,
+                },
+                |router, search| {
+                    plan_from_ride_pinned(&snapshot, router, search, request, interrupt)
+                },
+            );
+            probe(PlanStage::Release);
+            pool.put(worker);
+            result
+        })
+    }
+
     /// The street tile sets.
     #[inline]
     pub fn tiles(&self) -> &TileSets {
@@ -1259,13 +1356,10 @@ impl StreetPlanner {
         interrupt: &dyn Fn() -> bool,
         probe: &dyn Fn(PlanStage),
     ) -> Result<PlanResponse, StreetPlanError> {
-        let snaps = snapshot
-            .snaps()
-            .ok_or(StreetError::NoSnaps)
-            .map_err(PlanError::AccessEgress)?;
-        let (router, mut search) = Self::street_search(
+        Self::with_router(
             pool,
             worker,
+            snapshot,
             QueryContext {
                 mode: request.mode,
                 language,
@@ -1274,12 +1368,33 @@ impl StreetPlanner {
                 interrupt,
                 probe,
             },
+            |router, search| plan_pinned(snapshot, router, search, request, interrupt),
         )
-        .map_err(PlanError::AccessEgress)?;
+    }
+
+    /// Runs `plan` with a worker's router, its walks bound to the snapshot's transfers for the
+    /// query's mode, and its street search.
+    fn with_router<'a>(
+        pool: &WorkerPool<'a>,
+        worker: &mut Worker<'a>,
+        snapshot: &Arc<TransitSnapshot>,
+        context: QueryContext<'_>,
+        plan: impl FnOnce(
+            &mut Router<TableTransfers>,
+            &mut StreetSearch<'_, 'a>,
+        ) -> Result<PlanResponse, StreetPlanError>,
+    ) -> Result<PlanResponse, StreetPlanError> {
+        let snaps = snapshot
+            .snaps()
+            .ok_or(StreetError::NoSnaps)
+            .map_err(PlanError::AccessEgress)?;
+        let mode = context.mode;
+        let (router, mut search) =
+            Self::street_search(pool, worker, context).map_err(PlanError::AccessEgress)?;
         router
             .transfers_mut()
-            .bind(Arc::clone(snaps.transfers_for_mode(request.mode)));
-        plan_pinned(snapshot, router, &mut search, request, interrupt)
+            .bind(Arc::clone(snaps.transfers_for_mode(mode)));
+        plan(router, &mut search)
     }
 
     /// A worker's router and street search for one query's travel mode.
@@ -1428,6 +1543,19 @@ impl StreetPlanner {
         interrupt: &dyn Fn() -> bool,
     ) -> Result<DeparturesResponse, StreetPlanError> {
         departures(&self.state, request, interrupt)
+    }
+
+    /// Every route's departures from one stop in a span of time.
+    ///
+    /// # Errors
+    ///
+    /// If the request is invalid or names what isn't loaded, or `interrupt` asks to stop.
+    pub fn stop_departures(
+        &self,
+        request: &StopDeparturesRequest,
+        interrupt: &dyn Fn() -> bool,
+    ) -> Result<StopDeparturesResponse, StreetPlanError> {
+        stop_departures(&self.state, request, interrupt)
     }
 }
 

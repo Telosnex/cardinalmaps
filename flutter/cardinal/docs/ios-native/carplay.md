@@ -48,7 +48,15 @@ NavigationController
    arrival, End from either screen, mute from either.
 6. **Lock the phone mid-trip: the car's map must keep moving.** Flutter stops drawing when
    it thinks the app is in the background, and whether it counts a CarPlay scene as
-   foreground is the least certain thing here.
+   foreground is the least certain thing here. A trip's fixes allow background updates
+   (with the blue indicator), so the chevron should keep moving with the phone locked.
+   CarPlay has no free drive yet (`CarLink`'s `freeDrive` is on for Android Auto only):
+   with no trip the car's map doesn't follow you, and no fixes are taken for it. When
+   it gets free drive, its fixes should ask for `background` while the car is
+   connected, since whether iOS counts the CarPlay scene as foreground for location
+   isn't known; then lock the phone with the car showing free drive and check the
+   chevron keeps moving and the blue indicator shows, and that it goes as the car
+   disconnects.
 7. Connect the car with the app not running, then open the app on the phone. The car has
    no map until the phone's engine is up to say where the tiles are; if iOS doesn't start
    the phone's scene by itself, that needs a fix (starting the phone's engine without its

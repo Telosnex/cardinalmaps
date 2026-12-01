@@ -8,6 +8,7 @@ use valinor_gtfs_rt::proto;
 use valinor_transit::Router;
 
 use crate::plan::{TransitOptions, TransitRequest, TravelMode, plan};
+use crate::plan_from_ride::{RideOrigin, RidePlanRequest, plan_from_ride};
 use crate::response::{Accessibility, JourneyLeg, PlanResponse, TransitLeg};
 use crate::state::{FeedUpdate, StateConfig, TransitState};
 use crate::testing::{StraightLineAccess, StraightLineTransfers, encoded_feed, june_15};
@@ -975,5 +976,110 @@ fn an_alert_on_a_part_still_applies_after_the_run_moves_to_a_new_pattern() {
             .flat_map(transit_legs)
             .any(|leg| leg.stops.first().unwrap().stop.stop_id == "ORG"),
         "NO_SERVICE on T1 must remove it from the moved run too"
+    );
+}
+
+// 11. A plan from a ride on a canceled part rides the run on its schedule.
+
+/// The chain `T1` then `T2`, and `T3` on from `DST` to `FAR` at 09:00.
+fn onward_state() -> TransitState {
+    state_with(
+        "route_id,agency_id,route_short_name,route_type\nR1,A,1,3\nR2,A,2,3\nR3,A,3,3\n",
+        &format!("{STOPS}FAR,Far,47.6400,-122.3098,1\n"),
+        "route_id,service_id,trip_id,block_id,trip_headsign,wheelchair_accessible\n\
+         R1,WK,T1,X,To Middle,\nR2,WK,T2,X,To Destination,\nR3,WK,T3,,To Far,\n",
+        &format!("{STOP_TIMES}T3,09:00:00,09:00:00,DST,1\nT3,09:10:00,09:10:00,FAR,2\n"),
+    )
+}
+
+fn from_ride(state: &TransitState, trip: &str, next_stop: &str, to: LatLon) -> PlanResponse {
+    let request = RidePlanRequest {
+        ride: RideOrigin {
+            feed: FEED.to_owned(),
+            trip_id: trip.to_owned(),
+            start_date: JUNE_15.to_owned(),
+            next_stop_id: next_stop.to_owned(),
+            next_stop_arrival: None,
+        },
+        destination: to,
+        options: TransitOptions {
+            max_trips: 3,
+            ..TransitOptions::default()
+        },
+        mode: TravelMode::Walking,
+        now: FEED_TIME + 15,
+    };
+    let snapshot = state.pin(request.now).expect("pin");
+    let mut router = Router::new(StraightLineTransfers::new(
+        snapshot.stop_locations(),
+        500.0,
+        1.33,
+    ));
+    plan_from_ride(
+        state,
+        &mut router,
+        &mut StraightLineAccess::default(),
+        &request,
+        &|| false,
+    )
+    .expect("plan succeeds")
+}
+
+fn far() -> LatLon {
+    LatLon {
+        lat: 47.6400,
+        lon: -122.3098,
+    }
+}
+
+#[test]
+fn a_plan_from_a_ride_on_a_canceled_part_rides_it_on_its_schedule() {
+    let state = onward_state();
+    // `T2` is canceled, `T1` five minutes late, and `T3` four.
+    ingest(
+        &state,
+        FeedKind::TripUpdates,
+        vec![
+            trip_update("T2", Trip::Canceled, vec![], None),
+            trip_update("T1", Trip::Scheduled, vec![delay_at(2, 300)], None),
+            trip_update("T3", Trip::Scheduled, vec![delay_at(1, 240)], None),
+        ],
+    );
+    // On `T2`, past `MID`, for `FAR`: ridden on the schedule to `DST`, then `T3` as it runs.
+    let response = from_ride(&state, "T2", "DST", far());
+    let legs = transit_legs(&response.journeys[0]);
+    let ride = legs[0];
+    assert_eq!(ride.trip.trip_id, "T2");
+    assert_eq!(ride.realtime_ignored, Some("canceled"));
+    assert_eq!(
+        (
+            ride.stops.first().map(|s| s.stop.stop_id.as_str()),
+            ride.departure,
+            ride.arrival
+        ),
+        (Some("MID"), june_15(8, 25), june_15(8, 50))
+    );
+    assert!(!ride.realtime, "{ride:?}");
+    let onward = legs[1];
+    assert_eq!(onward.trip.trip_id, "T3");
+    assert_eq!(onward.realtime_ignored, None);
+    assert!(onward.realtime);
+    assert_eq!(onward.departure, june_15(9, 4));
+    let json = serde_json::to_value(&response).expect("serializes");
+    assert_eq!(
+        json["journeys"][0]["legs"][0]["realtime_ignored"],
+        "canceled"
+    );
+
+    // On `T1`, which runs, the ride keeps its real-time times, and `T2`'s cancellation with
+    // them: it ends at `MID`, five minutes late.
+    let response = from_ride(&state, "T1", "MID", mid_ll());
+    let ride = transit_legs(&response.journeys[0])[0];
+    assert_eq!(ride.realtime_ignored, None);
+    assert!(ride.realtime);
+    assert_eq!(ride.arrival, june_15(8, 25));
+    assert_eq!(
+        ride.stops.last().map(|s| s.stop.stop_id.as_str()),
+        Some("MID")
     );
 }

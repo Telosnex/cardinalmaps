@@ -132,7 +132,14 @@ class _RowSlotState extends State<_RowSlot>
   }
 
   void _status(AnimationStatus status) {
-    if (status == AnimationStatus.dismissed && widget.leaving) widget.onGone();
+    if (status != AnimationStatus.dismissed || !widget.leaving) return;
+    // After the frame: a row that goes before it has grown at all is dismissed at
+    // once, as it's told it's going, while the rows are being built.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted && widget.leaving && _shown.isDismissed) widget.onGone();
+      })
+      ..scheduleFrame();
   }
 
   @override

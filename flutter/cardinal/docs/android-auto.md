@@ -192,6 +192,11 @@ there is (`crates/sparkle/src/sprite.rs`).
     its navigation screen for it (the phone's screen opens it only from directions).
 13. With the car connected but another app on the car's screen, free drive keeps
     taking fixes: it stops only when the car disconnects.
+14. Free drive with the phone locked: the chevron keeps moving. Its fixes don't ask for
+    `background` (no foreground service, no notification), relying on the host's
+    binding keeping the app in the foreground (`uidState: BTOP`, seen as a trip was
+    started from the car); the locked-phone check above was mid-trip, with the
+    service running.
 
 ## What's different from CarPlay
 

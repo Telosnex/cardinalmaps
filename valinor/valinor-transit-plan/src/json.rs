@@ -12,8 +12,10 @@ use crate::nearby::{
     TripChoice,
 };
 use crate::plan::{DepartureRange, TransitOptions, TransitRequest, TravelMode};
+use crate::plan_from_ride::{RideOrigin, RidePlanRequest};
 use crate::response::language_supported;
 use crate::ride::RideRequest;
+use crate::stop_departures::StopDeparturesRequest;
 use crate::street::{StreetError, StreetPlanner};
 
 /// What the server or bridge sends back: a status and a JSON body.
@@ -43,10 +45,17 @@ pub struct JsonCoordinate {
 }
 
 /// A transit planning request, as the server and the bridge take it.
+///
+/// It plans from a place, `origin`, or from a ride the rider is on, `from_ride`: exactly one.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PlanRequestBody {
     /// Where the rider starts.
-    pub origin: JsonCoordinate,
+    #[serde(default)]
+    pub origin: Option<JsonCoordinate>,
+    /// The ride the rider is on, to plan from instead of a place. Its journeys depart with the
+    /// ride, so a request with one has no `departure` or `window_seconds`.
+    #[serde(default)]
+    pub from_ride: Option<RideOriginBody>,
     /// Where the rider is going.
     pub destination: JsonCoordinate,
     /// The start of the departure window, in POSIX seconds; `now` when absent.
@@ -75,15 +84,52 @@ pub struct PlanRequestBody {
     pub language: Option<String>,
 }
 
-/// [`parse_body`] for tests, which expect the body to parse.
+/// The ride a plan starts on, by the identifiers a plan's transit leg or a stop's departures
+/// gave.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RideOriginBody {
+    /// The feed of the trip and its stops.
+    pub feed: String,
+    /// The trip's `trip_id`, as a leg's `trip` or a departure named it.
+    pub trip_id: String,
+    /// The trip's `start_date`.
+    pub start_date: String,
+    /// The next stop the vehicle reaches, by its `stop_id`: the first the rider can get off at.
+    pub next_stop_id: String,
+    /// When the trip reaches that stop, in POSIX seconds, as the leg's stop visit said; which
+    /// visit is meant on a loop or a frequency trip. The one nearest now when absent.
+    #[serde(default)]
+    pub next_stop_arrival: Option<i64>,
+}
+
+/// What a planning request plans from.
+enum PlanFrom {
+    /// A place.
+    Origin(TransitRequest),
+    /// A ride the rider is on.
+    Ride(RidePlanRequest),
+}
+
+/// A planning request from a place, for tests, which expect the body to parse as one.
 #[cfg(test)]
 pub(crate) fn parse_body_for_test(body: &[u8], now: i64) -> (TransitRequest, String) {
-    match parse_body(body, now) {
-        Ok(parsed) => parsed,
+    match parse_plan(body, now) {
+        Ok((PlanFrom::Origin(request), language)) => (request, language),
+        Ok((PlanFrom::Ride(_), _)) => panic!("the body plans from a ride"),
         Err(response) => panic!(
             "the body doesn't parse: {}",
             String::from_utf8_lossy(&response.body)
         ),
+    }
+}
+
+/// A planning request from a ride, for tests, which expect the body to parse as one.
+#[cfg(test)]
+pub(crate) fn parse_ride_plan_for_test(body: &[u8], now: i64) -> Result<RidePlanRequest, u16> {
+    match parse_plan(body, now) {
+        Ok((PlanFrom::Ride(request), _)) => Ok(request),
+        Ok((PlanFrom::Origin(_), _)) => panic!("the body plans from a place"),
+        Err(response) => Err(response.status),
     }
 }
 
@@ -106,7 +152,7 @@ fn parse_json<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, JsonResponse>
         .map_err(|error| error_body(400, "invalid_request", error.to_string()))
 }
 
-fn parse_body(body: &[u8], now: i64) -> Result<(TransitRequest, String), JsonResponse> {
+fn parse_plan(body: &[u8], now: i64) -> Result<(PlanFrom, String), JsonResponse> {
     let parsed: PlanRequestBody = parse_json(body)?;
     let mode = parse_mode(parsed.mode.as_deref())?;
     let language = parsed
@@ -120,24 +166,8 @@ fn parse_body(body: &[u8], now: i64) -> Result<(TransitRequest, String), JsonRes
             format!("unsupported language {language:?}"),
         ));
     }
-    let mut request = TransitRequest::new(
-        LatLon {
-            lat: parsed.origin.lat,
-            lon: parsed.origin.lon,
-        },
-        LatLon {
-            lat: parsed.destination.lat,
-            lon: parsed.destination.lon,
-        },
-        parsed.departure.unwrap_or(now),
-        now,
-    );
-    request.mode = mode;
-    if let Some(seconds) = parsed.window_seconds {
-        request.window_seconds = seconds;
-    }
     let defaults = TransitOptions::default();
-    request.options = TransitOptions {
+    let options = TransitOptions {
         max_trips: parsed.max_trips.unwrap_or(defaults.max_trips),
         max_walk_seconds: parsed.max_walk_seconds.unwrap_or(defaults.max_walk_seconds),
         departures: DepartureRange {
@@ -148,7 +178,50 @@ fn parse_body(body: &[u8], now: i64) -> Result<(TransitRequest, String), JsonRes
             ..defaults.departures
         },
     };
-    Ok((request, language))
+    let destination = LatLon {
+        lat: parsed.destination.lat,
+        lon: parsed.destination.lon,
+    };
+    let invalid = |message: &str| Err(error_body(400, "invalid_request", message));
+    let origin = match (parsed.origin, parsed.from_ride) {
+        (Some(origin), None) => origin,
+        (None, Some(ride)) => {
+            if parsed.departure.is_some() || parsed.window_seconds.is_some() {
+                return invalid("a plan from a ride departs with the ride, not in a window");
+            }
+            let request = RidePlanRequest {
+                ride: RideOrigin {
+                    feed: ride.feed,
+                    trip_id: ride.trip_id,
+                    start_date: ride.start_date,
+                    next_stop_id: ride.next_stop_id,
+                    next_stop_arrival: ride.next_stop_arrival,
+                },
+                destination,
+                options,
+                mode,
+                now,
+            };
+            return Ok((PlanFrom::Ride(request), language));
+        }
+        (Some(_), Some(_)) => return invalid("a plan is from an origin or a ride, not both"),
+        (None, None) => return invalid("a plan needs an origin or a ride to plan from"),
+    };
+    let mut request = TransitRequest::new(
+        LatLon {
+            lat: origin.lat,
+            lon: origin.lon,
+        },
+        destination,
+        parsed.departure.unwrap_or(now),
+        now,
+    );
+    request.mode = mode;
+    if let Some(seconds) = parsed.window_seconds {
+        request.window_seconds = seconds;
+    }
+    request.options = options;
+    Ok((PlanFrom::Origin(request), language))
 }
 
 /// A nearby-departures request, as the server and the bridge take it.
@@ -221,8 +294,10 @@ pub struct RideRequestBody {
     pub feed: String,
     /// The leg's boarding stop: its first stop's `stop_id`.
     pub board_stop_id: String,
-    /// The leg's alighting stop: its last stop's `stop_id`.
-    pub alight_stop_id: String,
+    /// The leg's alighting stop: its last stop's `stop_id`. When absent, the ride goes on
+    /// from the boarding stop to where its vehicle stops carrying riders.
+    #[serde(default)]
+    pub alight_stop_id: Option<String>,
     /// The departure's `trip_id`.
     pub trip_id: String,
     /// The departure's `start_date`, or the leg's trip's when the departure leaves it out.
@@ -291,6 +366,43 @@ pub(crate) fn parse_departures(body: &[u8], now: i64) -> Result<DeparturesReques
             ..defaults
         },
         ready: parsed.ready,
+        mode: parse_mode(parsed.mode.as_deref())?,
+        now,
+    })
+}
+
+/// A stop's departures, as the server and the bridge take it: every route's departures from
+/// one stop in a span of time, by the identifiers a plan gave.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StopDeparturesRequestBody {
+    /// The feed of the stop.
+    pub feed: String,
+    /// The stop's `stop_id`.
+    pub stop_id: String,
+    /// The earliest departure to list, in POSIX seconds, inclusive; it may be in the past.
+    pub from: i64,
+    /// The latest departure to list, in POSIX seconds, inclusive; at most two hours after `from`.
+    pub to: i64,
+    /// A later stop's `stop_id`, in the same feed: each departure that lets the rider off
+    /// there says when it gets there.
+    #[serde(default)]
+    pub alight_stop_id: Option<String>,
+    /// `walking` (the default), `cycling`, or `wheelchair`.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+pub(crate) fn parse_stop_departures(
+    body: &[u8],
+    now: i64,
+) -> Result<StopDeparturesRequest, JsonResponse> {
+    let parsed: StopDeparturesRequestBody = parse_json(body)?;
+    Ok(StopDeparturesRequest {
+        feed: parsed.feed,
+        stop_id: parsed.stop_id,
+        from: parsed.from,
+        to: parsed.to,
+        alight_stop_id: parsed.alight_stop_id,
         mode: parse_mode(parsed.mode.as_deref())?,
         now,
     })
@@ -399,13 +511,36 @@ impl StreetPlanner {
         }
     }
 
-    /// Answers a JSON planning request, as the HTTP endpoint and the app's bridge do.
-    pub fn plan_json(&self, body: &[u8], now: i64, interrupt: &dyn Fn() -> bool) -> JsonResponse {
-        let (request, language) = match parse_body(body, now) {
+    /// Answers a JSON stop's departures request, as the HTTP endpoint and the app's bridge do.
+    pub fn stop_departures_json(
+        &self,
+        body: &[u8],
+        now: i64,
+        interrupt: &dyn Fn() -> bool,
+    ) -> JsonResponse {
+        let request = match parse_stop_departures(body, now) {
             Ok(parsed) => parsed,
             Err(response) => return response,
         };
-        match self.plan(&request, &language, interrupt) {
+        match self.stop_departures(&request, interrupt) {
+            Ok(response) => ok_body(&response),
+            Err(error) => plan_error(&error),
+        }
+    }
+
+    /// Answers a JSON planning request, as the HTTP endpoint and the app's bridge do.
+    ///
+    /// A request with `from_ride` plans from that ride (see [`StreetPlanner::plan_from_ride`]).
+    pub fn plan_json(&self, body: &[u8], now: i64, interrupt: &dyn Fn() -> bool) -> JsonResponse {
+        let (from, language) = match parse_plan(body, now) {
+            Ok(parsed) => parsed,
+            Err(response) => return response,
+        };
+        let answer = match from {
+            PlanFrom::Origin(request) => self.plan(&request, &language, interrupt),
+            PlanFrom::Ride(request) => self.plan_from_ride(&request, &language, interrupt),
+        };
+        match answer {
             Ok(response) => ok_body(&response),
             Err(error) => plan_error(&error),
         }

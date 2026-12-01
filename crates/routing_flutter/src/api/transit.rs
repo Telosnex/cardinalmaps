@@ -227,7 +227,8 @@ impl OfflineTransit {
     }
 
     /// Plans a trip from JSON request bytes (the server's `/transit/plan` body),
-    /// applying `feeds` first.
+    /// applying `feeds` first. A body with `from_ride` in place of `origin` plans from a ride
+    /// the rider is on.
     ///
     /// Each [`TransitFeed`] replaces what was held for its feed;
     /// feeds not mentioned stay as they are, until they age out.
@@ -295,6 +296,20 @@ impl OfflineTransit {
         cancel: &TransitCancel,
     ) -> TransitResponse {
         self.answer(Query::Departures, &request, feeds, cancel)
+    }
+
+    /// Every route's departures from one stop in a span of time, which may reach into the past,
+    /// from JSON request bytes (the server's `/transit/stop_departures` body), applying `feeds`
+    /// first as [`Self::plan`] does.
+    ///
+    /// It answers 504 past a 30-second deadline, or 499 once `cancel` is cancelled.
+    pub fn stop_departures(
+        &self,
+        request: Vec<u8>,
+        feeds: Vec<TransitFeed>,
+        cancel: &TransitCancel,
+    ) -> TransitResponse {
+        self.answer(Query::StopDepartures, &request, feeds, cancel)
     }
 
     /// The latest real-time state of a vehicle, as the server's vehicle lookup returns it.
@@ -389,6 +404,19 @@ impl OfflineTransit {
         self.answer_at(Query::Departures, request, feeds, now, interrupt)
     }
 
+    /// [`Self::stop_departures`] at a chosen moment, with a chosen interrupt, for tests.
+    /// Not part of the Dart API.
+    #[frb(ignore)]
+    pub fn stop_departures_at(
+        &self,
+        request: &[u8],
+        feeds: Vec<TransitFeed>,
+        now: i64,
+        interrupt: &dyn Fn() -> bool,
+    ) -> TransitResponse {
+        self.answer_at(Query::StopDepartures, request, feeds, now, interrupt)
+    }
+
     /// Applies `feeds`, then answers a query at `now`.
     fn answer_at(
         &self,
@@ -428,6 +456,7 @@ impl OfflineTransit {
             Query::Route => self.planner.route_json(request, now, interrupt),
             Query::Ride => self.planner.ride_json(request, now, interrupt),
             Query::Departures => self.planner.departures_json(request, now, interrupt),
+            Query::StopDepartures => self.planner.stop_departures_json(request, now, interrupt),
         };
         TransitResponse {
             ignored_feeds,
@@ -448,6 +477,8 @@ enum Query {
     Ride,
     /// `POST /transit/departures`.
     Departures,
+    /// `POST /transit/stop_departures`.
+    StopDepartures,
 }
 
 /// A JSON error body, as the server's would be.
@@ -877,6 +908,102 @@ mod tests {
             transit
                 .departures_at(lookup.as_bytes(), Vec::new(), now, &|| true)
                 .status,
+            499
+        );
+    }
+
+    /// The device lists a stop's departures, and rides on past a stop, with the server's bytes.
+    #[test]
+    fn a_stops_departures_and_a_ride_past_a_stop_answer_with_the_servers_bytes() {
+        let (_dir, on_device) = timetable();
+        let (_server_dir, on_server) = timetable();
+        let transit = OfflineTransit::open_timetable(on_device, vec![tiles()])
+            .ok()
+            .unwrap();
+        let server = valinor_transit_plan::StreetPlanner::open_with_built_transfers(
+            valinor_gtfs::TimetableSet::single(on_server).unwrap(),
+            &[tiles()],
+            valinor_transit_plan::StreetConfig::default(),
+        )
+        .unwrap();
+        // 2026-06-15 09:04 local, a Monday: the trip left `A` four minutes ago.
+        let now = 1_781_507_040;
+        let lookup = br#"{"feed":"bus","stop_id":"A","from":1781506740,"to":1781507160,"alight_stop_id":"C"}"#;
+        let answer = transit.stop_departures_at(lookup, Vec::new(), now, &|| false);
+        assert_eq!(answer.status, 200);
+        assert_eq!(
+            answer.body,
+            server.stop_departures_json(lookup, now, &|| false).body,
+            "the same bytes as the server's /transit/stop_departures"
+        );
+        let body: serde_json::Value = serde_json::from_slice(&answer.body).unwrap();
+        let departure = &body["departures"][0];
+        assert_eq!(departure["trip_id"], "T1");
+        assert_eq!(departure["route"]["route_id"], "L1");
+        assert_eq!(departure["departure"], 1_781_506_800);
+        assert_eq!(departure["arrival"], 1_781_507_460);
+        assert_eq!(
+            transit
+                .stop_departures_at(lookup, Vec::new(), now, &|| true)
+                .status,
+            499
+        );
+
+        // The rest of the trip past `B`, where a ride to `B` would end.
+        let ride = format!(
+            r#"{{"feed":"bus","board_stop_id":"B","trip_id":"T1","start_date":{}}}"#,
+            departure["start_date"]
+        );
+        let answer = transit.ride_at(ride.as_bytes(), Vec::new(), now, &|| false);
+        assert_eq!(answer.status, 200);
+        assert_eq!(
+            answer.body,
+            server.ride_json(ride.as_bytes(), now, &|| false).body,
+            "the same bytes as the server's /transit/ride"
+        );
+        let body: serde_json::Value = serde_json::from_slice(&answer.body).unwrap();
+        assert_eq!(body["ride"]["stops"][0]["stop_id"], "B");
+        assert_eq!(body["ride"]["stops"][1]["stop_id"], "C");
+    }
+
+    /// The device plans from a ride the rider is on with the server's bytes, through `plan`.
+    #[test]
+    fn a_plan_from_a_ride_answers_with_the_servers_bytes() {
+        let (_dir, on_device) = timetable();
+        let (_server_dir, on_server) = timetable();
+        let transit = OfflineTransit::open_timetable(on_device, vec![tiles()])
+            .ok()
+            .unwrap();
+        let server = valinor_transit_plan::StreetPlanner::open_with_built_transfers(
+            valinor_gtfs::TimetableSet::single(on_server).unwrap(),
+            &[tiles()],
+            valinor_transit_plan::StreetConfig::default(),
+        )
+        .unwrap();
+        // 2026-06-15 09:04 local, a Monday: on the trip that left `A` at 09:00, for `C`.
+        let now = 1_781_507_040;
+        let request = br#"{"from_ride":{"feed":"bus","trip_id":"T1","start_date":"20260615","next_stop_id":"B"},"destination":{"lat":42.5100,"lon":1.5395},"max_walk_seconds":600}"#;
+        let answer = transit.plan_at(request, Vec::new(), now, &|| false);
+        assert_eq!(answer.status, 200);
+        assert_eq!(
+            answer.body,
+            server.plan_json(request, now, &|| false).body,
+            "the same bytes as the server's /transit/plan"
+        );
+        let body: serde_json::Value = serde_json::from_slice(&answer.body).unwrap();
+        let journey = &body["journeys"][0];
+        assert_eq!(journey["trips"], 1);
+        let ride = &journey["legs"][0];
+        assert_eq!(ride["type"], "transit");
+        assert_eq!(ride["stops"][0]["stop_id"], "A");
+        assert_eq!(
+            ride["stops"].as_array().unwrap().last().unwrap()["stop_id"],
+            "C",
+            "staying on to the stop nearest the destination"
+        );
+        assert_eq!(journey["legs"][1]["type"], "egress");
+        assert_eq!(
+            transit.plan_at(request, Vec::new(), now, &|| true).status,
             499
         );
     }

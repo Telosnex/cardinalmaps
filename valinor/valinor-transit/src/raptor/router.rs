@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use crate::error::{QueryError, SearchError};
-use crate::ids::{Direction, Time};
-use crate::journey::{Journey, trace_journey};
-use crate::profile::{self, Profile, ProfileOptions};
+use crate::ids::{Direction, LaneRef, Time};
+use crate::journey::{Journey, JourneyEnds, trace_journey};
+use crate::profile::{self, Profile, ProfileEntry, ProfileOptions};
 use crate::raptor::clock_of;
 use crate::raptor::labels::Labels;
-use crate::raptor::search::{self, MAX_TRIPS, SearchInput};
+use crate::raptor::search::{self, MAX_TRIPS, SearchInput, Seeding};
+use crate::raptor::seated;
 use crate::snapshot::Snapshot;
 use crate::stop_table::{RouteFilter, StopTable};
 use crate::timetable::INFINITY;
@@ -56,11 +57,101 @@ impl TransitQuery<'_> {
         SearchInput {
             snapshot: &self.snapshot,
             filter: self.filter,
-            seeding,
+            seeding: Seeding::Table(seeding),
             target,
             max_trips: self.max_trips,
             bounds,
         }
+    }
+
+    /// The tables its journeys' ends were searched with.
+    pub(crate) fn ends(&self) -> JourneyEnds<'_> {
+        JourneyEnds {
+            snapshot: &self.snapshot,
+            access: Some(self.access),
+            egress: self.egress,
+        }
+    }
+}
+
+/// A trip the rider is on, and where on it they are, for a search from the ride
+/// ([`Router::on_board`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OnBoard {
+    /// The trip's lane, in the query's pinned snapshot.
+    pub lane: LaneRef,
+    /// The trip's row within the lane, as a [`crate::Ride`]'s.
+    pub row: u32,
+    /// Where a journey's first ride, on this trip, is said to board.
+    ///
+    /// The search doesn't read it, but for the ride it begins each journey with: a position
+    /// the rider has passed, such as the stop the vehicle left last.
+    pub board_position: u32,
+    /// The first position the rider can still get off at: the next stop the vehicle reaches.
+    /// Every position from it on that lets a rider off is a stop the rider can leave it at.
+    pub first_alight: u32,
+}
+
+/// What a search from a ride is asked: journeys from a trip the rider is already on.
+///
+/// Every later stop of the trip is a possible start, at the time the trip reaches it,
+/// and staying on to it costs nothing more: each journey begins with a ride on the trip,
+/// which isn't a trip more than the journey would take from that stop.
+#[derive(Debug, Clone)]
+pub struct OnBoardQuery<'a> {
+    /// The pinned timetable state, whose times for the trip are the ones used.
+    pub snapshot: Arc<Snapshot>,
+    /// The ride the rider is on.
+    pub ride: OnBoard,
+    /// Seconds from each stop to the target.
+    pub egress: &'a StopTable,
+    /// Which routes may be ridden after the rider's own, and where it lets them off.
+    pub filter: RouteFilter,
+    /// The most trips a journey may take after the rider's own; at most [`MAX_TRIPS`],
+    /// and zero for none, so only getting off and going on foot.
+    pub max_further_trips: u8,
+}
+
+impl OnBoardQuery<'_> {
+    fn validate(&self) -> Result<(), QueryError> {
+        if self.max_further_trips > MAX_TRIPS {
+            return Err(QueryError::MaxTrips(self.max_further_trips));
+        }
+        if self.egress.stop_count() != self.snapshot.stop_count() {
+            return Err(QueryError::StopTableSize {
+                expected: self.snapshot.stop_count(),
+                got: self.egress.stop_count(),
+            });
+        }
+        let ride = self.ride;
+        let lane = self.snapshot.lane(ride.lane).ok_or(QueryError::OnBoard)?;
+        if ride.row >= lane.trip_count
+            || ride.board_position >= ride.first_alight
+            || ride.first_alight >= lane.stop_count
+        {
+            return Err(QueryError::OnBoard);
+        }
+        Ok(())
+    }
+
+    fn input(&self) -> SearchInput<'_> {
+        SearchInput {
+            snapshot: &self.snapshot,
+            filter: self.filter,
+            seeding: Seeding::OnBoard(self.ride),
+            target: self.egress,
+            max_trips: self.max_further_trips,
+            bounds: &[],
+        }
+    }
+
+    /// When the trip reaches the first stop the rider can get off at, on the window clock:
+    /// no journey boards anything sooner.
+    fn earliest(&self) -> Option<i32> {
+        let event =
+            self.snapshot
+                .lane_event(self.ride.lane, self.ride.row, self.ride.first_alight)?;
+        Some(event.arrival.into_inner())
     }
 }
 
@@ -96,7 +187,7 @@ impl<S: TransferSearch> SearchRun<'_, S> {
 
     /// The journey with this number of trips, if the search improved the target with that many.
     pub fn journey(&self, trips: u8) -> Option<Journey<S::Walk>> {
-        trace_journey(self.query, self.labels, self.direction, trips)
+        trace_journey(self.query.ends(), self.labels, self.direction, trips)
             .map(|journey| journey.resolve_walks(|parent| self.transfers.walk(parent)))
     }
 }
@@ -293,6 +384,76 @@ impl<S: TransferSearch> Router<S> {
     ) -> Result<Profile<S::Walk>, SearchError<S::Error>> {
         query.validate()?;
         profile::run_leave_at(self, query, at, options, interrupt)
+    }
+
+    /// Finds the journeys from a ride the rider is already on.
+    ///
+    /// There is one per number of trips that arrives sooner than fewer trips can, each
+    /// beginning with a ride on the rider's trip to where they leave it: to stay on to the stop
+    /// a journey leaves it at costs nothing more than getting off sooner. Its `trips` count
+    /// that ride.
+    ///
+    /// The journeys are those a forward search finds: each arrives as early as any journey
+    /// with that many trips can, and takes the first trip it can at each change.
+    /// There is no departure time to make later, so no backward search refines them. Where the
+    /// rider changes from the ride to another trip, they stay on the ride to the latest stop
+    /// from which they still board that same trip, under the same rules, so the arrival and
+    /// the trips are unchanged; a journey that leaves the ride on foot keeps the search's stop.
+    ///
+    /// # Errors
+    ///
+    /// If the query is invalid, `interrupt` asks to stop, or a transfer search fails.
+    ///
+    /// # Performance
+    ///
+    /// One forward search, seeded by labels at the trip's stops: the route scan is the same
+    /// as any search's. Staying seated runs after it, over the journeys alone, with at most one
+    /// single-seed transfer search per stop of the ride it tries.
+    pub fn on_board(
+        &mut self,
+        query: &OnBoardQuery<'_>,
+        interrupt: &dyn Fn() -> bool,
+    ) -> Result<Profile<S::Walk>, SearchError<S::Error>> {
+        query.validate()?;
+        let earliest = query.earliest().ok_or(QueryError::OnBoard)?;
+        search::run::<false, S>(
+            &query.input(),
+            &mut self.forward,
+            earliest,
+            &mut self.transfers,
+            interrupt,
+        )?;
+        let ends = JourneyEnds {
+            snapshot: &query.snapshot,
+            access: None,
+            egress: query.egress,
+        };
+        // Every walk is resolved before staying seated runs transfer searches of its own,
+        // which end the handles' lifetimes.
+        let mut journeys: Vec<Journey<S::Walk>> = round_results(&self.forward, Direction::Forward)
+            .into_iter()
+            .filter_map(|result| {
+                trace_journey(ends, &self.forward, Direction::Forward, result.trips)
+                    .map(|trace| trace.resolve_walks(|parent| self.transfers.walk(parent)))
+            })
+            .collect();
+        seated::stay_seated(
+            &query.snapshot,
+            query.filter,
+            &mut journeys,
+            &mut self.transfers,
+            interrupt,
+        )?;
+        let entries = journeys
+            .into_iter()
+            .map(|journey| ProfileEntry {
+                departure: journey.departure,
+                arrival: journey.arrival,
+                trips: journey.trips,
+                journey,
+            })
+            .collect();
+        Ok(Profile { entries })
     }
 
     pub(crate) fn run_forward(

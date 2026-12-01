@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
@@ -18,15 +17,20 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.graphics.drawable.IconCompat
 
 /**
  * The foreground service that keeps navigation going with the screen off, and its
- * notification: the next maneuver, or what the trip's status card says, with End.
+ * notification: turn-by-turn's next maneuver, or what the trip's status card says, or
+ * go mode's state, with End. One service for whatever is under way: Dart shows it while
+ * any of its listeners needs fixes with the screen off (`TripNotification`), so a
+ * transfer's turn-by-turn ending inside go mode leaves it running.
  *
  * It's of type location, which makes the app's location access foreground access
  * while it runs, so [NavigationFixes] keeps getting fixes with the screen off; its
- * partial wake lock keeps the CPU up to take them, and Dart to follow the route with
+ * partial wake lock keeps the CPU up to take them, and Dart to follow the trip with
  * them.
  *
  * Dart shows it from when a trip starts until it ends ([show], [hide]). It's started
@@ -35,25 +39,105 @@ import androidx.core.app.ServiceCompat
  * leaves navigation running without it rather than ending the app. Without the
  * notification permission it still runs, and the system lists it in its task manager
  * rather than the notification shade.
+ *
+ * ## Live Updates
+ *
+ * A notice with a [Notice.chip] asks to be an Android 16 Live Update: promoted to the top
+ * of the shade and the lock screen, with the chip's text and the small icon in the
+ * status bar, and with a [Notice.progress] bar of `ProgressStyle`. It asks with
+ * `setRequestPromotedOngoing` (the `android.requestPromotedOngoing` extra) and
+ * `setShortCriticalText`, on Android 16 (API 36) and later where the rider allows the
+ * app's Live Updates (`canPostPromotedNotifications`). Below that, or where they're
+ * turned off, it's the ordinary ongoing notification, its [Notice.detail] in the
+ * expanded text, without the bar or the chip's icon.
  */
 class NavigationService : Service() {
-    /** What the notification says, as Dart words it. */
+    /** What the notification says, as Dart words it (`NavigationNotice`). */
     data class Notice(
         val title: String,
         val text: String?,
-        /** The maneuver's code point in the app's CardinalIcons font, if it has one. */
-        val glyph: Int?,
+        /** The large icon, a maneuver's, in one of the app's icon fonts. */
+        val glyph: Glyph?,
         /** The notification channel's name. */
         val channel: String,
         /** The End action's label. */
         val end: String,
-    )
+        /** The header's short line. */
+        val subText: String? = null,
+        /** A line under [text] when expanded, where it isn't a Live Update. */
+        val detail: String? = null,
+        /** The status bar chip's text, which asks for a Live Update. */
+        val chip: String? = null,
+        /** The chip's icon: the small icon, while it's a Live Update. */
+        val chipGlyph: Glyph? = null,
+        /** A route's badge, as the large icon in [glyph]'s place. */
+        val badge: Badge? = null,
+        val progress: Progress? = null,
+        /** What tapping it opens past the app itself: `go` for go mode's screen. */
+        val open: String? = null,
+        /**
+         * The Directions action's label, while go mode's rider is on a walk or ride on the
+         * streets: it opens the app past itself to `directions`, turn-by-turn for that leg.
+         */
+        val directions: String? = null,
+    ) {
+        companion object {
+            fun of(map: Map<*, *>) = Notice(
+                title = map["title"] as? String ?: "",
+                text = map["text"] as? String,
+                glyph = Glyph.of(map, "glyph", "glyphFont"),
+                channel = map["channel"] as? String ?: "",
+                end = map["end"] as? String ?: "",
+                subText = map["subText"] as? String,
+                detail = map["detail"] as? String,
+                chip = map["chip"] as? String,
+                chipGlyph = Glyph.of(map, "chipGlyph", "chipGlyphFont"),
+                badge = Badge.of(map["badge"] as? Map<*, *>),
+                progress = Progress.of(map["progress"] as? Map<*, *>),
+                open = map["open"] as? String,
+                directions = map["directions"] as? String,
+            )
+        }
+    }
+
+    /** A Live Update's bar: [progress] of [length], with [points] marked along it. */
+    data class Progress(
+        val length: Int,
+        val progress: Int,
+        val points: List<Int>,
+        /** `RRGGBB`, the route's. */
+        val color: String?,
+        val tracker: Glyph?,
+        val end: Glyph?,
+    ) {
+        companion object {
+            fun of(map: Map<*, *>?): Progress? {
+                val length = (map?.get("length") as? Number)?.toInt() ?: return null
+                return Progress(
+                    length = length,
+                    progress = (map["progress"] as? Number)?.toInt() ?: 0,
+                    points = (map["points"] as? List<*>)
+                        ?.mapNotNull { (it as? Number)?.toInt() }
+                        ?: emptyList(),
+                    color = map["color"] as? String,
+                    tracker = Glyph.of(map, "tracker", "trackerFont"),
+                    end = Glyph.of(map, "end", "endFont"),
+                )
+            }
+        }
+    }
 
     companion object {
         private const val TAG = "CardinalNavigation"
         private const val NOTIFICATION_ID = 7300
         private const val CHANNEL_ID = "navigation"
         private const val ACTION_END = "com.cardinalcarto.cardinal.navigation.END"
+
+        /** The extra on the intent that opens the app, saying what to open past it. */
+        const val EXTRA_OPEN = "com.cardinalcarto.cardinal.navigation.OPEN"
+
+        /** [EXTRA_OPEN] for turn-by-turn for go mode's leg on the streets. */
+        private const val OPEN_DIRECTIONS = "directions"
 
         /** Called on End; null while no engine is there to hear it. */
         var onEnd: (() -> Unit)? = null
@@ -104,7 +188,7 @@ class NavigationService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
-    private val glyphs = mutableMapOf<Pair<Int, Boolean>, Bitmap>()
+    private val glyphs = mutableMapOf<Triple<Glyph, Int, Int>, Bitmap>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -173,8 +257,9 @@ class NavigationService : Service() {
 
     private fun build(notice: Notice): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // Quiet: speech says what's coming, through its own audio. Created each time,
-            // which only renames it, to follow the device's language.
+            // Quiet: speech says what's coming, through its own audio, and go mode's
+            // alerts have their own channel. Created each time, which only renames it, to
+            // follow the device's language. Low, not min, which a Live Update can't be.
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 notice.channel,
@@ -187,27 +272,20 @@ class NavigationService : Service() {
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
-        // Back to the app as it is, on the navigation screen while a trip is under way.
-        val open = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java)
-                .setAction(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LAUNCHER)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
         val end = PendingIntent.getService(
             this,
             1,
             Intent(this, NavigationService::class.java).setAction(ACTION_END),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(notice.title)
             .setContentText(notice.text)
-            .setLargeIcon(notice.glyph?.let(::glyph))
+            .setSubText(notice.subText)
+            .setLargeIcon(
+                notice.badge?.let { NoticeArt.badge(this, it) }
+                    ?: notice.glyph?.let { glyph(it, largeIcon(), NoticeArt.ink(this)) },
+            )
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -216,22 +294,107 @@ class NavigationService : Service() {
             .setSilent(true)
             .setShowWhen(false)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentIntent(open)
-            .addAction(0, notice.end, end)
-            .build()
+            // Back to the app, on go mode's screen while go mode runs.
+            .setContentIntent(openIntent(this, notice.open, 0))
+        notice.directions?.let {
+            // Turn-by-turn for the walk or ride, over go mode's screen.
+            builder.addAction(0, it, openIntent(this, OPEN_DIRECTIONS, 2))
+        }
+        builder.addAction(0, notice.end, end)
+        val chip = notice.chip
+        if (chip != null && promotable()) {
+            val icon = notice.chipGlyph?.let { glyph(it, smallIcon(), Color.WHITE) }
+            builder
+                .setSmallIcon(
+                    if (icon != null) {
+                        IconCompat.createWithBitmap(icon)
+                    } else {
+                        IconCompat.createWithResource(this, R.drawable.ic_notification)
+                    },
+                )
+                .setRequestPromotedOngoing(true)
+                .setShortCriticalText(chip)
+            notice.progress?.let { builder.setStyle(progressStyle(it)) }
+        } else {
+            builder.setSmallIcon(R.drawable.ic_notification)
+            if (notice.detail != null) {
+                builder.setStyle(
+                    NotificationCompat.BigTextStyle().bigText(
+                        listOfNotNull(notice.text, notice.detail).joinToString("\n"),
+                    ),
+                )
+            }
+        }
+        return builder.build()
     }
 
     /**
-     * [codePoint] of the app's icon font drawn at the notification's large-icon size, in
-     * the shade's text color: white when the device is in its dark theme, near black
-     * otherwise. Null if the font can't be loaded.
+     * Whether a notice may be a Live Update: on Android 16 and later, where the rider
+     * allows the app's.
      */
-    private fun glyph(codePoint: Int): Bitmap? {
-        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-            Configuration.UI_MODE_NIGHT_YES
-        glyphs[codePoint to night]?.let { return it }
-        val size = resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
-        val color = if (night) Color.WHITE else Color.argb(0xDE, 0, 0, 0)
-        return IconFont.draw(this, codePoint, size, color)?.also { glyphs[codePoint to night] = it }
+    private fun promotable(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+            NotificationManagerCompat.from(this).canPostPromotedNotifications()
+
+    /** [progress] as Android 16's bar: one segment in the route's color, and its points. */
+    private fun progressStyle(progress: Progress): NotificationCompat.ProgressStyle {
+        val color = NoticeArt.color(progress.color)
+        val size = largeIcon()
+        val ink = NoticeArt.ink(this)
+        val style = NotificationCompat.ProgressStyle()
+            .setStyledByProgress(true)
+            .setProgressSegments(
+                listOf(
+                    NotificationCompat.ProgressStyle.Segment(progress.length).apply {
+                        if (color != null) setColor(color)
+                    },
+                ),
+            )
+            .setProgressPoints(
+                progress.points
+                    .filter { it > 0 && it < progress.length }
+                    .map { at ->
+                        NotificationCompat.ProgressStyle.Point(at).apply {
+                            if (color != null) setColor(color)
+                        }
+                    },
+            )
+            .setProgress(progress.progress.coerceIn(0, progress.length))
+        progress.tracker?.let { glyph(it, size, ink) }?.let {
+            style.setProgressTrackerIcon(IconCompat.createWithBitmap(it))
+        }
+        progress.end?.let { glyph(it, size, ink) }?.let {
+            style.setProgressEndIcon(IconCompat.createWithBitmap(it))
+        }
+        return style
+    }
+
+    private fun largeIcon() =
+        resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
+
+    /** The status bar's icon size, 24 dp, which the chip's icon is drawn at. */
+    private fun smallIcon() = (24 * resources.displayMetrics.density).toInt()
+
+    /** [glyph] drawn [size] pixels square in [color], kept for the next notice. */
+    private fun glyph(glyph: Glyph, size: Int, color: Int): Bitmap? {
+        val key = Triple(glyph, size, color)
+        glyphs[key]?.let { return it }
+        return NoticeArt.glyph(this, glyph, size, color)?.also { glyphs[key] = it }
     }
 }
+
+/**
+ * Back to the app as it is, from a notification, and past it to [open] if that's given
+ * (`go`, go mode's screen); [request] tells one notification's from another's.
+ */
+fun openIntent(context: Context, open: String?, request: Int): PendingIntent =
+    PendingIntent.getActivity(
+        context,
+        request,
+        Intent(context, MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .apply { if (open != null) putExtra(NavigationService.EXTRA_OPEN, open) },
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )

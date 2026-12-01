@@ -21,6 +21,7 @@ use crate::error::{Missing, NotRunning};
 use crate::plan::DepartureRange;
 use crate::response::build::{RideDescriber, realtime_status};
 use crate::response::departures::{Candidate, DepartureSearch, Found, Serving, pairs_for};
+use crate::response::nearby::boardings;
 use crate::response::{RideResponse, TransitLeg};
 use crate::ride::RideRequest;
 use crate::state::TransitSnapshot;
@@ -71,6 +72,16 @@ pub(crate) fn build_ride(
 }
 
 impl RideDescriber<'_> {
+    /// A stop of `feed` by its `stop_id`: the feed's own, or one real-time data added to it.
+    pub(super) fn stop_of_feed(&self, feed: &str, stop_id: &str) -> Result<StopId, StopPairError> {
+        let part = self
+            .set()
+            .part_of_feed(feed)
+            .ok_or_else(|| StopPairError::UnknownFeed(feed.to_owned()))?;
+        self.feed_stop(part, feed, stop_id)
+            .ok_or(StopPairError::UnknownStop)
+    }
+
     /// The boarding and alighting stops a lookup names by their `stop_id`s in `feed`:
     /// the feed's own, or ones real-time data added to it.
     pub(super) fn stop_pair(
@@ -79,36 +90,48 @@ impl RideDescriber<'_> {
         board_stop_id: &str,
         alight_stop_id: &str,
     ) -> Result<(StopId, StopId), StopPairError> {
-        let part = self
-            .set()
-            .part_of_feed(feed)
-            .ok_or_else(|| StopPairError::UnknownFeed(feed.to_owned()))?;
-        let stop = |stop_id: &str| {
-            self.feed_stop(part, feed, stop_id)
-                .ok_or(StopPairError::UnknownStop)
-        };
-        Ok((stop(board_stop_id)?, stop(alight_stop_id)?))
+        Ok((
+            self.stop_of_feed(feed, board_stop_id)?,
+            self.stop_of_feed(feed, alight_stop_id)?,
+        ))
     }
 
-    /// The leg of the departure a request names, found among those between its two stops.
+    /// The leg of the departure a request names: found among those between its two stops,
+    /// or without an alighting stop, among those from its boarding stop, and ridden to where
+    /// its vehicle stops carrying riders.
     fn departure_ride(
         &self,
         request: &RideRequest,
         date: ServiceDate,
     ) -> Result<TransitLeg, RideLookupError> {
-        let (board_stop, alight_stop) = self.stop_pair(
-            &request.feed,
-            &request.board_stop_id,
-            &request.alight_stop_id,
-        )?;
+        let (board_stop, alight_stop) = match &request.alight_stop_id {
+            Some(alight_stop_id) => {
+                let (board, alight) =
+                    self.stop_pair(&request.feed, &request.board_stop_id, alight_stop_id)?;
+                (board, Some(alight))
+            }
+            None => (
+                self.stop_of_feed(&request.feed, &request.board_stop_id)?,
+                None,
+            ),
+        };
         let filter = self.mode.route_filter();
-        let pairs = pairs_for(&self.snapshot.snapshot, filter, (board_stop, alight_stop));
+        let (pairs, serving) = match alight_stop {
+            Some(alight_stop) => (
+                pairs_for(&self.snapshot.snapshot, filter, (board_stop, alight_stop)),
+                Serving::BoardAndAlight,
+            ),
+            None => (
+                boardings(&self.snapshot.snapshot, filter, board_stop),
+                Serving::Board,
+            ),
+        };
         // A departure's `trip_id` is the trip it boards, as a ride's list names it.
         let mut found = self.candidates(
             &DepartureSearch {
                 pairs: &pairs,
                 filter,
-                serving: Serving::BoardAndAlight,
+                serving,
                 bounds: (i32::MIN, i32::MAX),
             },
             None,
@@ -136,17 +159,23 @@ impl RideDescriber<'_> {
             Found::Canceled => return Err(RideLookupError::NotRunning(NotRunning::Canceled)),
             Found::Skipped => return Err(RideLookupError::NotRunning(NotRunning::Skipped)),
         }
-        let ride = Ride {
-            route: chosen.pair.route,
-            lane: chosen.lane,
-            row: chosen.row,
-            trip: chosen.key,
-            board_stop,
-            board_position: chosen.pair.board,
-            board_time: chosen.board.departure,
-            alight_stop,
-            alight_position: chosen.pair.alight,
-            alight_time: chosen.alight.arrival,
+        let ride = match alight_stop {
+            Some(alight_stop) => Ride {
+                route: chosen.pair.route,
+                lane: chosen.lane,
+                row: chosen.row,
+                trip: chosen.key,
+                board_stop,
+                board_position: chosen.pair.board,
+                board_time: chosen.board.departure,
+                alight_stop,
+                alight_position: chosen.pair.alight,
+                alight_time: chosen.alight.arrival,
+            },
+            // As a route detail's ride: on through a stay-seated chain while it carries riders.
+            None => self
+                .ride_to_end(board_stop, chosen)
+                .ok_or(RideLookupError::NotFound(Missing::Trip))?,
         };
         // Nothing says when the rider gets to the stop, so nothing is waited.
         Ok(self.transit_leg(&ride, 0, &|_| {}))

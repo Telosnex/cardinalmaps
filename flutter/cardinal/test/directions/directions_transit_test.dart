@@ -135,8 +135,9 @@ void main() {
     await tester.pump();
   }
 
-  Finder detailsButton() => find.descendant(
-    of: footer,
+  /// The footer's Trip details button, beside Go.
+  Finder detailsButton() => find.ancestor(
+    of: find.descendant(of: footer, matching: find.text('Trip details')),
     matching: find.byWidgetPredicate(
       (widget) => widget is FilledButton || widget is CupertinoButton,
     ),
@@ -1533,6 +1534,28 @@ void main() {
       await tester.pump(structureSettle + const Duration(milliseconds: 20));
       await tester.pumpAndSettle();
       expect(find.byType(TripDetailsPage), findsOneWidget);
+      expect(openChain(tester).rides.first.departures.first.tripId, 't40a-y');
+    });
+
+    testWidgets('holds its journey while a finger is down, whoever gives it '
+        'a newer plan', (tester) async {
+      await openTransit(tester, plan: planOf(['-x', '-y']));
+      await openDetails(tester);
+      final journey = tester
+          .widget<TripDetailsPage>(find.byType(TripDetailsPage))
+          .journey;
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(JourneyHeader)),
+      );
+      await tester.pump();
+      final fresh = planOf(['-y'], shifts: [600]);
+      expect(journey.follow(fresh), isNull);
+      await tester.pump();
+      expect(journey.plan, isNot(same(fresh)));
+      expect(openChain(tester).rides.first.departures.first.tripId, 't40a-x');
+      await finger.up();
+      await tester.pump();
+      expect(journey.plan, same(fresh));
       expect(openChain(tester).rides.first.departures.first.tripId, 't40a-y');
     });
 
