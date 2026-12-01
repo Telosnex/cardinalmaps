@@ -114,6 +114,24 @@ void main() {
       expect(chain.suggested, isFalse);
     });
 
+    test('a held ride keeps its departure though it can\'t be made, and is '
+        'tight; let go, it re-times', () {
+      final held = ConnectionChain(connectionsJourney()).holding(1);
+      expect(held.rides.map((r) => r.held), [true, true, false, false]);
+      expect(held.holding(1), same(held));
+      expect(held.rides[1].tight, isFalse);
+      final later = select(held, 0, '40-2');
+      expect(trips(later), ['40-2', 'link-1', '8-1', '2-1']);
+      expect(later.rides[1].tight, isTrue);
+      expect(later.rides[1].catchable[later.rides[1].index!], isFalse);
+      // Its next option is still there to switch to, held in its place.
+      final switched = select(later, 1, 'link-3');
+      expect(trips(switched), ['40-2', 'link-3', '8-2', '2-2']);
+      expect(switched.rides[1].tight, isFalse);
+      expect(switched.rides[1].held, isTrue);
+      expect(trips(later.holding(null)), ['40-2', 'link-3', '8-2', '2-2']);
+    });
+
     test('a ride after keeps its suggested departure while it can be made', () {
       // The 7 at 17:43 reaches B at 17:52: the rider is at C at 17:55, as Link leaves.
       final chain = select(ConnectionChain(connectionsJourney()), 0, '7-1');
