@@ -195,6 +195,11 @@ Revert `project.pbxproj` and add the target in Xcode instead:
 2. `flutter build ios --profile` and `--release` (the Profile configuration).
 3. On an iPhone with a Dynamic Island, iOS 17 or later, following a real trip in go
    mode (`TripLiveActivity` drives the activity):
+   - **One card:** end go mode and tap Go again at once, a few times in a row, and
+     also with an activity left from a run of the app that was killed mid-trip: the
+     Lock Screen and the island only ever show one Go card, the old one gone before
+     the new one appears, and the new one starts every time (no "too many
+     activities" in the console's `go: live activity:` lines).
    - **Start:** tapping Go starts the activity: the compact island shows the route badge
      in its colors and "in 9 min"; the Lock Screen card shows the badge, headsign,
      "Cardinal", the headline "44 leaves in 9 min" as a sentence (the Android
@@ -293,6 +298,8 @@ calls. Not confirmed exactly:
   registration, so the first notification has its actions.
 - `if #available(…), let …` in one condition list, with `@available` calls after the
   `#available`.
+- That an `Activity.request` made after `await end(…, dismissalPolicy: .immediate)`
+  has returned never counts the ended activity against the limit.
 
 ## Choices made
 

@@ -108,16 +108,20 @@ final class GoLiveActivity: NSObject, UNUserNotificationCenterDelegate {
     case "start":
       let content = arguments["content"] as? [String: Any]
       asked = Self.asked(in: content)
-      var started = false
       if #available(iOS 16.2, *),
         let state = Self.decode(content),
         let appName = arguments["appName"] as? String
       {
-        started = runner.start(
-          attributes: GoActivityAttributes(appName: appName), state: state)
+        // Answered once the activities before have ended and this one is asked for.
+        runner.start(attributes: GoActivityAttributes(appName: appName), state: state) {
+          [weak self] started in
+          self?.syncNotification()
+          result(started)
+        }
+        return
       }
       syncNotification()
-      result(started)
+      result(false)
     case "update":
       let content = arguments["content"] as? [String: Any]
       asked = Self.asked(in: content)
@@ -397,7 +401,13 @@ final class GoActivityRunner {
     activity?.activityState == .active
   }
 
-  func start(attributes: GoActivityAttributes, state: State) -> Bool {
+  /// Ends any activity showing, then starts one showing [state], calling [started]
+  /// on the main thread with whether it started. The new one is asked for only once
+  /// the others have ended, so there are never two cards, nor more activities than
+  /// ActivityKit allows. Until then, updates only change what it will show.
+  func start(
+    attributes: GoActivityAttributes, state: State, started: @escaping (Bool) -> Void
+  ) {
     if let current = activity { finish(current, state: nil, dismissal: .immediate) }
     // An ended activity from the trip before may still be on the Lock Screen.
     for other in Activity<GoActivityAttributes>.activities {
@@ -406,11 +416,33 @@ final class GoActivityRunner {
     self.attributes = attributes
     latest = state
     gone = false
-    return request()
+    starts += 1
+    let start = starts
+    starting = true
+    enqueue { [weak self] in
+      await MainActor.run {
+        var didStart = false
+        if let self, self.starts == start {
+          self.starting = false
+          didStart = self.request()
+        }
+        started(didStart)
+      }
+    }
   }
+
+  /// Counts [start]s, so a start overtaken by a newer one before its turn asks for
+  /// nothing.
+  private var starts = 0
+
+  /// Whether a [start] is waiting for the activities before to end.
+  private var starting = false
 
   func update(state: State, alert: (title: String, body: String)?) {
     latest = state
+    // A start waiting its turn shows [latest] when it comes. It's made with the app
+    // in front, where nothing alerts, so no alert is lost by waiting.
+    if starting { return }
     if activity == nil, !gone, UIApplication.shared.applicationState == .active {
       // Live Activities were turned back on, or the start failed: started now, and
       // alerting below if this update alerts.
@@ -433,6 +465,8 @@ final class GoActivityRunner {
     attributes = nil
     latest = nil
     gone = false
+    // A start still waiting its turn finds nothing to show, and starts nothing.
+    starting = false
     guard let current = activity else { return }
     finish(current, state: state, dismissal: dismissal)
   }
@@ -491,7 +525,9 @@ final class GoActivityRunner {
   private func enabledChanged(_ enabled: Bool) {
     if enabled {
       gone = false
-      if activity == nil, latest != nil, UIApplication.shared.applicationState == .active {
+      if activity == nil, !starting, latest != nil,
+        UIApplication.shared.applicationState == .active
+      {
         _ = request()
       }
     }
