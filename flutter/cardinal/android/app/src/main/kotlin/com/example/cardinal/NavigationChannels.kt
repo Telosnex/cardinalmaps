@@ -18,16 +18,23 @@ import io.flutter.plugin.common.MethodChannel
  * Other native help navigation needs can go on `cardinal/navigation` beside these.
  *
  * Methods, from Dart:
- * - `show` `{title, text?, glyph?, channel, end}`: shows the notification, starting
- *   [NavigationService] if it isn't running.
+ * - `show` `{title, text?, glyph?, glyphFont?, channel, end, subText?, detail?, chip?,
+ *   chipGlyph?, chipGlyphFont?, badge?, progress?, open?, directions?}` (`NavigationNotice`): shows
+ *   the notification, starting [NavigationService] if it isn't running.
  * - `hide`: stops [NavigationService], and with it the notification.
+ * - `alert` `{key, title, text?, badge?, actions, channel, quiet}` (`NavigationAlert`):
+ *   shows one of go mode's alerts ([NavigationAlerts]).
+ * - `cancelAlert` `key`: takes it away.
  * - `requestNotificationPermission`: asks for `POST_NOTIFICATIONS` on Android 13 and
  *   later, answering whether notifications may be posted.
  * - `requestSpeechFocus`: takes audio focus for speech, unless it's held, answering whether
  *   it's held.
  * - `abandonSpeechFocus`: gives it back, if it's held.
  *
- * And to Dart: `end`, when the notification's End is tapped.
+ * And to Dart: `end`, when the notification's End is tapped; `answer` `{key, answer}`,
+ * when an alert's action is; and `open` `open`, when a notification that opens the app
+ * past itself is tapped ([open]), such as `go` for go mode's screen, or `directions`
+ * for its Directions.
  */
 class NavigationChannels(
     private val context: Context,
@@ -49,10 +56,19 @@ class NavigationChannels(
         methods.setMethodCallHandler(this)
         fixes.setStreamHandler(fixHandler)
         NavigationService.onEnd = { methods.invokeMethod("end", null) }
+        NavigationAlerts.onAnswer = { key, answer ->
+            methods.invokeMethod("answer", mapOf("key" to key, "answer" to answer))
+        }
+    }
+
+    /** A notification asked the app to open [open], past itself. */
+    fun open(open: String) {
+        methods.invokeMethod("open", open)
     }
 
     fun dispose() {
         NavigationService.onEnd = null
+        NavigationAlerts.onAnswer = null
         NavigationService.hide(context)
         fixHandler.onCancel(null)
         speechFocus.abandon()
@@ -67,14 +83,18 @@ class NavigationChannels(
             "show" -> {
                 NavigationService.show(
                     context,
-                    NavigationService.Notice(
-                        title = call.argument<String>("title") ?: "",
-                        text = call.argument<String>("text"),
-                        glyph = call.argument<Int>("glyph"),
-                        channel = call.argument<String>("channel") ?: "",
-                        end = call.argument<String>("end") ?: "",
-                    ),
+                    NavigationService.Notice.of(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()),
                 )
+                result.success(null)
+            }
+            "alert" -> {
+                (call.arguments as? Map<*, *>)?.let {
+                    NavigationAlerts.show(context, NavigationAlerts.Alert.of(it))
+                }
+                result.success(null)
+            }
+            "cancelAlert" -> {
+                (call.arguments as? String)?.let { NavigationAlerts.cancel(context, it) }
                 result.success(null)
             }
             "hide" -> {
