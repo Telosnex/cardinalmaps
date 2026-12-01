@@ -4,6 +4,7 @@
 //! and moving the locations' times along the route.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use valhalla_graphtile::GraphId;
 use valhalla_graphtile::tile_provider::GraphTileProvider;
@@ -18,7 +19,7 @@ use valhalla_proto::{
 use valhalla_response::{ErrorCode, ValhallaError};
 use valinor_meili::MapMatcherFactory;
 use valinor_sif::costing_options::costing_name;
-use valinor_sif::{AnyCosting, Costing, UNLIMITED_TRANSITIONS};
+use valinor_sif::{AnyCosting, Costing, SpeedProfile, UNLIMITED_TRANSITIONS};
 
 use crate::bidirectional::{BidirectionalAStar, BidirectionalParams};
 use crate::config::{HierarchyLimitsConfig, Retention, ThorConfig, is_unset};
@@ -1200,9 +1201,10 @@ pub struct Thor<P> {
 impl<P: GraphTileProvider> Thor<P> {
     /// Thor over a tile set.
     pub fn new(config: ThorConfig, provider: P) -> Self {
-        let matcher_factory = MapMatcherFactory::new(config.meili)
-            .with_speed_profile(config.speed_profile.clone())
-            .with_control_scales(config.control_scales.clone());
+        // Map matching takes each request's speed profile snapshot (see `prepare_trace`), not
+        // the factory's.
+        let matcher_factory =
+            MapMatcherFactory::new(config.meili).with_control_scales(config.control_scales.clone());
         Self {
             config,
             provider,
@@ -1215,11 +1217,15 @@ impl<P: GraphTileProvider> Thor<P> {
         &self.matcher_factory
     }
 
-    /// A request's costing, with the configured speed profile (if any) for auto
-    /// and control scales (if any) for auto
+    /// A request's costing, with the request's snapshot of the speed profile (if any) and the
+    /// configured control scales (if any) for auto
     /// (see [`ThorConfig::speed_profile`] and [`ThorConfig::control_scales`]).
-    pub(crate) fn costing(&self, proto: &valhalla_proto::Costing) -> Result<AnyCosting, ThorError> {
-        AnyCosting::with_speed_profile(proto, self.config.speed_profile.as_ref())
+    pub(crate) fn costing(
+        &self,
+        proto: &valhalla_proto::Costing,
+        speed_profile: Option<&Arc<SpeedProfile>>,
+    ) -> Result<AnyCosting, ThorError> {
+        AnyCosting::with_speed_profile(proto, speed_profile)
             .map(|c| c.with_control_scales(self.config.control_scales.as_ref()))
             .map_err(|e| ThorError::Options(e.to_string()))
     }
@@ -1299,7 +1305,9 @@ impl<P: GraphTileProvider> Thor<P> {
             });
         let arrive_by = DateTimeType::try_from(options.date_time_type)
             .is_ok_and(|t| t == DateTimeType::ArriveBy);
-        let mut costing = self.costing(&proto)?;
+        // The request's snapshot of the profile, which the paths carry on to trip building.
+        let speed_profile = self.config.speed_profile.load();
+        let mut costing = self.costing(&proto, speed_profile.as_ref())?;
         adjust_locations(api, costing_name);
         let route = ThorRoute {
             config: &self.config,
@@ -1307,11 +1315,12 @@ impl<P: GraphTileProvider> Thor<P> {
             now,
             interrupt,
         };
-        if arrive_by {
+        let paths = if arrive_by {
             route.arrive_by(api, workspace, &mut costing, costing_name)
         } else {
             route.depart_at(api, workspace, &mut costing, costing_name)
-        }
+        }?;
+        Ok(paths.with_speed_profile(speed_profile))
     }
 }
 

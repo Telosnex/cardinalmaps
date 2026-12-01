@@ -21,8 +21,10 @@ valhalla-graphtile = { path = "../../valinor/valhalla-graphtile" }
 valinor-gtfs-rt = { path = "../../valinor/valinor-gtfs-rt" }
 valinor-loki = { path = "../../valinor/valinor-loki" }
 valinor-router = { version = "0.1.0", path = "../../valinor/valinor-router" }
+valinor-sif = { path = "../../valinor/valinor-sif" }
 valinor-transit-plan = { path = "../../valinor/valinor-transit-plan" }
 valinor-thor = { version = "0.1.0", path = "../../valinor/valinor-thor" }
+valinor-trace-report = { path = "../../valinor/valinor-trace-report", features = ["valhalla-graphtile"] }
 valinor-walk = { path = "../../valinor/valinor-walk" }
 
 [dev-dependencies]

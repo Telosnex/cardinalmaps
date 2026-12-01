@@ -3,6 +3,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::Value;
 use tower::ServiceExt;
+use valinor_sif::SpeedProfile;
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../valhalla-graphtile/fixtures")
@@ -673,13 +674,18 @@ fn doubling_profile(west: f64, south: f64, east: f64, north: f64) -> Arc<SpeedPr
 
 /// [`doubling_profile`] in a file of a version (version 2 also doubles motorway ramps').
 fn doubling_profile_of_version(version: u32, bounds: [f64; 4]) -> Arc<SpeedProfile> {
+    profile_of_version_times(version, bounds, 2.0)
+}
+
+/// [`doubling_profile_of_version`], multiplying times by `factor`.
+fn profile_of_version_times(version: u32, bounds: [f64; 4], factor: f64) -> Arc<SpeedProfile> {
     let [west, south, east, north] = bounds;
     let mut class = serde_json::json!({
-        "weekday": vec![2.0; 24],
-        "saturday": vec![2.0; 24],
-        "sunday": vec![2.0; 24],
-        "untimed": 2.0,
-        "free_flow": 2.0,
+        "weekday": vec![factor; 24],
+        "saturday": vec![factor; 24],
+        "sunday": vec![factor; 24],
+        "untimed": factor,
+        "free_flow": factor,
     });
     let mut rows = vec![
         "motorway",
@@ -719,7 +725,7 @@ fn router_with(profile: Option<Arc<SpeedProfile>>) -> Router {
         workspaces: NonZeroUsize::new(1).unwrap(),
         ..RouterConfig::default()
     };
-    config.thor.speed_profile = profile;
+    config.thor.speed_profile = profile.into();
     Router::open(config, &[fixtures().join("andorra-tiles.tar")]).unwrap()
 }
 
@@ -798,10 +804,194 @@ fn a_speed_profile_slows_every_kind_of_search() {
     }
 }
 
+/// A version 3 profile of a grid alone that doubles every class's time in the curve region
+/// (the 4° square) around a point, at every hour, untimed, and at free flow; with `regions`,
+/// a version 1 or 2 file's regions beside it.
+fn doubling_grid(lon: f64, lat: f64, regions: Option<&SpeedProfile>) -> Arc<SpeedProfile> {
+    // The curve region: the 4° level 0 tile, as `valinor_trace_report::CurveRegion` numbers
+    // them.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "on the grid"
+    )]
+    let region = ((lat + 90.0) / 4.0) as u32 * 90 + ((lon + 180.0) / 4.0) as u32;
+    let groups = ["motorway", "arterial", "local"];
+    let classes = [
+        "motorway",
+        "trunk",
+        "primary",
+        "secondary",
+        "tertiary",
+        "unclassified",
+        "residential",
+        "service_other",
+    ];
+    let depths = serde_json::json!({"weekday_am": 0.0, "weekday_pm": 0.0, "weekend": 0.0});
+    let mut profile = serde_json::json!({
+        "format": "valinor_speed_profile",
+        "version": 3,
+        "published": "2026-11-29",
+        "grid": {
+            "curves": groups.iter().map(|g| serde_json::json!({
+                "region": region, "group": g, "hours": vec![0.0; 168],
+            })).collect::<Vec<_>>(),
+            "regions": classes.iter().map(|c| serde_json::json!({
+                "region": region, "class": c, "level": 2.0, "depths": depths,
+            })).collect::<Vec<_>>(),
+        },
+    });
+    if let Some(regions) = regions {
+        let written: Value = serde_json::from_str(&regions.to_json().unwrap()).unwrap();
+        let mut regions = written["regions"].clone();
+        // Version 3 regions are version 2's: tagged rows, and a word on motorway ramps.
+        for region in regions.as_array_mut().unwrap() {
+            for class in region["classes"].as_object_mut().unwrap().values_mut() {
+                class["kind"] = "hourly".into();
+            }
+            if region["classes"].get("motorway_ramp").is_none() {
+                region["keep_default"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push("motorway_ramp".into());
+            }
+        }
+        profile["regions"] = regions;
+    }
+    Arc::new(SpeedProfile::from_json(&profile.to_string()).unwrap())
+}
+
+#[test]
+fn a_version_3_grid_slows_every_kind_of_search() {
+    let mainline = speed_profile_requests(&router_with(None));
+    let doubled = speed_profile_requests(&router_with(Some(doubling_grid(1.5, 42.5, None))));
+    for ((kind, plain), (_, slow)) in mainline.iter().zip(&doubled) {
+        let (plain, slow) = (duration(plain), duration(slow));
+        assert!(
+            slow > 1.5 * plain && slow < 2.1 * plain,
+            "{kind}: {plain} s without the grid, {slow} s with it"
+        );
+    }
+    // The grid takes precedence over a region that would slow the roads more.
+    let tripling = profile_of_version_times(2, [0.0, 41.0, 3.0, 44.0], 3.0);
+    let both = speed_profile_requests(&router_with(Some(doubling_grid(
+        1.5,
+        42.5,
+        Some(&tripling),
+    ))));
+    assert_eq!(both, doubled);
+}
+
+#[test]
+fn a_grid_elsewhere_leaves_version_1_and_2_regions_exactly_as_they_were() {
+    // Seattle's grid, beside Andorra's regions.
+    for version in [1, 2] {
+        let regions = doubling_profile_of_version(version, [0.0, 41.0, 3.0, 44.0]);
+        let alone = speed_profile_requests(&router_with(Some(Arc::clone(&regions))));
+        let beside = speed_profile_requests(&router_with(Some(doubling_grid(
+            -122.3,
+            47.6,
+            Some(&regions),
+        ))));
+        // Version 3's regions are version 2's, which interpolate time where version 1
+        // interpolates speed; with factors flat over the week, both give the same speeds.
+        assert_eq!(beside, alone, "version {version}");
+    }
+    let mainline = speed_profile_requests(&router_with(None));
+    let far = speed_profile_requests(&router_with(Some(doubling_grid(-122.3, 47.6, None))));
+    assert_eq!(far, mainline);
+}
+
+#[test]
+fn reloads_a_speed_profile_only_when_asked_and_given_one() {
+    let given = cli(&[
+        "--config",
+        "valhalla.json",
+        "--speed-profile",
+        "https://bucket.example/priors/latest.json",
+        "--speed-profile-reload-secs",
+        "300",
+    ]);
+    assert_eq!(
+        given.speed_profile,
+        Some(profile_source::Location::Url(
+            "https://bucket.example/priors/latest.json".to_owned()
+        ))
+    );
+    assert_eq!(
+        given.speed_profile_reload_secs.map(NonZeroU64::get),
+        Some(300)
+    );
+    assert_eq!(given.speed_profile_max_bytes, 256 << 20);
+    assert_eq!(
+        cli(&["--config", "valhalla.json", "--speed-profile", "a.json"]).speed_profile_reload_secs,
+        None
+    );
+    let parse = |args: &[&str]| {
+        Cli::try_parse_from(core::iter::once("valinor-server").chain(args.iter().copied()))
+    };
+    // Reloading needs a profile, and a schedule of at least a second.
+    assert!(parse(&["--config", "c.json", "--speed-profile-reload-secs", "60"]).is_err());
+    assert!(
+        parse(&[
+            "--config",
+            "c.json",
+            "--speed-profile",
+            "a.json",
+            "--speed-profile-reload-secs",
+            "0"
+        ])
+        .is_err()
+    );
+    assert!(parse(&["--config", "c.json", "--speed-profile", "https://"]).is_err());
+}
+
+#[test]
+fn starts_from_a_pointer() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = doubling_profile(0.0, 41.0, 3.0, 44.0);
+    std::fs::write(
+        dir.path().join("2026-11-29.json"),
+        profile.to_json().unwrap(),
+    )
+    .unwrap();
+    let pointer = valinor_sif::speed_profile::SpeedProfilePointer::new("2026-11-29.json").unwrap();
+    std::fs::write(dir.path().join("latest.json"), pointer.to_json().unwrap()).unwrap();
+    let config =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../valinor-loki/fixtures/valhalla.json");
+    let latest = dir.path().join("latest.json");
+    let given = cli(&[
+        "--config",
+        config.to_str().unwrap(),
+        "--tiles",
+        fixtures().join("andorra-tiles.tar").to_str().unwrap(),
+        "--speed-profile",
+        latest.to_str().unwrap(),
+    ]);
+    let (router, _, _, reloads) = open(&given).unwrap();
+    let (mut loader, slot) = reloads.expect("a profile");
+    assert_eq!(slot.load().as_deref(), Some(&*profile));
+    // Its reloads start from what start-up loaded: the same pointer is no work.
+    assert_eq!(
+        profile_source::reload(&mut loader, &slot),
+        profile_source::Reloaded::Unchanged
+    );
+    // And the router costs with the slot the reloads swap.
+    let plain = speed_profile_requests(&router);
+    slot.store(None);
+    let without = speed_profile_requests(&router);
+    for ((kind, slow), (_, fast)) in plain.iter().zip(&without) {
+        assert!(duration(slow) > 1.5 * duration(fast), "{kind}");
+    }
+}
+
 #[test]
 fn takes_a_speed_profile_from_the_command_line() {
     let given = cli(&["--config", "valhalla.json", "--speed-profile", "kcm.json"]);
-    assert_eq!(given.speed_profile, Some(PathBuf::from("kcm.json")));
+    assert_eq!(
+        given.speed_profile,
+        Some(profile_source::Location::Path(PathBuf::from("kcm.json")))
+    );
     assert_eq!(cli(&["--config", "valhalla.json"]).speed_profile, None);
     // A profile that can't be read fails start-up rather than serving without it.
     let config =
@@ -890,7 +1080,7 @@ fn router_with_profile_and_scales(
         workspaces: NonZeroUsize::new(1).unwrap(),
         ..RouterConfig::default()
     };
-    config.thor.speed_profile = profile;
+    config.thor.speed_profile = profile.into();
     config.thor.control_scales = scales;
     Router::open(config, &[fixtures().join("andorra-tiles.tar")]).unwrap()
 }

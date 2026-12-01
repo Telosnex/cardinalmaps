@@ -25,6 +25,8 @@ members = [
     "valinor-transit",
     "valinor-transit-plan",
     "valinor-transit-build",
+    "valinor-trace-priors",
+    "valinor-trace-report",
     "valinor-traffic",
     "valinor-walk",
     "valinor-tyr",
@@ -41,6 +43,7 @@ rust-version = "1.92.0"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
+arc-swap = "1.9.5"
 arrow-array = "60.2.0"
 arrow-cast = "60.2.0"
 arrow-schema = "60.2.0"
@@ -92,6 +95,8 @@ tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "fs", "io
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# Blocking, for the few fetches a server makes off its request path (speed profile reloads).
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 valhalla-graphtile = { path = "valhalla-graphtile" }
 valhalla-proto = { path = "valhalla-proto" }
 valhalla-microservice = { path = "valhalla-microservice" }
@@ -101,6 +106,7 @@ valinor-meili = { path = "valinor-meili" }
 valinor-router = { path = "valinor-router" }
 valinor-sif = { path = "valinor-sif" }
 valinor-thor = { path = "valinor-thor" }
+valinor-trace-report = { path = "valinor-trace-report" }
 valinor-transit = { path = "valinor-transit" }
 valinor-gtfs = { path = "valinor-gtfs" }
 valinor-tyr = { path = "valinor-tyr" }

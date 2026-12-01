@@ -19,7 +19,11 @@ use zerocopy::{FromBytes, IntoBytes};
 use crate::costing::edge_speed;
 use crate::costing_options::parse_costing;
 use crate::json::JsonValue;
-use crate::speed_profile::{Row, SpeedProfile, class_name};
+use valinor_trace_report::{
+    Cell, CellSize, ClassGroup, CurveRegion, HourOfWeek, RoadClass as TraceClass, TileId,
+};
+
+use crate::speed_profile::{Curve, Grid, PeriodValues, Row, SpeedProfile, Values, class_name};
 use crate::{AnyCosting, Costing};
 
 /// Tuesday 08:10 and 03:10, local time, in seconds from Sunday 00:00.
@@ -358,6 +362,7 @@ fn only_auto_costing_takes_the_profile() {
 /// --nocapture`. A guide, not a benchmark suite.
 #[test]
 #[ignore = "a timing test; run it in release mode"]
+#[expect(clippy::too_many_lines, reason = "one table of cases")]
 fn speed_profile_timings() {
     use core::hint::black_box;
     use std::time::Instant;
@@ -373,14 +378,72 @@ fn speed_profile_timings() {
     let without = plain.get_handle_for_tile_containing(tile_id).expect("tile");
     let here = andorra();
     let here_v2 = profile_of_version(2, [0.0, 41.0, 3.0, 44.0]);
+    // A region's polygon is rarely a rectangle: the same region as a 256-gon around Andorra
+    // (as a metro area's outline might have), for the cost of testing many sides.
+    let here_v2_round = {
+        let mut v = json_of(&here_v2);
+        let ring: Vec<[f64; 2]> = (0..=256)
+            .map(|i| {
+                let a = f64::from(i % 256) * core::f64::consts::TAU / 256.0;
+                [1.5 + 1.5 * a.cos(), 42.5 + 1.5 * a.sin()]
+            })
+            .collect();
+        v["regions"][0]["area"]["coordinates"] = json!([ring]);
+        Arc::new(SpeedProfile::from_json(&v.to_string()).expect("valid profile"))
+    };
     let far = profile(-122.5, 47.2, -121.8, 47.9);
     // The largest level 2 tile, for the cost of finding start nodes among many.
     let big_id = GraphId::try_from_components(2, 763_926, 0).expect("tile id");
     let big = plain.get_handle_for_tile_containing(big_id).expect("tile");
+    let all = [
+        ClassGroup::Motorway,
+        ClassGroup::Arterial,
+        ClassGroup::Local,
+    ];
+    let grid_here = grid_profile(andorra_grid(&all));
+    let grid_without_cells = grid_profile(andorra_grid_with(&all, false));
+    let grid_and_region_here = grid_and_region(&all);
+    let grid_elsewhere = grid_profile({
+        let region = CurveRegion::containing(-122.3, 47.6).expect("region");
+        let mut b = Grid::builder();
+        b.insert_curve(
+            region,
+            ClassGroup::Local,
+            Curve::new(&[0.5; 168]).expect("curve"),
+        )
+        .expect("new");
+        for &class in ClassGroup::Local.classes() {
+            let depths = PeriodValues {
+                weekday_am: 1.0,
+                weekday_pm: 1.0,
+                weekend: 1.0,
+            };
+            let v = Values::new(2.0, depths).expect("valid");
+            b.insert_region_values(region, class, v).expect("new");
+        }
+        b.build().expect("valid")
+    });
     let cases = [
         ("large tile, no profile", &big, None),
         ("large tile, profile here", &big, Some(&here)),
         ("large tile, version 2 profile here", &big, Some(&here_v2)),
+        (
+            "large tile, version 2 profile here, 256-gon",
+            &big,
+            Some(&here_v2_round),
+        ),
+        ("large tile, grid here", &big, Some(&grid_here)),
+        (
+            "large tile, grid here without cells",
+            &big,
+            Some(&grid_without_cells),
+        ),
+        (
+            "large tile, grid and region here",
+            &big,
+            Some(&grid_and_region_here),
+        ),
+        ("large tile, grid elsewhere", &big, Some(&grid_elsewhere)),
         ("tile without speeds, no profile", &without, None),
         ("tile without speeds, profile here", &without, Some(&here)),
         (
@@ -505,4 +568,304 @@ fn version_2_gives_motorway_ramps_their_own_row() {
         checked += 1;
     }
     assert!(checked > 500, "only {checked} edges");
+}
+
+/// Phones report traffic for exactly the edges a profile gives a road-class row, under the
+/// same class (and the same JSON name).
+#[test]
+fn reported_edges_are_the_class_rows() {
+    let mut reported = 0;
+    let mut left_out = 0;
+    for (id, edge, _) in edges() {
+        let class = valinor_trace_report::reportable_class(&edge);
+        match Row::of_edge(&edge) {
+            Some(Row::Class(c)) => {
+                assert_eq!(
+                    class.map(valinor_trace_report::RoadClass::name),
+                    Some(class_name(c)),
+                    "{id}"
+                );
+                reported += 1;
+            }
+            Some(Row::MotorwayRamp) | None => {
+                assert_eq!(class, None, "{id}");
+                left_out += 1;
+            }
+        }
+    }
+    assert!(
+        reported > 500 && left_out > 0,
+        "{reported} reported, {left_out} left out"
+    );
+}
+
+/// A grid over Andorra's curve region (the 4° square from 0°E, 42°N): curves for the groups
+/// listed, every class of them at a level and depths of its own, and a tile and a district near
+/// the middle with their own primary and residential values, so that edges there blend.
+fn andorra_grid(groups: &[ClassGroup]) -> Grid {
+    andorra_grid_with(groups, true)
+}
+
+/// [`andorra_grid`], with or without its cells (without, every edge takes the curve region's
+/// values).
+fn andorra_grid_with(groups: &[ClassGroup], cells: bool) -> Grid {
+    let region = CurveRegion::containing(1.5, 42.5).expect("on the grid");
+    let curve: Vec<f64> = HourOfWeek::all()
+        .map(|h| match (h.day().is_weekend(), h.hour_of_day()) {
+            (false, 7..=9 | 16..=18) => 1.0,
+            (false, 10..=15) => 0.4,
+            (true, 11..=16) => 0.6,
+            _ => 0.0,
+        })
+        .collect();
+    let curve = Curve::new(&curve).expect("curve");
+    let depths = |k: f64| PeriodValues {
+        weekday_am: 0.3 + k,
+        weekday_pm: 0.5 + k,
+        weekend: 0.2,
+    };
+    let mut b = Grid::builder();
+    for &group in groups {
+        b.insert_curve(region, group, curve.clone()).expect("new");
+        for &class in group.classes() {
+            let k = f64::from(class as u8) / 20.0;
+            let v = Values::new(1.05 + k, depths(k)).expect("valid");
+            b.insert_region_values(region, class, v).expect("new");
+        }
+    }
+    let tile = TileId::containing(1.55, 42.55).expect("tile");
+    let district = Cell::containing(1.55, 42.55, CellSize::District).expect("district");
+    for class in [TraceClass::Primary, TraceClass::Residential] {
+        if cells && groups.contains(&class.group()) {
+            let v = Values::new(1.4, depths(0.4)).expect("valid");
+            b.insert_cell_values(Cell::Tile(tile), class, v)
+                .expect("new");
+            let v = Values::new(1.8, depths(0.8)).expect("valid");
+            b.insert_cell_values(district, class, v).expect("new");
+        }
+    }
+    b.build().expect("valid")
+}
+
+fn grid_profile(grid: Grid) -> Arc<SpeedProfile> {
+    let published = "2026-11-29".parse().expect("a date");
+    Arc::new(SpeedProfile::from_grid(published, None, None, grid))
+}
+
+/// A profile's JSON, as a value.
+fn json_of(p: &SpeedProfile) -> Value {
+    serde_json::from_str(&p.to_json().expect("writes")).expect("json")
+}
+
+/// A version 2 file of one region over all of Andorra that profiles every row but service
+/// roads, motorway ramps included.
+fn andorra_region() -> Value {
+    let mut v = json_of(&profile_of_version(2, [0.0, 41.0, 3.0, 44.0]));
+    let mut ramp = class_table(RoadClass::Motorway);
+    ramp["kind"] = json!("hourly");
+    v["regions"][0]["classes"]["motorway_ramp"] = ramp;
+    v["regions"][0]["keep_default"] = json!(["service_other"]);
+    v
+}
+
+/// [`andorra_region`] alone.
+fn region_only() -> Arc<SpeedProfile> {
+    Arc::new(SpeedProfile::from_json(&andorra_region().to_string()).expect("valid profile"))
+}
+
+/// [`andorra_grid`] beside [`andorra_region`]'s region.
+fn grid_and_region(groups: &[ClassGroup]) -> Arc<SpeedProfile> {
+    let mut v = json_of(&grid_profile(andorra_grid(groups)));
+    v["regions"] = andorra_region()["regions"].clone();
+    Arc::new(SpeedProfile::from_json(&v.to_string()).expect("valid profile"))
+}
+
+/// The edge's speed and sources at a time, with the default flow mask.
+fn timed(
+    profile: Option<&SpeedProfile>,
+    id: GraphId,
+    s: Option<u32>,
+) -> (u32, EnumSet<FlowSource>) {
+    speed(profile, id, DEFAULT_FLOW_MASK, s)
+}
+
+#[test]
+fn a_grid_fills_what_edges_lack_and_tiles_still_win() {
+    let all = [
+        ClassGroup::Motorway,
+        ClassGroup::Arterial,
+        ClassGroup::Local,
+    ];
+    let grid = grid_profile(andorra_grid(&all));
+    let both = grid_and_region(&all);
+    let region = region_only();
+    let (mut own, mut filled, mut blended) = (0, 0, 0);
+    let saturday = 6 * 86_400 + 13 * 3_600;
+    let times = [None, Some(PEAK), Some(NIGHT), Some(saturday)];
+    for (id, edge, (lon, lat)) in edges() {
+        if !edge.is_road() || edge.speed() == 0 {
+            // Ferries, turn channels, and edges without a speed: mainline's, whatever the file.
+            for s in times {
+                assert_eq!(timed(Some(&both), id, s), timed(None, id, s), "{id}");
+            }
+            continue;
+        }
+        let class = edge.classification();
+        assert!(grid.grid_applies(class, lon, lat), "{id}");
+        for s in times {
+            // The grid wins over the region for every class it has a curve for.
+            assert_eq!(
+                timed(Some(&both), id, s),
+                timed(Some(&grid), id, s),
+                "{id} {s:?}"
+            );
+        }
+        if edge.has_predicted_speed() {
+            assert_eq!(
+                timed(Some(&grid), id, Some(PEAK)),
+                timed(None, id, Some(PEAK))
+            );
+            own += 1;
+        } else {
+            for s in [PEAK, NIGHT, saturday] {
+                let ratio = grid.ratio(class, lon, lat, Some(s));
+                assert!(ratio <= 1.0, "never faster than the default speed");
+                assert_eq!(
+                    timed(Some(&grid), id, Some(s)),
+                    (expected_kph(&edge, ratio), FlowSource::Predicted.into()),
+                    "{id} at {s}"
+                );
+            }
+            filled += 1;
+        }
+        if edge.constrained_flow_speed() == 0 {
+            assert_eq!(
+                timed(Some(&grid), id, None),
+                (
+                    expected_kph(&edge, grid.ratio(class, lon, lat, None)),
+                    FlowSource::ConstrainedFlow.into()
+                ),
+                "{id} untimed"
+            );
+        }
+        let mask = FlowSource::FreeFlow | FlowSource::ConstrainedFlow;
+        if edge.free_flow_speed() == 0 {
+            assert_eq!(
+                speed(Some(&grid), id, mask, Some(NIGHT)),
+                (
+                    expected_kph(&edge, grid.free_flow_ratio(class, lon, lat)),
+                    FlowSource::FreeFlow.into()
+                ),
+                "{id} free flow"
+            );
+        }
+        // Near the tile and district with values of their own, edges take a blend of them.
+        let r = grid.free_flow_ratio(class, lon, lat);
+        if matches!(class, RoadClass::Primary | RoadClass::Residential)
+            && r < 1.0 / 1.4 - 1e-3
+            && r > 1.0 / 1.8 + 1e-3
+        {
+            blended += 1;
+        }
+        // Motorway ramps never take the grid: the region's ramp row, or mainline's speeds.
+        let ramp = with_class_and_use(&edge, RoadClass::Motorway, RoadUse::Ramp);
+        let as_ramp = |p: Option<&SpeedProfile>| {
+            TILES
+                .with_tile_containing(id, |tile| {
+                    edge_speed(
+                        tile,
+                        &ramp,
+                        id,
+                        DEFAULT_FLOW_MASK.as_repr(),
+                        Some(PEAK),
+                        false,
+                        p,
+                    )
+                })
+                .expect("tile")
+                .expect("speed")
+        };
+        assert_eq!(
+            as_ramp(Some(&both)),
+            as_ramp(Some(&region)),
+            "{id} as a ramp"
+        );
+        assert_eq!(as_ramp(Some(&grid)), as_ramp(None), "{id} as a ramp");
+    }
+    assert!(own > 500 && filled > 500, "{own} own, {filled} filled");
+    assert!(blended > 20, "only {blended} blended");
+}
+
+#[test]
+fn groups_without_a_curve_take_the_region() {
+    let both = grid_and_region(&[ClassGroup::Arterial]);
+    let region = region_only();
+    let (mut by_grid, mut by_region) = (0, 0);
+    for (id, edge, _) in edges() {
+        if !fillable(&edge) {
+            continue;
+        }
+        let arterial = matches!(
+            edge.classification(),
+            RoadClass::Primary | RoadClass::Secondary | RoadClass::Tertiary
+        );
+        for s in [None, Some(PEAK)] {
+            let (b, r) = (timed(Some(&both), id, s), timed(Some(&region), id, s));
+            if !arterial {
+                assert_eq!(b, r, "{id} {s:?}");
+                by_region += 1;
+            } else if s.is_some() && !edge.has_predicted_speed() && edge.speed() > 30 {
+                by_grid += usize::from(b != r);
+            }
+        }
+    }
+    assert!(
+        by_grid > 100 && by_region > 500,
+        "{by_grid} by the grid, {by_region} by the region"
+    );
+}
+
+#[test]
+fn a_grid_elsewhere_changes_nothing() {
+    // Seattle's grid, alone and beside Andorra's region: Andorra is exactly as without it.
+    let region = CurveRegion::containing(-122.3, 47.6).expect("region");
+    let curve = Curve::new(&[0.5; 168]).expect("curve");
+    let mut b = Grid::builder();
+    for group in [
+        ClassGroup::Motorway,
+        ClassGroup::Arterial,
+        ClassGroup::Local,
+    ] {
+        b.insert_curve(region, group, curve.clone()).expect("new");
+        for &class in group.classes() {
+            let depths = PeriodValues {
+                weekday_am: 1.0,
+                weekday_pm: 1.0,
+                weekend: 1.0,
+            };
+            let v = Values::new(2.0, depths).expect("valid");
+            b.insert_region_values(region, class, v).expect("new");
+        }
+    }
+    let alone = grid_profile(b.build().expect("valid"));
+    let v2 = profile_of_version(2, [0.0, 41.0, 3.0, 44.0]);
+    let mut v = json_of(&alone);
+    v["regions"] = json_of(&v2)["regions"].clone();
+    let beside = Arc::new(SpeedProfile::from_json(&v.to_string()).expect("valid"));
+    for (id, _, _) in edges() {
+        for mask in [DEFAULT_FLOW_MASK, FlowSource::FreeFlow.into()] {
+            for s in [None, Some(PEAK), Some(NIGHT)] {
+                assert_eq!(
+                    speed(Some(&alone), id, mask, s),
+                    speed(None, id, mask, s),
+                    "{id}"
+                );
+                assert_eq!(
+                    speed(Some(&beside), id, mask, s),
+                    speed(Some(&v2), id, mask, s),
+                    "{id}"
+                );
+            }
+        }
+    }
 }

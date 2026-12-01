@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart' show freeBytes, initRouting;
 import 'package:sparkle/sparkle.dart';
@@ -31,6 +32,7 @@ import 'navigation/navigation_location.dart';
 import 'navigation/navigation_notification.dart';
 import 'navigation/navigation_scope.dart';
 import 'navigation/speech.dart';
+import 'navigation/trace_report.dart';
 import 'offline/downloads/geometry.dart';
 import 'offline/offline_area.dart';
 import 'offline/offline_mode.dart';
@@ -43,6 +45,7 @@ import 'store/store.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_source.dart';
 import 'ui/theme.dart';
+import 'user_agent.dart';
 
 /// The simulated trip navigation follows, with `CARDINAL_SIMULATE_NAVIGATION`, for
 /// development tools to steer (see [SimulatedTripLocation]); null otherwise.
@@ -82,6 +85,25 @@ void main() {
       ),
     ),
   );
+  // Driving measured for traffic priors, with no switch: only offline mode stops it.
+  Future<String> supportFolder(String name) async =>
+      '${(await getApplicationSupportDirectory()).path}/$name';
+  final traceUploads = TraceUploads(
+    base: traceReportUrl,
+    client: cardinalHttpClient(),
+    store: FilePendingTraceStore(() => supportFolder('trace-uploads')),
+    offline: offlineMode.current,
+  );
+  // Uploads that failed before are tried again as the app starts.
+  unawaited(traceUploads.retry());
+  final matcher = OfflineRoadMatcher(offline.area);
+  final measurements = OfflineDriveMeasurements(
+    area: offline.area,
+    matcher: matcher,
+    uploads: traceUploads,
+    offline: offlineMode,
+    cacheDirectory: () => supportFolder('trace-coverage'),
+  );
   late final NavigationController navigation;
   navigation = NavigationController(
     routes: routes,
@@ -95,8 +117,9 @@ void main() {
         ? const LogSpeaker()
         : PlatformSpeaker(),
     screen: const PlatformScreenWake(),
-    matcher: OfflineRoadMatcher(offline.area),
+    matcher: matcher,
     settings: store.settings,
+    measureDrive: measurements.start,
   );
   // On Android, the notification that keeps the trip going with the screen off.
   if (defaultTargetPlatform == TargetPlatform.android) {

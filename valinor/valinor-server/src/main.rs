@@ -11,14 +11,17 @@
 //! With `--transit-build`, it also plans public transit at `/transit/...`; see [`transit`].
 //! With `--speed-profile`, auto costing takes the speeds tiles lack from a regional speed
 //! profile, and `valinor_control_delays` takes a region's own control delays where the profile
-//! has them (a Valinor extension; see `valinor_sif::speed_profile`).
+//! has them (a Valinor extension; see `valinor_sif::speed_profile`). The profile may be a local
+//! file or an `http(s)` URL, and a profile or a pointer to one; with
+//! `--speed-profile-reload-secs`, the server reloads it on that schedule (see
+//! [`profile_source`]).
 //! With `--control-scales`, auto costing's `valinor_control_delays` scales its delays per
 //! approach (a Valinor extension; see `valinor_sif::control_scales`); the file must belong to
 //! the tiles, which start-up checks.
 
 use anyhow::{Context, bail};
 use clap::Parser;
-use core::num::NonZeroUsize;
+use core::num::{NonZeroU64, NonZeroUsize};
 use core::time::Duration;
 use std::io::IsTerminal;
 use std::net::SocketAddr;
@@ -30,10 +33,12 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use valinor_router::{Router, RouterConfig};
-use valinor_sif::{ControlScales, SpeedProfile};
+use valinor_sif::ControlScales;
+use valinor_thor::SharedSpeedProfile;
 use valinor_transit_plan::{ServiceLimits, StreetConfig, StreetPlanner, TransitBuild};
 
 mod app;
+mod profile_source;
 #[cfg(test)]
 mod tests;
 mod transit;
@@ -56,8 +61,20 @@ struct Cli {
     /// the speeds tiles lack from, by road class and time of week, and where a region carries
     /// them, the control delays of `valinor_control_delays` (a Valinor extension).
     /// Without one, speeds are mainline's and control delays the compiled-in table's.
+    /// A local path or an http(s) URL, of a profile or of a pointer to one
+    /// (`valinor_speed_profile_pointer`, whose file is relative to the pointer).
     #[arg(env, long)]
-    speed_profile: Option<PathBuf>,
+    speed_profile: Option<profile_source::Location>,
+
+    /// Reload the speed profile every this many seconds. A profile that fails to load or to
+    /// check is logged and skipped, and the one in service stays; a pointer naming the file
+    /// already loaded reads nothing more. Without it, the profile is loaded once.
+    #[arg(env, long, requires = "speed_profile")]
+    speed_profile_reload_secs: Option<NonZeroU64>,
+
+    /// The largest speed profile (or pointer) file to read, in bytes.
+    #[arg(env, long, default_value = "268435456")]
+    speed_profile_max_bytes: u64,
 
     /// Per-approach scales on the control delays of auto's `valinor_control_delays`
     /// (`valinor_sif::control_scales`' JSON, a Valinor extension), written for these tiles:
@@ -186,7 +203,16 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
     )))
 }
 
-fn open(cli: &Cli) -> anyhow::Result<(Router, usize, Vec<PathBuf>)> {
+/// What [`open`] opened: the router, its workers, its tile sets, and the speed profile's
+/// loader and slot, to reload it (if a profile was given).
+type Opened = (
+    Router,
+    usize,
+    Vec<PathBuf>,
+    Option<(profile_source::Loader, SharedSpeedProfile)>,
+);
+
+fn open(cli: &Cli) -> anyhow::Result<Opened> {
     let json = std::fs::read_to_string(&cli.config)
         .with_context(|| format!("read {}", cli.config.display()))?;
     let mut config = RouterConfig::from_valhalla_json(&json)
@@ -195,28 +221,32 @@ fn open(cli: &Cli) -> anyhow::Result<(Router, usize, Vec<PathBuf>)> {
         config.workspaces = workers;
     }
     let workers = config.workspaces.get();
-    if let Some(path) = &cli.speed_profile {
-        let started = std::time::Instant::now();
-        let profile = SpeedProfile::read(path).context("load the speed profile")?;
-        let delays: Vec<&str> = profile.regions_with_control_delays().collect();
-        info!(
-            "speed profile {} (version {}): regions {}; control delays from {} (loaded in \
-             {:.1} ms)",
-            path.display(),
-            profile.version(),
-            profile.region_names().collect::<Vec<_>>().join(", "),
-            if delays.is_empty() {
-                "the compiled-in table everywhere".to_owned()
-            } else {
-                format!(
-                    "regions {} (the compiled-in table elsewhere)",
-                    delays.join(", ")
-                )
-            },
-            started.elapsed().as_secs_f64() * 1000.0
-        );
-        config.thor.speed_profile = Some(Arc::new(profile));
-    }
+    let profile = match &cli.speed_profile {
+        Some(source) => {
+            let started = std::time::Instant::now();
+            let mut loader = profile_source::Loader::new(
+                source.clone(),
+                profile_source::Fetcher::new(cli.speed_profile_max_bytes),
+            );
+            // A first load always finds a profile, or fails.
+            let profile_source::Outcome::New(profile, found) =
+                loader.load().context("load the speed profile")?
+            else {
+                bail!("load the speed profile: the first load found nothing new");
+            };
+            info!(
+                "speed profile {}: {} (loaded in {:.1} ms)",
+                found.file(),
+                profile_source::describe(&profile),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            // The router's config and the reloads share the slot.
+            config.thor.speed_profile = SharedSpeedProfile::new(Some(Arc::from(profile)));
+            loader.loaded(found);
+            Some((loader, config.thor.speed_profile.clone()))
+        }
+        None => None,
+    };
     let scales = match &cli.control_scales {
         Some(path) => {
             let started = std::time::Instant::now();
@@ -264,7 +294,7 @@ fn open(cli: &Cli) -> anyhow::Result<(Router, usize, Vec<PathBuf>)> {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    Ok((router, workers, tiles))
+    Ok((router, workers, tiles, profile))
 }
 
 #[tokio::main]
@@ -280,7 +310,14 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let (router, workers, tiles) = open(&cli)?;
+    let (router, workers, tiles, profile) = open(&cli)?;
+    if let (Some((loader, slot)), Some(secs)) = (profile, cli.speed_profile_reload_secs) {
+        info!(
+            "reloading the speed profile from {} every {secs} s",
+            loader.source()
+        );
+        profile_source::spawn_reloads(loader, slot, Duration::from_secs(secs.get()))?;
+    }
     let transit = open_transit(&cli, &tiles)?;
     let state = Arc::new(
         app::AppState::new(router, workers, Duration::from_secs(cli.timeout_seconds))

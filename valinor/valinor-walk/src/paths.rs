@@ -161,7 +161,5 @@ pub fn access_leg(
 /// One route of the given legs, for [`Thor::build_trip`](valinor_thor::Thor::build_trip).
 #[must_use]
 pub fn route_paths(legs: Vec<Leg>) -> Paths {
-    Paths {
-        routes: vec![Route { legs }],
-    }
+    Paths::new(vec![Route { legs }])
 }

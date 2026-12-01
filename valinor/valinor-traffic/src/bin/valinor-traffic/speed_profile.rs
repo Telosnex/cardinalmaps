@@ -74,7 +74,7 @@ use valhalla_graphtile::tile_provider::DirectoryGraphTileProvider;
 use valhalla_graphtile::{Access, GraphId, RoadClass};
 use valinor_sif::SpeedProfile;
 use valinor_sif::control_delay::DelaySlot;
-use valinor_sif::speed_profile::{CONTROL_DELAY_GROUPS, CONTROL_DELAY_SLOTS, FORMAT, Row, VERSION};
+use valinor_sif::speed_profile::{CONTROL_DELAY_GROUPS, CONTROL_DELAY_SLOTS, FORMAT, Row};
 use valinor_traffic::motorway::{PRIOR_CONGESTION_GAIN, Params, car_free_flow_mps, prior_mps};
 use valinor_traffic::separated::{Coefficients, MAX_KPH, SeparatedFit, free_flow_blend};
 use valinor_traffic::time_bin::{DayType, TimeBin};
@@ -82,6 +82,10 @@ use valinor_traffic::time_bin::{DayType, TimeBin};
 use crate::motorway_speeds::{read_motorway_edges, read_r_norm};
 use crate::ramp_caps::{is_motorway_ramp, ramp_bounds};
 use crate::write_speeds::{Bbox, service_area as write_service_area};
+
+/// The profile version this writes: version 2, polygon regions only.
+/// Version 3 has the same regions, and needs a run date (`published`) besides.
+const PROFILE_VERSION: u32 = 2;
 
 /// `speed-profile`'s arguments.
 #[derive(clap::Args)]
@@ -614,7 +618,7 @@ pub(crate) fn run(args: &Args) -> anyhow::Result<()> {
     let path = |p: Option<&Path>| p.map(|p| p.display().to_string());
     let profile = json!({
         "format": FORMAT,
-        "version": VERSION,
+        "version": PROFILE_VERSION,
         "description": "King County Metro priors-only model: running time by road class and \
             time of week, with controls charged by valinor_control_delays straight_through",
         "source": {
@@ -943,7 +947,7 @@ mod tests {
     fn with_delays(delays: &Value) -> SpeedProfile {
         let v = json!({
             "format": FORMAT,
-            "version": VERSION,
+            "version": PROFILE_VERSION,
             "regions": [{
                 "name": "test",
                 "area": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]},
@@ -1005,7 +1009,7 @@ mod tests {
         let row = row_json(&ratios);
         let v = json!({
             "format": FORMAT,
-            "version": VERSION,
+            "version": PROFILE_VERSION,
             "regions": [{
                 "name": "test",
                 "area": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]},

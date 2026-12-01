@@ -1,8 +1,9 @@
 # Example deployment
 
 This directory is an example of hosting Cardinal's backend: a tileserver, a
-geocoder and a router serving data built by `data_pipeline/`, and the POI database that
-gives POIs their stable identifiers. Adapt it to your own cluster; nothing
+geocoder and a router serving data built by `data_pipeline/`, the POI database that
+gives POIs their stable identifiers, and the endpoint that receives the phones' trace
+reports for traffic priors. Adapt it to your own cluster; nothing
 else in the project depends on how it's deployed.
 
 It assumes:
@@ -21,6 +22,7 @@ Everything runs in the `cardinal` namespace, behind one public hostname:
 | `/tiles/basemap/{z}/{x}/{y}` | [Martin](https://maplibre.org/martin/) serving the release's `tiles.mbtiles` (TileJSON at `/tiles/basemap`) |
 | `/geocoder/v1/search?q=…` | `airmail_service` serving the release's `index/`, `categories/` and `tagger.model` ([API](../airmail/airmail_service/openapi.yaml)) |
 | `/routing/route`, `/routing/status`, … | `valinor-server` ([Valinor](../valinor/docs/routing.md)) serving the release's `routing/`, with Valhalla's API under the prefix |
+| `/traces/v1/trace-report` | [`trace_ingest`](../trace_ingest/README.md), which stores the phones' trace reports in a bucket (opt-in, see "Trace reports") |
 
 A Caddy proxy ([cardinal/proxy/Caddyfile](cardinal/proxy/Caddyfile)) routes
 the paths, so clients only need one base URL. Behind it, a
@@ -49,7 +51,8 @@ else for your cluster, edit the example or patch it in the overlay:
 | Image tags | `newTag` in `k8s/local/kustomization.yaml` |
 | Public hostname and exposure | [cardinal/proxy/ingress.yaml](cardinal/proxy/ingress.yaml); replace it with your own ingress if you don't use Tailscale |
 | Database storage and memory | [cardinal/poi/database.yaml](cardinal/poi/database.yaml) |
-| Storage class | `local-path` in [cardinal/poi/database.yaml](cardinal/poi/database.yaml) |
+| Storage class | `local-path` in [cardinal/poi/database.yaml](cardinal/poi/database.yaml) and [cardinal/trace-ingest/deployment.yaml](cardinal/trace-ingest/deployment.yaml) |
+| Trace reports' bucket | the `trace-ingest-storage` secret (see "Trace reports") |
 
 The data directory is a `hostPath` volume, which only suits a single node.
 On a cluster with more, replace it with a `local` volume whose node affinity
@@ -58,12 +61,12 @@ names the build node, or put the releases on shared storage.
 ## Images
 
 [.github/workflows/images.yml](../.github/workflows/images.yml) publishes
-`cardinal-poi-service`, `cardinal-airmail` and `cardinal-valinor` (from
-`valinor/Containerfile`) to the GitHub Container Registry of the repository's
-owner on pushes to `main` that change `poi_service/`, `airmail/` or
-`valinor/`, tagged `sha-<short commit>` and `main`. To
-deploy a build, set `newTag` in `k8s/local/kustomization.yaml` to its `sha-`
-tag and apply the overlay. `release.sh` uses the same images.
+`cardinal-poi-service`, `cardinal-airmail`, `cardinal-valinor` (from
+`valinor/Containerfile`) and `cardinal-trace-ingest` to the GitHub Container
+Registry of the repository's owner on pushes to `main` that change
+`poi_service/`, `airmail/`, `valinor/` or `trace_ingest/`, tagged
+`sha-<short commit>` and `main`. To deploy a build, set `newTag` in
+`k8s/local/kustomization.yaml` to its `sha-` tag and apply the overlay. `release.sh` uses the same images.
 
 ## Data releases
 
@@ -169,6 +172,43 @@ k8s/release.sh bootstrap-pois /var/lib/cardinal/planets/washington-latest.osm.pb
 Identifiers depend on the planet and replication URL, so changing either
 means a new database: delete the `pois` cluster (which deletes its volume),
 apply the overlay again, and bootstrap.
+
+## Trace reports
+
+`trace-ingest` stores the rows of the phones' trace reports in an S3-compatible bucket
+(Tigris, for Cardinal), pooled by week, for the nightly job that learns traffic priors
+(see [trace_ingest/README.md](../trace_ingest/README.md)). It is a kustomize component,
+[cardinal/trace-ingest](cardinal/trace-ingest/kustomization.yaml), which `k8s/cardinal`
+doesn't include, so an overlay runs it only if it adds it, with an image tag of its own
+(`release.sh init` doesn't pin this one):
+
+```yaml
+components:
+  - ../cardinal/trace-ingest
+images:
+  - name: ghcr.io/ellenhp/cardinal-trace-ingest
+    newTag: sha-<short commit>
+```
+
+Without it, Caddy still routes `/traces/*`, and answers 502. The bucket, its endpoint, and
+a key that may write under `trace-priors/rows/` come from a secret you create, without
+which the pod doesn't start:
+
+```sh
+kubectl -n cardinal create secret generic trace-ingest-storage \
+  --from-literal=endpoint=https://<s3 endpoint> \
+  --from-literal=bucket=<bucket> \
+  --from-literal=access-key-id=<key id> \
+  --from-literal=secret-access-key=<secret>
+```
+
+Accepted uploads wait in the `trace-ingest-spool` volume until they're written, so it must
+persist across restarts, and must not be backed up: the times of its files say when each
+upload arrived. Nothing records requests to `/traces/`: Caddy skips its access log for the
+path and passes on neither the client's address nor its user agent, and the service logs
+nothing per request. Keep it that way in front of Caddy too: if you replace the Tailscale
+ingress, turn off its access logging for the path, and leave the tailnet's network flow logs
+off for this node.
 
 ## Notes
 

@@ -279,7 +279,7 @@ pub(crate) fn match_limit(horizontal_accuracy: f64) -> f64 {
 }
 
 /// The distance between two points along the ground, in meters.
-fn meters_between(a_lat: f64, a_lng: f64, b_lat: f64, b_lng: f64) -> f64 {
+pub(crate) fn meters_between(a_lat: f64, a_lng: f64, b_lat: f64, b_lng: f64) -> f64 {
     const EARTH_RADIUS: f64 = 6_371_008.8;
     let (a_lat, b_lat) = (a_lat.to_radians(), b_lat.to_radians());
     let d_lat = b_lat - a_lat;

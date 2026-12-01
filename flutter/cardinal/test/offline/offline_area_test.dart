@@ -7,6 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:routing/routing.dart';
 
 void main() {
+  test('the routing release is its directory\'s name', () {
+    expect(
+      OfflineArea(routing: '/offline/routing/2026-11-11.1').routingRelease,
+      '2026-11-11.1',
+    );
+    expect(
+      OfflineArea(routing: '/offline/routing/2026-11-11/').routingRelease,
+      '2026-11-11',
+    );
+  });
+
   group('after downloads remove files', () {
     late List<_FakeRouter> opened;
     late OfflineArea area;

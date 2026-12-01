@@ -1,0 +1,15 @@
+---
+source: valinor-trace-report/src/storage.rs
+expression: describe(&speed_schema())
+---
+week: Utf8
+routing_release: Utf8
+tile: UInt32
+district: UInt8 (nullable)
+class: Utf8
+default_kph: UInt8
+hour_of_week: UInt8
+pace_bin: UInt8
+metres: UInt32
+seconds: UInt32
+metadata valinor_trace_report.schema_version = 1

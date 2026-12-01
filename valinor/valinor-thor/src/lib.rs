@@ -66,11 +66,13 @@ mod edge_walk_tests;
 #[cfg(test)]
 mod oracle_tests;
 #[cfg(test)]
+mod speed_profile_tests;
+#[cfg(test)]
 mod trace_oracle_tests;
 #[cfg(test)]
 mod trip_oracle_tests;
 
-pub use config::{ConfigError, HierarchyLimitsConfig, Retention, ThorConfig};
+pub use config::{ConfigError, HierarchyLimitsConfig, Retention, SharedSpeedProfile, ThorConfig};
 pub use error::ThorError;
 pub use path::{EdgeTrim, EdgeTrimming, Leg, PathEdge, Paths, Route};
 pub use route::{Thor, Workspace};

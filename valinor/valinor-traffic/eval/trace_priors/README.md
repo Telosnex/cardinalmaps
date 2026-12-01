@@ -64,6 +64,7 @@ Commands use `$UV` unquoted, so run them from bash or sh (zsh doesn't split it).
 | `district.py` | district against tile with all the data, shrinkage constant, and by district kilometres | `district.txt` |
 | `classes.py` | correlation of level and depth deviations between arterial classes, and between arterials and motorways, within tiles and districts | `classes.txt` |
 | `shape.py` | lack of fit of the shared shape against each unit's own 168-hour profile, period variants, and the shape swapped between cities | `shape.txt`, `shape_profiles.csv` |
+| `score_rust.py <even file> <odd file>` | scores the built job's priors files (`valinor-trace-priors`, run on one parity of weeks each) on the other weeks, as `learn.py` and `district.py` score; see that crate's README | `../trace-priors-rust/score_rust.txt` |
 
 ## Design notes
 

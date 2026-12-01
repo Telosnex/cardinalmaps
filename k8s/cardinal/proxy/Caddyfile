@@ -23,6 +23,16 @@
 	handle_path /routing/* {
 		reverse_proxy routing:80
 	}
+	# The phones' trace reports for traffic priors (trace_ingest). Nothing about these
+	# requests may be kept: no access log, even if one is turned on above, and neither the
+	# client's address nor its user agent is passed on.
+	handle_path /traces/* {
+		log_skip
+		reverse_proxy trace-ingest:80 {
+			header_up -X-Forwarded-For
+			header_up -User-Agent
+		}
+	}
 	handle {
 		respond 404
 	}

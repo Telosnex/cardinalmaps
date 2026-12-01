@@ -15,6 +15,11 @@ const geocoderUrl = String.fromEnvironment('CARDINAL_GEOCODER_URL');
 /// region is ready. Empty means offline search has no areas (no cities, no "in Seattle").
 const wofUrl = String.fromEnvironment('CARDINAL_WOF_URL');
 
+/// Where the traffic-priors ingest service is (`valinor/docs/traffic-priors-from-traces.md`):
+/// each measured driving session's totals go to `<url>/v1/trace-report`. Empty means
+/// nothing is measured. Offline mode is the only other thing that stops it.
+const traceReportUrl = String.fromEnvironment('CARDINAL_TRACE_REPORT_URL');
+
 /// Where offline releases are published: the bucket's `releases/` over HTTPS, holding
 /// `latest.json` (see `publish/README.md`). Empty means no downloads.
 const releasesUrl = String.fromEnvironment('CARDINAL_RELEASES_URL');

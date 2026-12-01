@@ -4,4 +4,5 @@ pub mod navigation;
 pub mod offline;
 pub mod router;
 pub mod storage;
+pub mod trace_report;
 pub mod transit;

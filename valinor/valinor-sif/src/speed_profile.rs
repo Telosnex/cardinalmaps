@@ -2,6 +2,11 @@
 //! that derives an edge's speed at a time from a small table loaded at start-up,
 //! where the edge's tile has no speed of its own for that time,
 //! and that can carry a region's own table of intersection control delays.
+//! From version 3, a file may also hold traffic priors by cell of the routing tile grid
+//! (see "Version 3: the grid"), which take precedence over regions where they apply.
+//! A [`SpeedProfilePointer`] is a small file naming a profile file beside it, so that a job
+//! can publish dated profiles and a server can reload the latest ([`SpeedProfileDocument`]
+//! reads either kind).
 //!
 //! A traffic model with no per-edge data ("priors only") says that every edge's running time
 //! is its default time (from OSM) times a factor that depends only on its road class and the
@@ -77,7 +82,7 @@
 //! [`crate::control_delay`]). A controlled transition is placed by its node, and takes, from
 //! the region that weighs the node most among those with a table, the delay
 //! `default + w · (region − default)`: the region's delay inside it, the compiled-in table's
-//! ([`CONTROL_DELAYS`](crate::control_delay::CONTROL_DELAYS)) outside every band, and a blend
+//! ([`CONTROL_DELAYS`]) outside every band, and a blend
 //! by the same weight as speeds across the taper, so a delay is continuous at the region's edge.
 //! Where no region with a table applies, and with no profile, costing charges the compiled-in
 //! table exactly as before. Both modes take their delays from the blended table, and
@@ -143,19 +148,97 @@
 //! interpolates speed between hours (see "Time of week"). Version 1 files are read with
 //! version 1's semantics.
 //!
-//! ## Intended extensions
+//! ## Version 3: the grid
 //!
-//! The format is meant to be the one sidecar for traffic priors, including finer-grained ones
-//! (per tile or district, see `docs/traffic-priors-from-traces.md`), without another breaking
-//! version. Two extensions have their place in version 2 and are not implemented yet:
+//! The format is the one sidecar for traffic priors, from bus data and from users' driving
+//! (`docs/traffic-priors-from-traces.md`). Version 3 adds two top-level keys: `published`, the
+//! date the file was made (required), and `grid`, priors by cell of the 0.25° routing tile
+//! grid. Its `regions` are version 2's, read with version 2's semantics, and may be left out or
+//! empty; a file has regions, a grid, or both.
 //!
-//! - an `area` whose `type` is a grid cell (a 0.25° tile, or a 4×4 sub-cell of one) rather
-//!   than a polygon, with interpolation between neighbouring cells standing in for the taper
-//!   (such an area would take no `taper_m`);
-//! - row values of another `kind`: a weekly curve shared by the region, with a level and
-//!   depths per row, beside today's `hourly` ratios.
+//! Version 2 left room for a grid as a new `type` of `area` and a new `kind` of row values.
+//! The grid is a section of its own instead: it holds thousands of cells, which need no name,
+//! taper, or list of kept rows each, and costing finds a cell by its key, not by testing
+//! polygons.
 //!
-//! Today both are refused as unknown tags.
+//! ```json
+//! "published": "2026-11-29",
+//! "grid": {
+//!   "curves": [{"region": 3074, "group": "arterial", "hours": [0.0, …168 values…]}, …],
+//!   "regions": [{"region": 3074, "class": "primary", "level": 1.1,
+//!                "depths": {"weekday_am": 0.4, "weekday_pm": 0.6, "weekend": 0.2}}, …],
+//!   "cells": [{"tile": 792230, "class": "primary", "level": 1.15, "depths": {…}},
+//!             {"tile": 792230, "district": 6, "class": "primary", "level": 1.3, "depths": {…}},
+//!             …],
+//!   "controls": [{"tile": 792230, "control": "signal", "movement": "left",
+//!                 "multipliers": {"weekday_am": 1.2, "weekday_pm": 1.4, "weekend": 0.9}}, …]
+//! }
+//! ```
+//!
+//! - Keys are `valinor_trace_report`'s, as the phone reports them: `tile` is a Valhalla level 2
+//!   tile ID, `district` one of its 4 × 4 districts (0 to 15, from the south-west; left out for
+//!   the whole tile), `region` a curve region (for now the Valhalla level 0 tile ID containing
+//!   the cell; see `valinor_trace_report::CurveRegion::of_tile`), `group` one of `motorway`,
+//!   `arterial`, and `local`, and `class` one of the eight road classes (not `motorway_ramp`).
+//!   Periods are `weekday_am` (Monday to Friday before 13:00), `weekday_pm`, and `weekend`.
+//! - A curve (`curves`) is a class group's weekly curve in a curve region: for each hour of
+//!   the week in local time, from Sunday 00:00 (as `seconds_of_week`), a value from 0 to 1
+//!   saying how congested the hour is compared with the worst hour of its period.
+//! - A level and depths are a class's values in a cell or a curve region. The time factor
+//!   (running time over default time) for hour `h` is
+//!   `level × (1 + depth for h's period × curve at h)` ([`Values::time_factor`]), the mean over
+//!   the hour. The level is from 1 (never faster than the default speed) to 10, each depth from
+//!   0 to [`MAX_DEPTH`], and `level × (1 + depth)` at most 10, so every time factor is in range.
+//! - `cells` holds tiles, and districts that differ from their tile; a district's class must
+//!   have its tile's values too. `regions` holds a curve region's values for a class, which its
+//!   cells without values of their own take. Every curve needs its region's values for each
+//!   class of its group, and every level and depths need their group's curve in their curve
+//!   region.
+//! - `controls` holds a tile's control-delay multipliers for a control (`signal`, `stop_sign`)
+//!   and movement (`straight`, `right`, `left`), one per period, in [`CONTROL_MULTIPLIER_RANGE`].
+//! - Lists may be in any order, but a key twice is an error, as are unknown keys and values out
+//!   of range. [`SpeedProfile::to_json`] writes every list in key order, so a grid always
+//!   writes the same file.
+//!
+//! ### How costing uses the grid
+//!
+//! The evaluation is the `grid_index` module's, from dense tables built when a profile is made.
+//!
+//! - **Which source.** An ordinary road's edge (its row is its class; motorway ramps never take
+//!   the grid) is placed by its start node, as for regions. The node takes the four district
+//!   centres around it (on the 1/16° grid), bilinearly. A centre in a curve region with the
+//!   curve of the edge's class group ([`Grid::covers`]) has the grid's values; one in a curve
+//!   region without it takes what applies at the node without the grid: a polygon region's
+//!   values, as in version 2, or else the default speed. So deep inside the curve regions the
+//!   grid covers, the grid alone applies and no polygon region does; more than half a district
+//!   outside them, polygon regions apply as before, and mainline's speeds outside those; and
+//!   across the line between, speed blends from one to the other without a jump. Like regions,
+//!   the grid only fills in the speeds an edge lacks in its tile.
+//! - **Which values.** At each centre, the finest cell with values of its own for the class:
+//!   the district, else its tile, else its curve region's. The file holds each cell's own
+//!   values, unblended; costing blends the centres' time factors at the requested time (not
+//!   their levels and depths), so a cell's border is never a step in speed.
+//! - **Speeds.** The predicted speed at a time is the default speed over the time factor. The
+//!   hourly factors are interpolated time-preserving, as version 2's are: linear between knots
+//!   at hour centres, whose mean over each hour is the hour's own factor, so a route doesn't
+//!   see a step on the hour and an hour's mean time is the file's. The knots are linear in the
+//!   hours' factors, so loading solves them once per curve and period, not per cell. A factor
+//!   is then held from 1 (never faster than the default speed) to 10: next to a sharp change
+//!   in a curve, knots overshoot, and where that would go below 1 the hour's mean time comes out
+//!   a little above its own. Free flow takes the level; constrained flow (and requests without
+//!   a time) the mean time factor of weekday hours from 07:00 to 19:00, mainline's daytime.
+//! - **Controls.** At a controlled node, the four tile centres around it (on the 1/4° grid,
+//!   since multipliers are per tile) are blended bilinearly too, for the same reason: no step
+//!   in delay at a tile's border. A tile with multipliers for the control and movement (a
+//!   U-turn as a left, as the delay table has it; in `straight_through` mode, the straight
+//!   movement's) gives the compiled-in table's delay
+//!   ([`CONTROL_DELAYS`]) for the time's slot and the
+//!   approach's group, times the multiplier for the time's period, at most
+//!   [`MAX_CONTROL_DELAY_S`]; without a time, times the mean of the two weekday multipliers.
+//!   A tile without them gives the delay that applies at the node without the grid (a polygon
+//!   region's table, or the compiled-in one). So where every tile around has multipliers, they
+//!   replace a polygon region's table: the nightly job fits them against the compiled-in table.
+//!   Per-approach control scales multiply the result, as they do any delay.
 //!
 //! # Performance
 //!
@@ -165,13 +248,24 @@
 //! node (a binary search of the tile's nodes) and its distance to the polygon (linear in the
 //! ring's vertices). Nothing allocates, and no tile is read. Control delays are looked up the
 //! same way, only at controlled nodes, and only when some region carries a table.
+//!
+//! A grid is checked as hash maps keyed by cell and class, curve region and group or class, and
+//! tile, control, and movement ([`Grid`]), and loading turns them into dense tables: a slot for
+//! each curve region with a curve or multipliers, holding its 256 tiles, each with its values
+//! by class (the curve region's where the tile has none) and, where it has them, its districts'
+//! and its multipliers. Per edge, the grid costs a test of the edge's tile (arithmetic and an
+//! array index; a rejection away from the grid's curve regions), then, after the start node, a
+//! few array indexes for each of four centres (one lookup where they share a tile), with no
+//! hashing. On the Andorra fixture's largest tile, `speed_profile_timings` gives about 8 ns per
+//! edge cost without a profile, 18 ns with a rectangular version 2 region, 26 to 30 ns with the
+//! grid, and 36 ns with a 256-sided version 2 region.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use enumset::EnumSet;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use valhalla_graphtile::graph_tile::predicted_speeds::{
     EdgeSpeeds, FlowSource, SECONDS_PER_WEEK, SelectedSpeed, select_speed_from,
@@ -179,15 +273,33 @@ use valhalla_graphtile::graph_tile::predicted_speeds::{
 use valhalla_graphtile::graph_tile::{DirectedEdge, GraphTile};
 use valhalla_graphtile::tile_hierarchy::STANDARD_LEVELS;
 use valhalla_graphtile::{GraphId, RoadClass, RoadUse};
+use valinor_trace_report::CalendarDate;
 
-use crate::control_delay::{ControlDelays, DelaySlot, SlotDelays};
+use crate::control_delay::{
+    self, CONTROL_DELAYS, ControlDelayMode, ControlDelays, ControlledMovement, DelaySlot,
+    SlotDelays,
+};
+use grid::RawGrid;
+pub use grid::{
+    CONTROL_MULTIPLIER_RANGE, ControlMultipliers, Curve, CurveProblem, Entry, Grid, GridBuilder,
+    GridProblem, MAX_DEPTH, PeriodValues, Values, ValuesProblem,
+};
+use grid_index::{GridFill, GridIndex};
+pub use pointer::{
+    DocumentError, MAX_POINTER_FILE_BYTES, POINTER_FORMAT, POINTER_VERSION, PointerError,
+    SpeedProfileDocument, SpeedProfilePointer,
+};
+
+mod grid;
+mod grid_index;
+mod pointer;
 
 /// The `format` every speed profile file names.
 pub const FORMAT: &str = "valinor_speed_profile";
-/// The version this build writes: the latest.
-pub const VERSION: u32 = 2;
+/// The latest version, the only one with a grid.
+pub const VERSION: u32 = 3;
 /// The versions this build reads.
-pub const SUPPORTED_VERSIONS: [u32; 2] = [1, 2];
+pub const SUPPORTED_VERSIONS: [u32; 3] = [1, 2, 3];
 
 /// Hours in a week.
 const HOURS_PER_WEEK: usize = 7 * 24;
@@ -322,11 +434,15 @@ impl Row {
 
     /// The row an edge takes speeds from, if any: its class for an ordinary road, motorway
     /// ramps for a motorway ramp, and none for anything else (whatever the file's version).
+    ///
+    /// The class rows are the edges phones report traffic for
+    /// ([`valinor_trace_report::reportable_class`]), so priors from users' driving apply to
+    /// the edges they were measured on.
     #[inline]
     #[must_use]
     pub fn of_edge(edge: &DirectedEdge) -> Option<Self> {
         let class = edge.classification();
-        if edge.is_road() {
+        if valinor_trace_report::reportable_class(edge).is_some() {
             Some(Self::Class(class))
         } else if class == RoadClass::Motorway && matches!(edge.road_use(), Ok(RoadUse::Ramp)) {
             Some(Self::MotorwayRamp)
@@ -353,11 +469,17 @@ pub enum SpeedProfileError {
     #[error("read the speed profile: its format is {0:?}, not {FORMAT:?}")]
     Format(String),
     /// The file is of a version this build doesn't read.
-    #[error("read the speed profile: version {0} isn't supported (only 1 and 2)")]
+    #[error("read the speed profile: version {0} isn't supported (only 1, 2, and 3)")]
     Version(u32),
-    /// The file has no regions.
+    /// A version 1 or 2 file has no regions.
     #[error("read the speed profile: it has no regions")]
     NoRegions,
+    /// A version 3 file has no regions and no grid.
+    #[error("read the speed profile: it has no regions and no grid")]
+    Empty,
+    /// The grid is invalid.
+    #[error("read the speed profile's grid: {0}")]
+    Grid(GridProblem),
     /// A region is invalid.
     #[error("read the speed profile's region {region:?}: {problem}")]
     Region {
@@ -412,8 +534,8 @@ struct RawHeader {
     version: u32,
 }
 
-/// The file, as written (see "File format" in the module documentation), with a row's values
-/// as `C` (which differs by version).
+/// A version 1 or 2 file, as written (see "File format" in the module documentation), with a
+/// row's values as `C` (which differs by version).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFile<C> {
@@ -422,29 +544,83 @@ struct RawFile<C> {
     #[expect(dead_code, reason = "checked from the header")]
     version: u32,
     #[serde(default)]
-    #[expect(dead_code, reason = "for people reading the file")]
     description: Option<String>,
     #[serde(default)]
-    #[expect(dead_code, reason = "for people reading the file")]
     source: Option<serde_json::Value>,
     regions: Vec<RawRegion<C>>,
 }
 
+/// A version 3 file, as written: version 2's regions (which may be none), a run date, and a
+/// grid.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFileV3 {
+    #[expect(dead_code, reason = "checked from the header")]
+    format: String,
+    #[expect(dead_code, reason = "checked from the header")]
+    version: u32,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    source: Option<serde_json::Value>,
+    published: CalendarDate,
+    #[serde(default)]
+    regions: Vec<RawRegion<RawTaggedClass>>,
+    #[serde(default)]
+    grid: Option<RawGrid>,
+}
+
+/// A file for writing: the fields of every version, those a version lacks left out.
+#[derive(Serialize)]
+struct WriteFile<'a, C> {
+    format: &'static str,
+    version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'a serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    published: Option<CalendarDate>,
+    // Version 1 and 2 files always have regions; a version 3 file may have none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    regions: Vec<RawRegion<C>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grid: Option<RawGrid>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRegion<C> {
     name: String,
     area: RawPolygon,
     taper_m: f64,
     classes: BTreeMap<String, C>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keep_default: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     control_delays: Option<RawControlDelays>,
 }
 
+impl<C> RawRegion<C> {
+    /// The region with each row's values mapped.
+    fn map_classes<D>(&self, f: impl Fn(&C) -> D) -> RawRegion<D> {
+        RawRegion {
+            name: self.name.clone(),
+            area: self.area.clone(),
+            taper_m: self.taper_m,
+            classes: self
+                .classes
+                .iter()
+                .map(|(k, v)| (k.clone(), f(v)))
+                .collect(),
+            keep_default: self.keep_default.clone(),
+            control_delays: self.control_delays.clone(),
+        }
+    }
+}
+
 /// A `GeoJSON` `Polygon` geometry.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawPolygon {
     #[serde(rename = "type")]
@@ -453,7 +629,7 @@ struct RawPolygon {
 }
 
 /// A row's time factors.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawClass {
     weekday: [f64; 24],
@@ -463,8 +639,8 @@ struct RawClass {
     free_flow: f64,
 }
 
-/// A version 2 row's values, tagged by how they are expressed.
-#[derive(Deserialize)]
+/// A version 2 or 3 row's values, tagged by how they are expressed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum RawTaggedClass {
     /// Time factors per hour (as version 1's rows).
@@ -491,7 +667,7 @@ impl RawRow for RawTaggedClass {
 }
 
 /// One slot's control delays, by the fit's group names, in seconds.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawSlotDelays {
     signal_major_xminor_straight: f64,
@@ -531,7 +707,7 @@ impl RawSlotDelays {
 }
 
 /// A region's control delays, by slot.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawControlDelays {
     night: RawSlotDelays,
@@ -619,18 +795,12 @@ const KNOT_SWEEPS: usize = 200;
 /// Projected gradient steps [`time_preserving_knots`] takes where knots go out of range.
 const KNOT_LEAST_SQUARES_STEPS: usize = 60;
 
-/// Knots (time factors at hour centres, linear between them around the week) whose mean over
-/// every hour is the hour's own time factor in `hours` (from Sunday 00:00).
+/// The exact solution of [`time_preserving_knots`]' cyclic system, unbounded: knots whose mean
+/// over every hour is `hours`' (non-negative values, from Sunday 00:00).
 ///
-/// Over hour `h`, linear interpolation between centres has mean `(k[h-1] + 6 k[h] + k[h+1]) / 8`,
-/// so the knots solve that cyclic system, which is strictly diagonally dominant. Next to a
-/// sharp change they overshoot, alternating; a knot is held within [`KNOT_RANGE`] of the
-/// hours' range (as the writer holds its knots), and where that binds, the knots are the
-/// nearest in the hours' mean time within the range (least squares, by projected gradient), so
-/// an hour next to a very sharp change can lose some exactness. Unlike the writer, the week
-/// wraps: Saturday 23:00 is Sunday 00:00's neighbour.
-#[must_use]
-pub fn time_preserving_knots(hours: &[f64; HOURS_PER_WEEK]) -> [f64; HOURS_PER_WEEK] {
+/// The knots are linear in `hours`, which is what lets a version 3 grid solve once per curve
+/// and period rather than once per cell (see `grid_index`).
+fn cyclic_knots(hours: &[f64; HOURS_PER_WEEK]) -> [f64; HOURS_PER_WEEK] {
     let n = HOURS_PER_WEEK;
     let prev = |h: usize| (h + n - 1) % n;
     let next = |h: usize| (h + 1) % n;
@@ -646,6 +816,25 @@ pub fn time_preserving_knots(hours: &[f64; HOURS_PER_WEEK]) -> [f64; HOURS_PER_W
             break;
         }
     }
+    k
+}
+
+/// Knots (time factors at hour centres, linear between them around the week) whose mean over
+/// every hour is the hour's own time factor in `hours` (from Sunday 00:00).
+///
+/// Over hour `h`, linear interpolation between centres has mean `(k[h-1] + 6 k[h] + k[h+1]) / 8`,
+/// so the knots solve that cyclic system, which is strictly diagonally dominant. Next to a
+/// sharp change they overshoot, alternating; a knot is held within [`KNOT_RANGE`] of the
+/// hours' range (as the writer holds its knots), and where that binds, the knots are the
+/// nearest in the hours' mean time within the range (least squares, by projected gradient), so
+/// an hour next to a very sharp change can lose some exactness. Unlike the writer, the week
+/// wraps: Saturday 23:00 is Sunday 00:00's neighbour.
+#[must_use]
+pub fn time_preserving_knots(hours: &[f64; HOURS_PER_WEEK]) -> [f64; HOURS_PER_WEEK] {
+    let n = HOURS_PER_WEEK;
+    let prev = |h: usize| (h + n - 1) % n;
+    let next = |h: usize| (h + 1) % n;
+    let k = cyclic_knots(hours);
     let lo = hours.iter().copied().fold(f64::INFINITY, f64::min) / KNOT_RANGE;
     let hi = hours.iter().copied().fold(0.0, f64::max) * KNOT_RANGE;
     if k.iter().all(|x| (lo..=hi).contains(x)) {
@@ -848,6 +1037,9 @@ struct Region {
     classes: [Option<ClassTable>; ROW_COUNT],
     /// The region's control delays; `None` leaves the compiled-in table.
     control_delays: Option<ControlDelays>,
+    /// The region as the file had it, for writing it back exactly (the tables above are
+    /// derived from it, and can't be turned back).
+    raw: RawRegion<RawClass>,
 }
 
 impl Region {
@@ -895,6 +1087,7 @@ impl Region {
             taper_m: raw.taper_m,
             classes,
             control_delays,
+            raw: raw.map_classes(|c| c.hourly().clone()),
         })
     }
 
@@ -925,6 +1118,16 @@ impl Region {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpeedProfile {
     version: u32,
+    /// The file's `description`, for people.
+    description: Option<String>,
+    /// The file's `source`, for people.
+    source: Option<serde_json::Value>,
+    /// The date the file was made (version 3).
+    published: Option<CalendarDate>,
+    /// The grid (version 3), parsed and checked, as the file has it.
+    grid: Option<Grid>,
+    /// The grid as costing evaluates it (made from `grid`).
+    grid_index: Option<GridIndex>,
     regions: Vec<Region>,
     /// Whether any region profiles each row, so most other edges are passed over at once.
     profiled: [bool; ROW_COUNT],
@@ -934,17 +1137,68 @@ pub struct SpeedProfile {
     tiles: Vec<GraphId>,
 }
 
-/// A row's table and how much of it an edge takes.
+/// A region's row table, and how much of it a point takes.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Fill<'a> {
+struct RegionFill<'a> {
     table: &'a ClassTable,
     weight: f32,
 }
 
-impl Fill<'_> {
+impl RegionFill<'_> {
+    /// A ratio of the table's, blended by the point's weight.
     #[inline]
     fn blend(self, ratio: f32) -> f32 {
         1.0 + self.weight * (ratio - 1.0)
+    }
+}
+
+/// Where an edge takes the speeds it lacks from: a region, or the grid, with the region (if
+/// any) that its district centres without the grid's values take.
+#[derive(Clone, Copy, Debug)]
+enum Fill<'a> {
+    Region(RegionFill<'a>),
+    Grid {
+        grid: GridFill<'a>,
+        without: Option<RegionFill<'a>>,
+    },
+}
+
+impl Fill<'_> {
+    /// The speed ratio (speed over default speed) at a local time of week.
+    #[inline]
+    fn ratio_at(&self, seconds_of_week: u32) -> f32 {
+        match self {
+            Self::Region(r) => r.blend(r.table.ratio_at(seconds_of_week)),
+            Self::Grid { grid, without } => {
+                1.0 / grid.factor_at(seconds_of_week, || {
+                    without.map_or(1.0, |r| 1.0 / r.blend(r.table.ratio_at(seconds_of_week)))
+                })
+            }
+        }
+    }
+
+    /// The speed ratio for constrained flow (and requests without a time).
+    #[inline]
+    fn untimed_ratio(&self) -> f32 {
+        match self {
+            Self::Region(r) => r.blend(r.table.untimed),
+            Self::Grid { grid, without } => {
+                1.0 / grid
+                    .untimed_factor(|| without.map_or(1.0, |r| 1.0 / r.blend(r.table.untimed)))
+            }
+        }
+    }
+
+    /// The speed ratio for free flow.
+    #[inline]
+    fn free_flow_ratio(&self) -> f32 {
+        match self {
+            Self::Region(r) => r.blend(r.table.free_flow),
+            Self::Grid { grid, without } => {
+                1.0 / grid
+                    .free_flow_factor(|| without.map_or(1.0, |r| 1.0 / r.blend(r.table.free_flow)))
+            }
+        }
     }
 }
 
@@ -960,17 +1214,12 @@ fn round_kph(kph: f32) -> u32 {
     rounded
 }
 
-/// Parses a file's regions with a version's row values.
+/// Checks a file's regions.
 fn regions_of<C: RawRow>(
-    json: serde_json::Value,
+    raw: &[RawRegion<C>],
     version: u32,
 ) -> Result<Vec<Region>, SpeedProfileError> {
-    let raw: RawFile<C> = serde_json::from_value(json)?;
-    if raw.regions.is_empty() {
-        return Err(SpeedProfileError::NoRegions);
-    }
-    raw.regions
-        .iter()
+    raw.iter()
         .map(|r| {
             Region::new(r, version).map_err(|problem| SpeedProfileError::Region {
                 region: r.name.clone(),
@@ -978,6 +1227,52 @@ fn regions_of<C: RawRow>(
             })
         })
         .collect()
+}
+
+/// What a file holds besides its version, checked.
+struct Contents {
+    description: Option<String>,
+    source: Option<serde_json::Value>,
+    published: Option<CalendarDate>,
+    regions: Vec<Region>,
+    grid: Option<Grid>,
+}
+
+/// Reads a version 1 or 2 file, with that version's row values.
+fn contents_v1_v2<C: RawRow>(
+    json: serde_json::Value,
+    version: u32,
+) -> Result<Contents, SpeedProfileError> {
+    let raw: RawFile<C> = serde_json::from_value(json)?;
+    if raw.regions.is_empty() {
+        return Err(SpeedProfileError::NoRegions);
+    }
+    Ok(Contents {
+        regions: regions_of(&raw.regions, version)?,
+        description: raw.description,
+        source: raw.source,
+        published: None,
+        grid: None,
+    })
+}
+
+/// Reads a version 3 file.
+fn contents_v3(json: serde_json::Value) -> Result<Contents, SpeedProfileError> {
+    let raw: RawFileV3 = serde_json::from_value(json)?;
+    if raw.regions.is_empty() && raw.grid.is_none() {
+        return Err(SpeedProfileError::Empty);
+    }
+    Ok(Contents {
+        regions: regions_of(&raw.regions, 3)?,
+        grid: raw
+            .grid
+            .map(Grid::from_raw)
+            .transpose()
+            .map_err(SpeedProfileError::Grid)?,
+        description: raw.description,
+        source: raw.source,
+        published: Some(raw.published),
+    })
 }
 
 impl SpeedProfile {
@@ -992,11 +1287,44 @@ impl SpeedProfile {
         if header.format != FORMAT {
             return Err(SpeedProfileError::Format(header.format));
         }
-        let regions = match header.version {
-            1 => regions_of::<RawClass>(value, 1)?,
-            2 => regions_of::<RawTaggedClass>(value, 2)?,
+        let contents = match header.version {
+            1 => contents_v1_v2::<RawClass>(value, 1)?,
+            2 => contents_v1_v2::<RawTaggedClass>(value, 2)?,
+            3 => contents_v3(value)?,
             v => return Err(SpeedProfileError::Version(v)),
         };
+        Ok(Self::from_contents(header.version, contents))
+    }
+
+    /// A version 3 profile of a grid alone, as the nightly job makes one.
+    #[must_use]
+    pub fn from_grid(
+        published: CalendarDate,
+        description: Option<String>,
+        source: Option<serde_json::Value>,
+        grid: Grid,
+    ) -> Self {
+        Self::from_contents(
+            3,
+            Contents {
+                description,
+                source,
+                published: Some(published),
+                regions: Vec::new(),
+                grid: Some(grid),
+            },
+        )
+    }
+
+    /// The profile of a version's checked contents.
+    fn from_contents(version: u32, contents: Contents) -> Self {
+        let Contents {
+            description,
+            source,
+            published,
+            regions,
+            grid,
+        } = contents;
         let mut profiled = [false; ROW_COUNT];
         let mut tiles = Vec::new();
         for region in &regions {
@@ -1010,13 +1338,104 @@ impl SpeedProfile {
         }
         tiles.sort_unstable();
         tiles.dedup();
-        Ok(Self {
-            version: header.version,
+        Self {
+            version,
+            description,
+            source,
+            published,
+            grid_index: grid.as_ref().map(GridIndex::new),
+            grid,
             any_control_delays: regions.iter().any(|r| r.control_delays.is_some()),
             regions,
             profiled,
             tiles,
-        })
+        }
+    }
+
+    /// The profile as JSON of its own version, which reads back as the same profile
+    /// (regions as the file had them, and the grid in key order).
+    ///
+    /// Numbers are written exactly (the shortest decimal for each `f64`), but `serde_json`
+    /// is sure to read back exactly only short decimals (up to 15 significant digits, of the
+    /// magnitudes a profile holds): without its
+    /// `float_roundtrip` feature, which this workspace leaves off (it halves the speed of every
+    /// float parsed), a longer one may come back an ulp away. So writers round their values,
+    /// to 6 decimals say, which costs nothing a speed can show.
+    ///
+    /// # Errors
+    ///
+    /// Only if `serde_json` fails to write, which it doesn't for a checked profile.
+    pub fn to_json(&self) -> Result<String, SpeedProfileError> {
+        self.write(false)
+    }
+
+    /// [`SpeedProfile::to_json`], indented for people.
+    ///
+    /// # Errors
+    ///
+    /// As [`SpeedProfile::to_json`].
+    pub fn to_json_pretty(&self) -> Result<String, SpeedProfileError> {
+        self.write(true)
+    }
+
+    fn write(&self, pretty: bool) -> Result<String, SpeedProfileError> {
+        let raw = self.regions.iter().map(|r| &r.raw);
+        let json = if self.version == 1 {
+            // Version 1's rows are untagged.
+            self.write_with(raw.cloned().collect(), pretty)
+        } else {
+            let tagged = raw
+                .map(|r| r.map_classes(|c| RawTaggedClass::Hourly(c.clone())))
+                .collect();
+            self.write_with(tagged, pretty)
+        };
+        Ok(json?)
+    }
+
+    fn write_with<C: Serialize>(
+        &self,
+        regions: Vec<RawRegion<C>>,
+        pretty: bool,
+    ) -> serde_json::Result<String> {
+        let file = WriteFile {
+            format: FORMAT,
+            version: self.version,
+            description: self.description.as_deref(),
+            source: self.source.as_ref(),
+            published: self.published,
+            regions,
+            grid: self.grid.as_ref().map(Grid::to_raw),
+        };
+        if pretty {
+            serde_json::to_string_pretty(&file)
+        } else {
+            serde_json::to_string(&file)
+        }
+    }
+
+    /// The file's description, for people.
+    #[must_use]
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// The file's source, for people.
+    #[must_use]
+    pub const fn source(&self) -> Option<&serde_json::Value> {
+        self.source.as_ref()
+    }
+
+    /// The date the file was made (version 3 files have one).
+    #[must_use]
+    pub const fn published(&self) -> Option<CalendarDate> {
+        self.published
+    }
+
+    /// The file's grid (version 3), checked, as the file has it (see "Version 3: the grid" in
+    /// the module documentation for how costing uses it).
+    #[must_use]
+    pub const fn grid(&self) -> Option<&Grid> {
+        self.grid.as_ref()
     }
 
     /// Reads a profile from a file.
@@ -1077,8 +1496,50 @@ impl SpeedProfile {
         best
     }
 
+    /// What a row takes at a point, by the order of precedence (see "How costing uses the
+    /// grid" in the module documentation): the grid where it covers the class there (never for
+    /// motorway ramps), else the region that weighs the point most, else nothing.
+    fn fill_at(&self, row: Row, lon: f64, lat: f64) -> Option<Fill<'_>> {
+        let grid = match (row, &self.grid_index) {
+            (Row::Class(class), Some(grid)) => grid.fill(class.into(), lon, lat),
+            _ => None,
+        };
+        self.fill_with(grid, row, true, lon, lat)
+    }
+
+    /// The fill of a row at a point, given what the grid gives it there (if anything) and
+    /// whether a region may apply.
+    #[inline]
+    fn fill_with<'a>(
+        &'a self,
+        grid: Option<GridFill<'a>>,
+        row: Row,
+        regions: bool,
+        lon: f64,
+        lat: f64,
+    ) -> Option<Fill<'a>> {
+        let region = || {
+            self.region_at(row.index(), lon, lat)
+                .map(|(table, weight)| RegionFill { table, weight })
+        };
+        match grid {
+            // Deep in the grid's curve regions, regions don't apply at all, and aren't looked
+            // for; near their edges, centres outside take what applies there.
+            Some(grid) => Some(Fill::Grid {
+                grid,
+                without: if regions && grid.is_partial() {
+                    region()
+                } else {
+                    None
+                },
+            }),
+            None if regions => region().map(Fill::Region),
+            None => None,
+        }
+    }
+
     /// The speed ratio (speed over default speed) the profile gives a row at a point,
-    /// at a local time of week or, without one, for constrained flow; 1 where no region applies.
+    /// at a local time of week or, without one, for constrained flow; 1 where nothing applies.
     ///
     /// For tools that check or plot a profile; costing picks speeds per edge, from its start
     /// node, with mainline's rules.
@@ -1090,33 +1551,39 @@ impl SpeedProfile {
         lat: f64,
         seconds_of_week: Option<u32>,
     ) -> f32 {
-        self.region_at(row.into().index(), lon, lat)
-            .map_or(1.0, |(table, weight)| {
-                let fill = Fill { table, weight };
-                fill.blend(seconds_of_week.map_or(table.untimed, |s| table.ratio_at(s)))
-            })
+        self.fill_at(row.into(), lon, lat).map_or(1.0, |fill| {
+            seconds_of_week.map_or_else(|| fill.untimed_ratio(), |s| fill.ratio_at(s))
+        })
     }
 
     /// How much of a region's ratios a row takes at a point: 1 inside a region that profiles
-    /// it, less across its taper, and 0 where none applies.
+    /// it, less across its taper, and 0 where none applies. Regions only: where the grid
+    /// applies ([`SpeedProfile::grid_applies`]), it takes precedence whatever this says.
     #[must_use]
     pub fn weight(&self, row: impl Into<Row>, lon: f64, lat: f64) -> f32 {
         self.region_at(row.into().index(), lon, lat)
             .map_or(0.0, |(_, w)| w)
     }
 
-    /// The free flow speed ratio the profile gives a row at a point; 1 where none applies.
+    /// Whether the grid gives a row speeds at a point, alone or, near the edges of the curve
+    /// regions it covers, blended with what applies without it (see "How costing uses the
+    /// grid" in the module documentation).
+    #[must_use]
+    pub fn grid_applies(&self, row: impl Into<Row>, lon: f64, lat: f64) -> bool {
+        matches!(self.fill_at(row.into(), lon, lat), Some(Fill::Grid { .. }))
+    }
+
+    /// The free flow speed ratio the profile gives a row at a point; 1 where nothing applies.
     #[must_use]
     pub fn free_flow_ratio(&self, row: impl Into<Row>, lon: f64, lat: f64) -> f32 {
-        self.region_at(row.into().index(), lon, lat)
-            .map_or(1.0, |(table, weight)| {
-                Fill { table, weight }.blend(table.free_flow)
-            })
+        self.fill_at(row.into(), lon, lat)
+            .map_or(1.0, |fill| fill.free_flow_ratio())
     }
 
     /// The control delays a region gives a node at a point, with the weight it takes them at
     /// (see "Control delays" in the module documentation), or `None` where no region with a
-    /// table applies (and the compiled-in table does).
+    /// table applies (and the compiled-in table does). Regions only: the grid's multipliers
+    /// are [`SpeedProfile::control_delay`]'s.
     #[must_use]
     pub fn control_delays(&self, lon: f64, lat: f64) -> Option<(&ControlDelays, f32)> {
         if !self.any_control_delays {
@@ -1146,7 +1613,7 @@ impl SpeedProfile {
     /// A flag test where no region has a table; otherwise a binary search of a short list,
     /// then, near a region, a point-in-polygon test.
     #[inline]
-    pub(crate) fn control_delays_in_tile(
+    fn control_delays_in_tile(
         &self,
         tile: GraphId,
         lon: f64,
@@ -1158,23 +1625,89 @@ impl SpeedProfile {
         self.control_delays(lon, lat)
     }
 
-    /// The table an edge takes speeds from, if any (see the module documentation).
+    /// Whether the profile can change a control delay anywhere, so that costing must place
+    /// controlled nodes: some region carries a table, or the grid has multipliers.
     #[inline]
-    pub(crate) fn fill<T: GraphTile>(
+    #[must_use]
+    pub(crate) fn places_controls(&self) -> bool {
+        self.any_control_delays
+            || self
+                .grid_index
+                .as_ref()
+                .is_some_and(GridIndex::has_controls)
+    }
+
+    /// The delay `mode` charges a controlled movement at a node, in a slot (see "Control
+    /// delays" and "How costing uses the grid" in the module documentation): the compiled-in
+    /// table's, or a region's where one has a table at the node (blended across its taper),
+    /// and where the grid has multipliers for the node's tiles, the compiled-in table's times
+    /// the tile's multiplier, blended over tile centres with what applies without them.
+    ///
+    /// `at` is the node's tile (any ID in it) and position; `None` gives the compiled-in
+    /// table's delay. Control scales are the caller's to apply.
+    ///
+    /// # Performance
+    ///
+    /// As [`SpeedProfile::control_delays`] near a region with a table (a binary search of a
+    /// short list rules out the rest), then, where the grid has multipliers, a few array
+    /// indexes for each of four tiles.
+    #[inline]
+    #[must_use]
+    pub fn control_delay(
         &self,
-        tile: &T,
-        edge: &DirectedEdge,
-        edge_id: GraphId,
-    ) -> Option<Fill<'_>> {
-        let row = Row::of_edge(edge)?.index();
-        if !self.profiled[row]
-            || edge.speed() == 0
-            || self.tiles.binary_search(&edge_id.tile_base_id()).is_err()
-        {
-            return None;
-        }
-        // Edges are stored by start node, in node order, so the start node is the last node
-        // whose first edge is at or before this one.
+        at: Option<(GraphId, (f64, f64))>,
+        mode: ControlDelayMode,
+        slot: DelaySlot,
+        m: ControlledMovement,
+        seconds_of_week: Option<u32>,
+    ) -> f32 {
+        let default = mode.delay(&CONTROL_DELAYS, slot, m);
+        let Some((tile, (lon, lat))) = at else {
+            return default;
+        };
+        let fallback = match self.control_delays_in_tile(tile, lon, lat) {
+            None => default,
+            Some((table, w)) if w >= 1.0 => mode.delay(table, slot, m),
+            // Across the taper, blended by the weight speeds take there, so continuous.
+            Some((table, w)) => default + w * (mode.delay(table, slot, m) - default),
+        };
+        let Some(grid) = self.grid_index.as_ref().filter(|g| g.has_controls()) else {
+            return fallback;
+        };
+        let control = match m.control {
+            control_delay::Control::Signal => valinor_trace_report::Control::Signal,
+            control_delay::Control::StopSign => valinor_trace_report::Control::StopSign,
+        };
+        // The multiplier of the movement whose delay the mode charges: straight through for
+        // every movement in `straight_through`, and a U-turn as a left, as the table has it.
+        let movement = match (mode, m.movement) {
+            (ControlDelayMode::StraightThrough, _) | (_, control_delay::Movement::Straight) => {
+                valinor_trace_report::Movement::Straight
+            }
+            (_, control_delay::Movement::Right) => valinor_trace_report::Movement::Right,
+            (_, control_delay::Movement::Left | control_delay::Movement::Reverse) => {
+                valinor_trace_report::Movement::Left
+            }
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "300 s, exactly")]
+        let max = MAX_CONTROL_DELAY_S as f32;
+        grid.control_delay(
+            lon,
+            lat,
+            control,
+            movement,
+            seconds_of_week,
+            default,
+            max,
+            fallback,
+        )
+    }
+
+    /// An edge's start node's position, from the edge's tile: edges are stored by start node,
+    /// in node order, so the start node is the last node whose first edge is at or before this
+    /// one.
+    #[inline]
+    fn start_node_position<T: GraphTile>(tile: &T, edge_id: GraphId) -> Option<(f64, f64)> {
         let index = u32::try_from(edge_id.feature_index()).ok()?;
         let nodes = tile.nodes();
         let node = nodes
@@ -1185,8 +1718,40 @@ impl SpeedProfile {
             )
             .filter(|n| index < n.edge_index() + u32::from(n.edge_count()))?;
         let at = node.coordinate_f64(tile.header().sw_corner());
-        let (table, weight) = self.region_at(row, at.x, at.y)?;
-        Some(Fill { table, weight })
+        Some((at.x, at.y))
+    }
+
+    /// Where an edge takes the speeds it lacks from, if anywhere (see the module
+    /// documentation).
+    #[inline]
+    fn fill<T: GraphTile>(
+        &self,
+        tile: &T,
+        edge: &DirectedEdge,
+        edge_id: GraphId,
+    ) -> Option<Fill<'_>> {
+        let row = Row::of_edge(edge)?;
+        if edge.speed() == 0 {
+            return None;
+        }
+        // Tests on the tile first, so that edges away from everything the profile holds are
+        // passed over without finding their start node.
+        let grid = match (row, &self.grid_index) {
+            (Row::Class(class), Some(grid)) => {
+                let class = class.into();
+                grid.may_cover(edge_id.tile_base_id(), class)
+                    .then_some((grid, class))
+            }
+            _ => None,
+        };
+        let regions =
+            self.profiled[row.index()] && self.tiles.binary_search(&edge_id.tile_base_id()).is_ok();
+        if grid.is_none() && !regions {
+            return None;
+        }
+        let (lon, lat) = Self::start_node_position(tile, edge_id)?;
+        let grid = grid.and_then(|(grid, class)| grid.fill(class, lon, lat));
+        self.fill_with(grid, row, regions, lon, lat)
     }
 
     /// Picks an edge's speed as mainline's `GetSpeed` does (with no live traffic, and not for
@@ -1202,8 +1767,8 @@ impl SpeedProfile {
     ///
     /// See the module documentation: no allocation and no tile reads.
     #[inline]
-    pub(crate) fn select_speed<T: GraphTile, E>(
-        &self,
+    pub(crate) fn select_speed<'p, T: GraphTile, E>(
+        &'p self,
         tile: &T,
         edge: &DirectedEdge,
         edge_id: GraphId,
@@ -1214,17 +1779,17 @@ impl SpeedProfile {
         let own_predicted = edge.has_predicted_speed();
         let fill = self.fill(tile, edge, edge_id);
         let base = f32::from(edge.speed());
-        let filled = |own: u8, ratio: fn(&ClassTable) -> f32| match fill {
-            Some(f) if own == 0 => round_kph(base * f.blend(ratio(f.table))),
+        let filled = |own: u8, ratio: fn(&Fill<'p>) -> f32| match &fill {
+            Some(f) if own == 0 => round_kph(base * ratio(f)),
             _ => u32::from(own),
         };
         let speeds = EdgeSpeeds {
             predicted: (own_predicted || fill.is_some()).then_some(move |seconds| match fill {
-                Some(f) if !own_predicted => Ok(base * f.blend(f.table.ratio_at(seconds))),
+                Some(f) if !own_predicted => Ok(base * f.ratio_at(seconds)),
                 _ => predicted_speed(seconds),
             }),
-            constrained_flow_kph: filled(edge.constrained_flow_speed(), |t| t.untimed),
-            free_flow_kph: filled(edge.free_flow_speed(), |t| t.free_flow),
+            constrained_flow_kph: filled(edge.constrained_flow_speed(), Fill::untimed_ratio),
+            free_flow_kph: filled(edge.free_flow_speed(), Fill::free_flow_ratio),
             default_kph: u32::from(edge.speed()),
         };
         select_speed_from(speeds, flow_mask, seconds_of_week.map(u64::from))
@@ -1342,8 +1907,8 @@ mod tests {
         v["format"] = json!("something_else");
         assert!(matches!(parse(&v), Err(SpeedProfileError::Format(f)) if f == "something_else"));
         let mut v = good.clone();
-        v["version"] = json!(3);
-        assert!(matches!(parse(&v), Err(SpeedProfileError::Version(3))));
+        v["version"] = json!(4);
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Version(4))));
         let mut v = good.clone();
         v["regions"] = json!([]);
         assert!(matches!(parse(&v), Err(SpeedProfileError::NoRegions)));
@@ -1776,7 +2341,7 @@ mod tests {
 
     #[test]
     fn version_2_areas_are_tagged() {
-        // A grid cell is an intended extension, refused until it is implemented.
+        // A grid cell is not an area: version 3 keeps cells in a grid section of their own.
         let cell = json!({"type": "Cell", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]});
         let v = file2(cell, 0.0, json!({"primary": flat2(1.0)}));
         assert!(matches!(region_problem(&v), RegionProblem::Area(_)));
@@ -1979,5 +2544,517 @@ mod tests {
             p.regions_with_control_delays().collect::<Vec<_>>(),
             ["outer"]
         );
+    }
+
+    fn published() -> CalendarDate {
+        "2026-11-29".parse().expect("a date")
+    }
+
+    /// The grid example as a version 3 profile.
+    fn grid_profile() -> SpeedProfile {
+        SpeedProfile::from_grid(
+            published(),
+            Some("trace priors, example".to_owned()),
+            Some(json!({"job": "nightly", "weeks": ["2026-W47", "2026-W48"]})),
+            grid::tests::example().build().expect("valid"),
+        )
+    }
+
+    /// Reads back what a profile writes, and checks it is the same profile, written the same.
+    fn round_trip(p: &SpeedProfile) {
+        let json = p.to_json().expect("writes");
+        let back = SpeedProfile::from_json(&json).expect("reads back");
+        assert_eq!(&back, p);
+        assert_eq!(back.to_json().expect("writes"), json);
+        let pretty = p.to_json_pretty().expect("writes");
+        assert_eq!(&SpeedProfile::from_json(&pretty).expect("reads back"), p);
+    }
+
+    #[test]
+    fn version_3_files_hold_a_grid() {
+        let p = grid_profile();
+        insta::assert_snapshot!(p.to_json_pretty().expect("writes"));
+        round_trip(&p);
+        assert_eq!(p.version(), 3);
+        assert_eq!(p.published(), Some(published()));
+        assert_eq!(p.description(), Some("trace priors, example"));
+        assert!(p.source().is_some());
+        let (tile, district, region) = grid::tests::seattle();
+        let g = p.grid().expect("a grid");
+        assert!(g.covers(region, valinor_trace_report::ClassGroup::Arterial));
+        assert!(
+            g.cell_values(district, valinor_trace_report::RoadClass::Primary)
+                .is_some()
+        );
+        assert!(
+            g.cell_values(
+                valinor_trace_report::Cell::Tile(tile),
+                valinor_trace_report::RoadClass::Primary
+            )
+            .is_some()
+        );
+        // No regions, but the grid applies where it has curves, and its multipliers place
+        // controls.
+        assert_eq!(p.region_names().count(), 0);
+        assert!(!p.has_control_delays());
+        assert!(p.places_controls());
+        assert!(p.tiles.is_empty());
+        assert!(p.profiled.iter().all(|p| !p));
+        let (lon, lat) = district.centre();
+        assert!(p.grid_applies(RoadClass::Primary, lon, lat));
+        assert!(!p.grid_applies(RoadClass::Residential, lon, lat));
+        assert!(!p.grid_applies(Row::MotorwayRamp, lon, lat));
+        // Free flow at the district's centre is its level; at 17:00 on a Tuesday, the peak of
+        // the afternoon, slower still.
+        assert!(close(
+            p.free_flow_ratio(RoadClass::Primary, lon, lat),
+            1.0 / 1.3
+        ));
+        assert!(p.ratio(RoadClass::Primary, lon, lat, Some(at(2, 17, 0))) < 1.0 / 1.3);
+        assert!(close(p.ratio(RoadClass::Residential, lon, lat, None), 1.0));
+    }
+
+    /// The grid example, with a version 2 region over the whole of its curve region and more,
+    /// profiling primary roads, residential roads, and motorway ramps, and carrying control
+    /// delays of its own.
+    fn grid_and_region() -> (SpeedProfile, SpeedProfile, SpeedProfile) {
+        let (_, _, region) = grid::tests::seattle();
+        let b = region.bounds();
+        let mut classes = json!({
+            "primary": flat2(1.6),
+            "residential": flat2(1.4),
+            "motorway_ramp": flat2(1.5),
+        });
+        for c in classes.as_object_mut().expect("object").values_mut() {
+            c["kind"] = json!("hourly");
+        }
+        let kept: Vec<&str> = Row::ALL
+            .iter()
+            .map(|r| r.name())
+            .filter(|n| !["primary", "residential", "motorway_ramp"].contains(n))
+            .collect();
+        let delays = control_delays_json(&CONTROL_DELAYS, 5.0);
+        let v2 = json!({
+            "format": FORMAT,
+            "version": 2,
+            "regions": [{
+                "name": "wide",
+                "area": rect(b.west - 6.0, b.south - 6.0, b.east + 6.0, b.north + 6.0),
+                "taper_m": 0,
+                "classes": classes,
+                "keep_default": kept,
+                "control_delays": delays,
+            }],
+        });
+        let mut v3: Value =
+            serde_json::from_str(&grid_profile().to_json().expect("writes")).expect("json");
+        v3["regions"] = v2["regions"].clone();
+        (
+            parse(&v3).expect("valid"),
+            grid_profile(),
+            parse(&v2).expect("valid"),
+        )
+    }
+
+    #[test]
+    #[expect(clippy::float_cmp, reason = "the same ratio, from the same values")]
+    fn the_grid_takes_precedence_over_regions_where_it_has_the_group_s_curve() {
+        let (both, grid_only, region_only) = grid_and_region();
+        let (_, district, region) = grid::tests::seattle();
+        let (lon, lat) = district.centre();
+        for s in [
+            None,
+            Some(at(2, 8, 10)),
+            Some(at(5, 17, 40)),
+            Some(at(0, 13, 0)),
+        ] {
+            // Arterial roads take the grid, not the region.
+            assert_eq!(
+                both.ratio(RoadClass::Primary, lon, lat, s),
+                grid_only.ratio(RoadClass::Primary, lon, lat, s),
+                "{s:?}"
+            );
+            assert!(!close(
+                both.ratio(RoadClass::Primary, lon, lat, s),
+                region_only.ratio(RoadClass::Primary, lon, lat, s)
+            ));
+            // Local roads (no curve in the grid) and motorway ramps (never the grid's) take
+            // the region.
+            for (row, factor) in [
+                (Row::Class(RoadClass::Residential), 1.4),
+                (Row::MotorwayRamp, 1.5),
+            ] {
+                assert_eq!(
+                    both.ratio(row, lon, lat, s),
+                    region_only.ratio(row, lon, lat, s),
+                    "{row:?} {s:?}"
+                );
+                assert!(close(both.ratio(row, lon, lat, s), 1.0 / factor));
+            }
+        }
+        assert_eq!(
+            both.free_flow_ratio(RoadClass::Primary, lon, lat),
+            grid_only.free_flow_ratio(RoadClass::Primary, lon, lat)
+        );
+        // Out of the curve region, by more than half a district, the region alone; across the
+        // line, a blend of the two that changes by little with each step.
+        let east = region.bounds().east;
+        let far = east + 1.0 / 32.0 + 1e-6;
+        assert!(!both.grid_applies(RoadClass::Primary, far, lat));
+        assert!(close(
+            both.ratio(RoadClass::Primary, far, lat, None),
+            1.0 / 1.6
+        ));
+        let mut previous = both.ratio(RoadClass::Primary, east - 0.1, lat, Some(at(3, 9, 0)));
+        for i in 1..=200 {
+            let lon = east - 0.1 + 0.2 * f64::from(i) / 200.0;
+            let r = both.ratio(RoadClass::Primary, lon, lat, Some(at(3, 9, 0)));
+            assert!((r - previous).abs() < 0.01, "{previous} to {r} at {lon}");
+            previous = r;
+        }
+    }
+
+    #[test]
+    #[expect(clippy::float_cmp, reason = "the same delay, from the same table")]
+    fn grid_multipliers_replace_a_region_s_table_at_their_tiles() {
+        let (both, grid_only, region_only) = grid_and_region();
+        let (tile, _, _) = grid::tests::seattle();
+        let (lon, lat) = valinor_trace_report::Cell::Tile(tile).centre();
+        let graph_tile = STANDARD_LEVELS[2]
+            .tiles_intersecting_bbox(lat, lon, lat, lon)
+            .into_iter()
+            .next()
+            .expect("a tile");
+        let at_node = Some((graph_tile, (lon, lat)));
+        let left = ControlledMovement {
+            control: control_delay::Control::Signal,
+            approach: control_delay::Approach::Minor,
+            movement: control_delay::Movement::Left,
+        };
+        let uturn = ControlledMovement {
+            movement: control_delay::Movement::Reverse,
+            ..left
+        };
+        let straight = ControlledMovement {
+            movement: control_delay::Movement::Straight,
+            ..left
+        };
+        let tuesday_8 = Some(at(2, 8, 0));
+        let slot = DelaySlot::of_seconds_of_week(tuesday_8);
+        let by = ControlDelayMode::ByMovement;
+        let table = |m| by.delay(&CONTROL_DELAYS, slot, m);
+        // The example's left multiplier there is 1.2 on weekday mornings, on the compiled-in
+        // table (not the region's, which is 5 s longer), and U-turns count as lefts.
+        for m in [left, uturn] {
+            for p in [&both, &grid_only] {
+                let d = p.control_delay(at_node, by, slot, m, tuesday_8);
+                assert!((d - 1.2 * table(left)).abs() < 1e-4, "{d}");
+            }
+        }
+        // Straight on has no multipliers there: the region's table, or the compiled-in one.
+        assert!(
+            (both.control_delay(at_node, by, slot, straight, tuesday_8)
+                - region_only.control_delay(at_node, by, slot, straight, tuesday_8))
+            .abs()
+                < 1e-6
+        );
+        assert!(
+            (region_only.control_delay(at_node, by, slot, straight, tuesday_8)
+                - (table(straight) + 5.0))
+                .abs()
+                < 1e-4
+        );
+        assert_eq!(
+            grid_only.control_delay(at_node, by, slot, straight, tuesday_8),
+            table(straight)
+        );
+        // In `straight_through` every movement takes straight on's delay and multiplier.
+        let through = ControlDelayMode::StraightThrough;
+        assert_eq!(
+            both.control_delay(at_node, through, slot, left, tuesday_8),
+            region_only.control_delay(at_node, through, slot, left, tuesday_8)
+        );
+        // Without a place, the compiled-in table.
+        assert_eq!(
+            both.control_delay(None, by, slot, left, tuesday_8),
+            table(left)
+        );
+    }
+
+    #[test]
+    fn version_3_files_may_have_regions_too() {
+        // Version 2's regions, unchanged, beside a grid: read as version 2 reads them.
+        let v2 = file2(
+            rect(0.0, 0.0, 1.0, 1.0),
+            5000.0,
+            json!({"primary": flat2(1.25)}),
+        );
+        let mut v3: Value =
+            serde_json::from_str(&grid_profile().to_json().expect("writes")).expect("json");
+        v3["regions"] = v2["regions"].clone();
+        let p = parse(&v3).expect("valid");
+        let p2 = parse(&v2).expect("valid");
+        assert_eq!(p.region_names().collect::<Vec<_>>(), ["test"]);
+        for s in [None, Some(at(3, 8, 0))] {
+            assert!(close(
+                p.ratio(RoadClass::Primary, 0.5, 0.5, s),
+                p2.ratio(RoadClass::Primary, 0.5, 0.5, s)
+            ));
+        }
+        assert_eq!(p.regions, p2.regions);
+        round_trip(&p);
+        // Regions alone are a version 3 file too.
+        v3.as_object_mut().expect("object").remove("grid");
+        let p = parse(&v3).expect("valid");
+        assert!(p.grid().is_none());
+        round_trip(&p);
+    }
+
+    #[test]
+    fn version_3_is_as_strict_as_version_2() {
+        let good: Value =
+            serde_json::from_str(&grid_profile().to_json().expect("writes")).expect("json");
+        assert!(parse(&good).is_ok());
+        // The run date is required, and a date.
+        let mut v = good.clone();
+        v.as_object_mut().expect("object").remove("published");
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Json(_))));
+        let mut v = good.clone();
+        v["published"] = json!("2026-13-01");
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Json(_))));
+        // Neither regions nor a grid.
+        let mut v = good.clone();
+        v.as_object_mut().expect("object").remove("grid");
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Empty)));
+        // A grid without curves.
+        let mut v = good.clone();
+        v["grid"] = json!({});
+        assert!(matches!(
+            parse(&v),
+            Err(SpeedProfileError::Grid(GridProblem::NoCurves))
+        ));
+        // Unknown keys anywhere in the grid.
+        for path in [
+            &["grid"][..],
+            &["grid", "cells", "0"],
+            &["grid", "curves", "0"],
+        ] {
+            let mut v = good.clone();
+            let mut at = &mut v;
+            for key in path {
+                at = match key.parse::<usize>() {
+                    Ok(i) => &mut at[i],
+                    Err(_) => &mut at[*key],
+                };
+            }
+            at["typo"] = json!(1);
+            assert!(
+                matches!(parse(&v), Err(SpeedProfileError::Json(_))),
+                "{path:?}"
+            );
+        }
+        let mut v = good.clone();
+        v["grid"]["cells"][0]["depths"]["weekday_midday"] = json!(0.1);
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Json(_))));
+        // Values out of range, by type and by check.
+        let mut v = good.clone();
+        v["grid"]["cells"][0]["district"] = json!(16);
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Json(_))));
+        let mut v = good.clone();
+        v["grid"]["cells"][0]["class"] = json!("motorway_ramp");
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Json(_))));
+        let mut v = good.clone();
+        v["grid"]["cells"][0]["level"] = json!(0.9);
+        let err = parse(&v).expect_err("a level below 1");
+        assert!(matches!(
+            err,
+            SpeedProfileError::Grid(GridProblem::Values {
+                problem: ValuesProblem::Level(_),
+                ..
+            })
+        ));
+        assert_eq!(
+            err.to_string(),
+            "read the speed profile's grid: tile 792230's primary values: its level 0.9 isn't from \
+             1 to 10"
+        );
+        let mut v = good.clone();
+        v["grid"]["curves"][0]["hours"][5] = json!(1.5);
+        assert!(matches!(
+            parse(&v),
+            Err(SpeedProfileError::Grid(GridProblem::Curve { .. }))
+        ));
+        let mut v = good.clone();
+        v["grid"]["controls"][0]["multipliers"]["weekend"] = json!(-1);
+        assert!(matches!(
+            parse(&v),
+            Err(SpeedProfileError::Grid(GridProblem::Multiplier { .. }))
+        ));
+        // Duplicates in the lists.
+        for list in ["curves", "regions", "cells", "controls"] {
+            let mut v = good.clone();
+            let first = v["grid"][list][0].clone();
+            v["grid"][list].as_array_mut().expect("list").push(first);
+            assert!(
+                matches!(parse(&v), Err(SpeedProfileError::Grid(_))),
+                "{list}"
+            );
+        }
+        // A grid or a date in an older version.
+        let v2 = file2(
+            rect(0.0, 0.0, 1.0, 1.0),
+            0.0,
+            json!({"primary": flat2(1.0)}),
+        );
+        let mut v = v2.clone();
+        v["grid"] = good["grid"].clone();
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Json(_))));
+        let mut v = v2;
+        v["published"] = good["published"].clone();
+        assert!(matches!(parse(&v), Err(SpeedProfileError::Json(_))));
+    }
+
+    #[test]
+    fn every_version_writes_back_as_it_reads() {
+        use crate::control_delay::CONTROL_DELAYS;
+        let mut class = flat(1.0);
+        class["weekday"][8] = json!(1.7);
+        let v1 = file(
+            rect(0.0, 0.0, 1.0, 1.0),
+            10_000.0,
+            json!({"primary": class}),
+        );
+        let p1 = parse(&v1).expect("valid");
+        round_trip(&p1);
+        // Version 1's rows stay untagged.
+        let written: Value = serde_json::from_str(&p1.to_json().expect("writes")).expect("json");
+        assert!(
+            written["regions"][0]["classes"]["primary"]
+                .get("kind")
+                .is_none()
+        );
+        assert_eq!(written["version"], json!(1));
+        let mut v2 = file2(
+            rect(0.0, 0.0, 1.0, 1.0),
+            10_000.0,
+            json!({"primary": flat2(1.2), "motorway_ramp": flat2(1.1)}),
+        );
+        v2["regions"][0]["control_delays"] = control_delays_json(&CONTROL_DELAYS, 1.0);
+        v2["description"] = json!("bus priors");
+        let p2 = parse(&v2).expect("valid");
+        round_trip(&p2);
+        let written: Value = serde_json::from_str(&p2.to_json().expect("writes")).expect("json");
+        assert_eq!(
+            written["regions"][0]["classes"]["primary"]["kind"],
+            json!("hourly")
+        );
+        assert_eq!(written["version"], json!(2));
+        assert!(written.get("published").is_none());
+    }
+
+    mod grid_round_trip {
+        use proptest::prelude::*;
+        use valinor_trace_report::{
+            Cell, ClassGroup, Control, CurveRegion, DistrictIndex, Movement, TileId,
+        };
+
+        use super::*;
+        use crate::speed_profile::grid::tests::periods;
+
+        /// Thousandths: decimals that `serde_json` writes and reads back exactly.
+        fn milli(range: core::ops::RangeInclusive<u32>) -> impl Strategy<Value = f64> {
+            range.prop_map(|k| f64::from(k) / 1000.0)
+        }
+
+        fn any_values() -> impl Strategy<Value = Values> {
+            (
+                milli(1000..=3000),
+                milli(0..=2000),
+                milli(0..=2000),
+                milli(0..=2000),
+            )
+                .prop_map(|(level, am, pm, weekend)| {
+                    Values::new(level, periods(am, pm, weekend)).expect("in range")
+                })
+        }
+
+        fn any_grid() -> impl Strategy<Value = Grid> {
+            let curves = proptest::collection::vec(
+                (
+                    0u16..4050,
+                    proptest::sample::select(ClassGroup::ALL.to_vec()),
+                    proptest::collection::vec(milli(0..=1000), 168),
+                ),
+                1..4,
+            );
+            let cells = proptest::collection::vec(
+                (
+                    any::<usize>(),
+                    0u32..16,
+                    0u32..16,
+                    proptest::option::of(0u8..16),
+                    any::<usize>(),
+                    any_values(),
+                    any_values(),
+                ),
+                0..20,
+            );
+            let controls = proptest::collection::vec(
+                (
+                    0u32..1_036_800,
+                    proptest::sample::select(Control::ALL.to_vec()),
+                    proptest::sample::select(Movement::ALL.to_vec()),
+                    (milli(0..=10_000), milli(0..=10_000), milli(0..=10_000)),
+                ),
+                0..10,
+            );
+            let pool = proptest::collection::vec(any_values(), 3);
+            (curves, cells, controls, pool).prop_map(|(curves, cells, controls, pool)| {
+                let mut b = Grid::builder();
+                let mut covered = Vec::new();
+                for (r, group, hours) in curves {
+                    let region = CurveRegion::try_new(r).expect("in range");
+                    let curve = Curve::new(&hours).expect("in range");
+                    if b.insert_curve(region, group, curve).is_ok() {
+                        covered.push((region, group));
+                        for (&class, &v) in group.classes().iter().zip(&pool) {
+                            b.insert_region_values(region, class, v).expect("new");
+                        }
+                    }
+                }
+                for (pick, row, column, district, class, v, dv) in cells {
+                    let (region, group) = covered[pick % covered.len()];
+                    let tile = TileId::from_row_column(
+                        u32::from(region.row()) * 16 + row,
+                        u32::from(region.column()) * 16 + column,
+                    )
+                    .expect("in the region");
+                    let class = group.classes()[class % group.classes().len()];
+                    // Already there is fine: a tile may be drawn twice.
+                    let _ = b.insert_cell_values(Cell::Tile(tile), class, v);
+                    if let Some(d) = district {
+                        let d = DistrictIndex::try_new(d).expect("in range");
+                        let _ = b.insert_cell_values(Cell::District(tile, d), class, dv);
+                    }
+                }
+                for (tile, control, movement, (am, pm, weekend)) in controls {
+                    let tile = TileId::try_new(tile).expect("in range");
+                    let m = ControlMultipliers::new(periods(am, pm, weekend)).expect("in range");
+                    let _ = b.insert_control_multipliers(tile, control, movement, m);
+                }
+                b.build().expect("valid")
+            })
+        }
+
+        proptest! {
+            #[test]
+            fn grids_round_trip(grid in any_grid(), description in proptest::option::of(".{0,20}")) {
+                let p = SpeedProfile::from_grid(published(), description, None, grid);
+                let json = p.to_json().expect("writes");
+                let back = SpeedProfile::from_json(&json).expect("reads back");
+                prop_assert_eq!(&back, &p);
+                prop_assert_eq!(back.to_json().expect("writes"), json);
+            }
+        }
     }
 }

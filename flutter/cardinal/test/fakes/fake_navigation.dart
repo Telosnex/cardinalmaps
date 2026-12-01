@@ -5,6 +5,7 @@ import 'package:cardinal/navigation/road_matcher.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_location.dart';
 import 'package:cardinal/navigation/speech.dart';
+import 'package:cardinal/navigation/trace_report.dart';
 import 'package:cardinal/navigation/trip_session.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:routing/routing.dart';
@@ -368,3 +369,47 @@ NavigationController fakeNavigationController({
   settings: settings ?? SettingsStore.inMemory(),
   startSession: (sessions ?? FakeSessions()).call,
 );
+
+/// A drive's measurement that answers [answer] and records what it's told.
+class FakeDriveMeasurement implements DriveMeasurement {
+  MatchedPosition? answer;
+  final matched = <List<NavLocation>>[];
+  int finished = 0;
+
+  @override
+  Future<MatchedPosition?> match(List<NavLocation> fixes) async {
+    matched.add(fixes);
+    return answer;
+  }
+
+  @override
+  Future<void> finish() async => finished++;
+}
+
+/// Starts [FakeDriveMeasurement]s, or none while [measuring] is off; held while [hold]
+/// is set, until the test completes it.
+class FakeDriveMeasurements {
+  bool measuring = true;
+  Completer<void>? hold;
+  final started = <FakeDriveMeasurement>[];
+  int asked = 0;
+
+  FakeDriveMeasurement get last => started.last;
+
+  /// When each measurement asked for started.
+  final startedAt = <DateTime>[];
+
+  /// The route each measurement asked for was of.
+  final routes = <NavigableRoute>[];
+
+  Future<DriveMeasurement?> call(DateTime at, NavigableRoute route) async {
+    routes.add(route);
+    asked++;
+    startedAt.add(at);
+    await hold?.future;
+    if (!measuring) return null;
+    final measurement = FakeDriveMeasurement();
+    started.add(measurement);
+    return measurement;
+  }
+}

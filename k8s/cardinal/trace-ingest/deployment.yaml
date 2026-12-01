@@ -1,0 +1,110 @@
+# trace_ingest: receives the phones' trace reports for traffic priors, spools them on its
+# volume, and writes their rows, pooled by week, to an S3-compatible bucket
+# (see trace_ingest/README.md). Opt-in: an overlay adds it as a component (kustomization.yaml
+# here). The bucket, its endpoint, and its credentials come from the trace-ingest-storage
+# secret, which isn't part of this example (see k8s/README.md).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trace-ingest
+spec:
+  # One pod: the spool is a ReadWriteOnce volume, and two pods would each pool fewer
+  # uploads. Phones retry an upload that fails while the pod is replaced.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: trace-ingest
+  template:
+    metadata:
+      labels:
+        app: trace-ingest
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+      # Room to finish open requests (20 s) and try sealed batches once more (25 s).
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: trace-ingest
+          image: cardinal-trace-ingest
+          env:
+            - name: TRACE_INGEST_BIND
+              value: 0.0.0.0:8080
+            - name: TRACE_INGEST_SPOOL
+              value: /spool
+            - name: TRACE_INGEST_S3_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: trace-ingest-storage
+                  key: endpoint
+            - name: TRACE_INGEST_S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: trace-ingest-storage
+                  key: bucket
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: trace-ingest-storage
+                  key: access-key-id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: trace-ingest-storage
+                  key: secret-access-key
+            # Lifecycle and errors only: nothing is logged per request at any level.
+            - name: RUST_LOG
+              value: info
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: spool
+              mountPath: /spool
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            # Measured with the release build: 8 uploads read at once peak at about 130 MB
+            # when each is the largest valid one (20,000 rows of each table), and about 80 MB
+            # when each is 8 MiB of junk (refused at its first row). Encoding a part of about
+            # 170 MB of spooled rows (1.3 million) peaked at 290 MB in all; the largest part
+            # is about 128 MiB plus 19 entries of up to 3 MB, so about 330 MB. Both at once,
+            # with room: 768 MiB. Raise it with --concurrency or --max-part-bytes.
+            requests:
+              memory: 256Mi
+              cpu: 50m
+            limits:
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: spool
+          persistentVolumeClaim:
+            claimName: trace-ingest-spool
+---
+# The spool: accepted uploads until their rows are written. It must survive restarts (an
+# answered upload is only here until then), and must not be backed up or copied, since its
+# files' own times say when each upload arrived.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: trace-ingest-spool
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 10Gi
