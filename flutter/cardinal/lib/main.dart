@@ -99,7 +99,7 @@ void main() {
     area: offline.area,
     matcher: matcher,
     uploads: traceUploads,
-    offline: offlineMode.current,
+    offline: offlineMode,
     cacheDirectory: () => supportFolder('trace-coverage'),
   );
   late final NavigationController navigation;

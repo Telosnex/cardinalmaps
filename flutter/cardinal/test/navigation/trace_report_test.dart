@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:cardinal/navigation/trace_report.dart';
+import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/store/store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -151,6 +153,58 @@ void main() {
       expect(store.traces, isEmpty);
     },
   );
+
+  test('offline mode coming on during a retry stops the uploads after the one under way', () async {
+    final server = Server([0, 0, 0, 0]);
+    final u = uploads(server);
+    await u.send('a');
+    now = now.add(const Duration(minutes: 1));
+    await u.send('b');
+    expect(store.traces.map((t) => t.json), ['a', 'b']);
+    // The first goes; while it's under way, offline mode comes on.
+    final sent = <String>[];
+    final v = TraceUploads(
+      base: 'https://example.org/traces/',
+      client: MockClient((request) async {
+        sent.add(request.body);
+        offline = true;
+        return http.Response('', 204);
+      }),
+      store: store,
+      offline: () async => offline,
+      now: () => now,
+    );
+    await v.retry();
+    expect(sent, ['a']);
+    expect(store.traces.map((t) => t.json), ['b']);
+  });
+
+  group('OfflineSince', () {
+    test('sees offline mode that came on and went off between looks', () async {
+      final mode = OfflineMode(SettingsStore.inMemory());
+      expect(await mode.current(), isFalse);
+      final since = OfflineSince(mode);
+      expect(since.seen, isFalse);
+      await mode.set(true);
+      await mode.set(false);
+      expect(await mode.current(), isFalse);
+      expect(since.seen, isTrue);
+      since.dispose();
+    });
+
+    test('is seen at once when made in offline mode', () {
+      expect(OfflineSince(OfflineMode.fixed(true)).seen, isTrue);
+      expect(OfflineSince(OfflineMode.fixed(false)).seen, isFalse);
+    });
+
+    test('stops following once disposed', () async {
+      final mode = OfflineMode(SettingsStore.inMemory());
+      await mode.current();
+      final since = OfflineSince(mode)..dispose();
+      await mode.set(true);
+      expect(since.seen, isFalse);
+    });
+  });
 
   test('uploads waiting over a week, or past ten, are dropped', () async {
     final server = Server();

@@ -4,7 +4,8 @@
 ///
 /// There is no switch for it. Offline mode is the only thing that stops it: a session
 /// doesn't start measuring in offline mode, stops measuring (and uploads nothing) as soon
-/// as offline mode is on, and uploads that failed aren't retried while it is.
+/// as offline mode is on, even for a moment, and uploads that failed aren't retried while
+/// it is.
 /// A build without `CARDINAL_TRACE_REPORT_URL` measures nothing.
 ///
 /// An upload carries no user or device identifier and sets no cookie; it is the rows'
@@ -19,6 +20,7 @@ import 'package:http/http.dart' as http;
 import 'package:routing/routing.dart';
 
 import '../directions/route_source.dart';
+import '../offline/offline_mode.dart';
 import 'road_matcher.dart';
 
 /// The measurement of one driving session, as navigation uses it.
@@ -44,6 +46,27 @@ typedef DriveMeasurementStarter = Future<DriveMeasurement?> Function(
   DateTime started,
 );
 
+/// Whether offline mode has been on at any moment since this was made, from its
+/// notifications, not by asking now and then: a session that saw offline mode, even between
+/// two fixes, measures and uploads nothing. [dispose] stops following it.
+class OfflineSince {
+  OfflineSince(this._mode) : _seen = _mode.value ?? false {
+    _mode.addListener(_changed);
+  }
+
+  final OfflineMode _mode;
+  bool _seen;
+
+  /// Whether offline mode has been on.
+  bool get seen => _seen;
+
+  void _changed() {
+    if (_mode.value ?? false) _seen = true;
+  }
+
+  void dispose() => _mode.removeListener(_changed);
+}
+
 /// [DriveMeasurement]s in the routing library, over the offline area's streets.
 class OfflineDriveMeasurements {
   OfflineDriveMeasurements({
@@ -57,35 +80,50 @@ class OfflineDriveMeasurements {
   final OfflineAreaSource _area;
   final RoadMatcher _matcher;
   final TraceUploads _uploads;
-  final Future<bool> Function() _offline;
+  final OfflineMode _offline;
   final Future<String> Function() _cacheDirectory;
 
   /// A [DriveMeasurementStarter]: a session's measurement, or null without an upload URL,
-  /// in offline mode, or without an offline area to measure on.
+  /// in offline mode (or if it was on while starting), or without an offline area to
+  /// measure on.
   Future<DriveMeasurement?> start(DateTime started) async {
     if (!_uploads.enabled) return null;
+    final offline = OfflineSince(_offline);
+    TraceMeasurement? measurement;
     try {
-      if (await _offline()) return null;
+      if (await _offline.current() || offline.seen) {
+        offline.dispose();
+        return null;
+      }
       final area = await _area();
-      if (area == null) return null;
+      if (area == null) {
+        offline.dispose();
+        return null;
+      }
       await initRouting();
-      final measurement = TraceMeasurement.start(
+      measurement = TraceMeasurement.start(
         routingRelease: area.routingRelease,
         cacheDir: await _cacheDirectory(),
         startedMs: started.millisecondsSinceEpoch,
       );
+      if (offline.seen) {
+        measurement.dispose();
+        offline.dispose();
+        return null;
+      }
       return _RustDriveMeasurement(
         measurement,
         area: _area,
         matcher: _matcher,
         uploads: _uploads,
-        offline: _offline,
+        offline: offline,
       );
-    } on TraceReportError catch (e) {
-      debugPrint('trace report: not measuring: ${e.message}');
-      return null;
     } on Object catch (e) {
-      debugPrint('trace report: not measuring: $e');
+      debugPrint(
+        'trace report: not measuring: ${e is TraceReportError ? e.message : e}',
+      );
+      measurement?.dispose();
+      offline.dispose();
       return null;
     }
   }
@@ -105,7 +143,9 @@ class _RustDriveMeasurement implements DriveMeasurement {
   final OfflineAreaSource _area;
   final RoadMatcher _matcher;
   final TraceUploads _uploads;
-  final Future<bool> Function() _offline;
+
+  /// Followed until the session is finished or stopped.
+  final OfflineSince _offline;
 
   Future<MatchedPosition?> _plain(List<NavLocation> fixes) =>
       _matcher.match(NavigationMode.driving, fixes, wheelchair: false);
@@ -115,7 +155,7 @@ class _RustDriveMeasurement implements DriveMeasurement {
     final measurement = _measurement;
     if (measurement == null || fixes.isEmpty) return _plain(fixes);
     try {
-      if (await _offline()) {
+      if (_offline.seen) {
         // Offline mode stops the measuring at once, and nothing measured is uploaded.
         _stop();
         return await _plain(fixes);
@@ -144,7 +184,9 @@ class _RustDriveMeasurement implements DriveMeasurement {
   void _stop() {
     final measurement = _measurement;
     _measurement = null;
-    measurement?.dispose();
+    if (measurement == null) return;
+    measurement.dispose();
+    _offline.dispose();
   }
 
   @override
@@ -153,17 +195,19 @@ class _RustDriveMeasurement implements DriveMeasurement {
     _measurement = null;
     if (measurement == null) return;
     try {
-      if (await _offline()) return;
+      if (_offline.seen) return;
       final area = await _area();
       if (area == null) return;
       final json = await area.useRouter(
         (router) => measurement.finish(router: router),
       );
-      if (json != null) await _uploads.send(json);
+      // Offline mode may have come on while it finished.
+      if (json != null && !_offline.seen) await _uploads.send(json);
     } on Object catch (e) {
       debugPrint('trace report: finish: $e');
     } finally {
       measurement.dispose();
+      _offline.dispose();
     }
   }
 }
@@ -380,8 +424,11 @@ class TraceUploads {
     return kept.sublist(over);
   }
 
+  /// Sends the uploads waiting, oldest first, until one can't go yet, or offline mode
+  /// comes on: an upload under way then finishes, but no other starts.
   Future<void> _retry(Uri endpoint) async {
     for (final trace in await _prune()) {
+      if (await _offline()) return;
       if (await _post(endpoint, trace.json) == _Sent.later) return;
       await _store.remove(trace);
     }
