@@ -86,6 +86,7 @@ Map<String, Object?> _walk(
   (String, Point)? b,
   String mode = 'walking',
   int? utcOffset = stopUtcOffset,
+  List<Point>? path,
 }) => {
   'type': type,
   'mode': mode,
@@ -99,6 +100,14 @@ Map<String, Object?> _walk(
     'from': _stop(a!.$1, a.$2, from, utcOffset: utcOffset),
     'to': _stop(b!.$1, b.$2, to, utcOffset: utcOffset),
   },
+  if (path != null)
+    'walk': {
+      'distance_meters': 222,
+      'shape': polyline6([
+        for (final p in path) [p.$2, p.$1],
+      ]),
+      'maneuvers': <Object>[],
+    },
 };
 
 Map<String, Object?> _departure(
@@ -185,6 +194,9 @@ Map<String, Object?> _ride({
 /// The walks are by [streetMode], as the plan names it: `walking`, `cycling` or
 /// `wheelchair`.
 ///
+/// With [walkPath], the walk to stop A has its path, straight north from [startPoint]
+/// to the stop, 222 m, so how far along it the rider is can be measured.
+///
 /// Its stops' time zone is [utcOffset]'s, [stopUtcOffset] unless it's given; with
 /// null, the plan doesn't say, and the app takes the device's.
 ///
@@ -204,6 +216,7 @@ GoTrip goTrip({
   Map<String, Object?>? vehicle,
   String streetMode = 'walking',
   int? utcOffset = stopUtcOffset,
+  bool walkPath = false,
 }) {
   // A ride the rider is on has no walk to it.
   final walksToStop = access && !fromRide;
@@ -219,6 +232,7 @@ GoTrip goTrip({
         b: ('A', stopA),
         mode: streetMode,
         utcOffset: utcOffset,
+        path: walkPath ? [startPoint, stopA] : null,
       ),
     _ride(
       route: route40,

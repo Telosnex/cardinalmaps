@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cardinal/directions/transit_plan.dart'
     show Journey, TransitAccess, TransitRoute;
+import 'package:cardinal/go/go_bubble.dart';
 import 'package:cardinal/go/go_controller.dart';
 import 'package:cardinal/go/go_directions.dart';
 import 'package:cardinal/go/go_scope.dart';
@@ -158,26 +159,28 @@ Future<GoRouter> pumpFakeApp(
       ShellRoute(
         observers: [sheetPages],
         builder: (context, state, child) {
-          final scaffold = Scaffold(
-            resizeToAvoidBottomInset: false,
-            body: SheetScaffold(
-              body: const SizedBox.expand(),
-              floating: NavigationLayer(
-                child: MapDrawingLayer(
-                  // With its offer of your location at startup, if the test wants it.
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (locationButton) MyLocationButton(source: here),
-                      if (settingsButton) const SettingsButton(),
-                    ],
+          final scaffold = GoBubbleLayer(
+            child: Scaffold(
+              resizeToAvoidBottomInset: false,
+              body: SheetScaffold(
+                body: const SizedBox.expand(),
+                floating: NavigationLayer(
+                  child: MapDrawingLayer(
+                    // With its offer of your location at startup, if the test wants it.
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (locationButton) MyLocationButton(source: here),
+                        if (settingsButton) const SettingsButton(),
+                      ],
+                    ),
                   ),
                 ),
+                bottomBar: const AppNavigationBar(),
+                bottomBarHeight: AppNavigationBar.heightOf(context),
+                backdrop: sheetGlassOf(context),
+                sheet: child,
               ),
-              bottomBar: const AppNavigationBar(),
-              bottomBarHeight: AppNavigationBar.heightOf(context),
-              backdrop: sheetGlassOf(context),
-              sheet: child,
             ),
           );
           // As the app offers them, if the test wants the offer.

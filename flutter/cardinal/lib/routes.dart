@@ -9,6 +9,7 @@ import 'directions/followed_journey.dart';
 import 'directions/route_source.dart' show TravelMode;
 import 'directions/steps_page.dart';
 import 'directions/trip_details_page.dart';
+import 'go/go_bubble.dart';
 import 'go/go_page.dart';
 import 'home/navigation_bar.dart';
 import 'home/welcome.dart';
@@ -135,28 +136,31 @@ GoRouter appRouter(SparkleMapController map) => GoRouter(
       // Offline search's models are offered over the map once it's up.
       builder: (context, state, child) => GeocoderModelsPrompt(
         child: WelcomePrompt(
-          child: Scaffold(
-            resizeToAvoidBottomInset: false,
-            body: SheetScaffold(
-              body: CardinalMap(controller: map),
-              floating: const NavigationLayer(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    MapDrawingLayer(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [MapButtons(), SettingsButton()],
+          // Go mode's bubble, over the sheet and its pages.
+          child: GoBubbleLayer(
+            child: Scaffold(
+              resizeToAvoidBottomInset: false,
+              body: SheetScaffold(
+                body: CardinalMap(controller: map),
+                floating: const NavigationLayer(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      MapDrawingLayer(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [MapButtons(), SettingsButton()],
+                        ),
                       ),
-                    ),
-                    MapAttribution(),
-                  ],
+                      MapAttribution(),
+                    ],
+                  ),
                 ),
+                bottomBar: const AppNavigationBar(),
+                bottomBarHeight: AppNavigationBar.heightOf(context),
+                backdrop: sheetGlassOf(context),
+                sheet: child,
               ),
-              bottomBar: const AppNavigationBar(),
-              bottomBarHeight: AppNavigationBar.heightOf(context),
-              backdrop: sheetGlassOf(context),
-              sheet: child,
             ),
           ),
         ),
