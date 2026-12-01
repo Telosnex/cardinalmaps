@@ -687,6 +687,32 @@ void main() {
       },
     );
 
+    testWidgets(
+      'go mode ended under turn-by-turn that goes on: once it closes, '
+      "go mode's screen too",
+      (tester) async {
+        final screen = GoScreen();
+        walkRoute(screen);
+        await screen.open(tester, goTrip(), from: startPoint);
+        await screen.send(tester, startPoint);
+        await tester.tap(find.text('Directions'));
+        await tester.pumpAndSettle();
+        expect(find.byType(NavigationPage), findsOneWidget);
+        // Planned again, turn-by-turn carries on to where it was going.
+        screen.planner.answer = goTrip(access: false).journey;
+        await screen.controller.replan();
+        await tester.pumpAndSettle();
+        unawaited(screen.controller.end());
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.idle);
+        expect(find.byType(NavigationPage), findsOneWidget);
+        unawaited(screen.navigation.end());
+        await tester.pumpAndSettle();
+        expect(find.byType(NavigationPage), findsNothing);
+        expect(goPage, findsNothing);
+      },
+    );
+
     testWidgets("isn't started for a leg the rider isn't on", (tester) async {
       final screen = GoScreen();
       walkRoute(screen);

@@ -44,7 +44,7 @@ import 'go_scope.dart';
 /// | any | the sheet lowered | the hero alone |
 /// | any | a finger down anywhere in the window | go mode held ([GoController.hold]) until no finger is |
 /// | any | End, or Done once arrived | go mode ended, and the screen goes back |
-/// | any | go mode ends otherwise (5 min after arriving) | the screen goes back |
+/// | any | go mode ends otherwise (5 min after arriving) | the screen goes back, once it's uncovered if turn-by-turn is over it |
 /// | on the streets | Directions on the row of the leg they're on | turn-by-turn for it, from where the rider is (the leg's start without a fix go mode's rules would read) to its end, over this screen |
 /// | waiting, or on the way to a ride | I'm on board | riding it ([GoController.onBoard]) |
 /// | riding | I got off | off at its stop ([GoController.gotOff]) |
@@ -108,7 +108,17 @@ class _GoPageState extends State<GoPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_controller != null) return;
+    // Told as the page is covered and uncovered.
+    final current = ModalRoute.of(context)?.isCurrent ?? true;
+    if (_controller case final controller?) {
+      // Uncovered, as turn-by-turn closes, with go mode ended under it: left now.
+      if (current && controller.state == GoState.idle) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && controller.state == GoState.idle) _leave();
+        });
+      }
+      return;
+    }
     final controller = _controller = GoScope.of(context).controller
       ..addListener(_changed);
     _watchUnits = StoreScope.of(context).settings
@@ -160,11 +170,11 @@ class _GoPageState extends State<GoPage> {
     _draw();
   }
 
-  /// Back to what's under this screen, once, if it's the page showing.
+  /// Back to what's under this screen, once, if it's the page showing; if it's
+  /// covered, as by turn-by-turn, once it's uncovered ([didChangeDependencies]).
   void _leave() {
-    if (_leaving) return;
+    if (_leaving || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
     _leaving = true;
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
     context.canPop() ? context.pop() : context.go('/');
   }
 
