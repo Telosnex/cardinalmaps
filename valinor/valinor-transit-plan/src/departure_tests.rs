@@ -2886,7 +2886,7 @@ fn a_plan_from_a_ride_names_what_isnt_there() {
     no_trips.options.max_trips = 0;
     assert!(matches!(fails(no_trips), PlanError::InvalidRequest(_)));
 
-    // Canceled by real-time data: there, but not running.
+    // Real-time data canceling a trip doesn't make an unknown trip or stop one it has.
     ingest(
         &state,
         FEED,
@@ -2894,9 +2894,147 @@ fn a_plan_from_a_ride_names_what_isnt_there() {
         vec![canceled("R1-0800")],
     );
     assert!(matches!(
-        fails(ride_plan("R1-0800", "B", near_d(), now)),
-        PlanError::NotRunning(NotRunning::Canceled)
+        fails(ride_plan("R1-0800", "D", near_d(), now)),
+        PlanError::NotFound(Missing::Trip)
     ));
+    assert!(matches!(
+        fails(ride_plan("R9", "B", near_d(), now)),
+        PlanError::NotFound(Missing::Trip)
+    ));
+    assert!(matches!(
+        fails(ride_plan("R1-0800", "Z", near_d(), now)),
+        PlanError::NotFound(Missing::Stop)
+    ));
+}
+
+/// Checks a plan from the 08:00 north, about to reach `B`, for `D`, after real-time data took
+/// the 08:00 away and made the 08:15 east five minutes late: the 08:00 is ridden on its
+/// schedule, saying what was ignored, and the 08:15 on its real-time times.
+fn assert_ridden_on_schedule(state: &TransitState, ignored: &str) {
+    let response = planned_from_ride(state, &ride_plan("R1-0800", "B", near_d(), FEED_TIME + 15));
+    let journey = &response.journeys[0];
+    assert_eq!(
+        leg_kinds(journey),
+        kinds(&[
+            ("transit", "R1-0800", "A", "B"),
+            ("transit", "R2-0815", "B", "D"),
+            ("egress", "", "D", ""),
+        ]),
+        "{ignored}"
+    );
+    let JourneyLeg::Transit(ride) = &journey.legs[0] else {
+        panic!("a ride first");
+    };
+    assert_eq!(ride.realtime_ignored, Some(ignored));
+    assert_eq!(
+        (ride.departure, ride.arrival),
+        (june_15(8, 0), june_15(8, 10))
+    );
+    assert!(!ride.realtime, "{ignored}: {ride:?}");
+    assert!(
+        ride.stops
+            .iter()
+            .all(|stop| stop.predicted_arrival.is_none()
+                && stop.predicted_departure.is_none()
+                && !stop.skipped),
+        "{ignored}: {:?}",
+        ride.stops
+    );
+    let JourneyLeg::Transit(onward) = &journey.legs[1] else {
+        panic!("a second ride");
+    };
+    assert_eq!(onward.realtime_ignored, None);
+    assert!(onward.realtime);
+    assert_eq!(onward.departure, june_15(8, 20));
+    let json = serde_json::to_value(&response).expect("serializes");
+    assert_eq!(json["journeys"][0]["legs"][0]["realtime_ignored"], ignored);
+    assert!(
+        json["journeys"][0]["legs"][1]
+            .get("realtime_ignored")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_plan_from_a_canceled_ride_rides_it_on_its_schedule() {
+    let state = main_state();
+    ingest(
+        &state,
+        FEED,
+        FeedKind::TripUpdates,
+        vec![
+            canceled("R1-0800"),
+            delay_update("R2-0815", JUNE_15, 1, 300),
+        ],
+    );
+    assert_ridden_on_schedule(&state, "canceled");
+}
+
+#[test]
+fn a_plan_from_a_ride_moved_off_its_next_stop_rides_it_on_its_schedule() {
+    let state = main_state();
+    // The 08:00 calls at `D` in place of `B`.
+    let mut moved = entity("tu-R1-0800");
+    moved.trip_update = Some(proto::TripUpdate {
+        trip: descriptor("R1-0800", JUNE_15, None),
+        stop_time_update: vec![proto::trip_update::StopTimeUpdate {
+            stop_sequence: Some(2),
+            stop_time_properties: Some(proto::trip_update::stop_time_update::StopTimeProperties {
+                assigned_stop_id: Some("D".to_owned()),
+                ..Default::default()
+            }),
+            ..proto::trip_update::StopTimeUpdate::default()
+        }],
+        ..proto::TripUpdate::default()
+    });
+    ingest(
+        &state,
+        FEED,
+        FeedKind::TripUpdates,
+        vec![moved, delay_update("R2-0815", JUNE_15, 1, 300)],
+    );
+    // Real-time data has the run off `B`, not canceled.
+    let snapshot = state.pin(FEED_TIME + 15).expect("pin");
+    assert!(matches!(
+        crate::response::locate_ride(
+            &snapshot,
+            &ride_plan("R1-0800", "B", near_d(), FEED_TIME + 15).ride,
+            valinor_gtfs::parse_service_date(JUNE_15).expect("a date"),
+            FEED_TIME + 15,
+        )
+        .map(|located| located.realtime_ignored),
+        Ok(Some(NotRunning::Skipped))
+    ));
+    assert_ridden_on_schedule(&state, "skipped");
+}
+
+#[test]
+fn a_plan_from_a_ride_that_skips_its_next_stop_keeps_its_real_time_times() {
+    let state = main_state();
+    // The 08:00 passes `B` without stopping, and is two minutes late at `C`.
+    let mut skip = delay_update("R1-0800", JUNE_15, 3, 120);
+    if let Some(update) = skip.trip_update.as_mut() {
+        update.stop_time_update.insert(
+            0,
+            proto::trip_update::StopTimeUpdate {
+                stop_sequence: Some(2),
+                schedule_relationship: Some(
+                    proto::trip_update::stop_time_update::ScheduleRelationship::Skipped as i32,
+                ),
+                ..proto::trip_update::StopTimeUpdate::default()
+            },
+        );
+    }
+    ingest(&state, FEED, FeedKind::TripUpdates, vec![skip]);
+    let response = planned_from_ride(&state, &ride_plan("R1-0800", "B", near_c(), FEED_TIME + 15));
+    let JourneyLeg::Transit(ride) = &response.journeys[0].legs[0] else {
+        panic!("a ride first");
+    };
+    assert_eq!(stop_ids(ride), ["A", "B", "C"]);
+    assert!(ride.stops[1].skipped);
+    assert_eq!(ride.arrival, june_15(8, 22));
+    assert!(ride.realtime);
+    assert_eq!(ride.realtime_ignored, None);
 }
 
 #[test]

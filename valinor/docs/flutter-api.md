@@ -212,7 +212,11 @@ impl OfflineTransit {
   its stops, shape, and segments; see "Departure ranges" in `transit.md`.
 - `plan` with `from_ride` in place of `origin` plans from a ride the rider is on, by its trip,
   start date, and next stop: each journey begins with the rest of the ride to where the rider
-  gets off, and has no access leg; see "Planning from a ride" in `transit.md`.
+  gets off, and has no access leg. Where a journey changes from the ride to another trip, the
+  rider stays on to the latest stop that still catches that trip. A ride real-time data
+  canceled (on a combined run, the original trip the rider is on), or moved off its next stop, is ridden on its schedule rather than refused, and its
+  leg has `realtime_ignored`, `canceled` or `skipped`, for the app to say so. See "Planning from
+  a ride" in `transit.md`.
 - `ride` without an `alight_stop_id` rides on from the boarding stop to where the vehicle stops
   carrying riders: asked with a leg's boarding stop, it has the trip's stops and shape beyond
   the leg's alighting stop, to follow a rider who stayed on.

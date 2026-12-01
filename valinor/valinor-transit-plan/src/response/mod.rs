@@ -369,6 +369,11 @@ pub struct TransitLeg {
     pub delay_seconds: Option<i32>,
     /// Whether any time in this leg came from real-time data.
     pub realtime: bool,
+    /// On the ride a plan from a ride begins with, what real-time data said of its run that the
+    /// plan ignores: `canceled`, or `skipped` when it moved the run off the next stop.
+    /// The rider is aboard, so the run is ridden on its scheduled times, and its stops read
+    /// no real-time stop times; every other leg keeps real-time data. Absent otherwise.
+    pub realtime_ignored: Option<&'static str>,
     /// The route.
     pub route: Option<RouteResponse>,
     /// The agency.

@@ -159,9 +159,32 @@ The answer is a plan's, journey for journey, with these differences:
 
 A feed that isn't loaded, a stop that isn't in it, or a trip that doesn't reach the next stop on
 its date is a 404 (`unknown_feed`, `unknown_stop`, or `unknown_trip`), as is a date no
-timetable has (`date_not_covered`); a trip real-time data canceled, or moved off the next stop,
-is a 409 (`departure_canceled` or `departure_skipped`), since the schedule has it there.
-Everything works without GTFS-RT: the ride's times are then the schedule's.
+timetable has (`date_not_covered`). Everything works without GTFS-RT: the ride's times are then
+the schedule's.
+
+A trip real-time data canceled, or moved off the next stop (to a pattern without it), is no
+error: the rider has just said they are aboard, so the vehicle runs. Its run is found in the
+schedule's block instead, and the search is seeded with that run's scheduled times. Real-time
+data is ignored for that one ride only; every other trip of the plan keeps it. The ride's leg
+says so with `realtime_ignored`: `canceled`, or `skipped` for a run moved off the next stop,
+the names a ride lookup's 409 uses. Its stops read no real-time stop times (an update to a
+moved run is for another pattern's positions), so its `realtime` is false; its `trip` still
+states the run's `schedule_relationship` and `realtime_state`, and its alerts and vehicle are
+as on any leg.
+
+On a stay-seated combined run, real-time data can cancel one original trip and keep the rest:
+the canceled stretch stays in the lanes, with nowhere to get on or off. When the original trip
+the rider is on, the one with the stop the vehicle left last, is canceled (by a trip update or
+a `NO_SERVICE` alert), the ride falls back the same way, with `realtime_ignored: "canceled"`:
+the whole combined run is ridden on its scheduled times, including any later original trips
+the rider stays on into. The search seeds a ride from one row of times, and one vehicle's ride
+needs one timeline; splicing the schedule's times for the canceled stretch with real-time
+times for the rest could run backward at the join, and would need times no lane holds. Every
+other run keeps real-time data, and a rider on an original trip that runs keeps real-time
+times, the canceled trip after it then ending the ride where it starts.
+
+A run that still calls at the next stop, with that stop or others skipped, is
+ridden on its real-time times as ever: the rider can't get off where it skips.
 
 ## Access, egress, and transfers
 

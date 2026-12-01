@@ -17,6 +17,7 @@ use valinor_transit::{
     Leg, Profile, ProfileEntry, Ride, RouteId, StopEvent, StopId, StopRules, TripId, TripKey,
 };
 
+use crate::error::NotRunning;
 use crate::plan::{
     AccessEgressRequest, AccessEgressSearch, DepartureRange, DirectSearch, PlanStage,
     TransitRequest, TravelMode,
@@ -40,7 +41,10 @@ pub(crate) enum JourneyStart {
     Origin,
     /// On a ride the rider is already on: each journey's first ride is the rest of it, which
     /// lists no other departures, since the rider is aboard already.
-    OnBoard,
+    ///
+    /// With what real-time data said of the run when the ride ignores it, riding the run on
+    /// the schedule; the first ride then reads no real-time stop times, and says so.
+    OnBoard(Option<NotRunning>),
 }
 
 pub(crate) fn build_response<A: AccessEgressSearch>(
@@ -363,8 +367,12 @@ impl<'a, A: AccessEgressSearch> JourneyBuilder<'a, A> {
         // The last ride's arrival at its alighting stop, kept across the walk after it,
         // from which the next ride's `transfer_seconds` counts.
         let mut previous_arrival: Option<i64> = None;
-        // The ride a journey from a ride begins with, which the rider is on already.
-        let mut aboard = self.start == JourneyStart::OnBoard;
+        // The ride a journey from a ride begins with, which the rider is on already, with what
+        // real-time data said of it when the ride ignores that.
+        let mut aboard = match self.start {
+            JourneyStart::Origin => None,
+            JourneyStart::OnBoard(ignored) => Some(ignored),
+        };
         for leg in entry.journey.legs {
             match leg {
                 Leg::Access { stop, duration } => {
@@ -396,12 +404,23 @@ impl<'a, A: AccessEgressSearch> JourneyBuilder<'a, A> {
                         ready = alighted_at + i64::from(change);
                     }
                     self.access_egress.enter_stage(PlanStage::TransitLeg);
-                    let mut leg = self.rides.transit_leg(&ride, wait, &|stage| {
-                        self.access_egress.enter_stage(stage);
-                    });
+                    let on_board = aboard.take();
+                    let ignored = on_board.flatten();
+                    let mut leg = self.rides.transit_leg_reading(
+                        &ride,
+                        wait,
+                        &|stage| {
+                            self.access_egress.enter_stage(stage);
+                        },
+                        if ignored.is_some() {
+                            StopTimes::Schedule
+                        } else {
+                            StopTimes::Realtime
+                        },
+                    );
+                    leg.realtime_ignored = ignored.map(NotRunning::name);
                     leg.transfer_seconds = previous_arrival.map(|arrival| ready - arrival);
-                    if !core::mem::take(&mut aboard) && !self.request.options.departures.is_empty()
-                    {
+                    if on_board.is_none() && !self.request.options.departures.is_empty() {
                         self.access_egress.enter_stage(PlanStage::Departures);
                         let (departures, alerts) = self.rides.ride_departures(&ride, ready, &leg);
                         leg.departures = departures;
@@ -708,6 +727,17 @@ impl<'a> RideDescriber<'a> {
         wait: i64,
         stage: &impl Fn(PlanStage),
     ) -> TransitLeg {
+        self.transit_leg_reading(ride, wait, stage, StopTimes::Realtime)
+    }
+
+    /// [`Self::transit_leg`], its visits reading `stop_times`.
+    pub(super) fn transit_leg_reading(
+        &self,
+        ride: &Ride,
+        wait: i64,
+        stage: &impl Fn(PlanStage),
+        stop_times: StopTimes,
+    ) -> TransitLeg {
         let view = self.ride_view(ride);
         let events = self
             .snapshot
@@ -719,7 +749,10 @@ impl<'a> RideDescriber<'a> {
             .snapshot
             .route_stops(ride.route)
             .unwrap_or(&[]);
-        let context = self.visit_context(&view, ride.trip);
+        let context = VisitContext {
+            stop_times,
+            ..self.visit_context(&view, ride.trip)
+        };
 
         let mut stops = Vec::new();
         // For each ridden position, its index in `stops`, where a same-stop join appears once.
@@ -804,6 +837,7 @@ impl<'a> RideDescriber<'a> {
             alerts,
             departures: Vec::new(),
             departure_alerts: Vec::new(),
+            realtime_ignored: None,
         }
     }
 
@@ -822,6 +856,7 @@ impl<'a> RideDescriber<'a> {
                 .part
                 .and_then(|part| self.snapshot.window.day_start_unix(part.index(), key.date)),
             key,
+            stop_times: StopTimes::Realtime,
         }
     }
 
@@ -1018,7 +1053,10 @@ impl<'a> RideDescriber<'a> {
         stop: StopId,
         event: StopEvent,
     ) -> StopVisit {
-        let live = self.live_at(visit.key, index);
+        let live = match visit.stop_times {
+            StopTimes::Realtime => self.live_at(visit.key, index),
+            StopTimes::Schedule => None,
+        };
         let times = self.visit_times(visit, index, live, event);
         let VisitTimes {
             arrival,
@@ -1286,6 +1324,18 @@ pub(super) struct VisitContext<'a> {
     day_start: Option<i64>,
     /// The ride's run, for finding its real-time details position by position.
     key: TripKey,
+    /// Whether real-time stop times are read at all.
+    stop_times: StopTimes,
+}
+
+/// Which stop times a ride's visits read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StopTimes {
+    /// The run's real-time stop times, where real-time data has them.
+    Realtime,
+    /// The schedule's alone: for a ride on its scheduled run whose real-time data the ride
+    /// ignores, and whose stop time updates may be for another pattern's positions.
+    Schedule,
 }
 
 impl VisitContext<'_> {

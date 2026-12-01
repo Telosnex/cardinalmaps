@@ -87,8 +87,9 @@ pub(crate) fn validated_ride_plan<T: Error + 'static, A: Error + 'static>(
 ///
 /// # Errors
 ///
-/// If the request is invalid or names what isn't there, real-time data took the ride away from
-/// its next stop, `interrupt` asks to stop, or a search fails.
+/// If the request is invalid or names what isn't there, `interrupt` asks to stop, or a search
+/// fails. A ride real-time data canceled, or moved off its next stop, isn't an error: the rider
+/// is aboard, so it is ridden on its scheduled times, and its leg says so (`realtime_ignored`).
 pub fn plan_from_ride<T, A>(
     state: &TransitState,
     router: &mut Router<T>,
@@ -187,7 +188,10 @@ where
         &plan,
         profile,
         &direct,
-        (access_egress, JourneyStart::OnBoard),
+        (
+            access_egress,
+            JourneyStart::OnBoard(located.realtime_ignored),
+        ),
     )
     .map_err(PlanError::AccessEgress)
 }
