@@ -6,6 +6,7 @@ import 'package:cupertino_ui/cupertino_ui.dart'
 import 'package:cardinal/directions/connections.dart';
 import 'package:cardinal/directions/journey_list.dart';
 import 'package:cardinal/directions/directions_page.dart';
+import 'package:cardinal/directions/followed_journey.dart';
 import 'package:cardinal/directions/mode_tabs.dart';
 import 'package:cardinal/directions/option_row.dart';
 import 'package:cardinal/directions/route_source.dart';
@@ -28,6 +29,7 @@ import 'package:cardinal/navigation/step_list.dart';
 import 'package:cardinal/navigation/trip_progress.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/settings/accessibility.dart';
+import 'package:cardinal/settings/settings_page.dart' show settingsLocation;
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/units.dart';
@@ -2108,6 +2110,42 @@ void main() {
         await choose(tester, 't40c');
         expect(rideLines().first, later);
         expect(transit.rides, hasLength(1));
+      });
+
+      /// Opens the journey in Trip details with the later 40 chosen, its leg
+      /// fetched; and the journey shown there.
+      Future<FollowedJourney> chosenLater(WidgetTester tester) async {
+        await openJourney(tester);
+        await choose(tester, 't40c');
+        transit.rides.single.answer.complete(
+          fakeRideLeg('t40c', later, departure: fakeStart + 1320),
+        );
+        await tester.pumpAndSettle();
+        return tester
+            .widget<TripDetailsPage>(find.byType(TripDetailsPage))
+            .journey;
+      }
+
+      testWidgets('leaving the pages without back, with a finger down and a '
+          'newer plan held, takes no plan and asks for nothing', (
+        tester,
+      ) async {
+        final journey = await chosenLater(tester);
+        final router = GoRouter.of(
+          tester.element(find.byType(TripDetailsPage)),
+        );
+        final finger = await tester.startGesture(
+          tester.getCenter(find.byType(TripDetailsPage)),
+        );
+        // A newer plan, held while the finger is down.
+        journey.follow(fakePlan(journeys: 2));
+        // Settings takes the sheet's pages away without their back.
+        router.go(settingsLocation);
+        await tester.pumpAndSettle();
+        expect(find.byType(TripDetailsPage), findsNothing);
+        expect(journey.closed, isTrue);
+        expect(transit.rides, hasLength(1));
+        await finger.up();
       });
 
       testWidgets('lists its stops once the planner has it', (tester) async {

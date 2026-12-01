@@ -127,10 +127,13 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
   @override
   void dispose() {
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
-    _release?.call();
     _clock?.cancel();
     _watched.removeListener(_changed);
+    // Closed before the hold is let go of, so a plan held for a finger still down
+    // is dropped, not followed by a page on its way out.
     widget.journey.close();
+    _release?.call();
+    _release = null;
     super.dispose();
   }
 
