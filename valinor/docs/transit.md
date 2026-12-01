@@ -441,6 +441,17 @@ its window has the start date's trips, else a window around that date with the s
 leg agrees with what the list said of it, and the journey's own departure looks up as the plan's
 leg itself.
 
+Without `alight_stop_id`, the ride goes on from the boarding stop to where its vehicle stops
+carrying riders, as a route detail's `ride` does (see "Nearby departures"): the end of its GTFS
+trip, or of the last trip of its stay-seated chain that still lets riders on or off, in
+`segments`. The departure is then found among the boarding stop's departures to ride on from
+(every pattern serving it at a position some later stop follows), by the same lanes and rules,
+so a stop the trip doesn't let riders on at, or its last stop, has none (`unknown_trip`, or a
+409 when real-time data took the boarding away). A client following a rider who may have stayed
+on past their stop asks this with the leg's own boarding stop, and has the whole of the trip
+beyond the leg's alighting stop: its later stops, each with its times and coordinates, and the
+shape through them, which a leg cut at the alighting stop doesn't have.
+
 A feed that isn't loaded, or a stop or trip that isn't there between the two stops on that date,
 is a 404 (`unknown_feed`, `unknown_stop`, or `unknown_trip`), as is a date no timetable has
 (`date_not_covered`); a `start_date` that isn't `YYYYMMDD` is a 400. A departure the list has as
@@ -528,6 +539,46 @@ both is a 400 (`invalid_request`). Every error has the transit paths' JSON body,
 
 `multi_feed_bench`'s `ride departure ranges` stage doesn't cover this lookup, which hasn't been
 measured on real feeds; it reads what one leg's range reads, for one pair of stops.
+
+### Departures from a stop
+
+`POST /transit/stop_departures` lists every departure from one stop in a span of time, of every
+route, for a client that needs to know which vehicles left a stop around a moment: a rider who
+has just boarded one may have boarded another than the plan's, and the list lets them say which
+(`OfflineTransit::stop_departures` on the device answers with the same bytes; the logic is in
+`valinor-transit-plan`, `stop_departures.rs` and `response/from_stop.rs`).
+
+The request has `feed` and `stop_id`; `from` and `to`, the span of departures to list in POSIX
+seconds, both inclusive and either of them possibly in the past, at most two hours apart
+(`MAX_STOP_DEPARTURES_SECONDS`); optionally `alight_stop_id`, a later stop in the same feed;
+and `mode`, whose rules the departures are read with.
+
+- Departures are found as nearby departures are, by the departure-range code with the stop's
+  departures to ride on from: every pattern serving the stop at a position some later stop
+  follows (a trip's last stop is no departure), every service day of the window, every lane,
+  and the mode's rules. Frequency runs are each a departure, and a loop's two visits to the stop
+  in the span are two. Canceled and skipped departures are found in the schedule's block and
+  listed at their scheduled times.
+- Each is a nearby page's departure (`trip_id`, `start_date`, `headsign` at the stop, `status`,
+  `departure`, `scheduled_departure`, `delay_seconds`, `realtime`, `vehicle_id`,
+  `accessibility`, `bikes_allowed`, `alerts`, and `continues_as`), with `route`, the GTFS route
+  it boards in a leg's shape, since the list mixes routes.
+- With `alight_stop_id`, a departure that lets the rider off there has `arrival` and
+  `scheduled_arrival` there, read as a ride between the two stops is (the first visit to it after
+  the boarding, before the pattern comes back to the stop, where drop-off is allowed for the
+  mode); one that doesn't has neither. A canceled or skipped departure has them at its schedule.
+  A client tells from this whether the vehicle a rider boarded serves their stop, and when;
+  `/transit/ride` with the departure's `trip_id` and `start_date` then gives its stops and
+  shape, and a plan from the ride (see "Planning from a ride") takes a rider on to their
+  destination from one that doesn't.
+- They are in order of departure, then service date and trip.
+  `departures` is always there; `alerts` has every alert on any of them once, which their
+  `alerts` index, and is left out when empty.
+
+A feed that isn't loaded or a stop that isn't in it is a 404 (`unknown_feed` or
+`unknown_stop`), as is a span no timetable covers (`date_not_covered`); a body that doesn't
+parse, an unknown `mode`, a span that ends before it begins, or one longer than two hours is a
+400 (`invalid_request`). The snapshot is pinned as for a plan departing in the span.
 
 ### Nearby departures
 

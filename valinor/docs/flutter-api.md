@@ -178,6 +178,10 @@ impl OfflineTransit {
     /// two stops around a moment, as a plan's ride lists them.
     pub fn departures(&self, request: Vec<u8>, feeds: Vec<TransitFeed>, cancel: &TransitCancel) -> TransitResponse;
 
+    /// The body of the server's `POST /transit/stop_departures`: every route's departures from
+    /// one stop in a span of time, which may reach into the past.
+    pub fn stop_departures(&self, request: Vec<u8>, feeds: Vec<TransitFeed>, cancel: &TransitCancel) -> TransitResponse;
+
     /// A vehicle's latest state, as the server's vehicle lookup returns it.
     pub fn vehicle(&self, feed: String, id: String) -> TransitResponse;
 }
@@ -206,6 +210,13 @@ impl OfflineTransit {
 - `ride` describes a departure the rider picked from a transit leg's `departures`, by the leg's
   feed and first and last stops and the departure's `trip_id` and `start_date`, as a leg with
   its stops, shape, and segments; see "Departure ranges" in `transit.md`.
+- `ride` without an `alight_stop_id` rides on from the boarding stop to where the vehicle stops
+  carrying riders: asked with a leg's boarding stop, it has the trip's stops and shape beyond
+  the leg's alighting stop, to follow a rider who stayed on.
+- `stop_departures` lists every departure from one stop in a span that may reach into the
+  past, each with its route, and with an `alight_stop_id`, when each that lets the rider off
+  there gets there: what a rider who just boarded picks the vehicle they're on from; see
+  "Departures from a stop" in `transit.md`.
 - `departures` lists the departures between a transit leg's first and last stops around a
   time, for a journey a later plan no longer has, each with its route, headsign, and start
   date stated; see "Departures between two stops" in `transit.md`.

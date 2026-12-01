@@ -15,6 +15,8 @@
 //! - [`ride()`] describes one of a plan ride's departures as the plan's leg on it would be,
 //!   and [`departures()`] lists every route's departures between two stops around a moment,
 //!   as a plan's ride lists them around its own.
+//! - [`stop_departures()`] lists every route's departures from one stop in a span of time,
+//!   which may reach into the past, for a rider who has just boarded one of them.
 //! - [`PlanResponse`] is the rider-facing JSON answer, with its own endpoint's schema
 //!   rather than Valhalla's.
 //! - [`CompiledLookup`] is the bridge that lets the GTFS-RT overlay builder see compiled GTFS.
@@ -29,6 +31,7 @@ mod plan;
 pub mod response;
 mod ride;
 mod state;
+mod stop_departures;
 mod street;
 mod window;
 
@@ -60,7 +63,7 @@ pub use departures::{DeparturesRequest, departures, departures_pinned};
 pub use error::{Missing, NotRunning, PlanError, StateError};
 pub use json::{
     DeparturesRequestBody, JsonCoordinate, JsonResponse, NearbyRequestBody, PlanRequestBody,
-    RideRequestBody, RouteRequestBody,
+    RideRequestBody, RouteRequestBody, StopDeparturesRequestBody,
 };
 pub use lookup::CompiledLookup;
 pub use nearby::{
@@ -73,14 +76,17 @@ pub use plan::{
     TransitRequest, TravelMode, plan, plan_pinned,
 };
 pub use response::{
-    Accessibility, DepartureStatus, DeparturesResponse, NearbyResponse, PlanResponse,
-    RideDeparture, RideResponse, RouteDetailResponse, StopMovedNotice, Vehicle, VehicleUpdate,
-    WalkManeuver, WalkPath,
+    Accessibility, DepartureFromStop, DepartureStatus, DeparturesResponse, NearbyResponse,
+    PlanResponse, RideDeparture, RideResponse, RouteDetailResponse, StopDeparturesResponse,
+    StopMovedNotice, Vehicle, VehicleUpdate, WalkManeuver, WalkPath,
 };
 pub use ride::{RideRequest, ride, ride_pinned};
 pub use state::{
     FeedUpdate, IngestAndRefresh, IngestOutcome, ModeSnaps, StateConfig, StopLocation, StopSnapper,
     TransitSnapshot, TransitState,
+};
+pub use stop_departures::{
+    MAX_STOP_DEPARTURES_SECONDS, StopDeparturesRequest, stop_departures, stop_departures_pinned,
 };
 pub use street::{
     OpenPlannerError, ServiceLimits, StreetConfig, StreetError, StreetPlanError, StreetPlanner,

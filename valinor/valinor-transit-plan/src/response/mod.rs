@@ -10,6 +10,7 @@ mod alerts;
 mod between;
 mod build;
 mod departures;
+mod from_stop;
 mod nearby;
 mod ride;
 mod vehicle;
@@ -19,6 +20,8 @@ use serde_with::skip_serializing_none;
 
 pub(crate) use between::build_departures;
 pub(crate) use build::{build_response, empty_response, language_supported};
+pub(crate) use from_stop::build_stop_departures;
+pub use from_stop::{DepartureFromStop, StopDeparturesResponse};
 pub use nearby::{
     ContinuesAs, NearbyPage, NearbyResponse, NearbyRoute, NoRoutesReason, RouteDetailResponse,
     StopDeparture,

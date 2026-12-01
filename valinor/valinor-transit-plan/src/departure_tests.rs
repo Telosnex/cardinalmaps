@@ -19,10 +19,11 @@ use crate::error::{Missing, NotRunning, PlanError, StateError};
 use crate::plan::{DepartureRange, TransitOptions, TransitRequest, TravelMode, plan};
 use crate::response::{
     Accessibility, AlertResponse, DepartureStatus, DeparturesResponse, JourneyLeg, PlanResponse,
-    RideDeparture, TransitLeg,
+    RideDeparture, StopDeparturesResponse, TransitLeg,
 };
 use crate::ride::{RideRequest, ride};
 use crate::state::{FeedUpdate, StateConfig, TransitState};
+use crate::stop_departures::{StopDeparturesRequest, stop_departures};
 use crate::testing::{
     StraightLineAccess, StraightLineTransfers, alert_entity, delay_update, descriptor,
     encoded_feed, entity, june_15, route_selector,
@@ -1325,7 +1326,7 @@ fn ride_request(feed: &str, (board, alight): (&str, &str), trip: &str) -> RideRe
     RideRequest {
         feed: feed.to_owned(),
         board_stop_id: board.to_owned(),
-        alight_stop_id: alight.to_owned(),
+        alight_stop_id: Some(alight.to_owned()),
         trip_id: trip.to_owned(),
         start_date: JUNE_15.to_owned(),
         departure: None,
@@ -1492,6 +1493,64 @@ fn a_frequency_trips_run_is_the_one_leaving_nearest_the_departure() {
     // Halfway between two runs, the earlier.
     request.departure = Some(june_15(10, 30));
     assert_eq!(lookup(&state, &request).departure, june_15(10, 20));
+}
+
+/// A lookup with no alighting stop: the departure from its boarding stop, ridden on.
+fn ride_on_request(feed: &str, board: &str, trip: &str) -> RideRequest {
+    RideRequest {
+        alight_stop_id: None,
+        ..ride_request(feed, (board, board), trip)
+    }
+}
+
+#[test]
+fn a_lookup_without_an_alighting_stop_rides_on_to_the_end_of_its_trip() {
+    let state = main_state();
+    ingest(
+        &state,
+        FEED,
+        FeedKind::TripUpdates,
+        vec![delay_update("R1-0800", JUNE_15, 1, 120)],
+    );
+    let on = lookup(&state, &ride_on_request(FEED, "A", "R1-0800"));
+    assert_eq!(stop_ids(&on), ["A", "B", "C"]);
+    // The ride to the trip's last stop is the same leg.
+    assert_eq!(
+        on,
+        lookup(&state, &ride_request(FEED, ("A", "C"), "R1-0800"))
+    );
+    // From a later stop, the rest of it: what lies past a ride that alights at `B`.
+    let past_b = lookup(&state, &ride_on_request(FEED, "B", "R1-0800"));
+    assert_eq!(stop_ids(&past_b), ["B", "C"]);
+    assert_eq!(
+        past_b,
+        lookup(&state, &ride_request(FEED, ("B", "C"), "R1-0800"))
+    );
+    assert!(past_b.realtime, "with the trip's real-time times");
+    // Nothing leaves the trip's last stop, and a frequency trip's runs are told apart as before.
+    assert!(matches!(
+        try_lookup(&state, &ride_on_request(FEED, "C", "R1-0800")),
+        Err(PlanError::NotFound(Missing::Trip))
+    ));
+    let mut run = ride_on_request(FEED, "A", "F1");
+    run.departure = Some(june_15(10, 41));
+    assert_eq!(lookup(&state, &run).departure, june_15(10, 40));
+}
+
+#[test]
+fn a_lookup_without_an_alighting_stop_stays_seated_through_its_chain() {
+    let state = seated_state();
+    let on = lookup(&state, &ride_on_request("seated", "ORG", "T1"));
+    assert_eq!(stop_ids(&on), ["ORG", "MID", "DST"]);
+    let segments: Vec<&str> = on.segments.iter().map(|s| s.trip_id.as_str()).collect();
+    assert_eq!(segments, ["T1", "T2"]);
+    assert_eq!(
+        on,
+        lookup(&state, &ride_request("seated", ("ORG", "DST"), "T1"))
+    );
+    // A trip that runs alone ends with itself.
+    let alone = lookup(&state, &ride_on_request("seated", "ORG", "T3"));
+    assert_eq!(stop_ids(&alone), ["ORG", "MID"]);
 }
 
 #[test]
@@ -2348,4 +2407,212 @@ fn json_departures_lookups_set_the_range_and_when_the_rider_is_ready() {
             crate::json::parse_departures(body.as_bytes(), FEED_TIME).expect_err("doesn't parse");
         assert_eq!(refused.status, 400, "{body}");
     }
+}
+
+// A stop's departures: every route's departures from one stop in a span of time.
+
+fn stop_request(stop: &str, (from, to): (i64, i64)) -> StopDeparturesRequest {
+    StopDeparturesRequest {
+        feed: FEED.to_owned(),
+        stop_id: stop.to_owned(),
+        from,
+        to,
+        alight_stop_id: None,
+        mode: TravelMode::Walking,
+        now: FEED_TIME + 15,
+    }
+}
+
+fn try_from_stop(
+    state: &TransitState,
+    request: &StopDeparturesRequest,
+) -> Result<StopDeparturesResponse, LookupError> {
+    stop_departures(state, request, &|| false)
+}
+
+fn from_stop(state: &TransitState, request: &StopDeparturesRequest) -> StopDeparturesResponse {
+    try_from_stop(state, request).expect("the lookup succeeds")
+}
+
+/// `(trip_id, route_id, departure, arrival at the alighting stop)` of each departure.
+fn left(response: &StopDeparturesResponse) -> Vec<(&str, &str, i64, Option<i64>)> {
+    response
+        .departures
+        .iter()
+        .map(|d| {
+            (
+                d.departure.trip_id.as_str(),
+                d.route.as_ref().map_or("", |route| route.route_id.as_str()),
+                d.departure.departure,
+                d.arrival,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_stops_departures_are_every_routes_in_the_span_past_ones_included() {
+    let state = main_state();
+    // From five minutes before the moment the query runs (08:10) to twenty after.
+    let mut request = stop_request("B", (june_15(8, 5), june_15(8, 30)));
+    let response = from_stop(&state, &request);
+    assert_eq!(
+        left(&response),
+        [
+            ("R1-0800", "R1", june_15(8, 10), None),
+            ("R2-0815", "R2", june_15(8, 15), None),
+            ("R2-0825", "R2", june_15(8, 25), None),
+        ]
+    );
+    let first = &response.departures[0].departure;
+    assert_eq!(first.start_date.as_deref(), Some(JUNE_15));
+    assert_eq!(first.headsign.as_deref(), Some("North"));
+    assert_eq!(first.status, SCHEDULED);
+    assert_eq!(first.scheduled_departure, Some(june_15(8, 10)));
+    assert_eq!(
+        response.departures[1].departure.headsign.as_deref(),
+        Some("East")
+    );
+    // Both ends are inclusive.
+    request.to = june_15(8, 25) - 1;
+    assert_eq!(from_stop(&state, &request).departures.len(), 2);
+
+    // With a later stop, those that let the rider off there say when they get there.
+    request.to = june_15(8, 30);
+    request.alight_stop_id = Some("C".to_owned());
+    let response = from_stop(&state, &request);
+    assert_eq!(
+        left(&response),
+        [
+            ("R1-0800", "R1", june_15(8, 10), Some(june_15(8, 20))),
+            ("R2-0815", "R2", june_15(8, 15), None),
+            ("R2-0825", "R2", june_15(8, 25), None),
+        ]
+    );
+    assert_eq!(
+        response.departures[0].scheduled_arrival,
+        Some(june_15(8, 20))
+    );
+    // A stop the trip has already passed is no later stop.
+    request.alight_stop_id = Some("A".to_owned());
+    assert!(
+        left(&from_stop(&state, &request))
+            .iter()
+            .all(|(_, _, _, arrival)| arrival.is_none())
+    );
+    // A trip's last stop is no departure.
+    let at_c = from_stop(&state, &stop_request("C", (june_15(8, 0), june_15(9, 0))));
+    assert!(at_c.departures.is_empty());
+}
+
+#[test]
+fn a_stops_departures_have_real_time_data_as_a_plan_reads_it() {
+    let state = main_state();
+    ingest(
+        &state,
+        FEED,
+        FeedKind::TripUpdates,
+        vec![
+            delay_update("R1-0800", JUNE_15, 2, 180),
+            canceled("R2-0815"),
+        ],
+    );
+    let mut request = stop_request("B", (june_15(8, 5), june_15(8, 20)));
+    request.alight_stop_id = Some("C".to_owned());
+    let response = from_stop(&state, &request);
+    assert_eq!(
+        left(&response),
+        [
+            ("R1-0800", "R1", june_15(8, 13), Some(june_15(8, 23))),
+            ("R2-0815", "R2", june_15(8, 15), None),
+        ]
+    );
+    let late = &response.departures[0];
+    assert_eq!(late.departure.status, DepartureStatus::Live);
+    assert_eq!(late.departure.scheduled_departure, Some(june_15(8, 10)));
+    assert_eq!(late.departure.delay_seconds, Some(180));
+    assert_eq!(late.scheduled_arrival, Some(june_15(8, 20)));
+    // A canceled departure is listed at its schedule, as a range lists it.
+    assert_eq!(
+        response.departures[1].departure.status,
+        DepartureStatus::Canceled
+    );
+}
+
+#[test]
+fn a_stops_departures_name_what_isnt_there_and_refuse_a_bad_span() {
+    let state = main_state();
+    let span = (june_15(8, 0), june_15(9, 0));
+    for (stop, alight) in [("Z", None), ("B", Some("Z"))] {
+        let mut request = stop_request(stop, span);
+        request.alight_stop_id = alight.map(str::to_owned);
+        assert!(
+            matches!(
+                try_from_stop(&state, &request),
+                Err(PlanError::NotFound(Missing::Stop))
+            ),
+            "{stop} {alight:?}"
+        );
+    }
+    let mut other = stop_request("B", span);
+    other.feed = "other".to_owned();
+    assert!(matches!(
+        try_from_stop(&state, &other),
+        Err(PlanError::State(StateError::UnknownFeed(_)))
+    ));
+    for bad in [
+        (june_15(9, 0), june_15(8, 0)),
+        (june_15(8, 0), june_15(10, 0) + 1),
+    ] {
+        assert!(matches!(
+            try_from_stop(&state, &stop_request("B", bad)),
+            Err(PlanError::InvalidRequest(_))
+        ));
+    }
+    // Exactly two hours is allowed.
+    assert!(try_from_stop(&state, &stop_request("B", (june_15(8, 0), june_15(10, 0)))).is_ok());
+}
+
+#[test]
+fn json_stop_departures_parse_and_answer_as_json() {
+    let parsed = crate::json::parse_stop_departures(
+        br#"{"feed":"metro","stop_id":"B","from":1781535300,"to":1781535720,"alight_stop_id":"C","mode":"wheelchair"}"#,
+        FEED_TIME,
+    )
+    .expect("parses");
+    assert_eq!(
+        (
+            parsed.from,
+            parsed.to,
+            parsed.alight_stop_id.as_deref(),
+            parsed.mode,
+            parsed.now
+        ),
+        (
+            1_781_535_300,
+            1_781_535_720,
+            Some("C"),
+            TravelMode::Wheelchair,
+            FEED_TIME
+        )
+    );
+    for body in [
+        r#"{"feed":"metro","stop_id":"B","from":1}"#,
+        r#"{"feed":"metro","stop_id":"B","from":1,"to":2,"mode":"flying"}"#,
+        "not json",
+    ] {
+        let refused = crate::json::parse_stop_departures(body.as_bytes(), FEED_TIME)
+            .expect_err("doesn't parse");
+        assert_eq!(refused.status, 400, "{body}");
+    }
+    // The route is stated beside a nearby departure's fields, and an arrival only with a stop.
+    let state = main_state();
+    let response = from_stop(&state, &stop_request("B", (june_15(8, 5), june_15(8, 10))));
+    let json = serde_json::to_value(&response).expect("serializes");
+    let departure = &json["departures"][0];
+    assert_eq!(departure["trip_id"], "R1-0800");
+    assert_eq!(departure["route"]["route_id"], "R1");
+    assert_eq!(departure["status"], "scheduled");
+    assert!(departure.get("arrival").is_none(), "{departure}");
+    assert!(json.get("alerts").is_none(), "{json}");
 }

@@ -58,10 +58,11 @@ use crate::plan::{
 };
 use crate::response::{
     DeparturesResponse, NearbyResponse, PlanResponse, RideResponse, RouteDetailResponse,
-    VehicleUpdate, WalkManeuver, WalkPath, lower,
+    StopDeparturesResponse, VehicleUpdate, WalkManeuver, WalkPath, lower,
 };
 use crate::ride::{RideRequest, ride};
 use crate::state::{StateConfig, StopSnapper, TransitSnapshot, TransitState};
+use crate::stop_departures::{StopDeparturesRequest, stop_departures};
 
 /// The farthest an origin or destination may be from a usable street, in meters.
 const LOCATION_SEARCH_CUTOFF_M: u32 = 500;
@@ -1428,6 +1429,19 @@ impl StreetPlanner {
         interrupt: &dyn Fn() -> bool,
     ) -> Result<DeparturesResponse, StreetPlanError> {
         departures(&self.state, request, interrupt)
+    }
+
+    /// Every route's departures from one stop in a span of time.
+    ///
+    /// # Errors
+    ///
+    /// If the request is invalid or names what isn't loaded, or `interrupt` asks to stop.
+    pub fn stop_departures(
+        &self,
+        request: &StopDeparturesRequest,
+        interrupt: &dyn Fn() -> bool,
+    ) -> Result<StopDeparturesResponse, StreetPlanError> {
+        stop_departures(&self.state, request, interrupt)
     }
 }
 

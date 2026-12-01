@@ -14,6 +14,7 @@ use crate::nearby::{
 use crate::plan::{DepartureRange, TransitOptions, TransitRequest, TravelMode};
 use crate::response::language_supported;
 use crate::ride::RideRequest;
+use crate::stop_departures::StopDeparturesRequest;
 use crate::street::{StreetError, StreetPlanner};
 
 /// What the server or bridge sends back: a status and a JSON body.
@@ -221,8 +222,10 @@ pub struct RideRequestBody {
     pub feed: String,
     /// The leg's boarding stop: its first stop's `stop_id`.
     pub board_stop_id: String,
-    /// The leg's alighting stop: its last stop's `stop_id`.
-    pub alight_stop_id: String,
+    /// The leg's alighting stop: its last stop's `stop_id`. When absent, the ride goes on
+    /// from the boarding stop to where its vehicle stops carrying riders.
+    #[serde(default)]
+    pub alight_stop_id: Option<String>,
     /// The departure's `trip_id`.
     pub trip_id: String,
     /// The departure's `start_date`, or the leg's trip's when the departure leaves it out.
@@ -291,6 +294,43 @@ pub(crate) fn parse_departures(body: &[u8], now: i64) -> Result<DeparturesReques
             ..defaults
         },
         ready: parsed.ready,
+        mode: parse_mode(parsed.mode.as_deref())?,
+        now,
+    })
+}
+
+/// A stop's departures, as the server and the bridge take it: every route's departures from
+/// one stop in a span of time, by the identifiers a plan gave.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StopDeparturesRequestBody {
+    /// The feed of the stop.
+    pub feed: String,
+    /// The stop's `stop_id`.
+    pub stop_id: String,
+    /// The earliest departure to list, in POSIX seconds, inclusive; it may be in the past.
+    pub from: i64,
+    /// The latest departure to list, in POSIX seconds, inclusive; at most two hours after `from`.
+    pub to: i64,
+    /// A later stop's `stop_id`, in the same feed: each departure that lets the rider off
+    /// there says when it gets there.
+    #[serde(default)]
+    pub alight_stop_id: Option<String>,
+    /// `walking` (the default), `cycling`, or `wheelchair`.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+pub(crate) fn parse_stop_departures(
+    body: &[u8],
+    now: i64,
+) -> Result<StopDeparturesRequest, JsonResponse> {
+    let parsed: StopDeparturesRequestBody = parse_json(body)?;
+    Ok(StopDeparturesRequest {
+        feed: parsed.feed,
+        stop_id: parsed.stop_id,
+        from: parsed.from,
+        to: parsed.to,
+        alight_stop_id: parsed.alight_stop_id,
         mode: parse_mode(parsed.mode.as_deref())?,
         now,
     })
@@ -394,6 +434,23 @@ impl StreetPlanner {
             Err(response) => return response,
         };
         match self.departures(&request, interrupt) {
+            Ok(response) => ok_body(&response),
+            Err(error) => plan_error(&error),
+        }
+    }
+
+    /// Answers a JSON stop's departures request, as the HTTP endpoint and the app's bridge do.
+    pub fn stop_departures_json(
+        &self,
+        body: &[u8],
+        now: i64,
+        interrupt: &dyn Fn() -> bool,
+    ) -> JsonResponse {
+        let request = match parse_stop_departures(body, now) {
+            Ok(parsed) => parsed,
+            Err(response) => return response,
+        };
+        match self.stop_departures(&request, interrupt) {
             Ok(response) => ok_body(&response),
             Err(error) => plan_error(&error),
         }

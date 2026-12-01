@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `answer_at`, `answer`, `device_config`, `error_response`, `feed_kind`, `response`, `unix_now`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Query`
-// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `departures_at`, `nearby_at`, `plan_at`, `ride_at`, `route_at`
+// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `departures_at`, `nearby_at`, `plan_at`, `ride_at`, `route_at`, `stop_departures_at`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<OfflineTransit>>
 abstract class OfflineTransit implements RustOpaqueInterface {
@@ -98,6 +98,17 @@ abstract class OfflineTransit implements RustOpaqueInterface {
   ///
   /// It answers 504 past a 30-second deadline, or 499 once `cancel` is cancelled.
   Future<TransitResponse> route({
+    required List<int> request,
+    required List<TransitFeed> feeds,
+    required TransitCancel cancel,
+  });
+
+  /// Every route's departures from one stop in a span of time, which may reach into the past,
+  /// from JSON request bytes (the server's `/transit/stop_departures` body), applying `feeds`
+  /// first as [`Self::plan`] does.
+  ///
+  /// It answers 504 past a 30-second deadline, or 499 once `cancel` is cancelled.
+  Future<TransitResponse> stopDepartures({
     required List<int> request,
     required List<TransitFeed> feeds,
     required TransitCancel cancel,

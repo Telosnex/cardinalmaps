@@ -508,6 +508,83 @@ async fn lists_the_departures_between_two_stops_on_their_own_path() {
     }
 }
 
+#[tokio::test]
+async fn lists_a_stops_departures_and_rides_on_past_a_stop_on_their_own_paths() {
+    let state = transit_state(None);
+    // From five minutes before the trip leaves `A` (which may be in the past) to five after.
+    let lookup = |stop: &str, extra: &str| {
+        format!(
+            r#"{{"feed":"bus","stop_id":"{stop}","from":{},"to":{}{extra}}}"#,
+            BEFORE_THE_TRIP,
+            BEFORE_THE_TRIP + 600
+        )
+    };
+    let (status, headers, body) = send(
+        &state,
+        request("POST", "/transit/stop_departures", &lookup("A", "")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "application/json;charset=utf-8");
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["realtime"]["level"], "schedule");
+    let departure = &body["departures"][0];
+    assert_eq!(departure["trip_id"], "T1");
+    assert_eq!(departure["route"]["route_id"], "L1");
+    assert_eq!(departure["departure"], BEFORE_THE_TRIP + 300);
+    assert!(departure.get("arrival").is_none());
+    // With a later stop, when it gets there.
+    let (status, _, body) = send(
+        &state,
+        request(
+            "POST",
+            "/transit/stop_departures",
+            &lookup("A", r#","alight_stop_id":"B""#),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["departures"][0]["arrival"], BEFORE_THE_TRIP + 780);
+    let start_date = body["departures"][0]["start_date"].clone();
+    for (body, status, kind) in [
+        (lookup("Z", ""), StatusCode::NOT_FOUND, "unknown_stop"),
+        (
+            lookup("A", r#","mode":"flying""#),
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        ),
+        (
+            format!(
+                r#"{{"feed":"bus","stop_id":"A","from":{BEFORE_THE_TRIP},"to":{}}}"#,
+                BEFORE_THE_TRIP + 7201
+            ),
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        ),
+    ] {
+        let (got, _, answer) =
+            send(&state, request("POST", "/transit/stop_departures", &body)).await;
+        assert_eq!(got, status, "{body}");
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer["kind"], kind, "{body}");
+    }
+
+    // A ride lookup without an alighting stop rides on to the end of the trip.
+    let ride =
+        format!(r#"{{"feed":"bus","board_stop_id":"A","trip_id":"T1","start_date":{start_date}}}"#);
+    let (status, _, body) = send(&state, request("POST", "/transit/ride", &ride)).await;
+    assert_eq!(status, StatusCode::OK);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let stops: Vec<&str> = body["ride"]["stops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|stop| stop["stop_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(stops, ["A", "B"]);
+}
+
 /// The `start_date` of a ride lookup's body.
 fn body_date(body: &str) -> String {
     let body: Value = serde_json::from_str(body).unwrap();
@@ -523,6 +600,7 @@ async fn transit_paths_are_unknown_when_it_is_not_configured() {
         "/transit/route",
         "/transit/ride",
         "/transit/departures",
+        "/transit/stop_departures",
     ] {
         let (status, ..) = send(&state, request("POST", path, PLAN)).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");

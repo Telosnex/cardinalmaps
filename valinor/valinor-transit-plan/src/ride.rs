@@ -5,6 +5,9 @@
 //! shape and list its stops. The request names it by what the plan gave: the feed and the two
 //! stops of the ride, and the departure's `trip_id` and `start_date`.
 //!
+//! Without an alighting stop, the ride goes on from the boarding stop to where its vehicle stops
+//! carrying riders, so a client can follow a trip past the stop its rider meant to leave it at.
+//!
 //! Like [`crate::plan`], this has no clock: `now` is always an argument.
 
 use core::error::Error;
@@ -25,8 +28,9 @@ pub struct RideRequest {
     pub feed: String,
     /// The ride's boarding stop, by its `stop_id` in the feed.
     pub board_stop_id: String,
-    /// The ride's alighting stop, by its `stop_id` in the feed.
-    pub alight_stop_id: String,
+    /// The ride's alighting stop, by its `stop_id` in the feed; `None` rides on to where the
+    /// vehicle stops carrying riders, as a route detail's ride does.
+    pub alight_stop_id: Option<String>,
     /// The departure's `trip_id`: the trip it boards.
     pub trip_id: String,
     /// The departure's `start_date`, as `YYYYMMDD`: the leg's own when the departure leaves
