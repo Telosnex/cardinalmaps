@@ -1,14 +1,20 @@
 /// Turn-by-turn for the legs on the streets of the trip go mode follows: started from
-/// Directions on a leg's row, and closed as go mode takes the rider past that leg.
+/// Directions on a leg's row, or the Android notification's, and closed as go mode
+/// takes the rider past that leg.
 library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:go_router/go_router.dart';
+
 import '../directions/route_source.dart';
 import '../directions/transit_plan.dart';
 import '../navigation/navigation_controller.dart';
+import '../routes.dart';
 import '../store/store.dart' show LngLat;
 import 'go_controller.dart';
+import 'go_start.dart';
 
 /// Turn-by-turn ([navigation]) for a leg on the streets of [go]'s trip, routed by
 /// [routes].
@@ -43,6 +49,11 @@ class GoDirections {
   int? get leg => _leg;
   int? _leg;
   Journey? _journey;
+
+  /// A street leg whose turn-by-turn was asked for from outside go mode's screen, as
+  /// from the Android notification's Directions, by its index, for go mode's screen to
+  /// open as its own Directions does; null when none is waiting.
+  final asked = ValueNotifier<int?>(null);
 
   /// Starts turn-by-turn for street leg [index] of the journey followed, the one the
   /// rider is on, from where they are, or the leg's start, to its end. Where they are
@@ -146,5 +157,31 @@ class GoDirections {
   void dispose() {
     go.removeListener(_goChanged);
     navigation.removeListener(_navigationChanged);
+    asked.dispose();
+  }
+}
+
+/// Opens turn-by-turn for the leg on the streets go mode's rider is on, from wherever
+/// the app is, as Directions on that leg's row does: go mode's screen shown
+/// ([showGoScreen]), and its Directions asked for ([GoDirections.asked]). Turn-by-turn
+/// for that leg already showing stays as it is. With no leg on the streets under way,
+/// go mode's screen alone.
+void openGoDirections(GoRouter router, GoDirections directions) {
+  final go = directions.go;
+  final leg = go.state == GoState.transferring ? go.leg : null;
+  if (leg == null) {
+    showGoScreen(router);
+    return;
+  }
+  if (directions.leg == leg && _path(router) == goNavigationLocation) return;
+  showGoScreen(router);
+  directions.asked.value = leg;
+}
+
+String? _path(GoRouter router) {
+  try {
+    return router.state.uri.path;
+  } on Object {
+    return null;
   }
 }

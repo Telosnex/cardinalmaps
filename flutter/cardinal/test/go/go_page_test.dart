@@ -4,6 +4,8 @@ import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/directions/transit_details.dart';
 import 'package:cardinal/go/go_controller.dart';
+import 'package:cardinal/go/go_directions.dart';
+import 'package:cardinal/go/go_page.dart';
 import 'package:cardinal/go/go_hero.dart';
 import 'package:cardinal/go/go_prompts.dart';
 import 'package:cardinal/go/go_scope.dart';
@@ -11,6 +13,7 @@ import 'package:cardinal/go/go_signals.dart' show freshFix;
 import 'package:cardinal/map/route_layer.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_page.dart';
+import 'package:cardinal/routes.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart' show LngLat;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
@@ -764,6 +767,32 @@ void main() {
         await screen.finish(tester);
       },
     );
+
+    testWidgets('from outside go mode\'s screen, as the notification\'s '
+        'Directions opens it: over go mode\'s screen, once', (tester) async {
+      final screen = GoScreen();
+      walkRoute(screen);
+      await screen.open(tester, goTrip(), from: startPoint);
+      screen.router.go('/');
+      await tester.pumpAndSettle();
+      final directions = GoScope.of(tester.element(find.byType(Scaffold).first))
+          .directions;
+      openGoDirections(screen.router, directions);
+      await tester.pumpAndSettle();
+      expect(find.byType(NavigationPage), findsOneWidget);
+      expect(directions.leg, 0);
+      expect(screen.router.state.uri.path, goNavigationLocation);
+      // Asked again while it shows: as it is.
+      openGoDirections(screen.router, directions);
+      await tester.pumpAndSettle();
+      expect(find.byType(NavigationPage, skipOffstage: false), findsOneWidget);
+      expect(find.byType(GoPage, skipOffstage: false), findsOneWidget);
+      // Back: go mode's screen, turn-by-turn ended as back ends it.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(goPage, findsOneWidget);
+      await screen.finish(tester);
+    });
   });
 
   group('text scales', () {

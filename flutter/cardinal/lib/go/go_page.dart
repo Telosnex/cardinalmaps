@@ -78,6 +78,7 @@ class _GoPageState extends State<GoPage> {
   static const _tick = Duration(seconds: 15);
 
   GoController? _controller;
+  GoDirections? _directionsOf;
   Timer? _clock;
   bool _leaving = false;
 
@@ -119,8 +120,9 @@ class _GoPageState extends State<GoPage> {
       }
       return;
     }
-    final controller = _controller = GoScope.of(context).controller
-      ..addListener(_changed);
+    final scope = GoScope.of(context);
+    final controller = _controller = scope.controller..addListener(_changed);
+    _directionsOf = scope.directions..asked.addListener(_asked);
     _watchUnits = StoreScope.of(context).settings
         .watch(unitSystem)
         .listen((units) {
@@ -133,6 +135,7 @@ class _GoPageState extends State<GoPage> {
         _leave();
       } else {
         _draw();
+        _asked();
       }
     });
   }
@@ -144,6 +147,7 @@ class _GoPageState extends State<GoPage> {
     _clock?.cancel();
     unawaited(_watchUnits?.cancel());
     _controller?.removeListener(_changed);
+    _directionsOf?.asked.removeListener(_asked);
     super.dispose();
   }
 
@@ -271,6 +275,16 @@ class _GoPageState extends State<GoPage> {
     } finally {
       if (mounted) setState(() => _routing = null);
     }
+  }
+
+  /// Opens the Directions asked for from outside this screen ([GoDirections.asked]),
+  /// as its own Directions does.
+  void _asked() {
+    final asked = _directionsOf!.asked;
+    final leg = asked.value;
+    if (leg == null || !mounted) return;
+    asked.value = null;
+    unawaited(_directions(leg));
   }
 
   Future<void> _changeLine(LineCorrection card) async {

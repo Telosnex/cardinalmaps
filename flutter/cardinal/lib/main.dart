@@ -22,6 +22,7 @@ import 'go/go_controller.dart';
 import 'go/go_directions.dart';
 import 'go/go_planner.dart';
 import 'go/go_scope.dart';
+import 'go/go_start.dart';
 import 'l10n/app_localizations.dart';
 import 'l10n/lookup.dart';
 import 'map/location.dart';
@@ -35,6 +36,7 @@ import 'navigation/navigation_location.dart';
 import 'navigation/navigation_notification.dart';
 import 'navigation/navigation_scope.dart';
 import 'navigation/shared_fixes.dart';
+import 'navigation/trip_notification.dart';
 import 'navigation/speech.dart';
 import 'navigation/trace_report.dart';
 import 'offline/downloads/geometry.dart';
@@ -54,6 +56,11 @@ import 'user_agent.dart';
 /// The simulated trip navigation follows, with `CARDINAL_SIMULATE_NAVIGATION`, for
 /// development tools to steer (see [SimulatedTripLocation]); null otherwise.
 SimulatedTripLocation? simulatedTrip;
+
+/// The trip's Android notification, on Android; null elsewhere. A tap on it while go
+/// mode runs shows go mode's screen, and its Directions turn-by-turn for the leg on the
+/// streets the rider is on ([TripNotification.onOpenGo], [TripNotification.onDirections]).
+TripNotification? tripNotification;
 
 /// What the engine that draws a car's screen runs in [main]'s place (see
 /// `car_screen.dart`); `CarPlaySceneDelegate.swift` and `CarMapSurface.kt` start it by
@@ -131,14 +138,6 @@ void main() {
       () => simulated.route.value = navigation.route?.navigable,
     );
   }
-  // On Android, the notification that keeps the trip going with the screen off.
-  if (defaultTargetPlatform == TargetPlatform.android) {
-    TripNotification(
-      controller: navigation,
-      notifier: AndroidNavigationNotifier(),
-      settings: store.settings,
-    ).start();
-  }
   // A car's screen shows the trip too, when one's connected: CarPlay or Android Auto.
   // Android Auto also shows where you are with no trip, and starts trips to saved and
   // recent places; CarPlay's code doesn't yet. All of it runs here, not in the
@@ -184,6 +183,17 @@ void main() {
     navigation: navigation,
     routes: routes,
   );
+  // On Android, the notification that keeps turn-by-turn and go mode going with the
+  // screen off, and go mode's alerts.
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    tripNotification = TripNotification(
+      controller: navigation,
+      fixes: fixes,
+      go: go,
+      notifier: AndroidNavigationNotifier(),
+      settings: store.settings,
+    )..start();
+  }
   final nearby = OfflineNearbySource(offline.area, realtime);
   final offlineGeocoder = OfflineGeocoder(
     index: offline.search,
@@ -195,6 +205,11 @@ void main() {
   unawaited(offline.downloads.then((d) => d?.addListener(offlineGeocoder)));
   final onlineGeocoder = OnlineGeocoder(Uri.parse(geocoderUrl));
   final router = appRouter(map);
+  if (tripNotification case final notification?) {
+    notification
+      ..onOpenGo = (() => showGoScreen(router))
+      ..onDirections = (() => openGoDirections(router, goDirections));
+  }
   runApp(
     PremiumScope(
       entitlements: entitlements,
