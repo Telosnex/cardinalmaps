@@ -50,7 +50,9 @@ Go mode does not combine itinerary and turn-by-turn into one screen. They stay s
     plans again from the line picked (`correctLine`), as a line correction does.
   - **Backing out** of the dialog or the sheet (dismiss, back, tap outside, Cancel) means
     it isn't shown again for the rest of the app session, for any journey
-    (`GoController.autoStartDeclined`, in memory only).
+    (`GoController.autoStartDeclined`, in memory only). iOS alerts aren't dismissed by
+    a tap outside, so there the dialog has **Not now**, a cancel action under Go and
+    Change line, which backs out the same way; Android's has no button for it.
   - **Fixes:** the app's shared ones (`SharedFixes`), taken as walking (the activity that
     assumes least) and in the foreground only: not `background`, so no foreground
     service, and let go of as the app is hidden or a page covers trip details: one of

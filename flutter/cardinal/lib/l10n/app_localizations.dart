@@ -514,6 +514,12 @@ abstract class AppLocalizations {
   /// **'I got off'**
   String get goAlertGotOff;
 
+  /// On iOS, the cancel action of the dialog that asks, over Trip details, whether the rider boarded a bus or train it noticed them board, beside Go and Change line. Tapping it closes the dialog without starting go mode, and the dialog isn't shown again until the app is next started.
+  ///
+  /// In en, this message translates to:
+  /// **'Not now'**
+  String get goBoardedNotNow;
+
   /// The navigation screen's status card, where the maneuver banner goes, after the trip starts and before the first location fix good enough to start from.
   ///
   /// In en, this message translates to:

@@ -347,6 +347,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get goAlertGotOff => 'I got off';
 
   @override
+  String get goBoardedNotNow => 'Not now';
+
+  @override
   String get navigationWaitingForGps => 'Waiting for GPS…';
 
   @override

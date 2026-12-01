@@ -11,6 +11,7 @@ import 'package:cardinal/go/go_hero.dart';
 import 'package:cardinal/go/go_prompts.dart';
 import 'package:cardinal/go/go_scope.dart';
 import 'package:cardinal/go/go_signals.dart' show freshFix;
+import 'package:cardinal/l10n/app_localizations.dart';
 import 'package:cardinal/map/route_layer.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_page.dart';
@@ -798,8 +799,8 @@ void main() {
 
   group('the boarding dialog', () {
     for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-      testWidgets('names the departure assumed, with Change line and Go, on '
-          '${platform.name}', (tester) async {
+      testWidgets('names the departure assumed, with Change line and Go, and '
+          'Not now on iOS alone, on ${platform.name}', (tester) async {
         final trip = goTrip();
         final choice = ConnectionChain(trip.journey).rides.first;
         BoardedAnswer? answer;
@@ -807,6 +808,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(platform: platform),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             home: Builder(
               builder: (context) => TextButton(
                 onPressed: () async {
@@ -838,6 +840,18 @@ void main() {
         }
         if (platform == TargetPlatform.iOS) {
           expect(find.byType(CupertinoButton), findsNothing);
+        }
+        // Not now, iOS's way to back out, answers nothing; elsewhere there's none.
+        answered = false;
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+        if (platform == TargetPlatform.iOS) {
+          await tester.tap(find.text('Not now'));
+          await tester.pumpAndSettle();
+          expect(answered, isTrue);
+          expect(answer, isNull);
+        } else {
+          expect(find.text('Not now'), findsNothing);
         }
       });
     }

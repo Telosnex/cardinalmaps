@@ -9,6 +9,7 @@ import '../directions/connections.dart';
 import '../directions/transit_details.dart' show RouteBadge;
 import '../directions/transit_plan.dart';
 import '../directions/transit_sheet.dart';
+import '../l10n/app_localizations.dart';
 import '../ui/adaptive.dart';
 import 'go_controller.dart';
 
@@ -26,6 +27,10 @@ enum BoardedAnswer {
 /// line has something to disagree with. Completes with the answer, or null when the
 /// rider backs out, after which it isn't asked again that session (its caller's to
 /// keep). [utcOffset] is the boarding stop's.
+///
+/// On iOS, whose alerts aren't dismissed by a tap outside, backing out is its Not now,
+/// a cancel action under the others. Elsewhere it's back or a tap outside, with no
+/// button for it.
 Future<BoardedAnswer?> showBoardedDialog(
   BuildContext context, {
   required RideChoice choice,
@@ -35,16 +40,28 @@ Future<BoardedAnswer?> showBoardedDialog(
   final headsign = choice.headsign;
   final leaves = choice.departureTime ?? choice.ride.departure;
   final from = choice.ride.boarding.stop.name;
-  return showAppDialog<BoardedAnswer>(
+  return showAppDialog<BoardedAnswer?>(
     context: context,
     title: 'Looks like you boarded the $route',
     message: [
       if (headsign != null) 'To $headsign, from $from' else 'From $from',
       ' at ${clock(context, leaves, utcOffset: utcOffset)}.',
     ].join(),
-    actions: const [
-      AppDialogAction(label: 'Change line', value: BoardedAnswer.changeLine),
-      AppDialogAction(label: 'Go', value: BoardedAnswer.go, isDefault: true),
+    actions: [
+      const AppDialogAction(
+        label: 'Change line',
+        value: BoardedAnswer.changeLine,
+      ),
+      const AppDialogAction(
+        label: 'Go',
+        value: BoardedAnswer.go,
+        isDefault: true,
+      ),
+      if (isCupertinoOf(context))
+        AppDialogAction(
+          label: AppLocalizations.of(context).goBoardedNotNow,
+          value: null,
+        ),
     ],
   );
 }

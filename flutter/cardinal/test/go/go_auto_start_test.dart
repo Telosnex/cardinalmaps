@@ -11,6 +11,7 @@ import 'package:cardinal/go/go_page.dart';
 import 'package:cardinal/go/go_prompts.dart';
 import 'package:cardinal/navigation/shared_fixes.dart';
 import 'package:cardinal/settings/settings_page.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoAlertDialog;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -56,8 +57,12 @@ _Harness _harness({int minute = 4}) {
 }
 
 /// Opens Trip details of the journey.
-Future<GoRouter> _openTripDetails(WidgetTester tester, Picker picker) async {
-  final router = await picker.open(tester);
+Future<GoRouter> _openTripDetails(
+  WidgetTester tester,
+  Picker picker, {
+  TargetPlatform? platform,
+}) async {
+  final router = await picker.open(tester, platform: platform);
   await showMode(tester, TravelMode.transit);
   await tester.tap(
     find.descendant(of: footer, matching: find.text('Trip details')),
@@ -146,7 +151,26 @@ void main() {
     expect(find.text('Looks like you boarded the 40'), findsOneWidget);
     expect(find.text('Go'), findsWidgets);
     expect(find.text('Change line'), findsOneWidget);
+    // Backed out by back or a tap outside, with no button for it.
+    expect(find.text('Not now'), findsNothing);
     // The fixes let go of while it asks.
+    expect(h.location.listening, isFalse);
+  });
+
+  testWidgets('on iOS, Not now backs out: no dialog again this session', (
+    tester,
+  ) async {
+    final h = _harness();
+    await _openTripDetails(tester, h.picker, platform: TargetPlatform.iOS);
+    await _leaveStop(tester, h, _north(stopA));
+    expect(_dialog, findsOneWidget);
+    expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(_dialog, findsNothing);
+    final go = h.picker.go!;
+    expect(go.autoStartDeclined, isTrue);
+    expect(go.state, GoState.idle);
     expect(h.location.listening, isFalse);
   });
 
