@@ -55,6 +55,35 @@ Future<bool> startGo(
   return true;
 }
 
+/// Shows go mode's screen from wherever the app is: back to the one already in the
+/// stack of pages, the pages over it closed, if there is one; else pushed over the
+/// page showing. What a tap on the bubble, the Android notification and the iOS Live
+/// Activity all do, so none stacks a second go screen.
+///
+/// Turn-by-turn over go mode's screen (`/go/navigate`) goes on as it's closed: it's
+/// popped, not ended.
+void showGoScreen(GoRouter router) {
+  final pages = _pages(router.routerDelegate.currentConfiguration.matches);
+  final at = pages.lastIndexOf(goLocation);
+  if (at < 0) {
+    unawaited(router.push(goLocation));
+    return;
+  }
+  for (var i = pages.length - 1; i > at; i--) {
+    router.pop();
+  }
+}
+
+/// The location of each page [matches] build, bottom to top: a shell's pages are its
+/// matches', and a page pushed is the one location it was pushed with.
+List<String> _pages(List<RouteMatchBase> matches) => [
+  for (final match in matches)
+    if (match is ShellRouteMatch)
+      ..._pages(match.matches)
+    else
+      match.matchedLocation,
+];
+
 /// Opens go mode's screen over the page of [context], or in its place with
 /// [replace].
 void openGo(BuildContext context, {bool replace = false}) {
