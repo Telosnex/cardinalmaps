@@ -1,0 +1,547 @@
+/// What go mode says outside the app: on Android the ongoing notification, as a Live
+/// Update on Android 16, and its alerts (`TripNotification` shows them).
+library;
+
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart' show Icons, IconData;
+
+import '../directions/connections.dart';
+import '../directions/transit_plan.dart';
+import '../directions/transit_sheet.dart' show streetIcon, vehicleIcon;
+import '../l10n/app_localizations.dart';
+import '../navigation/navigation_notification.dart';
+import '../transit/countdown.dart';
+import 'go_controller.dart';
+import 'go_signals.dart';
+
+/// Writes a clock time, [hour] and [minute], as the rider's settings have it.
+typedef ClockFormat = String Function(int hour, int minute);
+
+/// How far along a Live Update's bar each stop is, and its length for a walk.
+const _step = 100;
+
+/// What go mode's notification says for [go]'s trip at [now], in [words], with clock
+/// times written by [clock] at the journey's own UTC offset; null when idle.
+///
+/// The title is the bubble's value, worded with its verb first ("44 leaves in 9 min",
+/// "44 arrives in 4 min", "Get off in 5 stops · Pine St & 8th Ave"); the text is the
+/// next step:
+///
+/// | State | Title | Text | Chip |
+/// |---|---|---|---|
+/// | transferring to a ride | "44 leaves in 9 min" | "Walk 6 min to Alder St & 12th Ave · 3 min to spare" | "in 9 min", the vehicle's icon |
+/// | transferring, the ride's departure [GoController.left] | "Next 44 leaves in 9 min", "No more departures today", or "44 left at 8:44 AM" when whether more run isn't known | as above, to spare for the next one | "in 9 min" to the next, none without one |
+/// | transferring to the destination | "Arrive in 4 min" | "Walk 4 min to Linden Books" | "in 4 min", a flag |
+/// | waiting | "44 arrives in 4 min" | "Alder St & 12th Ave · 8:44 AM, 2 min late" | "in 4 min" |
+/// | waiting, the ride's departure [GoController.left] | "Next 44 arrives in 9 min", "No more departures today", or "44 left at 8:44 AM" when whether more run isn't known | the next one's line as above, "Alder St & 12th Ave · Left 8:44 AM" with none, or the stop when not known | "in 9 min" to the next, none without one |
+/// | riding | "Get off in 5 stops · Pine St & 8th Ave" | "Harbor Point · there in 11 min, 9:00 AM", and expanded "Next: 8th Ave & Birch St, then walk 3 min to the E Line" | "5 stops" |
+/// | arrived | "You've arrived" | the destination | none |
+///
+/// While transferring, both the walk and the vehicle show: the vehicle's time in the
+/// title, the walk in the text.
+///
+/// A departure that left is shown that way and nothing more: no alert, sound or
+/// heads-up; the notification just updates.
+///
+/// A [TightConnection] takes the text's place, with what it displaces in the subtext,
+/// at the notification's own ordinary priority, never as an alert. The chip says
+/// "Next" while an [ApproachAlert] stands, and "Answer" while a [RodePastPrompt] waits
+/// on the rider, whose alert is [goAlertsOf]'s.
+///
+/// While transferring on a leg on the streets, it has Directions, which opens
+/// turn-by-turn for that leg as Directions on its row in go mode's screen does.
+///
+/// The chip asks for a Live Update; there's none when arrived, nor when the bubble has
+/// no value. The bar ([NoticeProgress]) is the walk's progress while transferring and
+/// the stops ridden while riding, with each stop a point; none while waiting.
+NavigationNotice? goNoticeOf(
+  GoController go, {
+  required AppLocalizations words,
+  required DateTime now,
+  required ClockFormat clock,
+}) {
+  final chain = go.chain;
+  if (chain == null || go.state == GoState.idle) return null;
+  final offset = chain.journey.rides.firstOrNull?.boarding.utcOffset;
+  String time(DateTime at) {
+    final local = offset == null
+        ? at.toLocal()
+        : at.toUtc().add(Duration(seconds: offset));
+    return clock(local.hour, local.minute);
+  }
+
+  final legs = chain.journey.legs;
+  final ride = go.ride;
+  final choice = ride == null ? null : chain.rides[ride];
+  final route = choice?.route;
+  final bubble = go.bubble;
+  final minutes = bubble is GoMinutes ? bubble.minutes : null;
+  // Once the departure has left, the next of its line in its place, if there's one.
+  final left = go.left;
+  final next = choice == null ? null : left?.nextDeparture;
+
+  String? chip;
+  IconData? chipGlyph;
+  String title;
+  String? text;
+  String? detail;
+  NoticeProgress? progress;
+  switch (go.state) {
+    case GoState.idle:
+      return null;
+    case GoState.arrived:
+      return NavigationNotice(
+        title: words.navigationArrived,
+        text: go.destinationName,
+        glyph: Icons.flag,
+        channel: words.navigationNotificationChannel,
+        end: words.goNotificationEnd,
+        open: NavigationNotice.openGo,
+      );
+    case GoState.transferring:
+      final street = switch (go.leg) {
+        final int leg => legs[leg] as StreetLeg,
+        null => null,
+      };
+      final walk = _streetLeft(go, street, now);
+      final mode = street?.mode ?? 'walking';
+      if (choice == null) {
+        title = minutes == null
+            ? go.destinationName
+            : minutes <= 0
+            ? words.goNotificationArriveNow
+            : words.goNotificationArriveIn(minutes);
+        text = words.goNotificationStreet(
+          mode,
+          _wholeMinutes(walk?.seconds ?? 0),
+          go.destinationName,
+        );
+        chipGlyph = Icons.flag;
+      } else {
+        final name = _routeName(route);
+        final stop = choice.ride.boarding.stop.name;
+        title = left != null && next == null
+            ? (left.nextUnknown
+                  ? words.goNotificationRouteLeft(name, time(left.at))
+                  : words.goNotificationNoMoreToday)
+            : minutes == null
+            ? stop
+            : left != null
+            ? (minutes <= 0
+                  ? words.goNotificationNextLeavesNow(name)
+                  : words.goNotificationNextLeavesIn(name, minutes))
+            : minutes <= 0
+            ? words.goNotificationLeavesNow(name)
+            : words.goNotificationLeavesIn(name, minutes);
+        if (walk == null) {
+          text = stop;
+        } else {
+          text = words.goNotificationStreet(
+            mode,
+            _wholeMinutes(walk.seconds),
+            stop,
+          );
+          final leaves = left == null ? choice.departureTime : next?.departure;
+          if (leaves != null) {
+            final spare = Countdown.at(
+              leaves,
+              now: now,
+              walkSeconds: walk.seconds,
+            ).secondsToSpare;
+            if (spare >= 0) {
+              text = words.goNotificationToSpare(text, spare ~/ 60);
+            }
+          }
+        }
+        chipGlyph = vehicleIcon(
+          (route ?? choice.ride.route)?.kind ?? VehicleKind.other,
+        );
+      }
+      if (walk?.fraction case final fraction?) {
+        progress = NoticeProgress(
+          length: _step,
+          progress: (fraction * _step).round().clamp(0, _step),
+          color: route?.color,
+          tracker: streetIcon(mode),
+          endGlyph: chipGlyph,
+        );
+      }
+    case GoState.waiting:
+      final name = _routeName(route);
+      title = left != null && next == null
+          ? (left.nextUnknown
+                ? words.goNotificationRouteLeft(name, time(left.at))
+                : words.goNotificationNoMoreToday)
+          : minutes == null
+          ? choice!.ride.boarding.stop.name
+          : left != null
+          ? (minutes <= 0
+                ? words.goNotificationNextArrivesNow(name)
+                : words.goNotificationNextArrivesIn(name, minutes))
+          : minutes <= 0
+          ? words.goNotificationArrivesNow(name)
+          : words.goNotificationArrivesIn(name, minutes);
+      text = left == null
+          ? _waitingLine(choice!, words, time)
+          : left.nextUnknown
+          ? choice!.ride.boarding.stop.name
+          : next == null
+          ? words.goNotificationLeft(
+              choice!.ride.boarding.stop.name,
+              time(left.at),
+            )
+          : _departureLine(
+              choice!.ride.boarding.stop.name,
+              leaves: next.departure,
+              realtime: next.realtime,
+              delay: next.delaySeconds,
+              words: words,
+              time: time,
+            );
+      chipGlyph = vehicleIcon(
+        (route ?? choice.ride.route)?.kind ?? VehicleKind.other,
+      );
+    case GoState.riding:
+      final stop = choice!.ride.alighting.stop.name;
+      title = switch (bubble) {
+        GoStops(:final stops) => words.goNotificationGetOffInStops(stops, stop),
+        GoMinutes(:final minutes) when minutes > 0 =>
+          words.goNotificationGetOffInMinutes(minutes, stop),
+        _ => words.goNotificationGetOffNow(stop),
+      };
+      final leg =
+          choice.legTaken(go.fetched.elementAtOrNull(ride!)) ?? choice.ride;
+      final arrival = leg.alighting.arrival;
+      text = words.goNotificationRiding(
+        choice.headsign ?? _routeName(route),
+        math.max(0, Countdown.at(arrival, now: now).minutesUntil),
+        time(arrival),
+      );
+      detail = _nextLine(go, chain, ride, leg, words);
+      chipGlyph = vehicleIcon(
+        (route ?? choice.ride.route)?.kind ?? VehicleKind.other,
+      );
+      if (bubble case GoStops(:final stops)) {
+        final count = leg.stops.skip(1).where((s) => !s.skipped).length;
+        if (count > 0) {
+          progress = NoticeProgress(
+            length: count * _step,
+            progress: (count - stops).clamp(0, count) * _step,
+            points: [for (var i = 1; i < count; i++) i * _step],
+            color: route?.color,
+            tracker: chipGlyph,
+            endGlyph: Icons.flag,
+          );
+        }
+      }
+  }
+
+  chip = switch (bubble) {
+    null => null,
+    GoStops(:final stops) => words.goChipStops(stops),
+    GoMinutes(:final minutes) =>
+      minutes <= 0 ? words.goChipNow : words.goChipMinutes(minutes),
+  };
+  final notices = go.notices;
+  if (chip != null && notices.any((n) => n is RodePastPrompt)) {
+    chip = words.goChipAnswer;
+    chipGlyph = Icons.help;
+  } else if (chip != null && notices.any((n) => n is ApproachAlert)) {
+    chip = words.goChipNext;
+  }
+
+  // A notice in the line takes the text's place; what it displaces moves up.
+  String? subText;
+  final line = _noticeLine(go, words, time);
+  if (line != null) {
+    subText = text;
+    text = line;
+  }
+
+  return NavigationNotice(
+    title: title,
+    text: text,
+    channel: words.navigationNotificationChannel,
+    end: words.goNotificationEnd,
+    subText: subText,
+    detail: detail,
+    chip: chip,
+    chipGlyph: chip == null ? null : chipGlyph,
+    badge: route == null || go.state == GoState.transferring && choice == null
+        ? null
+        : _badge(route),
+    progress: chip == null ? null : progress,
+    open: NavigationNotice.openGo,
+    directions: go.state == GoState.transferring && go.leg != null
+        ? words.goNotificationDirections
+        : null,
+  );
+}
+
+/// Go mode's state in a few words, for the subtext of turn-by-turn's notification
+/// while it shows a transfer: [goNoticeOf]'s title. Null when idle.
+String? goSummaryOf(
+  GoController go, {
+  required AppLocalizations words,
+  required DateTime now,
+  required ClockFormat clock,
+}) => goNoticeOf(go, words: words, now: now, clock: clock)?.title;
+
+/// The status chip go mode asks for while turn-by-turn shows a transfer: its own,
+/// with its icon. Null when it asks for none.
+(String, IconData?)? goChipOf(
+  GoController go, {
+  required AppLocalizations words,
+  required DateTime now,
+  required ClockFormat clock,
+}) {
+  final notice = goNoticeOf(go, words: words, now: now, clock: clock);
+  final chip = notice?.chip;
+  return chip == null ? null : (chip, notice!.chipGlyph);
+}
+
+/// The alerts go mode has for the rider now, on their own high-priority channel, one
+/// for each of these notices showing:
+///
+/// - [ApproachAlert]: "Get off at Pine St & 8th Ave in 3 min", over "Harbor Point ·
+///   the stop after 8th Ave & Fir St", with no actions;
+/// - [RodePastPrompt]: "Still on the 44?", with I'm on it and I got off
+///   ([GoController.stillOn], [GoController.dismiss]).
+///
+/// Each has a key of its own ([goAlertKey]), which its actions' answers come back
+/// with ([answerGoAlert]).
+List<NavigationAlert> goAlertsOf(
+  GoController go, {
+  required AppLocalizations words,
+  required DateTime now,
+  required ClockFormat clock,
+}) {
+  final chain = go.chain;
+  if (chain == null || go.state == GoState.idle) return const [];
+  final alerts = <NavigationAlert>[];
+  for (final notice in go.notices) {
+    final key = goAlertKey(notice);
+    if (key == null || notice.ride >= chain.rides.length) continue;
+    final choice = chain.rides[notice.ride];
+    final route = choice.route;
+    final name = _routeName(route);
+    final badge = route == null ? null : _badge(route);
+    switch (notice) {
+      case ApproachAlert(:final stop, :final arrival):
+        final leg =
+            choice.legTaken(go.fetched.elementAtOrNull(notice.ride)) ??
+            choice.ride;
+        final before = leg.stops.reversed
+            .skip(1)
+            .where((s) => !s.skipped)
+            .firstOrNull;
+        final headsign = choice.headsign ?? name;
+        alerts.add(
+          NavigationAlert(
+            key: key,
+            title: words.goAlertApproach(
+              stop.name,
+              math.max(1, (arrival.difference(now).inSeconds / 60).round()),
+            ),
+            text: before == null || leg.stops.length < 3
+                ? headsign
+                : words.goAlertStopAfter(headsign, before.stop.name),
+            badge: badge,
+            channel: words.goAlertChannel,
+          ),
+        );
+      case RodePastPrompt(:final stop):
+        alerts.add(
+          NavigationAlert(
+            key: key,
+            title: words.goAlertStillOn(name),
+            text: words.goAlertPassed(stop.name),
+            badge: badge,
+            actions: [
+              AlertAction(words.goAlertOnIt, GoAnswer.stillOn),
+              AlertAction(words.goAlertGotOff, GoAnswer.gotOff),
+            ],
+            channel: words.goAlertChannel,
+          ),
+        );
+      case _:
+        break;
+    }
+  }
+  return alerts;
+}
+
+/// What an alert's actions answer, back from the notification ([answerGoAlert]).
+abstract final class GoAnswer {
+  /// The rider is still on the ride they were asked about: [GoController.stillOn].
+  static const stillOn = 'stillOn';
+
+  /// The rider got off: [GoController.dismiss] of the [RodePastPrompt].
+  static const gotOff = 'gotOff';
+}
+
+/// The key of [notice]'s alert, which tells it from every other notice's; null for a
+/// notice with no alert.
+String? goAlertKey(GoNotice notice) => switch (notice) {
+  ApproachAlert(:final ride) => 'approach:$ride',
+  RodePastPrompt(:final ride) => 'past:$ride',
+  _ => null,
+};
+
+/// Answers, with [answer], the notice whose alert has [key], if it's still showing:
+/// the rider tapped one of the alert's actions. Whether there was one to answer.
+bool answerGoAlert(GoController go, String key, String answer) {
+  final notice = go.notices.where((n) => goAlertKey(n) == key).firstOrNull;
+  switch ((notice, answer)) {
+    case (final RodePastPrompt prompt, GoAnswer.stillOn):
+      // The plan from the ride comes in its own time.
+      unawaited(go.stillOn(prompt));
+    case (final RodePastPrompt prompt, GoAnswer.gotOff):
+      go.dismiss(prompt);
+    default:
+      return false;
+  }
+  return true;
+}
+
+/// What a rider calls [route]: its name, or its kind of vehicle without one.
+String _routeName(TransitRoute? route) => switch (route) {
+  null => VehicleKind.other.label,
+  TransitRoute(name: '') => route.kind.label,
+  _ => route.name,
+};
+
+NoticeBadge _badge(TransitRoute route) => NoticeBadge(
+  _routeName(route),
+  color: route.color,
+  textColor: route.textColor,
+);
+
+/// Whole minutes for [seconds] of walking, rounded up, and at least one.
+int _wholeMinutes(int seconds) => math.max(1, (seconds / 60).ceil());
+
+/// What's left of [street] for the rider at [go]'s last fix: seconds, by how far along
+/// its line they are ([streetDone]), and that as a fraction of it; all of it, with no
+/// fraction, where that isn't known. Null with no street leg.
+({int seconds, double? fraction})? _streetLeft(
+  GoController go,
+  StreetLeg? street,
+  DateTime now,
+) {
+  if (street == null) return null;
+  final done = streetDone(street, go.lastFix, now);
+  return (
+    seconds: (street.duration * (1 - (done ?? 0))).round(),
+    fraction: done,
+  );
+}
+
+/// The waiting line: the stop and when the vehicle leaves it, with how it stands
+/// against the timetable where real-time data says.
+String _waitingLine(
+  RideChoice choice,
+  AppLocalizations words,
+  String Function(DateTime) time,
+) {
+  final stop = choice.ride.boarding.stop.name;
+  final leaves = choice.departureTime;
+  if (leaves == null) return stop;
+  return _departureLine(
+    stop,
+    leaves: leaves,
+    realtime: choice.realtime,
+    delay: choice.suggested
+        ? choice.ride.delaySeconds
+        : choice.departure?.delaySeconds,
+    words: words,
+    time: time,
+  );
+}
+
+/// [stop] and when a vehicle [leaves] it, with how it stands against the timetable
+/// where real-time data says.
+String _departureLine(
+  String stop, {
+  required DateTime leaves,
+  required bool realtime,
+  required int? delay,
+  required AppLocalizations words,
+  required String Function(DateTime) time,
+}) {
+  final line = words.goNotificationAt(stop, time(leaves));
+  if (!realtime || delay == null) return line;
+  final minutes = (delay / 60).round();
+  return minutes > 0
+      ? words.goNotificationLate(line, minutes)
+      : minutes < 0
+      ? words.goNotificationEarly(line, -minutes)
+      : words.goNotificationOnTime(line);
+}
+
+/// The expanded line while riding [ride] along [leg]: the next stop it reaches, then
+/// what comes after getting off. Null when the stops left aren't known.
+String? _nextLine(
+  GoController go,
+  ConnectionChain chain,
+  int ride,
+  TransitLeg leg,
+  AppLocalizations words,
+) {
+  final left = go.stopsLeft;
+  if (left == null) return null;
+  final stops = leg.stops.skip(1).where((s) => !s.skipped).toList();
+  if (left < 1 || left > stops.length) return null;
+  final next = words.goNotificationNextStop(
+    stops[stops.length - left].stop.name,
+  );
+  if (left > 1) return next;
+  // The alighting stop is next: what follows it.
+  final legs = chain.journey.legs;
+  final after = legs.indexOf(chain.rides[ride].ride) + 1;
+  final street = legs.skip(after).whereType<StreetLeg>().firstOrNull;
+  final nextRide = ride + 1 < chain.rides.length ? chain.rides[ride + 1] : null;
+  final String? step;
+  if (nextRide != null) {
+    final name = _routeName(nextRide.route);
+    final walk =
+        street != null && legs.indexOf(street) < legs.indexOf(nextRide.ride)
+        ? street
+        : null;
+    step = walk == null
+        ? words.goNotificationThenRide(name)
+        : words.goNotificationThenStreetToRide(
+            walk.mode,
+            _wholeMinutes(walk.duration),
+            name,
+          );
+  } else if (street != null) {
+    step = words.goNotificationThenStreetTo(
+      street.mode,
+      _wholeMinutes(street.duration),
+      go.destinationName,
+    );
+  } else {
+    step = null;
+  }
+  return step == null ? next : words.goNotificationThen(next, step);
+}
+
+/// The line a notice told under go mode's bar puts in the notification's text: a
+/// [TightConnection]. Null without one.
+String? _noticeLine(
+  GoController go,
+  AppLocalizations words,
+  String Function(DateTime) time,
+) {
+  for (final notice in go.notices.reversed) {
+    switch (notice) {
+      case TightConnection(:final route):
+        return words.goNotificationTight(_routeName(route));
+      case _:
+        break;
+    }
+  }
+  return null;
+}

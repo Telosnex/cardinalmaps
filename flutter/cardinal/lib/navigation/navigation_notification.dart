@@ -1,6 +1,7 @@
 /// Navigation's Android notification: the foreground service's, which keeps the trip
 /// going with the screen off, showing the next maneuver, or what the trip's status card
-/// says, with End.
+/// says, with End; what it's made of, for go mode's too (`go_outside.dart`), and
+/// what shows it (`TripNotification` keeps it in step).
 library;
 
 import 'dart:async';
@@ -11,7 +12,6 @@ import 'package:flutter/widgets.dart' show IconData;
 import 'package:routing/routing.dart';
 
 import '../l10n/app_localizations.dart';
-import '../l10n/lookup.dart';
 import '../store/store.dart';
 import '../units.dart';
 import 'maneuver_icon.dart';
@@ -20,7 +20,8 @@ import 'navigation_format.dart';
 import 'navigation_location.dart';
 import 'navigation_status.dart';
 
-/// What the navigation notification says.
+/// What the navigation notification says: turn-by-turn's, go mode's, or both
+/// (`TripNotification`).
 @immutable
 class NavigationNotice {
   const NavigationNotice({
@@ -29,15 +30,25 @@ class NavigationNotice {
     this.glyph,
     required this.channel,
     required this.end,
+    this.subText,
+    this.detail,
+    this.chip,
+    this.chipGlyph,
+    this.badge,
+    this.progress,
+    this.open,
+    this.directions,
   });
 
-  /// The first line: the distance to the maneuver, or what the status card says.
+  /// The first line: the distance to the maneuver, or what the status card says; go
+  /// mode's state, as "44 leaves in 9 min".
   final String title;
 
   /// The line under it: the maneuver's instruction, or the status card's detail.
   final String? text;
 
-  /// The maneuver's icon, in the app's icon font, drawn as the large icon.
+  /// The large icon, in the app's icon font or Material's: a maneuver's. A [badge]
+  /// takes its place.
   final IconData? glyph;
 
   /// The notification channel's name, as the system's settings list it.
@@ -46,12 +57,57 @@ class NavigationNotice {
   /// The End action's label.
   final String end;
 
+  /// The short line in the notification's header: go mode's state while turn-by-turn
+  /// shows a transfer's maneuver, or the walk while a notice takes the text's place.
+  final String? subText;
+
+  /// A line under [text] in the expanded notification, where it isn't a Live Update.
+  final String? detail;
+
+  /// The status bar chip's text on Android 16's Live Updates, such as "in 9 min" or
+  /// "5 stops". It asks for the notification to be promoted to a Live Update; without
+  /// it, the notification is an ordinary one.
+  final String? chip;
+
+  /// The chip's icon, which is the notification's small icon: the vehicle's.
+  final IconData? chipGlyph;
+
+  /// A route's badge, drawn as the large icon in [glyph]'s place.
+  final NoticeBadge? badge;
+
+  /// The Live Update's progress bar.
+  final NoticeProgress? progress;
+
+  /// What tapping it opens past the app itself: [openGo] for go mode's screen.
+  final String? open;
+
+  /// [open] for go mode's screen.
+  static const openGo = 'go';
+
+  /// What the Directions action opens past the app: turn-by-turn for the leg on the
+  /// streets go mode's rider is on, over go mode's screen.
+  static const openDirections = 'directions';
+
+  /// The Directions action's label, while go mode's rider is on a leg on the streets;
+  /// null for no such action.
+  final String? directions;
+
   Map<String, Object?> toMap() => {
     'title': title,
     'text': text,
     'glyph': glyph?.codePoint,
+    'glyphFont': glyph?.fontFamily,
     'channel': channel,
     'end': end,
+    'subText': subText,
+    'detail': detail,
+    'chip': chip,
+    'chipGlyph': chipGlyph?.codePoint,
+    'chipGlyphFont': chipGlyph?.fontFamily,
+    'badge': badge?.toMap(),
+    'progress': progress?.toMap(),
+    'open': open,
+    'directions': directions,
   };
 
   @override
@@ -61,13 +117,227 @@ class NavigationNotice {
       other.text == text &&
       other.glyph == glyph &&
       other.channel == channel &&
-      other.end == end;
+      other.end == end &&
+      other.subText == subText &&
+      other.detail == detail &&
+      other.chip == chip &&
+      other.chipGlyph == chipGlyph &&
+      other.badge == badge &&
+      other.progress == progress &&
+      other.open == open &&
+      other.directions == directions;
 
   @override
-  int get hashCode => Object.hash(title, text, glyph, channel, end);
+  int get hashCode => Object.hash(
+    title,
+    text,
+    glyph,
+    channel,
+    end,
+    subText,
+    detail,
+    chip,
+    chipGlyph,
+    badge,
+    progress,
+    open,
+    directions,
+  );
 
   @override
-  String toString() => 'NavigationNotice($title, $text, $glyph)';
+  String toString() =>
+      'NavigationNotice($title, $text, $glyph'
+      '${subText == null ? '' : ', sub: $subText'}'
+      '${chip == null ? '' : ', chip: $chip'})';
+}
+
+/// A route's badge, as the itinerary draws it: its name on its color.
+@immutable
+class NoticeBadge {
+  const NoticeBadge(this.text, {this.color, this.textColor});
+
+  final String text;
+
+  /// `RRGGBB`, as the feed gives it; the app's own when null.
+  final String? color;
+  final String? textColor;
+
+  Map<String, Object?> toMap() => {
+    'text': text,
+    'color': color,
+    'textColor': textColor,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is NoticeBadge &&
+      other.text == text &&
+      other.color == color &&
+      other.textColor == textColor;
+
+  @override
+  int get hashCode => Object.hash(text, color, textColor);
+
+  @override
+  String toString() => 'NoticeBadge($text)';
+}
+
+/// A Live Update's progress bar (Android 16's `ProgressStyle`): [progress] of
+/// [length], with [points] marked along it, such as a ride's stops.
+@immutable
+class NoticeProgress {
+  const NoticeProgress({
+    required this.length,
+    required this.progress,
+    this.points = const [],
+    this.color,
+    this.tracker,
+    this.endGlyph,
+  });
+
+  final int length;
+  final int progress;
+  final List<int> points;
+
+  /// `RRGGBB`, the route's; the system's own when null.
+  final String? color;
+
+  /// The icon that rides the bar at [progress]: the vehicle, or the walker.
+  final IconData? tracker;
+
+  /// The icon at the bar's end: the vehicle walked to, or the destination.
+  final IconData? endGlyph;
+
+  Map<String, Object?> toMap() => {
+    'length': length,
+    'progress': progress,
+    'points': points,
+    'color': color,
+    'tracker': tracker?.codePoint,
+    'trackerFont': tracker?.fontFamily,
+    'end': endGlyph?.codePoint,
+    'endFont': endGlyph?.fontFamily,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is NoticeProgress &&
+      other.length == length &&
+      other.progress == progress &&
+      listEquals(other.points, points) &&
+      other.color == color &&
+      other.tracker == tracker &&
+      other.endGlyph == endGlyph;
+
+  @override
+  int get hashCode => Object.hash(
+    length,
+    progress,
+    Object.hashAll(points),
+    color,
+    tracker,
+    endGlyph,
+  );
+
+  @override
+  String toString() => 'NoticeProgress($progress/$length, $points)';
+}
+
+/// A heads-up the rider is asked to see or answer, apart from the ongoing
+/// notification, on its own high-priority channel: go mode's approach alert and its
+/// questions.
+@immutable
+class NavigationAlert {
+  const NavigationAlert({
+    required this.key,
+    required this.title,
+    this.text,
+    this.badge,
+    this.actions = const [],
+    required this.channel,
+    this.quiet = false,
+  });
+
+  /// Which alert it is, which its actions' answers come back with: one per notice.
+  final String key;
+  final String title;
+  final String? text;
+  final NoticeBadge? badge;
+  final List<AlertAction> actions;
+
+  /// Its channel's name, as the system's settings list it.
+  final String channel;
+
+  /// Whether it's posted without a heads-up, sound or vibration, as while the app is
+  /// in front, where go mode's screen and bubble say the same.
+  final bool quiet;
+
+  /// This alert, [quiet] or not.
+  NavigationAlert withQuiet(bool quiet) => NavigationAlert(
+    key: key,
+    title: title,
+    text: text,
+    badge: badge,
+    actions: actions,
+    channel: channel,
+    quiet: quiet,
+  );
+
+  Map<String, Object?> toMap() => {
+    'key': key,
+    'title': title,
+    'text': text,
+    'badge': badge?.toMap(),
+    'actions': [for (final a in actions) a.toMap()],
+    'channel': channel,
+    'quiet': quiet,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is NavigationAlert &&
+      other.key == key &&
+      other.title == title &&
+      other.text == text &&
+      other.badge == badge &&
+      listEquals(other.actions, actions) &&
+      other.channel == channel &&
+      other.quiet == quiet;
+
+  @override
+  int get hashCode => Object.hash(
+    key,
+    title,
+    text,
+    badge,
+    Object.hashAll(actions),
+    channel,
+    quiet,
+  );
+
+  @override
+  String toString() => 'NavigationAlert($key, $title, $text, $actions)';
+}
+
+/// A button on a [NavigationAlert]: its [label], and the [answer] it sends back.
+@immutable
+class AlertAction {
+  const AlertAction(this.label, this.answer);
+
+  final String label;
+  final String answer;
+
+  Map<String, Object?> toMap() => {'label': label, 'answer': answer};
+
+  @override
+  bool operator ==(Object other) =>
+      other is AlertAction && other.label == label && other.answer == answer;
+
+  @override
+  int get hashCode => Object.hash(label, answer);
+
+  @override
+  String toString() => '$label: $answer';
 }
 
 /// What the notification says for [controller]'s trip, in [words], with distances in
@@ -161,12 +431,26 @@ abstract class NavigationNotifier {
   /// Takes the notification away, stopping what keeps navigation going.
   Future<void> hide();
 
+  /// Shows [alert] as a heads-up, apart from the ongoing notification.
+  Future<void> alert(NavigationAlert alert);
+
+  /// Takes away the alert whose [NavigationAlert.key] is [key], if it's showing.
+  Future<void> cancelAlert(String key);
+
   /// Asks for permission to show notifications, where the platform asks; whether
   /// they may be shown.
   Future<bool> requestPermission();
 
   /// Called when the notification's End is tapped.
   set onEnd(VoidCallback? onEnd);
+
+  /// Called when an alert's action is tapped, with the alert's key and the action's
+  /// answer.
+  set onAnswer(void Function(String key, String answer)? onAnswer);
+
+  /// Called when tapping a notification opens the app, with its
+  /// [NavigationNotice.open].
+  set onOpen(void Function(String open)? onOpen);
 }
 
 /// [NavigationNotifier] on Android, through the app's native code on `cardinal/navigation`
@@ -175,16 +459,33 @@ abstract class NavigationNotifier {
 class AndroidNavigationNotifier implements NavigationNotifier {
   AndroidNavigationNotifier() {
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'end') _onEnd?.call();
+      switch (call.method) {
+        case 'end':
+          _onEnd?.call();
+        case 'answer':
+          final args = call.arguments as Map<Object?, Object?>;
+          _onAnswer?.call(args['key']! as String, args['answer']! as String);
+        case 'open':
+          _onOpen?.call(call.arguments as String);
+      }
     });
   }
 
   static const channel = MethodChannel('cardinal/navigation');
 
   VoidCallback? _onEnd;
+  void Function(String key, String answer)? _onAnswer;
+  void Function(String open)? _onOpen;
 
   @override
   set onEnd(VoidCallback? onEnd) => _onEnd = onEnd;
+
+  @override
+  set onAnswer(void Function(String key, String answer)? onAnswer) =>
+      _onAnswer = onAnswer;
+
+  @override
+  set onOpen(void Function(String open)? onOpen) => _onOpen = onOpen;
 
   @override
   Future<void> show(NavigationNotice notice) =>
@@ -192,6 +493,14 @@ class AndroidNavigationNotifier implements NavigationNotifier {
 
   @override
   Future<void> hide() => _quietly(() => channel.invokeMethod<void>('hide'));
+
+  @override
+  Future<void> alert(NavigationAlert alert) =>
+      _quietly(() => channel.invokeMethod<void>('alert', alert.toMap()));
+
+  @override
+  Future<void> cancelAlert(String key) =>
+      _quietly(() => channel.invokeMethod<void>('cancelAlert', key));
 
   @override
   Future<bool> requestPermission() async =>
@@ -217,81 +526,3 @@ final navigationNotificationAsked = Setting.flag(
   'navigation.notificationAsked',
   false,
 );
-
-/// Keeps the navigation notification in step with [controller]'s trip, through
-/// [notifier].
-///
-/// From when a trip starts until it ends, it shows [navigationNoticeOf] the trip,
-/// again only when that changes, as when the maneuver or its rounded distance does,
-/// not at each fix. When the trip ends it hides it.
-///
-/// As the first trip starts, it asks for permission to notify, once
-/// ([navigationNotificationAsked]); whatever the answer, the trip goes on, and it's
-/// never asked again.
-///
-/// End on the notification ends the trip ([NavigationController.end]); the navigation
-/// screen goes back to directions as the trip ends, now if the app is showing, or as
-/// it's next opened.
-class TripNotification {
-  TripNotification({
-    required this.controller,
-    required this.notifier,
-    required this.settings,
-    AppLocalizations Function()? words,
-  }) : _words = words ?? deviceLocalizations;
-
-  final NavigationController controller;
-  final NavigationNotifier notifier;
-  final SettingsStore settings;
-  final AppLocalizations Function() _words;
-
-  /// The [unitSystem] setting, until it's read: the device region's.
-  UnitSystem _units = UnitSystem.locale;
-  StreamSubscription<UnitSystem>? _watchUnits;
-
-  /// What was last shown; null while hidden.
-  NavigationNotice? _shown;
-
-  /// Starts following the controller.
-  void start() {
-    notifier.onEnd = _end;
-    controller.addListener(_changed);
-    _watchUnits = settings.watch(unitSystem).listen((units) {
-      if (units == _units) return;
-      _units = units;
-      _changed();
-    });
-    _changed();
-  }
-
-  void dispose() {
-    notifier.onEnd = null;
-    controller.removeListener(_changed);
-    unawaited(_watchUnits?.cancel());
-  }
-
-  void _changed() {
-    final notice = navigationNoticeOf(
-      controller,
-      words: _words(),
-      units: _units.onDevice,
-    );
-    if (notice == _shown) return;
-    final first = _shown == null;
-    _shown = notice;
-    if (notice == null) {
-      unawaited(notifier.hide());
-      return;
-    }
-    unawaited(notifier.show(notice));
-    if (first) unawaited(_askOnce());
-  }
-
-  Future<void> _askOnce() async {
-    if (await settings.get(navigationNotificationAsked)) return;
-    await settings.set(navigationNotificationAsked, true);
-    await notifier.requestPermission();
-  }
-
-  void _end() => unawaited(controller.end());
-}

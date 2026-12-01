@@ -38,12 +38,14 @@ import 'navigation_location.dart';
 /// `docs/android-auto.md`). CarPlay has no free drive yet; when it does, it should ask
 /// for `background` while the car is connected, since whether iOS counts the CarPlay
 /// scene as foreground for location isn't known. [background] says whether any
-/// such stream is listened to, which is what the source is told
+/// such stream is listened to, which is what keeps the platform's foreground service
+/// running on Android (`TripNotification`), and what the source is told
 /// ([NavigationLocationSource.keepInBackground]), which on iOS allows background
 /// updates and their blue indicator only while it's true. It's true as soon as one is, and false only
 /// once none has been by the end of the current task, so a listener that lets go of
 /// its stream to take another at once, as go mode does when its activity changes,
-/// never lets go of the screen-off fixes in between.
+/// never stops the service in between: once stopped, it can't be started again with
+/// the screen off.
 ///
 /// ## Errors
 ///

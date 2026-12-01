@@ -144,7 +144,8 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// [end], from any state, goes to idle and stops the trip's fixes, speech, and keeping
 /// the screen on. Fixes are [SharedFixes], taken with the screen off too
 /// ([SharedFixes.background]), so others taking them, such as go mode, keep getting
-/// them.
+/// them, and the service that keeps them coming with the screen off runs on while go
+/// mode holds it.
 ///
 /// [muted] silences navigation: whatever is being said stops, and nothing more is said,
 /// "Rerouting" included, until it's unmuted. It's here rather than in the screen's
