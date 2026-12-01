@@ -10,7 +10,9 @@ import 'package:cardinal/go/go_controller.dart';
 import 'package:cardinal/go/go_page.dart';
 import 'package:cardinal/go/go_prompts.dart';
 import 'package:cardinal/navigation/shared_fixes.dart';
+import 'package:cardinal/settings/settings_page.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart' show NavLocation;
 
@@ -54,14 +56,15 @@ _Harness _harness({int minute = 4}) {
 }
 
 /// Opens Trip details of the journey.
-Future<void> _openTripDetails(WidgetTester tester, Picker picker) async {
-  await picker.open(tester);
+Future<GoRouter> _openTripDetails(WidgetTester tester, Picker picker) async {
+  final router = await picker.open(tester);
   await showMode(tester, TravelMode.transit);
   await tester.tap(
     find.descendant(of: footer, matching: find.text('Trip details')),
   );
   await tester.pumpAndSettle();
   expect(find.byType(TripDetailsPage), findsOneWidget);
+  return router;
 }
 
 /// The rider at stop A (or [at]), then [to], at the picker's time.
@@ -192,6 +195,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DirectionsPage), findsOneWidget);
     expect(h.location.listening, isFalse);
+  });
+
+  testWidgets('no auto-start while Settings covers Trip details, and the stop '
+      'the rider was at is forgotten', (tester) async {
+    final h = _harness();
+    final router = await _openTripDetails(tester, h.picker);
+    expect(h.location.listening, isTrue);
+    h.location.send(_fix(stopA, h.picker.now));
+    await tester.pump();
+    // Settings, over the sheet on the root navigator.
+    unawaited(router.push(settingsLocation));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(h.location.listening, isFalse);
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(TripDetailsPage), findsOneWidget);
+    expect(h.location.listening, isTrue);
+    // Along the line from stop A, but the stop was forgotten under Settings.
+    h.picker.now = h.picker.now.add(const Duration(seconds: 20));
+    h.location.send(_fix(_north(stopA), h.picker.now));
+    await tester.pumpAndSettle();
+    expect(_dialog, findsNothing);
+    await _leaveStop(tester, h, _north(stopA));
+    expect(_dialog, findsOneWidget);
   });
 
   testWidgets(

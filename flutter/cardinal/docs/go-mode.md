@@ -53,7 +53,9 @@ Go mode does not combine itinerary and turn-by-turn into one screen. They stay s
     (`GoController.autoStartDeclined`, in memory only).
   - **Fixes:** the app's shared ones (`SharedFixes`), taken as walking (the activity that
     assumes least) and in the foreground only: not `background`, so no foreground
-    service, and let go of as the app is hidden or a page covers trip details. With the
+    service, and let go of as the app is hidden or a page covers trip details: one of
+    the sheet's, or one over the sheet, such as Settings, which is told by trip details'
+    tickers stopping (`TickerMode`). The stops the rider was at are forgotten then. With the
     screen off before boarding, there's no auto-start, and the rider taps Go.
 - **Go on another journey while go mode runs** asks "End your current trip and start
   this one?" rather than switching silently.

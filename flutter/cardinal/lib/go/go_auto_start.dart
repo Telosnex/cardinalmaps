@@ -5,6 +5,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart' show NavLocation;
 
@@ -71,7 +72,7 @@ class BoardingWatch {
 /// | In | When | Then |
 /// |---|---|---|
 /// | watching: Trip details showing (no page over it, the app in front), go mode idle, not declined this session | the rider boards a ride of the journey | fixes let go of; the dialog, on the departure boarded as go mode picks it ([boardedDeparture]) |
-/// | watching | a page covers Trip details, the app goes to the background, go mode starts, or the journey is closed | fixes let go of, until it's watching again; nothing is remembered of stops the rider was at |
+/// | watching | a page covers Trip details (one of the sheet's, or one over the sheet, as Settings is), the app goes to the background, go mode starts, or the journey is closed | fixes let go of, until it's watching again; nothing is remembered of stops the rider was at |
 /// | the dialog | Go | go mode started riding that departure, the rest re-timed, its screen in Trip details' place ([startGo]); no "On the 44?" card |
 /// | the dialog | Change line | the Change line sheet ([showChangeLine]), with every vehicle that left the stop around then |
 /// | the sheet | a line picked | go mode started riding it, if it's one of the ride's departures, whatever the departures chosen before it ([ConnectionChain.board]); otherwise riding the departure boarded, and planned again from the line picked ([GoController.correctLine]) |
@@ -102,8 +103,13 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
   /// Whether the app is in front.
   bool _appShown = true;
 
-  /// Whether a page covers Trip details.
+  /// Whether a page of the sheet covers Trip details.
   bool _covered = false;
+
+  /// Whether Trip details' tickers run: not while a page of the root navigator
+  /// covers the sheet and its pages, as Settings does, which the sheet's own pages
+  /// aren't told of.
+  ValueListenable<TickerModeData>? _shown;
 
   /// Whether the dialog or the sheet after it is showing.
   bool _asking = false;
@@ -142,6 +148,11 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
       if (route is PageRoute<Object?>) sheetPages.subscribe(this, route);
       _route = route;
     }
+    final shown = TickerMode.getValuesNotifier(context);
+    if (shown != _shown) {
+      _shown?.removeListener(_update);
+      _shown = shown..addListener(_update);
+    }
     _appShown = switch (WidgetsBinding.instance.lifecycleState) {
       AppLifecycleState.hidden ||
       AppLifecycleState.paused ||
@@ -167,6 +178,7 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
   void dispose() {
     _lifecycle.dispose();
     sheetPages.unsubscribe(this);
+    _shown?.removeListener(_update);
     _go?.removeListener(_update);
     widget.journey.removeListener(_update);
     _stop();
@@ -190,6 +202,7 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
     return go != null &&
         _appShown &&
         !_covered &&
+        (_shown?.value.enabled ?? true) &&
         !_asking &&
         go.state == GoState.idle &&
         !go.autoStartDeclined &&
