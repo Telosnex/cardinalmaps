@@ -8,12 +8,14 @@ import 'package:flutter/gestures.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../go/go_start.dart';
 import '../sheet/sheet.dart';
 import '../units.dart';
 import 'connections.dart';
 import 'followed_journey.dart';
 import 'route_source.dart';
 import 'transit_details.dart';
+import 'trip_buttons.dart';
 
 /// What Trip details is opened on: the journey it shows, held for it alone, and the
 /// app's `unitSystem` setting as whoever opens it follows it, so it shows its distances
@@ -41,6 +43,7 @@ class TripDetails {
 /// | showing the journey | a departure is chosen | the rest of the journey re-timed, nothing above the departure moving |
 /// | showing the journey | the leg of a departure chosen arrives | its stops listed, its line on the map |
 /// | showing the journey | back | the directions page, the sheet and its list where they were left |
+/// | showing the journey | Go | go mode follows it, with the departures chosen, and its screen takes this page's place ([startGo]); with go mode following another journey, only once the rider says to end that one |
 /// | showing the journey, a finger down anywhere | a newer plan, whoever gives it | held until no finger is down ([FollowedJourney.hold]), then shown as below |
 /// | showing the journey | transit planned again, the new plan with this journey | the same journey as that plan has it: its times and timeline ease to the new ones, the departures chosen kept, what's open of its stops still open |
 /// | showing the journey | transit planned again, the new plan with a journey of the departures taken | that journey, as the same journey planned again is shown: the departures taken kept, "Suggested" cross-fading onto their tiles, no row coming, going or changing height; the list under it selects it, the map staying where it is |
@@ -181,6 +184,24 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
     context.pop();
   }
 
+  /// Go on the journey as it's shown, with the departures chosen: go mode follows it,
+  /// and its screen takes this page's place ([startGo]).
+  void _go() {
+    final journey = widget.journey;
+    if (journey.closed) return;
+    unawaited(
+      startGo(
+        context,
+        chain: journey.chain,
+        destination: journey.to.point,
+        access: journey.access,
+        startName: journey.from.label,
+        destinationName: journey.to.label,
+        replace: true,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final journey = widget.journey;
@@ -196,6 +217,7 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
       child: SheetContent(
         anchors: const [_lower],
         freeRanges: const [_range],
+        footer: TripButtons.go(onGo: _go),
         slivers: [
           SliverToBoxAdapter(
             child: JourneyHeader(

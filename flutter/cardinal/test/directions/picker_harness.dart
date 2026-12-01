@@ -5,6 +5,7 @@ import 'package:cardinal/directions/mode_tabs.dart';
 import 'package:cardinal/directions/option_row.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/directions/trip_buttons.dart';
+import 'package:cardinal/go/go_controller.dart';
 import 'package:cardinal/map/location.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/routes.dart';
@@ -151,6 +152,9 @@ class Picker {
   final Store store;
   late final NavigationController navigation;
 
+  /// Go mode, if the test follows a trip; otherwise one never started.
+  GoController? go;
+
   /// What the page takes the time to be: 3:20 in the afternoon, wherever the test
   /// runs.
   DateTime now = DateTime(2026, 11, 9, 15, 20);
@@ -187,6 +191,7 @@ class Picker {
       clock: () => now,
       locationSource: location ?? FakeLocation(now: here),
       location: placeLocation(destination.id),
+      go: go,
     );
     // As the place's Directions button does, which the largest text sizes leave
     // out of a small window's reach.

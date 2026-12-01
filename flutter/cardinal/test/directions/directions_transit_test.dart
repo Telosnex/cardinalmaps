@@ -135,8 +135,9 @@ void main() {
     await tester.pump();
   }
 
-  Finder detailsButton() => find.descendant(
-    of: footer,
+  /// The footer's Trip details button, beside Go.
+  Finder detailsButton() => find.ancestor(
+    of: find.descendant(of: footer, matching: find.text('Trip details')),
     matching: find.byWidgetPredicate(
       (widget) => widget is FilledButton || widget is CupertinoButton,
     ),

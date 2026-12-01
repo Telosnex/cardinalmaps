@@ -2192,7 +2192,13 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        // The sheet up, for room above Go along the bottom.
+        SheetScaffold.controllerOf(
+          tester.element(find.textContaining('2 stops · ')),
+        ).animateTo(const SheetAnchor.full());
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.textContaining('2 stops · '));
+        await tester.pumpAndSettle();
         await tester.tap(find.textContaining('2 stops · '));
         await tester.pumpAndSettle();
         expect(find.text('Aurora Bridge'), findsOneWidget);

@@ -26,6 +26,8 @@ import '../map/route_layer.dart';
 import '../map/selection.dart';
 import '../navigation/navigation_scope.dart';
 import '../offline/offline_mode.dart';
+import '../go/go_scope.dart';
+import '../go/go_start.dart';
 import '../routes.dart';
 import '../saved/saved_feedback.dart';
 import '../saved/saved_names.dart';
@@ -36,6 +38,7 @@ import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../units.dart';
 import 'callouts.dart';
+import 'connections.dart';
 import 'departure_legs.dart';
 import 'directions.dart';
 import 'fade_layers.dart';
@@ -207,7 +210,7 @@ class DirectionsPage extends StatefulWidget {
 }
 
 class _DirectionsPageState extends State<DirectionsPage>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, RouteAware {
   /// Ends under the last row the sheet first opens to show.
   static const _opening = #directionsOpening;
 
@@ -434,6 +437,12 @@ class _DirectionsPageState extends State<DirectionsPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _map = MapScope.of(context);
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      sheetPages.unsubscribe(this);
+      if (route is PageRoute<Object?>) sheetPages.subscribe(this, route);
+      _route = route;
+    }
     final navigation = NavigationScope.of(context).screen;
     if (navigation != _navigation) {
       _navigation?.removeListener(_navigationChanged);
@@ -588,6 +597,7 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   @override
   void dispose() {
+    sheetPages.unsubscribe(this);
     _watchTo?.cancel();
     _watchFrom?.cancel();
     _watchSaved?.cancel();
@@ -1149,13 +1159,46 @@ class _DirectionsPageState extends State<DirectionsPage>
     unawaited(_settings!.set(lastTransitAccess, access));
   }
 
+  /// This page's route, as [sheetPages] is told of it.
+  ModalRoute<Object?>? _route;
+
+  /// A page over this one went back to it, go mode's screen say, which draws its own
+  /// journey: the map draws this page's again.
+  @override
+  void didPopNext() => _drawRoutes();
+
+  /// Go on the selected journey: go mode follows it, its screen over this page
+  /// ([startGo]).
+  void _go() {
+    final directions = _directions!;
+    final journey = directions.journey;
+    final from = directions.from;
+    final to = directions.to;
+    if (journey == null || from == null || to == null) return;
+    unawaited(
+      startGo(
+        context,
+        chain: ConnectionChain(journey),
+        destination: to.point,
+        access: directions.transitAccess,
+        startName: from.label,
+        destinationName: to.label,
+      ),
+    );
+  }
+
   /// Opens the selected journey's Trip details over this page, which bring the sheet
-  /// low enough for the map to show it.
+  /// low enough for the map to show it; or for the journey go mode follows, go mode's
+  /// screen, as no journey has two screens that could disagree.
   void _openDetails() {
     final directions = _directions!;
     final plan = directions.plan;
     final journey = directions.journey;
     if (plan == null || journey == null) return;
+    if (GoScope.maybeOf(context)?.controller.follows(journey) ?? false) {
+      openGo(context);
+      return;
+    }
     _open?.close();
     _openQuestion = directions.transitQuestion;
     final scope = DirectionsScope.of(context);
@@ -1345,14 +1388,12 @@ class _DirectionsPageState extends State<DirectionsPage>
                             onOffline: () => context.go('/offline'),
                           )
                         : transit
-                        ? TripButtons.details(
+                        ? TripButtons.transit(
                             key: const ValueKey(#details),
-                            onDetails:
-                                directions.journey == null ||
-                                    directions.loading ||
-                                    _waiting(directions)
-                                ? null
-                                : _openDetails,
+                            onDetails: _journeyReady(directions)
+                                ? _openDetails
+                                : null,
+                            onGo: _journeyReady(directions) ? _go : null,
                           )
                         : TripButtons(
                             key: const ValueKey(#street),
@@ -1379,6 +1420,12 @@ class _DirectionsPageState extends State<DirectionsPage>
       ),
     );
   }
+
+  /// Whether there's a journey selected for Trip details and Go to act on.
+  bool _journeyReady(Directions directions) =>
+      directions.journey != null &&
+      !directions.loading &&
+      !_waiting(directions);
 
   /// What shows of the trip, and the slot of it the sheet holds: the ends and tabs,
   /// and under them the rows of the way that's showing.
