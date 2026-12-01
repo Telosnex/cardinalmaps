@@ -57,6 +57,7 @@ class TripDetails {
 /// comes or goes above a ride's departures whatever the clock, a choice or a newer
 /// list does.
 /// | showing the journey | the journey closed by the directions page under it, as when transit is asked again for a changed trip | the directions page, as for back |
+/// | showing the journey, a newer plan held or not | taken away with the directions page under it, without back (as Settings opens) | gone with it, the journey closed first and any plan held dropped |
 ///
 /// The notice under the first ride's tiles says "No more departures today" when the
 /// last of them that runs is the day's last between its stops, and "No departures
@@ -102,6 +103,10 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
   /// Whether this page has been popped, or is popping itself.
   bool _leaving = false;
 
+  /// Whether this page is in the tree: not when it's taken away without its back,
+  /// with the directions page under it, which closes the journey as it goes.
+  bool _active = true;
+
   Timer? _clock;
 
   /// The fingers down anywhere in the window, and the journey's hold while any is.
@@ -122,6 +127,18 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
       if (mounted) setState(() {});
     });
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _active = true;
+  }
+
+  @override
+  void deactivate() {
+    _active = false;
+    super.deactivate();
   }
 
   @override
@@ -157,8 +174,9 @@ class _TripDetailsPageState extends State<TripDetailsPage> {
       setState(() => _shown = journey.chain);
       return;
     }
-    // Closed by the directions page under it: back to what's under this page.
-    if (_leaving) return;
+    // Closed by the directions page under it: back to what's under this page,
+    // unless both are being taken away.
+    if (_leaving || !_active) return;
     _leaving = true;
     context.pop();
   }

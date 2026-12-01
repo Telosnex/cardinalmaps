@@ -615,10 +615,13 @@ class _DirectionsPageState extends State<DirectionsPage>
       ..setGeoJson(transitSource, empty)
       ..setGeoJson(scrubSource, empty);
     _directions?.dispose();
-    // Trip details, which may outlast this page, closes it as it goes.
+    // Trip details over this page may outlast it, as when the sheet's pages are taken
+    // away without their back: its journey is closed before the legs it follows are
+    // let go of, so nothing it does from here on asks for any.
     _open
       ?..removeListener(_chainChanged)
-      ..lookedUp.removeListener(_relist);
+      ..lookedUp.removeListener(_relist)
+      ..close();
     _legs.dispose();
     _tripUnits.dispose();
     _search?.dispose();

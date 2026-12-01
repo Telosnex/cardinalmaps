@@ -2148,6 +2148,33 @@ void main() {
         await finger.up();
       });
 
+      testWidgets('the directions page closes the journey of the Trip details '
+          'over it before letting go of what it follows it with', (
+        tester,
+      ) async {
+        final journey = await chosenLater(tester);
+        final router = GoRouter.of(
+          tester.element(find.byType(TripDetailsPage)),
+        );
+        final legsAtClose = <bool>[];
+        journey.addListener(() {
+          if (!journey.closed || legsAtClose.isNotEmpty) return;
+          var alive = true;
+          try {
+            ChangeNotifier.debugAssertNotDisposed(journey.legs);
+          } on FlutterError {
+            alive = false;
+          }
+          legsAtClose.add(alive);
+        });
+        // Settings takes the sheet's pages away without their back: the
+        // directions page goes before the Trip details over it.
+        router.go(settingsLocation);
+        await tester.pumpAndSettle();
+        expect(find.byType(TripDetailsPage), findsNothing);
+        expect(legsAtClose, [true]);
+      });
+
       testWidgets('lists its stops once the planner has it', (tester) async {
         await openJourney(tester);
         await choose(tester, 't40c');
