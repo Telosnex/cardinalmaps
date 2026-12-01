@@ -1,0 +1,755 @@
+import 'dart:async';
+
+import 'package:cardinal/directions/route_source.dart';
+import 'package:cardinal/directions/transit_details.dart';
+import 'package:cardinal/go/go_controller.dart';
+import 'package:cardinal/go/go_hero.dart';
+import 'package:cardinal/go/go_prompts.dart';
+import 'package:cardinal/map/route_layer.dart';
+import 'package:cardinal/navigation/navigation_controller.dart';
+import 'package:cardinal/navigation/navigation_page.dart';
+import 'package:cardinal/sheet/sheet.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../fakes/fake_routes.dart';
+import 'go_fakes.dart';
+import 'go_journey.dart';
+import 'go_page_harness.dart';
+
+/// The system text sizes go mode's screen is built at, from the default to the
+/// largest accessibility size.
+const _scales = [1.0, 1.3, 1.5, 2.0, 3.1];
+
+/// Fails if any text of go mode's top is cut off: taller than the box that holds it,
+/// running past its lines where it has no ellipsis to say so, or wider than its line.
+void _expectNoTextCutOff(WidgetTester tester, String state) {
+  final paragraphs = find.descendant(of: hero, matching: find.byType(RichText));
+  expect(paragraphs, findsWidgets);
+  for (final element in paragraphs.evaluate()) {
+    final widget = element.widget as RichText;
+    final paragraph = element.renderObject! as RenderParagraph;
+    final what = '"${widget.text.toPlainText()}" ($state)';
+    expect(
+      paragraph.textSize.height,
+      lessThanOrEqualTo(paragraph.size.height + 0.5),
+      reason: 'the height of $what',
+    );
+    expect(
+      paragraph.size.height,
+      lessThanOrEqualTo(paragraph.constraints.maxHeight + 0.5),
+      reason: 'the box of $what',
+    );
+    if (widget.overflow != TextOverflow.ellipsis) {
+      expect(
+        paragraph.didExceedMaxLines,
+        isFalse,
+        reason: 'the lines of $what',
+      );
+      expect(
+        paragraph.textSize.width,
+        lessThanOrEqualTo(paragraph.size.width + 0.5),
+        reason: 'the width of $what',
+      );
+    }
+  }
+}
+
+/// Change line in the Change line sheet, not on the ride's row.
+Finder get _sheetChangeLine => find.descendant(
+  of: find.byType(ChangeLineSheet),
+  matching: find.text('Change line'),
+);
+
+/// The 7's tile among the first ride's departures.
+Finder _tile(String trip) => find.byWidgetPredicate(
+  (w) => w is ConnectionTile && w.departure.tripId == trip,
+);
+
+/// Taps [finder] in the itinerary, the sheet up and the row in the middle of it,
+/// clear of the hero held over the top.
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  SheetScaffold.controllerOf(tester.element(hero))
+      .animateTo(const SheetAnchor.full());
+  await tester.pumpAndSettle();
+  // Rows far down are built once scrolled near.
+  for (var i = 0; i < 20 && finder.evaluate().isEmpty; i++) {
+    // Up the window, under the hero held at the top.
+    await tester.dragFrom(const Offset(200, 600), const Offset(0, -150));
+    await tester.pumpAndSettle();
+  }
+  await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('each state', () {
+    testWidgets('on the way to the stop: when the ride leaves, the walk left, '
+        'the spare time, what follows, and Directions on the walk', (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      expect(screen.state, GoState.transferring);
+      expect(inHero('Walk to A'), findsOneWidget);
+      expect(inHero('leaves in'), findsOneWidget);
+      expect(inHero('5 min'), findsOneWidget);
+      expect(inHero('3 min walk'), findsOneWidget);
+      expect(inHero('2 min to spare'), findsOneWidget);
+      expect(inHero('Then ride 3 stops to B'), findsOneWidget);
+      expect(find.text('End'), findsOneWidget);
+      // Nothing done yet, so nothing folded.
+      expect(find.textContaining('Walked'), findsNothing);
+      expect(find.text('Directions'), findsWidgets);
+      await screen.finish(tester);
+    });
+
+    testWidgets("on the way to the stop: I'm on board, riding the ride ahead", (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      expect(screen.state, GoState.transferring);
+      await _tap(tester, find.text("I'm on board"));
+      expect(screen.state, GoState.riding);
+      expect(screen.controller.ride, 0);
+      expect(find.text("I'm on board"), findsNothing);
+      expect(find.text('I got off'), findsOneWidget);
+      await screen.finish(tester);
+    });
+
+    testWidgets('waiting: when the vehicle comes, the walk folded, and I\'m on '
+        'board', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      expect(inHero('Wait at A'), findsOneWidget);
+      expect(inHero('arrives in'), findsOneWidget);
+      expect(inHero('1 min'), findsOneWidget);
+      expect(inHero('Your stop'), findsOneWidget);
+      expect(inHero('Not tracked yet'), findsOneWidget);
+      // The later departures that can be made.
+      expect(inHero('or '), findsOneWidget);
+      expect(find.text('Walked 3 min · at the stop'), findsOneWidget);
+      expect(find.text("I'm on board"), findsOneWidget);
+      await screen.finish(tester);
+    });
+
+    testWidgets("I'm on board: riding, the stops left, and I got off", (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      await _tap(tester, find.text("I'm on board"));
+      expect(screen.state, GoState.riding);
+      expect(inHero('Get off at B in'), findsOneWidget);
+      expect(inHero('3 stops'), findsOneWidget);
+      expect(inHero('Next A1'), findsOneWidget);
+      expect(inHero('Then walk 3 min to'), findsOneWidget);
+      // The stops left, the next marked.
+      expect(find.text('Next'), findsOneWidget);
+      expect(find.text('A2'), findsWidgets);
+      expect(find.textContaining('boarded'), findsOneWidget);
+      expect(find.text("I'm on board"), findsNothing);
+
+      await _tap(tester, find.text('I got off'));
+      expect(screen.state, GoState.transferring);
+      expect(screen.controller.ride, 1);
+      expect(inHero('Walk to C'), findsOneWidget);
+      expect(find.textContaining('Rode the 40'), findsOneWidget);
+      await screen.finish(tester);
+    });
+
+    testWidgets('the next stop is the last: Next stop, and the approach alert '
+        "takes the container's tone", (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: stopA);
+      await screen.until(tester, at(5));
+      screen.controller.onBoard();
+      await tester.pumpAndSettle();
+      for (final n in screen.controller.notices.toList()) {
+        screen.controller.dismiss(n);
+      }
+      // A2 is due at 11:40; the approach alert at 12.
+      await screen.until(tester, at(12, 1));
+      await tester.pumpAndSettle();
+      expect(inHero('Next stop'), findsOneWidget);
+      expect(inHero('Passed A2'), findsOneWidget);
+      final box = tester.widget<AnimatedContainer>(
+        find.descendant(of: hero, matching: find.byType(AnimatedContainer)),
+      );
+      expect(
+        (box.decoration! as BoxDecoration).color,
+        Theme.of(tester.element(hero)).colorScheme.primaryContainer,
+      );
+      await screen.finish(tester);
+    });
+
+    testWidgets('arrived: when, against the plan, door to door, when go mode '
+        'ends by itself, the journey taken; Done ends it', (tester) async {
+      final screen = GoScreen();
+      await screen.open(
+        tester,
+        goTrip(secondRide: false, egress: false),
+        from: stopA,
+      );
+      await screen.until(tester, at(5));
+      screen.controller.onBoard();
+      await screen.until(tester, at(15));
+      await _tap(tester, find.text('I got off'));
+      expect(screen.state, GoState.arrived);
+      expect(inHero("You've arrived"), findsOneWidget);
+      expect(inHero('Linden Books'), findsOneWidget);
+      expect(inHero('door to door'), findsOneWidget);
+      expect(inHero('Go mode ends by itself at'), findsOneWidget);
+      expect(find.byType(JourneySummary), findsOneWidget);
+      expect(find.text('Started from Maple Court'), findsOneWidget);
+      expect(find.text('Re-plan from here'), findsNothing);
+
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(screen.state, GoState.idle);
+      expect(goPage, findsNothing);
+    });
+
+    testWidgets('End ends go mode with no question, and the screen goes back', (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await tester.tap(find.text('End'));
+      await tester.pumpAndSettle();
+      expect(screen.state, GoState.idle);
+      expect(goPage, findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('go mode ending by itself takes the screen back', (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      await screen.open(
+        tester,
+        goTrip(secondRide: false, egress: false),
+        from: stopA,
+      );
+      await screen.until(tester, at(5));
+      screen.controller.onBoard();
+      screen.controller.gotOff();
+      await tester.pumpAndSettle();
+      await screen.wait(tester, arrivedTimeout);
+      await tester.pumpAndSettle();
+      expect(screen.state, GoState.idle);
+      expect(goPage, findsNothing);
+    });
+
+    testWidgets('the sheet lowered shows the top alone', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      SheetScaffold.controllerOf(tester.element(hero))
+          .animateTo(const SheetAnchor.footer());
+      await tester.pumpAndSettle();
+      expect(inHero('Walk to A').hitTestable(), findsOneWidget);
+      expect(find.text("I'm on board").hitTestable(), findsNothing);
+      await screen.finish(tester);
+    });
+
+    testWidgets('the map draws the leg the rider is on, the rest dimmed', (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      List<Map<Object?, Object?>> features() => [
+        for (final f
+            in (screen.map.geoJson[transitSource]! as Map)['features'] as List)
+          f as Map<Object?, Object?>,
+      ];
+      // The rides, which are all the test journey draws: its walks have no line.
+      List<String> colors() => [
+        for (final f in features())
+          if ((f['properties']! as Map)['role'] == 'ride')
+            (f['properties']! as Map)['color']! as String,
+      ];
+      // On the way to A, both rides toward grey.
+      expect(colors(), hasLength(2));
+      expect(colors()[0], isNot('#3b81de'));
+      expect(screen.map.hasSubject, isTrue);
+      await screen.waitAtA(tester);
+      // Waiting for the 40: it as ever, the 8 after it toward grey.
+      expect(colors()[0], '#3b81de');
+      expect(colors()[1], isNot('#3b81de'));
+      await screen.finish(tester);
+    });
+  });
+
+  testWidgets('states one after another before the rows have settled: each '
+      'shows, nothing thrown', (tester) async {
+    final screen = GoScreen();
+    await screen.open(tester, goTrip(), from: stopA);
+    screen.controller.onBoard();
+    await tester.pump();
+    screen.controller.gotOff();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(screen.state, GoState.transferring);
+    expect(inHero('Walk to C'), findsOneWidget);
+    await screen.finish(tester);
+  });
+
+  group('prompts', () {
+    testWidgets(
+      'a departure that left: "Left" at the time the rider saw on its '
+      'row, the top counting to the next 40, as tall, never Missed',
+      (tester) async {
+        final screen = GoScreen();
+        await screen.open(tester, goTrip(firstRideDelay: 60), from: startPoint);
+        await screen.waitAtA(tester);
+        final height = tester.getSize(hero).height;
+        await screen.until(tester, at(7, 30));
+        await screen.send(tester, (stopA.$1, stopA.$2 + 0.0034));
+        await tester.pumpAndSettle();
+        expect(screen.controller.notices, isEmpty);
+        // 9:06 as real-time data had it, not 9:05 as scheduled.
+        expect(find.text('Left 9:06 AM'), findsOneWidget);
+        expect(tester.widget<ConnectionTile>(_tile('40a')).left, isTrue);
+        expect(inHero('Next'), findsOneWidget);
+        expect(inHero('arrives in'), findsOneWidget);
+        expect(inHero('5 min'), findsOneWidget);
+        expect(inHero('9:13 AM'), findsOneWidget);
+        expect(find.textContaining('Missed'), findsNothing);
+        expect(find.textContaining('leave without you'), findsNothing);
+        expect(tester.getSize(hero).height, height);
+        expect(screen.chain.rides[0].departureTime, at(6));
+        // Boarding, the row is as ever.
+        await screen.board(tester, stopA);
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.riding);
+        expect(find.textContaining('Left 9:'), findsNothing);
+        await screen.finish(tester);
+      },
+    );
+
+    testWidgets('a departure that left with none of its line after it: said '
+        'plainly, with Re-plan', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      await screen.until(tester, at(22, 30));
+      await screen.send(tester, stopA);
+      await tester.pump();
+      // While the timetable is looked further ahead, no flash of "No more
+      // departures": the top as it was.
+      expect(pendingStopDepartures(screen.transit), isNotEmpty);
+      expect(find.text('No more departures today'), findsNothing);
+      expect(find.textContaining('Left 9:05 AM'), findsNothing);
+      // Nothing more on the timetable that day.
+      await answerNoStopDepartures(screen.transit, tester.pump);
+      await tester.pumpAndSettle();
+      expect(inHero('No more departures today'), findsWidgets);
+      // On the ride's row, and beside the number in the top.
+      expect(inHero('Left 9:05 AM'), findsOneWidget);
+      expect(find.text('Left 9:05 AM'), findsNWidgets(2));
+      final again = goTrip(access: false);
+      screen.planner.answer = again.journey;
+      await tester.tap(find.text('Re-plan'));
+      await tester.pumpAndSettle();
+      expect(screen.planner.fromHereAsked, hasLength(1));
+      await screen.finish(tester);
+    });
+
+    testWidgets(
+      'a departure that left whose later ones could not be looked up: '
+      'only that it left, Re-plan from here still there',
+      (tester) async {
+        final screen = GoScreen();
+        await screen.open(tester, goTrip(), from: startPoint);
+        await screen.waitAtA(tester);
+        await screen.until(tester, at(22, 30));
+        await screen.send(tester, stopA);
+        await tester.pump();
+        pendingStopDepartures(screen.transit).single.answer
+            .completeError(Exception('no timetable'));
+        await tester.pumpAndSettle();
+        expect(find.text('No more departures today'), findsNothing);
+        expect(inHero('left'), findsOneWidget);
+        expect(inHero('Left 9:05 AM'), findsOneWidget);
+        expect(inHero('Next'), findsNothing);
+        expect(screen.controller.bubble, isNull);
+        // No claim in the line under the bar, and planning again stays the rider's.
+        expect(inHero('Re-plan'), findsNothing);
+        screen.planner.answer = goTrip(access: false).journey;
+        await _tap(tester, find.text('Re-plan from here'));
+        expect(screen.planner.fromHereAsked, hasLength(1));
+        await screen.finish(tester);
+      },
+    );
+
+    testWidgets('a departure that left with none of its line listed after it: '
+        'the next the timetable has later, counted to', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      await screen.until(tester, at(22, 30));
+      await screen.send(tester, stopA);
+      await tester.pump();
+      pendingStopDepartures(screen.transit).single.answer.complete(
+        stopDepartures([
+          stopDeparture('40d', at(29), route: route40, arrives: at(39)),
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(inHero('Next'), findsOneWidget);
+      expect(find.text('No more departures today'), findsNothing);
+      expect(screen.controller.bubble, const GoMinutes(6));
+      await screen.finish(tester);
+    });
+
+    testWidgets("Still on the 40? answered I'm on it, or I got off", (
+      tester,
+    ) async {
+      for (final answer in ["I'm on it", 'I got off']) {
+        final screen = GoScreen();
+        await screen.open(tester, goTrip(), from: stopA);
+        await screen.until(tester, at(5));
+        screen.controller.onBoard();
+        await screen.until(tester, at(15));
+        // Just before B along the line: off.
+        await screen.send(tester, (
+          stopB.$1 - 22 / metersPerDegree,
+          stopB.$2,
+        ), speed: 4);
+        expect(screen.state, GoState.transferring);
+        // Then on along the 40's line, well past B, like a bus.
+        for (var i = 1; i <= 4; i++) {
+          await screen.wait(tester, const Duration(seconds: 1));
+          await screen.send(tester, (
+            stopB.$1 + (230 + 20 * i) / metersPerDegree,
+            stopB.$2,
+          ), speed: 10);
+        }
+        await tester.pumpAndSettle();
+        expect(inHero('Still on the 40?'), findsOneWidget);
+        expect(
+          inHero('You passed B, where this trip gets off.'),
+          findsOneWidget,
+        );
+        expect(find.text('Yes'), findsNothing);
+        await tester.tap(find.text(answer));
+        await tester.pumpAndSettle();
+        expect(inHero('Still on the 40?'), findsNothing);
+        expect(
+          screen.state,
+          answer == 'I got off' ? GoState.transferring : GoState.riding,
+        );
+        await screen.finish(tester);
+      }
+    });
+
+    testWidgets('On the 40? Change: every line that left, one that goes there '
+        're-timed with Undo', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      await screen.until(tester, at(5));
+      await screen.board(tester, stopA);
+      await tester.pumpAndSettle();
+      expect(screen.state, GoState.riding);
+      expect(inHero('On the 40?'), findsOneWidget);
+      final heroHeight = tester.getSize(hero).height;
+      final fold = tester.getRect(find.textContaining('boarded'));
+      await tester.tap(find.text('Change'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChangeLineSheet), findsOneWidget);
+      expect(find.text('Which line are you on?'), findsOneWidget);
+      expect(find.text('Stops at B'), findsNWidgets(2));
+      await tester.tap(find.text('7').last);
+      await tester.pumpAndSettle();
+      await tester.tap(_sheetChangeLine);
+      await tester.pumpAndSettle();
+      expect(screen.chain.rides[0].departure!.tripId, '7a');
+      expect(inHero('Trip re-timed · arrive'), findsOneWidget);
+      // The line under the bar changed in place: nothing under the top moved.
+      expect(tester.getSize(hero).height, heroHeight);
+      expect(tester.getRect(find.textContaining('boarded')).top, fold.top);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(screen.chain.rides[0].departure!.tripId, '40a');
+      expect(inHero('Trip re-timed'), findsNothing);
+      await screen.finish(tester);
+    });
+
+    testWidgets("Change line on the ride's row, for the whole ride: the same "
+        'lines and sheet as the card, re-timed with Undo', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      // Said, not noticed: no card asks, but the row offers it.
+      await _tap(tester, find.text("I'm on board"));
+      expect(screen.state, GoState.riding);
+      expect(inHero('On the 40?'), findsNothing);
+      // Long into the ride.
+      await screen.until(tester, at(12));
+      await _tap(tester, find.text('Change line'));
+      expect(find.byType(ChangeLineSheet), findsOneWidget);
+      expect(find.text('Which line are you on?'), findsOneWidget);
+      await tester.tap(find.text('7').last);
+      await tester.pumpAndSettle();
+      await tester.tap(_sheetChangeLine);
+      await tester.pumpAndSettle();
+      expect(screen.chain.rides[0].departure!.tripId, '7a');
+      expect(inHero('Trip re-timed · arrive'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(screen.chain.rides[0].departure!.tripId, '40a');
+      await screen.finish(tester);
+    });
+
+    testWidgets('Change line stays on the row once the card has gone', (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      await screen.until(tester, at(5));
+      await screen.board(tester, stopA);
+      await tester.pumpAndSettle();
+      expect(inHero('On the 40?'), findsOneWidget);
+      screen.controller.dismiss(
+        screen.controller.notices.whereType<LineCorrection>().single,
+      );
+      await tester.pumpAndSettle();
+      expect(inHero('On the 40?'), findsNothing);
+      await _tap(tester, find.text('Change line'));
+      expect(find.byType(ChangeLineSheet), findsOneWidget);
+      await screen.finish(tester);
+    });
+
+    testWidgets('another departure picked re-times what follows, told with '
+        'Undo', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await _tap(tester, _tile('40b'));
+      expect(screen.chain.rides[0].departureTime, at(13));
+      expect(inHero('Trip re-timed · arrive'), findsOneWidget);
+      expect(inHero('13 min'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(screen.chain.rides[0].departureTime, at(5));
+      await screen.finish(tester);
+    });
+
+    testWidgets('a departure gone is Left, and not picked', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.until(tester, at(7, 30));
+      await tester.pumpAndSettle();
+      // The 7 left at 6; the 40 taken stays as it is until a fix says otherwise.
+      final seven = tester.widget<ConnectionTile>(_tile('7a'));
+      expect(seven.catchable, isFalse);
+      expect(seven.left, isTrue);
+      expect(find.text('Missed'), findsNothing);
+      expect(tester.widget<ConnectionTile>(_tile('40a')).selected, isTrue);
+      await screen.finish(tester);
+    });
+
+    testWidgets('Re-plan from here plans from where the rider is, and follows '
+        'the new journey', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.send(tester, startPoint);
+      final again = goTrip(access: false);
+      screen.planner.answer = again.journey;
+      await _tap(tester, find.text('Re-plan from here'));
+      expect(screen.planner.fromHereAsked, hasLength(1));
+      expect(screen.chain.journey, same(again.journey));
+      await screen.finish(tester);
+    });
+
+    testWidgets(
+      'a plan that comes while a finger is down waits for it to lift',
+      (tester) async {
+        final screen = GoScreen();
+        await screen.open(tester, goTrip(), from: startPoint);
+        await screen.send(tester, startPoint);
+        final reply = screen.planner.fromHereReply = Completer();
+        unawaited(screen.controller.replan());
+        await tester.pump();
+        final finger = await tester.startGesture(tester.getCenter(hero));
+        final again = goTrip(access: false);
+        reply.complete(again.journey);
+        await tester.pump();
+        expect(screen.chain.journey, isNot(same(again.journey)));
+        await finger.up();
+        await tester.pump();
+        expect(screen.chain.journey, same(again.journey));
+        await screen.finish(tester);
+      },
+    );
+
+    testWidgets('Directions opens turn-by-turn for the walk, over the screen', (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      screen.routes.immediatelyBy[TravelMode.walking] = [
+        fakeRoute(const [
+          [-122.330, 47.600],
+          [-122.330, 47.602],
+        ]),
+      ];
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.send(tester, startPoint);
+      await tester.tap(find.text('Directions').first);
+      await tester.pumpAndSettle();
+      expect(screen.navigation.state, isNot(NavigationState.idle));
+      expect(find.byType(NavigationPage), findsOneWidget);
+      expect(screen.state, GoState.transferring);
+      unawaited(screen.navigation.end());
+      await tester.pumpAndSettle();
+      expect(goPage, findsOneWidget);
+      await screen.finish(tester);
+    });
+  });
+
+  group('turn-by-turn for a leg on the streets', () {
+    void walkRoute(GoScreen screen) =>
+        screen.routes.immediatelyBy[TravelMode.walking] = [
+          fakeRoute(const [
+            [-122.330, 47.600],
+            [-122.330, 47.602],
+          ]),
+        ];
+
+    testWidgets(
+      "closes as go mode reaches the boarding stop, back to go mode's "
+      'screen',
+      (tester) async {
+        final screen = GoScreen();
+        walkRoute(screen);
+        await screen.open(tester, goTrip(), from: startPoint);
+        await screen.send(tester, startPoint);
+        await tester.tap(find.text('Directions').first);
+        await tester.pumpAndSettle();
+        expect(find.byType(NavigationPage), findsOneWidget);
+        // Near the stop, but not at it by go mode's rule: turn-by-turn goes on.
+        await screen.send(tester, (stopA.$1 - 100 / metersPerDegree, stopA.$2));
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.transferring);
+        expect(find.byType(NavigationPage), findsOneWidget);
+        await screen.send(tester, stopA);
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.waiting);
+        expect(screen.navigation.state, NavigationState.idle);
+        expect(find.byType(NavigationPage), findsNothing);
+        expect(goPage, findsOneWidget);
+        await screen.finish(tester);
+      },
+    );
+
+    testWidgets(
+      'for a walk after the ride, goes on while riding, and closes at '
+      'the next stop',
+      (tester) async {
+        final screen = GoScreen();
+        walkRoute(screen);
+        await screen.open(tester, goTrip(), from: startPoint);
+        await screen.waitAtA(tester);
+        screen.controller.onBoard();
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.riding);
+        await _tap(tester, find.text('Directions').first);
+        expect(screen.navigation.state, isNot(NavigationState.idle));
+        expect(find.byType(NavigationPage), findsOneWidget);
+        screen.controller.gotOff();
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.transferring);
+        expect(find.byType(NavigationPage), findsOneWidget);
+        await screen.send(tester, stopC);
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.waiting);
+        expect(find.byType(NavigationPage), findsNothing);
+        expect(goPage, findsOneWidget);
+        await screen.finish(tester);
+      },
+    );
+  });
+
+  group('text scales', () {
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      for (final scale in _scales) {
+        testWidgets('nothing cut off, one height in every state, at '
+            '$scale× on ${platform.name}', (tester) async {
+          final screen = GoScreen();
+          await screen.open(
+            tester,
+            goTrip(),
+            from: startPoint,
+            scale: scale,
+            platform: platform,
+            size: const Size(390, 844),
+          );
+          final heights = <double>{};
+          void check(String state) {
+            _expectNoTextCutOff(tester, state);
+            heights.add(tester.getSize(hero).height);
+          }
+
+          check('transferring');
+          await screen.waitAtA(tester);
+          await tester.pumpAndSettle();
+          check('waiting');
+          await screen.until(tester, at(6, 30));
+          await screen.send(tester, (stopA.$1, stopA.$2 + 0.0006));
+          await tester.pumpAndSettle();
+          check('left');
+          screen.controller.onBoard();
+          await tester.pumpAndSettle();
+          check('riding');
+          screen.controller.gotOff();
+          await tester.pumpAndSettle();
+          check('transferring again');
+          expect(heights, hasLength(1));
+          expect(heights.single, GoHeroMetrics.of(tester.element(hero)).height);
+          await screen.finish(tester);
+        });
+      }
+    }
+  });
+
+  group('themes', () {
+    for (final brightness in Brightness.values) {
+      for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+        testWidgets('${brightness.name} on ${platform.name}', (tester) async {
+          final screen = GoScreen();
+          await screen.open(
+            tester,
+            goTrip(),
+            from: startPoint,
+            platform: platform,
+            brightness: brightness,
+          );
+          expect(Theme.of(tester.element(hero)).brightness, brightness);
+          expect(inHero('Walk to A'), findsOneWidget);
+          final end = find.ancestor(
+            of: find.text('End'),
+            matching: find.byWidgetPredicate(
+              (w) => w is CupertinoButton || w is OutlinedButton,
+            ),
+          );
+          expect(
+            tester.widget(end),
+            platform == TargetPlatform.iOS
+                ? isA<CupertinoButton>()
+                : isA<OutlinedButton>(),
+          );
+          await screen.finish(tester);
+        });
+      }
+    }
+  });
+}

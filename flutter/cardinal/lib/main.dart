@@ -19,6 +19,7 @@ import 'directions/route_source.dart';
 import 'geocoder/geocoder.dart';
 import 'geocoder/offline_geocoder.dart';
 import 'go/go_controller.dart';
+import 'go/go_directions.dart';
 import 'go/go_planner.dart';
 import 'go/go_scope.dart';
 import 'l10n/app_localizations.dart';
@@ -176,6 +177,13 @@ void main() {
     planner: TransitGoPlanner(transit),
     source: transit,
   );
+  // Turn-by-turn for go mode's walks and rides on the streets, closed as go mode takes
+  // the rider past them.
+  final goDirections = GoDirections(
+    go: go,
+    navigation: navigation,
+    routes: routes,
+  );
   final nearby = OfflineNearbySource(offline.area, realtime);
   final offlineGeocoder = OfflineGeocoder(
     index: offline.search,
@@ -217,6 +225,7 @@ void main() {
                     screen: NavigationScreen(),
                     child: GoScope(
                       controller: go,
+                      directions: goDirections,
                       child: NearbyTransitScope(
                         source: nearby,
                         child: MainApp(router: router),

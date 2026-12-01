@@ -9,6 +9,7 @@ import 'directions/followed_journey.dart';
 import 'directions/route_source.dart' show TravelMode;
 import 'directions/steps_page.dart';
 import 'directions/trip_details_page.dart';
+import 'go/go_page.dart';
 import 'home/navigation_bar.dart';
 import 'home/welcome.dart';
 import 'map/attribution.dart';
@@ -69,6 +70,15 @@ String tripDetailsLocation(String id) => '${directionsLocation(id)}/trip';
 /// The location of the navigation screen, over directions to the place with [id].
 String navigationLocation(String id) => '${directionsLocation(id)}/navigate';
 
+/// The location of go mode's screen. It stands on its own, not under directions, as
+/// it's opened from anywhere go mode runs; opened while go mode is idle, as when the
+/// app restores it, it goes back at once.
+const goLocation = '/go';
+
+/// The location of the navigation screen for a walk or ride on the streets of the
+/// trip go mode follows, over go mode's screen.
+const goNavigationLocation = '$goLocation/navigate';
+
 /// The location of a nearby route's detail: [routeId] of [feed] from [stopId], on the
 /// page of [headsigns] (none for the departures without one).
 ///
@@ -96,7 +106,10 @@ void openPlaceFromMap(GoRouter router, String id) {
   final location = placeLocation(id);
   // Of the page on top: a pushed page isn't in the router's configuration's URI.
   final uri = router.state.uri;
-  if (uri.pathSegments case ['place', _, 'directions', 'navigate']) return;
+  if (uri.pathSegments
+      case ['place', _, 'directions', 'navigate'] || ['go', 'navigate']) {
+    return;
+  }
   final current = uri.toString();
   if (current == location) return;
   if (current.startsWith('/place/')) {
@@ -241,6 +254,18 @@ List<RouteBase> sheetRoutes() => [
             ],
           ),
         ],
+      ),
+    ],
+  ),
+  GoRoute(
+    path: goLocation,
+    pageBuilder: (context, state) =>
+        _page(state, const HidesMapOverlays(child: GoPage())),
+    routes: [
+      GoRoute(
+        path: 'navigate',
+        pageBuilder: (context, state) =>
+            _page(state, const HidesMapOverlays(child: NavigationPage())),
       ),
     ],
   ),

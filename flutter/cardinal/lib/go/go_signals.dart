@@ -246,6 +246,19 @@ int stopsLeftBySchedule(
   return left;
 }
 
+/// How much of [street], the leg on the streets the rider is on, they've done at
+/// [fix]: how far along its line they are, as a share of its length, from 0 to 1.
+/// Null when that isn't known: no fix [usable] at [now], or no line to measure along.
+///
+/// What the bubble's ring and the notification's bar fill to while transferring, and
+/// what the time left of the leg is worked out from.
+double? streetDone(StreetLeg street, NavLocation? fix, DateTime now) {
+  if (fix == null || !usable(fix, now)) return null;
+  final at = progressAlong(street.shape, fix.lat, fix.lng);
+  if (at == null || at.length <= 0) return null;
+  return (at.along / at.length).clamp(0.0, 1.0);
+}
+
 /// Whether [at], where [fix] is along a line, is off it: farther from it than
 /// [offLineDistance] and the fix's accuracy.
 bool offLine(LineProgress at, NavLocation fix) =>

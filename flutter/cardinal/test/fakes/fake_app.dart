@@ -1,7 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cardinal/directions/transit_plan.dart' show TransitRoute;
+import 'package:cardinal/directions/transit_plan.dart'
+    show Journey, TransitAccess, TransitRoute;
+import 'package:cardinal/go/go_controller.dart';
+import 'package:cardinal/go/go_directions.dart';
+import 'package:cardinal/go/go_scope.dart';
+import 'package:cardinal/navigation/shared_fixes.dart';
 
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/geocoder/geocoder.dart';
@@ -65,6 +70,35 @@ Future<List<SpriteImageInput>> fakeVehicleMarkers(TransitRoute? route) async =>
         ),
     ];
 
+/// Go mode that's never started, for a test that doesn't follow a trip.
+GoController _idleGo(TransitSource transit) {
+  final go = GoController(
+    location: SharedFixes(FakeNavigationLocation()),
+    planner: const _NoPlanner(),
+    source: transit,
+  );
+  addTearDown(go.dispose);
+  return go;
+}
+
+class _NoPlanner implements GoPlanner {
+  const _NoPlanner();
+
+  @override
+  Future<Journey?> fromHere({
+    required LngLat from,
+    required LngLat to,
+    required TransitAccess access,
+  }) async => null;
+
+  @override
+  Future<Journey?> fromRide({
+    required RideOrigin from,
+    required LngLat to,
+    required TransitAccess access,
+  }) async => null;
+}
+
 /// A store of fakes.
 Store fakeStore() {
   final places = FakePlaceStore();
@@ -98,6 +132,8 @@ Future<GoRouter> pumpFakeApp(
   bool settingsButton = false,
   Entitlements? entitlements,
   OfflineMode? offlineMode,
+  GoController? go,
+  Brightness brightness = Brightness.light,
   Size size = appScreen,
 }) async {
   final here = locationSource ?? FakeLocation();
@@ -107,6 +143,15 @@ Future<GoRouter> pumpFakeApp(
     ..padding = const FakeViewPadding(bottom: appNavigationBar * 2)
     ..viewPadding = const FakeViewPadding(bottom: appNavigationBar * 2);
   addTearDown(tester.view.reset);
+  final routeSource = routes ?? FakeRoutes();
+  final navigationController = navigation ?? fakeNavigationController();
+  final goController = go ?? _idleGo(transit ?? FakeTransit());
+  final goDirections = GoDirections(
+    go: goController,
+    navigation: navigationController,
+    routes: routeSource,
+  );
+  addTearDown(goDirections.dispose);
   final router = GoRouter(
     initialLocation: location,
     routes: [
@@ -168,7 +213,7 @@ Future<GoRouter> pumpFakeApp(
                 ),
             offline: offline ?? FakeGeocoder(),
             child: DirectionsScope(
-              routes: routes ?? FakeRoutes(),
+              routes: routeSource,
               transit: transit ?? FakeTransit(),
               location: here,
               clock: clock ?? DateTime.now,
@@ -181,23 +226,28 @@ Future<GoRouter> pumpFakeApp(
                   downloads: downloads ?? Future.value(),
                   freeBytes: freeBytes ?? () async => 64 * 1000 * 1000 * 1000,
                   child: NavigationScope(
-                    controller: navigation ?? fakeNavigationController(),
+                    controller: navigationController,
                     screen: NavigationScreen(),
-                    child: NearbyTransitScope(
-                      source: nearby ?? FakeNearbySource(),
-                      clock: clock ?? DateTime.now,
-                      vehicleMarkers: vehicleMarkers ?? fakeVehicleMarkers,
-                      child: MaterialApp.router(
-                        debugShowCheckedModeBanner: false,
-                        // The app's theme for [platform], or the test's default theme.
-                        theme: platform == null
-                            ? null
-                            : appTheme(Brightness.light, platform: platform),
-                        routerConfig: router,
-                        // The app's strings, as `main.dart` gives them.
-                        localizationsDelegates:
-                            AppLocalizations.localizationsDelegates,
-                        supportedLocales: AppLocalizations.supportedLocales,
+                    child: GoScope(
+                      controller: goController,
+                      directions: goDirections,
+                      child: NearbyTransitScope(
+                        source: nearby ?? FakeNearbySource(),
+                        clock: clock ?? DateTime.now,
+                        vehicleMarkers: vehicleMarkers ?? fakeVehicleMarkers,
+                        child: MaterialApp.router(
+                          debugShowCheckedModeBanner: false,
+                          // The app's theme for [platform], or the test's default theme.
+                          theme:
+                              platform == null && brightness == Brightness.light
+                              ? null
+                              : appTheme(brightness, platform: platform),
+                          routerConfig: router,
+                          // The app's strings, as `main.dart` gives them.
+                          localizationsDelegates:
+                              AppLocalizations.localizationsDelegates,
+                          supportedLocales: AppLocalizations.supportedLocales,
+                        ),
                       ),
                     ),
                   ),
