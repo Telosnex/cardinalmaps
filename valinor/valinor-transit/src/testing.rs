@@ -777,6 +777,75 @@ pub(crate) fn check_journey_from(
     );
 }
 
+/// The trip a ride rides, among the network's, and its route.
+fn ridden_trip<'n>(
+    net: &'n TestNet,
+    ride: &crate::journey::Ride,
+) -> (&'n TestRoute, &'n ResolvedTrip) {
+    let route = &net.routes[ride.route.index()];
+    let trip = route
+        .days
+        .iter()
+        .enumerate()
+        .find_map(|(day, trips)| {
+            (net.snapshot.days()[day].date == ride.trip.date)
+                .then(|| trips.iter().find(|t| t.trip == ride.trip.trip))
+                .flatten()
+        })
+        .expect("the ridden trip exists");
+    (route, trip)
+}
+
+/// Checks that a journey from a ride leaves it at the latest stop from which the rider still
+/// boards the journey's next trip, by trying every stop of the ride against every boarding of
+/// that trip under the network's rules. A journey with no next ride is left alone.
+pub(crate) fn check_seated(net: &TestNet, filter: RouteFilter, journey: &Journey<Vec<u32>>) {
+    let rides: Vec<_> = journey
+        .legs
+        .iter()
+        .filter_map(|leg| match leg {
+            Leg::Ride(ride) => Some(*ride),
+            _ => None,
+        })
+        .collect();
+    let [ride, onward, ..] = rides[..] else {
+        return;
+    };
+    let (route, trip) = ridden_trip(net, &ride);
+    let (onward_route, onward_trip) = ridden_trip(net, &onward);
+    let usable = |stop: StopId| !filter.is_wheelchair() || net.stop_access[stop.index()];
+    let catches = |position: usize| {
+        let stop = route.stops[position];
+        let event = trip.events[position];
+        if !event.rules.drop_off || !usable(stop) {
+            return false;
+        }
+        let arrival = event.arrival.into_inner();
+        (0..onward.alight_position as usize).any(|board| {
+            let to = onward_route.stops[board];
+            let departs = onward_trip.events[board];
+            if !departs.rules.pickup || !usable(to) {
+                return false;
+            }
+            let departure = departs.departure.into_inner();
+            if to == stop {
+                !net.no_change[stop.index()] && arrival + net.min_change[stop.index()] <= departure
+            } else {
+                net.walk_cost(stop.index(), to.index())
+                    .is_some_and(|cost| arrival + cost <= departure)
+            }
+        })
+    };
+    let latest = (ride.alight_position as usize..route.stops.len())
+        .rev()
+        .find(|&position| catches(position));
+    assert_eq!(
+        Some(ride.alight_position as usize),
+        latest,
+        "the ride is left at the latest stop that still makes the change: {journey:?}"
+    );
+}
+
 /// Small named networks for scenario tests.
 #[derive(Debug, Default)]
 pub(crate) struct Scenario {
@@ -1181,6 +1250,7 @@ pub(crate) fn on_board_results(
                 (entry.journey.departure, entry.journey.arrival)
             );
             check_journey_from(net, &entry.journey, Some(ride));
+            check_seated(net, filter, &entry.journey);
             (entry.trips - 1, entry.arrival.into_inner())
         })
         .collect();

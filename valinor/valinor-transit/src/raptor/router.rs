@@ -9,6 +9,7 @@ use crate::profile::{self, Profile, ProfileEntry, ProfileOptions};
 use crate::raptor::clock_of;
 use crate::raptor::labels::Labels;
 use crate::raptor::search::{self, MAX_TRIPS, SearchInput, Seeding};
+use crate::raptor::seated;
 use crate::snapshot::Snapshot;
 use crate::stop_table::{RouteFilter, StopTable};
 use crate::timetable::INFINITY;
@@ -394,7 +395,10 @@ impl<S: TransferSearch> Router<S> {
     ///
     /// The journeys are those a forward search finds: each arrives as early as any journey
     /// with that many trips can, and takes the first trip it can at each change.
-    /// There is no departure time to make later, so no backward search refines them.
+    /// There is no departure time to make later, so no backward search refines them. Where the
+    /// rider changes from the ride to another trip, they stay on the ride to the latest stop
+    /// from which they still board that same trip, under the same rules, so the arrival and
+    /// the trips are unchanged; a journey that leaves the ride on foot keeps the search's stop.
     ///
     /// # Errors
     ///
@@ -403,7 +407,8 @@ impl<S: TransferSearch> Router<S> {
     /// # Performance
     ///
     /// One forward search, seeded by labels at the trip's stops: the route scan is the same
-    /// as any search's.
+    /// as any search's. Staying seated runs after it, over the journeys alone, with at most one
+    /// single-seed transfer search per stop of the ride it tries.
     pub fn on_board(
         &mut self,
         query: &OnBoardQuery<'_>,
@@ -423,20 +428,31 @@ impl<S: TransferSearch> Router<S> {
             access: None,
             egress: query.egress,
         };
-        let mut entries = Vec::new();
-        for result in round_results(&self.forward, Direction::Forward) {
-            let Some(trace) = trace_journey(ends, &self.forward, Direction::Forward, result.trips)
-            else {
-                continue;
-            };
-            let journey = trace.resolve_walks(|parent| self.transfers.walk(parent));
-            entries.push(ProfileEntry {
+        // Every walk is resolved before staying seated runs transfer searches of its own,
+        // which end the handles' lifetimes.
+        let mut journeys: Vec<Journey<S::Walk>> = round_results(&self.forward, Direction::Forward)
+            .into_iter()
+            .filter_map(|result| {
+                trace_journey(ends, &self.forward, Direction::Forward, result.trips)
+                    .map(|trace| trace.resolve_walks(|parent| self.transfers.walk(parent)))
+            })
+            .collect();
+        seated::stay_seated(
+            &query.snapshot,
+            query.filter,
+            &mut journeys,
+            &mut self.transfers,
+            interrupt,
+        )?;
+        let entries = journeys
+            .into_iter()
+            .map(|journey| ProfileEntry {
                 departure: journey.departure,
                 arrival: journey.arrival,
                 trips: journey.trips,
                 journey,
-            });
-        }
+            })
+            .collect();
         Ok(Profile { entries })
     }
 

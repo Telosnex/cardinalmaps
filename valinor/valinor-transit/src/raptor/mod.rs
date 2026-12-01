@@ -4,6 +4,7 @@ mod labels;
 mod router;
 mod scan;
 mod search;
+mod seated;
 
 pub(crate) use labels::{LabelKind, Labels};
 pub(crate) use router::round_results;

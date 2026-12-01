@@ -99,12 +99,33 @@ its `trips` count that ride, so a request's `max_trips` counts it too.
 
 There is one forward search and no backward one: the journeys have no departure to make later.
 Each arrives as early as any with as many trips can, and takes the first trip it can at each
-change. Of two ways to make the same connection, it may leave the ride at the earlier stop
-where it is first caught rather than stay on to a later stop that also catches it.
+change. A forward search leaves the ride at the first stop where the next trip is caught, though
+a later stop of the ride often catches that same trip too, at the same stop or another, with
+less walking or waiting.
+
+So the rider stays seated: a pass over the journeys the search found, after it and never in
+the route scan, moves each journey's change from the ride to the latest stop of the ride from
+which the rider still boards the same next trip (the same run, at any of its positions before
+the stop it is left at). It tries the ride's stops from its last back to the search's, stopping
+at the first that works. A stop must let the rider off under the mode's rules, a wheelchair's
+included, and the next trip must let them on where they board it; a change at the stop itself
+waits for its change time, where changing isn't forbidden, and a walk to another stop is a
+single-seed transfer search from the stop at the ride's arrival, costed under the same walk
+rules (transfer times, `transfers.txt` floors, and forbidden walks) as the search's. Of the
+ways to board from that stop, it takes the least walking (none, changing at the stop), then the
+least waiting. Everything from the next trip's alighting on is unchanged, so the journey's
+departure, arrival, and trips are too. A journey that leaves the ride on foot for the
+destination keeps the search's stop, since there the stop decides the arrival.
+
+An ordinary plan doesn't need this: its journeys are traced from backward searches, which leave
+a ride at the latest stop where that run still makes the connection, as a forward search boards
+the next trip at the first.
 
 The property tests compare this search with an oracle seeded with the trip's later stops, on
 randomized networks with and without overlays, under every route filter, and check that each
-journey begins with the ride and obeys every rule after it.
+journey begins with the ride and obeys every rule after it, and that a journey with a further
+ride leaves the ride at the latest stop that still boards that ride, by trying every stop of the
+ride against every boarding of it.
 
 ### Requests
 
