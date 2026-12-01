@@ -9,7 +9,8 @@
 //!   It has no runtime, network access, or clock; `now` is always an argument,
 //!   so a server and a phone use it identically.
 //! - [`plan`] answers a [`TransitRequest`] over one pinned snapshot, using an
-//!   [`AccessEgressSearch`] for stop tables and a [`valinor_transit::TransferSearch`] for walks.
+//!   [`AccessEgressSearch`] for stop tables and a [`valinor_transit::TransferSearch`] for walks,
+//!   and [`plan_from_ride()`] answers a [`RidePlanRequest`] alike, for a rider already on a trip.
 //! - [`nearby()`] answers which routes a rider can catch near a place, a page per headsign,
 //!   and [`route_detail()`] one page of them from one stop, over a pinned snapshot alike.
 //! - [`ride()`] describes one of a plan ride's departures as the plan's leg on it would be,
@@ -28,6 +29,7 @@ mod json;
 mod lookup;
 mod nearby;
 mod plan;
+mod plan_from_ride;
 pub mod response;
 mod ride;
 mod state;
@@ -63,7 +65,7 @@ pub use departures::{DeparturesRequest, departures, departures_pinned};
 pub use error::{Missing, NotRunning, PlanError, StateError};
 pub use json::{
     DeparturesRequestBody, JsonCoordinate, JsonResponse, NearbyRequestBody, PlanRequestBody,
-    RideRequestBody, RouteRequestBody, StopDeparturesRequestBody,
+    RideOriginBody, RideRequestBody, RouteRequestBody, StopDeparturesRequestBody,
 };
 pub use lookup::CompiledLookup;
 pub use nearby::{
@@ -72,9 +74,10 @@ pub use nearby::{
 };
 pub use plan::{
     AccessEgressRequest, AccessEgressSearch, AccessEgressTables, AccessRequest, DepartureRange,
-    DirectSearch, MAX_DEPARTURE_WINDOW_SECONDS, MAX_RANGE_DEPARTURES, PlanStage, TransitOptions,
-    TransitRequest, TravelMode, plan, plan_pinned,
+    DirectSearch, EgressRequest, MAX_DEPARTURE_WINDOW_SECONDS, MAX_RANGE_DEPARTURES, PlanStage,
+    TransitOptions, TransitRequest, TravelMode, plan, plan_pinned,
 };
+pub use plan_from_ride::{RideOrigin, RidePlanRequest, plan_from_ride, plan_from_ride_pinned};
 pub use response::{
     Accessibility, DepartureFromStop, DepartureStatus, DeparturesResponse, NearbyResponse,
     PlanResponse, RideDeparture, RideResponse, RouteDetailResponse, StopDeparturesResponse,

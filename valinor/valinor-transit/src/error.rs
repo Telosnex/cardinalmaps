@@ -95,6 +95,10 @@ pub enum QueryError {
     /// The window ends before it starts.
     #[error("search a window that ends before it starts")]
     EmptyWindow,
+    /// A search from a ride names a trip or positions the snapshot doesn't have, or boards
+    /// at or after the first stop the rider can get off at.
+    #[error("search from a ride the snapshot doesn't have")]
+    OnBoard,
 }
 
 /// Why a search stopped without a result.

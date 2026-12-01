@@ -2,7 +2,7 @@
 //!
 //! | Path | Purpose |
 //! |---|---|
-//! | `POST /transit/plan` | Plans a trip: the JSON of [`valinor_transit_plan::PlanRequestBody`] in, a `PlanResponse` out. |
+//! | `POST /transit/plan` | Plans a trip, from a place or from a ride the rider is on: the JSON of [`valinor_transit_plan::PlanRequestBody`] in, a `PlanResponse` out. |
 //! | `POST /transit/nearby` | The routes a rider can catch near a place: [`valinor_transit_plan::NearbyRequestBody`] in, a `NearbyResponse` out. |
 //! | `POST /transit/route` | One route and direction from one stop: [`valinor_transit_plan::RouteRequestBody`] in, a `RouteDetailResponse` out. |
 //! | `POST /transit/ride` | One of a plan ride's departures as a leg: [`valinor_transit_plan::RideRequestBody`] in, a `RideResponse` out. |

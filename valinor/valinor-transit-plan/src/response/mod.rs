@@ -12,6 +12,7 @@ mod build;
 mod departures;
 mod from_stop;
 mod nearby;
+mod on_board;
 mod ride;
 mod vehicle;
 
@@ -19,7 +20,7 @@ use serde::Serialize;
 use serde_with::skip_serializing_none;
 
 pub(crate) use between::build_departures;
-pub(crate) use build::{build_response, empty_response, language_supported};
+pub(crate) use build::{JourneyStart, build_response, empty_response, language_supported};
 pub(crate) use from_stop::build_stop_departures;
 pub use from_stop::{DepartureFromStop, StopDeparturesResponse};
 pub use nearby::{
@@ -27,6 +28,7 @@ pub use nearby::{
     StopDeparture,
 };
 pub(crate) use nearby::{RouteLookupError, build_nearby, build_route_detail, empty_nearby};
+pub(crate) use on_board::locate_ride;
 pub(crate) use ride::{RideLookupError, StopPairError, build_ride};
 pub(crate) use vehicle::lower;
 pub(crate) use vehicle::vehicle_update;

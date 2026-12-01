@@ -7718,7 +7718,8 @@ class OfflineTransitImpl extends RustOpaque implements OfflineTransit {
   );
 
   /// Plans a trip from JSON request bytes (the server's `/transit/plan` body),
-  /// applying `feeds` first.
+  /// applying `feeds` first. A body with `from_ride` in place of `origin` plans from a ride
+  /// the rider is on.
   ///
   /// Each [`TransitFeed`] replaces what was held for its feed;
   /// feeds not mentioned stay as they are, until they age out.

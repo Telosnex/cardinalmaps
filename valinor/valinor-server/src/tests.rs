@@ -585,6 +585,75 @@ async fn lists_a_stops_departures_and_rides_on_past_a_stop_on_their_own_paths() 
     assert_eq!(stops, ["A", "B"]);
 }
 
+#[tokio::test]
+async fn plans_from_a_ride_on_the_plan_path() {
+    let state = transit_state(None);
+    // The trip that left `A` at 09:00, about to reach `B`; its start date as a plan gives it.
+    let plan = format!(
+        r#"{{"origin":{{"lat":42.5078,"lon":1.5205}},"destination":{{"lat":42.5100,"lon":1.5350}},"departure":{BEFORE_THE_TRIP}}}"#
+    );
+    let (status, _, body) = send(&state, request("POST", "/transit/plan", &plan)).await;
+    assert_eq!(status, StatusCode::OK);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let start_date = body["journeys"][0]["legs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|leg| leg["type"] == "transit")
+        .expect("a ride")["trip"]["start_date"]
+        .clone();
+    let from_ride = |trip: &str, extra: &str| {
+        format!(
+            r#"{{"from_ride":{{"feed":"bus","trip_id":"{trip}","start_date":{start_date},"next_stop_id":"B","next_stop_arrival":{}}},"destination":{{"lat":42.5100,"lon":1.5350}}{extra}}}"#,
+            BEFORE_THE_TRIP + 780
+        )
+    };
+    let (status, headers, body) = send(
+        &state,
+        request("POST", "/transit/plan", &from_ride("T1", "")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "application/json;charset=utf-8");
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let journey = &body["journeys"][0];
+    assert_eq!(journey["trips"], 1);
+    // A plan's journey, beginning with the ride the rider is on.
+    let ride = &journey["legs"][0];
+    assert_eq!(ride["type"], "transit");
+    assert_eq!(ride["trip"]["trip_id"], "T1");
+    assert_eq!(ride["stops"][0]["stop_id"], "A");
+    assert_eq!(ride["stops"][1]["stop_id"], "B");
+    assert!(ride.get("departures").is_none());
+    assert_eq!(journey["departure"], BEFORE_THE_TRIP + 300);
+    assert_eq!(body["window"]["earliest"], BEFORE_THE_TRIP + 300);
+    assert_eq!(body["direct"]["status"], "not_searched");
+
+    for (body, status, kind) in [
+        (from_ride("T9", ""), StatusCode::NOT_FOUND, "unknown_trip"),
+        (
+            from_ride("T1", r#","origin":{"lat":42.5078,"lon":1.5205}"#),
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        ),
+        (
+            from_ride("T1", &format!(r#","departure":{BEFORE_THE_TRIP}"#)),
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        ),
+        (
+            r#"{"destination":{"lat":42.5100,"lon":1.5350}}"#.to_owned(),
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        ),
+    ] {
+        let (got, _, answer) = send(&state, request("POST", "/transit/plan", &body)).await;
+        assert_eq!(got, status, "{body}");
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer["kind"], kind, "{body}");
+    }
+}
+
 /// The `start_date` of a ride lookup's body.
 fn body_date(body: &str) -> String {
     let body: Value = serde_json::from_str(body).unwrap();

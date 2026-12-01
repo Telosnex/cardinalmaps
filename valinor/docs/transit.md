@@ -79,6 +79,69 @@ then one backward search per arrival, limited to the number of trips that forwar
 Each result is the earliest arrival for that many trips and the latest departure that still makes it.
 "I missed it" is the same query, one second after the departure of the journey that was missed.
 
+## Planning from a ride
+
+A rider already on a trip, who stayed on past their stop or boarded a vehicle that doesn't serve
+it, is planned for from the ride (`Router::on_board` in `valinor-transit`, `plan_from_ride` in
+`valinor-transit-plan`). Every stop of the trip from the next one the vehicle reaches on, where
+the trip lets riders off under the mode's rules, is a place to start from at the time the trip
+reaches it in the pinned snapshot (its real-time time when there is one), and staying on to it
+costs nothing more.
+
+The ride is labels at stops, as an access table is, and nothing in the route scan knows of it.
+Round zero gets a trip label at each of those stops, its origin a ride nothing led to, so
+boarding another trip there waits for the stop's change time (or can't, where changing is
+forbidden), and the same round's walks leave from them as after any ride. Rounds then run as in
+any forward search, and a stop where the trip reaches the egress table gives round zero a target:
+getting off and going on foot. A journey traced back to the seeded label begins with a ride on
+the trip, from a position the rider has passed to where they leave it, and has no access leg;
+its `trips` count that ride, so a request's `max_trips` counts it too.
+
+There is one forward search and no backward one: the journeys have no departure to make later.
+Each arrives as early as any with as many trips can, and takes the first trip it can at each
+change. Of two ways to make the same connection, it may leave the ride at the earlier stop
+where it is first caught rather than stay on to a later stop that also catches it.
+
+The property tests compare this search with an oracle seeded with the trip's later stops, on
+randomized networks with and without overlays, under every route filter, and check that each
+journey begins with the ride and obeys every rule after it.
+
+### Requests
+
+`POST /transit/plan` plans from a ride when its body has `from_ride` in place of `origin`
+(`OfflineTransit::plan` takes the same bytes): `feed`, `trip_id` (a leg's `trip`, a departure's,
+or on a stay-seated combined trip any of its original trips'), `start_date`, `next_stop_id`, the
+next stop the vehicle reaches, and optionally `next_stop_arrival`, when the trip reaches it as a
+leg's stop visit said. The trip is found in the lanes of every pattern serving the next stop on
+its service date, overlay included; of several visits (a loop's, or a frequency trip's runs),
+the one arriving nearest `next_stop_arrival`, or without it nearest the query's moment, the
+earlier of two as near. The snapshot is pinned as a ride lookup pins one for the start date.
+`destination`, `mode`, `max_trips`, `max_walk_seconds` (the egress walk),
+`departures_before` and `departures_after`, and `language` are as for any plan. A body with both
+`origin` and `from_ride`, or neither, or with `from_ride` and `departure` or `window_seconds`, is
+a 400 (`invalid_request`).
+
+The answer is a plan's, journey for journey, with these differences:
+
+- Each journey's first leg is the transit leg of the ride: from the stop the vehicle left last
+  (the next stop's position less one; the next stop itself when it is the trip's first, the
+  rider then leaving it from the stop after) to where the rider gets off, with every stop's
+  times and its shape, in a plan leg's shape. It lists no `departures`, the rider being aboard;
+  its `wait_seconds` is 0, and it has no `transfer_seconds`. The next ride's `transfer_seconds`
+  counts from its arrival as after any ride.
+- There is no access leg, and `walking.access_seconds` is 0.
+- Every journey departs when the vehicle left the stop its first leg boards at, and `window` is
+  that one moment.
+- No direct route is searched (`direct.status` is `not_searched`): the rider is on a vehicle.
+- `no_journeys_reason` is `no_egress` when no stop is within the walk of the destination, and
+  `no_service` when nothing gets there from the ride.
+
+A feed that isn't loaded, a stop that isn't in it, or a trip that doesn't reach the next stop on
+its date is a 404 (`unknown_feed`, `unknown_stop`, or `unknown_trip`), as is a date no
+timetable has (`date_not_covered`); a trip real-time data canceled, or moved off the next stop,
+is a 409 (`departure_canceled` or `departure_skipped`), since the schedule has it there.
+Everything works without GTFS-RT: the ride's times are then the schedule's.
+
 ## Access, egress, and transfers
 
 Access (`s` to every stop) and egress (every stop to `t`) are computed once per profile

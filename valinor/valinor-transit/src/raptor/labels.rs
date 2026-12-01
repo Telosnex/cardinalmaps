@@ -15,6 +15,12 @@ use crate::timetable::{INFINITY, NO_CHANGE};
 pub(crate) enum LabelKind {
     Trip,
     Foot,
+    /// The rider was already on the trip when the search began: a ride a search from a ride
+    /// seeds in round zero (see [`Labels::seed_on_board`]), which nothing leads to.
+    ///
+    /// Only a trip cell's origin is ever this; a stop's boarding origin, which the route scan
+    /// reads, is a trip or a walk as ever.
+    OnBoard,
 }
 
 /// What the route scan reads and writes at each stop position, one cache-friendly record per stop.
@@ -307,6 +313,37 @@ impl<P: Copy> Labels<P> {
                 improved: true,
             };
         }
+    }
+
+    /// Records that the rider, on a trip when the search begins, can get off at a stop:
+    /// a round-zero trip label, so boarding another trip there waits for the stop's change
+    /// time and walks leave from it, as after any ride.
+    ///
+    /// Of several seeds at one stop (a loop's two visits), the earliest arrival wins.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn seed_on_board(
+        &mut self,
+        stop: usize,
+        arrival: i32,
+        lane: LaneRef,
+        row: u32,
+        (board_pos, alight_pos): (u32, u32),
+        target_cost: i32,
+    ) {
+        if arrival >= self.read(stop).best_trip || arrival >= self.best_target {
+            return;
+        }
+        self.improve_trip(
+            0,
+            stop,
+            arrival,
+            lane,
+            row,
+            board_pos,
+            alight_pos,
+            (0, LabelKind::OnBoard),
+            target_cost,
+        );
     }
 
     /// Records a stop reachable on foot at the start of a search.

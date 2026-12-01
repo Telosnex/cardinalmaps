@@ -227,7 +227,8 @@ impl OfflineTransit {
     }
 
     /// Plans a trip from JSON request bytes (the server's `/transit/plan` body),
-    /// applying `feeds` first.
+    /// applying `feeds` first. A body with `from_ride` in place of `origin` plans from a ride
+    /// the rider is on.
     ///
     /// Each [`TransitFeed`] replaces what was held for its feed;
     /// feeds not mentioned stay as they are, until they age out.
@@ -963,6 +964,48 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&answer.body).unwrap();
         assert_eq!(body["ride"]["stops"][0]["stop_id"], "B");
         assert_eq!(body["ride"]["stops"][1]["stop_id"], "C");
+    }
+
+    /// The device plans from a ride the rider is on with the server's bytes, through `plan`.
+    #[test]
+    fn a_plan_from_a_ride_answers_with_the_servers_bytes() {
+        let (_dir, on_device) = timetable();
+        let (_server_dir, on_server) = timetable();
+        let transit = OfflineTransit::open_timetable(on_device, vec![tiles()])
+            .ok()
+            .unwrap();
+        let server = valinor_transit_plan::StreetPlanner::open_with_built_transfers(
+            valinor_gtfs::TimetableSet::single(on_server).unwrap(),
+            &[tiles()],
+            valinor_transit_plan::StreetConfig::default(),
+        )
+        .unwrap();
+        // 2026-06-15 09:04 local, a Monday: on the trip that left `A` at 09:00, for `C`.
+        let now = 1_781_507_040;
+        let request = br#"{"from_ride":{"feed":"bus","trip_id":"T1","start_date":"20260615","next_stop_id":"B"},"destination":{"lat":42.5100,"lon":1.5395},"max_walk_seconds":600}"#;
+        let answer = transit.plan_at(request, Vec::new(), now, &|| false);
+        assert_eq!(answer.status, 200);
+        assert_eq!(
+            answer.body,
+            server.plan_json(request, now, &|| false).body,
+            "the same bytes as the server's /transit/plan"
+        );
+        let body: serde_json::Value = serde_json::from_slice(&answer.body).unwrap();
+        let journey = &body["journeys"][0];
+        assert_eq!(journey["trips"], 1);
+        let ride = &journey["legs"][0];
+        assert_eq!(ride["type"], "transit");
+        assert_eq!(ride["stops"][0]["stop_id"], "A");
+        assert_eq!(
+            ride["stops"].as_array().unwrap().last().unwrap()["stop_id"],
+            "C",
+            "staying on to the stop nearest the destination"
+        );
+        assert_eq!(journey["legs"][1]["type"], "egress");
+        assert_eq!(
+            transit.plan_at(request, Vec::new(), now, &|| true).status,
+            499
+        );
     }
 
     #[test]

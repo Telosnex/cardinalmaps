@@ -33,15 +33,25 @@ use crate::response::{
 use crate::state::TransitSnapshot;
 use crate::window::calendar_date;
 
+/// Where a plan's journeys begin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JourneyStart {
+    /// At the request's origin, with an access leg.
+    Origin,
+    /// On a ride the rider is already on: each journey's first ride is the rest of it, which
+    /// lists no other departures, since the rider is aboard already.
+    OnBoard,
+}
+
 pub(crate) fn build_response<A: AccessEgressSearch>(
     snapshot: &TransitSnapshot,
     request: &TransitRequest,
     profile: Profile<A::Walk>,
     direct: &DirectSearch,
-    access_egress: &mut A,
+    (access_egress, start): (&mut A, JourneyStart),
 ) -> Result<PlanResponse, A::Error> {
     let found = profile.entries.len();
-    let mut builder = JourneyBuilder::new(snapshot, request, access_egress);
+    let mut builder = JourneyBuilder::new(snapshot, request, access_egress, start);
     let mut journeys = Vec::new();
     for entry in profile.entries {
         // A journey no faster than going there directly only adds a wait.
@@ -223,6 +233,7 @@ pub(super) struct JourneyBuilder<'a, A: AccessEgressSearch> {
     rides: RideDescriber<'a>,
     request: &'a TransitRequest,
     access_egress: &'a mut A,
+    start: JourneyStart,
     /// Expanded once per stop: many journeys of a window share their access and egress.
     access_paths: HashMap<StopId, Option<WalkPath>>,
     egress_paths: HashMap<StopId, Option<WalkPath>>,
@@ -275,11 +286,13 @@ impl<'a, A: AccessEgressSearch> JourneyBuilder<'a, A> {
         snapshot: &'a TransitSnapshot,
         request: &'a TransitRequest,
         access_egress: &'a mut A,
+        start: JourneyStart,
     ) -> Self {
         Self {
             rides: RideDescriber::new(snapshot, request.mode, request.options.departures),
             request,
             access_egress,
+            start,
             access_paths: HashMap::new(),
             egress_paths: HashMap::new(),
         }
@@ -350,6 +363,8 @@ impl<'a, A: AccessEgressSearch> JourneyBuilder<'a, A> {
         // The last ride's arrival at its alighting stop, kept across the walk after it,
         // from which the next ride's `transfer_seconds` counts.
         let mut previous_arrival: Option<i64> = None;
+        // The ride a journey from a ride begins with, which the rider is on already.
+        let mut aboard = self.start == JourneyStart::OnBoard;
         for leg in entry.journey.legs {
             match leg {
                 Leg::Access { stop, duration } => {
@@ -385,7 +400,8 @@ impl<'a, A: AccessEgressSearch> JourneyBuilder<'a, A> {
                         self.access_egress.enter_stage(stage);
                     });
                     leg.transfer_seconds = previous_arrival.map(|arrival| ready - arrival);
-                    if !self.request.options.departures.is_empty() {
+                    if !core::mem::take(&mut aboard) && !self.request.options.departures.is_empty()
+                    {
                         self.access_egress.enter_stage(PlanStage::Departures);
                         let (departures, alerts) = self.rides.ride_departures(&ride, ready, &leg);
                         leg.departures = departures;

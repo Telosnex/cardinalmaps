@@ -10,7 +10,8 @@
 //!   A [`TransitQuery`] pins one `Arc<Snapshot>`.
 //! - [`TransferSearch`] is how a search walks between stops. This crate knows nothing about tiles.
 //! - [`Router`] runs forward and backward multimodal RAPTOR searches,
-//!   and combines them into a [`Profile`] of journeys.
+//!   and combines them into a [`Profile`] of journeys,
+//!   or searches from a ride the rider is already on ([`Router::on_board`]).
 
 mod error;
 mod ids;
@@ -40,7 +41,7 @@ pub use ids::{
 pub use journey::{Journey, Leg, Ride};
 pub use overlay::OverlayBuilder;
 pub use profile::{DEFAULT_BOOTSTRAP_WALK_LIMIT, Profile, ProfileEntry, ProfileOptions};
-pub use raptor::{MAX_TRIPS, RoundResult, Router, SearchRun, TransitQuery};
+pub use raptor::{MAX_TRIPS, OnBoard, OnBoardQuery, RoundResult, Router, SearchRun, TransitQuery};
 pub use snapshot::Snapshot;
 pub use stop_table::{RouteFilter, StopTable};
 pub use timetable::{

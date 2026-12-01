@@ -17,6 +17,7 @@ use valinor_transit::Router;
 use crate::departures::{DeparturesRequest, departures};
 use crate::error::{Missing, NotRunning, PlanError, StateError};
 use crate::plan::{DepartureRange, TransitOptions, TransitRequest, TravelMode, plan};
+use crate::plan_from_ride::{RideOrigin, RidePlanRequest, plan_from_ride};
 use crate::response::{
     Accessibility, AlertResponse, DepartureStatus, DeparturesResponse, JourneyLeg, PlanResponse,
     RideDeparture, StopDeparturesResponse, TransitLeg,
@@ -2615,4 +2616,325 @@ fn json_stop_departures_parse_and_answer_as_json() {
     assert_eq!(departure["status"], "scheduled");
     assert!(departure.get("arrival").is_none(), "{departure}");
     assert!(json.get("alerts").is_none(), "{json}");
+}
+
+// Planning from a ride: journeys for a rider already on a trip.
+
+fn ride_plan(trip: &str, next_stop: &str, destination: LatLon, now: i64) -> RidePlanRequest {
+    RidePlanRequest {
+        ride: RideOrigin {
+            feed: FEED.to_owned(),
+            trip_id: trip.to_owned(),
+            start_date: JUNE_15.to_owned(),
+            next_stop_id: next_stop.to_owned(),
+            next_stop_arrival: None,
+        },
+        destination,
+        options: TransitOptions {
+            max_trips: 3,
+            ..TransitOptions::default()
+        },
+        mode: TravelMode::Walking,
+        now,
+    }
+}
+
+fn try_plan_from_ride(
+    state: &TransitState,
+    request: &RidePlanRequest,
+) -> Result<PlanResponse, LookupError> {
+    let snapshot = state.pin(request.now).expect("pin");
+    let mut router = Router::new(StraightLineTransfers::new(
+        snapshot.stop_locations(),
+        500.0,
+        1.33,
+    ));
+    plan_from_ride(
+        state,
+        &mut router,
+        &mut StraightLineAccess::default(),
+        request,
+        &|| false,
+    )
+}
+
+fn planned_from_ride(state: &TransitState, request: &RidePlanRequest) -> PlanResponse {
+    try_plan_from_ride(state, request).expect("the plan succeeds")
+}
+
+/// Each leg of a journey as `(kind, trip, first stop, last stop)`, rides naming their trip.
+fn leg_kinds(journey: &crate::response::Journey) -> Vec<(&'static str, String, String, String)> {
+    journey
+        .legs
+        .iter()
+        .map(|leg| match leg {
+            JourneyLeg::Access(leg) => (
+                "access",
+                String::new(),
+                String::new(),
+                leg.stop.stop_id.clone(),
+            ),
+            JourneyLeg::Transit(leg) => (
+                "transit",
+                leg.trip.trip_id.clone(),
+                leg.stops
+                    .first()
+                    .map(|s| s.stop.stop_id.clone())
+                    .unwrap_or_default(),
+                leg.stops
+                    .last()
+                    .map(|s| s.stop.stop_id.clone())
+                    .unwrap_or_default(),
+            ),
+            JourneyLeg::Transfer(leg) => (
+                "transfer",
+                String::new(),
+                leg.from.stop_id.clone(),
+                leg.to.stop_id.clone(),
+            ),
+            JourneyLeg::Egress(leg) => (
+                "egress",
+                String::new(),
+                leg.stop.stop_id.clone(),
+                String::new(),
+            ),
+        })
+        .collect()
+}
+
+fn kinds(legs: &[(&'static str, &str, &str, &str)]) -> Vec<(&'static str, String, String, String)> {
+    legs.iter()
+        .map(|&(kind, trip, from, to)| (kind, trip.to_owned(), from.to_owned(), to.to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_plan_from_a_ride_changes_where_the_ride_meets_another_route() {
+    let state = main_state();
+    // On the 08:00 north, about to reach `B`, for `D`.
+    let response = planned_from_ride(&state, &ride_plan("R1-0800", "B", near_d(), june_15(8, 5)));
+    let journey = &response.journeys[0];
+    assert_eq!(
+        leg_kinds(journey),
+        kinds(&[
+            ("transit", "R1-0800", "A", "B"),
+            ("transit", "R2-0815", "B", "D"),
+            ("egress", "", "D", ""),
+        ])
+    );
+    assert_eq!(journey.trips, 2);
+    // The ride the rider is on is the journey's first, from the stop it left last, and lists
+    // no other departures: the rider is aboard.
+    let JourneyLeg::Transit(ride) = &journey.legs[0] else {
+        panic!("a ride first");
+    };
+    assert_eq!(ride.departure, june_15(8, 0));
+    assert_eq!(ride.wait_seconds, 0);
+    assert!(ride.departures.is_empty());
+    assert_eq!(journey.departure, june_15(8, 0));
+    assert_eq!(
+        (response.window.earliest, response.window.latest),
+        (june_15(8, 0), june_15(8, 0))
+    );
+    assert_eq!(response.direct.status, "not_searched");
+    // The change after it is counted as any change is, and the next ride lists its departures.
+    let JourneyLeg::Transit(change) = &journey.legs[1] else {
+        panic!("a second ride");
+    };
+    assert_eq!(change.transfer_seconds, Some(120));
+    assert!(change.departures.iter().any(|d| d.suggested));
+}
+
+#[test]
+fn a_plan_from_a_ride_stays_on_to_the_stop_nearest_the_destination() {
+    let state = main_state();
+    let response = planned_from_ride(&state, &ride_plan("R1-0800", "B", near_c(), june_15(8, 5)));
+    assert_eq!(response.journeys.len(), 1);
+    let journey = &response.journeys[0];
+    assert_eq!(
+        leg_kinds(journey),
+        kinds(&[("transit", "R1-0800", "A", "C"), ("egress", "", "C", "")])
+    );
+    assert_eq!(journey.trips, 1, "staying on is the ride alone");
+    // With a trip allowed, only the ride: getting off and walking is all there is to it.
+    let mut alone = ride_plan("R1-0800", "B", near_c(), june_15(8, 5));
+    alone.options.max_trips = 1;
+    assert_eq!(
+        planned_from_ride(&state, &alone).journeys,
+        response.journeys
+    );
+
+    // Getting off at the very next stop is a ride of one stop.
+    let response = planned_from_ride(
+        &state,
+        &ride_plan("R1-0800", "B", at(47.6210), june_15(8, 5)),
+    );
+    assert_eq!(
+        leg_kinds(&response.journeys[0]),
+        kinds(&[("transit", "R1-0800", "A", "B"), ("egress", "", "B", "")])
+    );
+}
+
+#[test]
+fn a_plan_from_a_ride_past_every_way_on_has_no_journeys() {
+    let state = main_state();
+    // Past `B`, the 08:00 meets nothing that goes to `D`.
+    let response = planned_from_ride(&state, &ride_plan("R1-0800", "C", near_d(), june_15(8, 15)));
+    assert!(response.journeys.is_empty());
+    assert_eq!(
+        response.no_journeys_reason,
+        Some(crate::response::NoJourneysReason::NoService)
+    );
+}
+
+#[test]
+fn a_plan_from_a_ride_reads_the_rides_real_time_times() {
+    let state = main_state();
+    // Four minutes late at `B`, the change to the 08:15 is missed, and the 08:25 is taken.
+    ingest(
+        &state,
+        FEED,
+        FeedKind::TripUpdates,
+        vec![delay_update("R1-0800", JUNE_15, 2, 240)],
+    );
+    let response = planned_from_ride(&state, &ride_plan("R1-0800", "B", near_d(), FEED_TIME + 15));
+    let journey = &response.journeys[0];
+    assert_eq!(
+        leg_kinds(journey),
+        kinds(&[
+            ("transit", "R1-0800", "A", "B"),
+            ("transit", "R2-0825", "B", "D"),
+            ("egress", "", "D", ""),
+        ])
+    );
+    let JourneyLeg::Transit(ride) = &journey.legs[0] else {
+        panic!("a ride first");
+    };
+    assert_eq!(ride.arrival, june_15(8, 14));
+    assert!(ride.realtime);
+}
+
+#[test]
+fn a_plan_from_a_ride_finds_the_run_and_the_visit_meant() {
+    let state = main_state();
+    // The frequency trip's runs leave `A` at 10:00, 10:20, and 10:40, reaching `C` 20 minutes on.
+    let mut request = ride_plan("F1", "C", near_c(), june_15(10, 35));
+    let arrival =
+        |request: &RidePlanRequest| planned_from_ride(&state, request).journeys[0].legs[0].clone();
+    let JourneyLeg::Transit(ride) = arrival(&request) else {
+        panic!("a ride");
+    };
+    // Without a hint, the run reaching `C` nearest the query's moment.
+    assert_eq!(ride.arrival, june_15(10, 40));
+    request.ride.next_stop_arrival = Some(june_15(11, 0));
+    let JourneyLeg::Transit(ride) = arrival(&request) else {
+        panic!("a ride");
+    };
+    assert_eq!(
+        (ride.departure, ride.arrival),
+        (june_15(10, 40), june_15(11, 0))
+    );
+}
+
+#[test]
+fn a_plan_from_a_stay_seated_ride_rides_on_as_the_next_trip() {
+    let state = seated_state();
+    for trip in ["T1", "T2"] {
+        let mut request = ride_plan(trip, "MID", at(47.6410), june_15(8, 10));
+        request.ride.feed = "seated".to_owned();
+        let response = planned_from_ride(&state, &request);
+        let journey = &response.journeys[0];
+        assert_eq!(journey.trips, 1, "{trip}");
+        let JourneyLeg::Transit(ride) = &journey.legs[0] else {
+            panic!("a ride");
+        };
+        assert_eq!(stop_ids(ride), ["ORG", "MID", "DST"], "{trip}");
+        let segments: Vec<&str> = ride.segments.iter().map(|s| s.trip_id.as_str()).collect();
+        assert_eq!(segments, ["T1", "T2"], "{trip}");
+    }
+}
+
+#[test]
+fn a_plan_from_a_ride_names_what_isnt_there() {
+    let state = main_state();
+    // While the real-time data ingested below is fresh.
+    let now = FEED_TIME + 15;
+    let fails = |request: RidePlanRequest| try_plan_from_ride(&state, &request).unwrap_err();
+    assert!(matches!(
+        fails(ride_plan("R9", "B", near_d(), now)),
+        PlanError::NotFound(Missing::Trip)
+    ));
+    // Route 1 doesn't go to `D`.
+    assert!(matches!(
+        fails(ride_plan("R1-0800", "D", near_d(), now)),
+        PlanError::NotFound(Missing::Trip)
+    ));
+    assert!(matches!(
+        fails(ride_plan("R1-0800", "Z", near_d(), now)),
+        PlanError::NotFound(Missing::Stop)
+    ));
+    let mut other = ride_plan("R1-0800", "B", near_d(), now);
+    other.ride.feed = "other".to_owned();
+    assert!(matches!(
+        fails(other),
+        PlanError::State(StateError::UnknownFeed(_))
+    ));
+    let mut undated = ride_plan("R1-0800", "B", near_d(), now);
+    undated.ride.start_date = "2026-06-15".to_owned();
+    assert!(matches!(fails(undated), PlanError::InvalidRequest(_)));
+    let mut no_trips = ride_plan("R1-0800", "B", near_d(), now);
+    no_trips.options.max_trips = 0;
+    assert!(matches!(fails(no_trips), PlanError::InvalidRequest(_)));
+
+    // Canceled by real-time data: there, but not running.
+    ingest(
+        &state,
+        FEED,
+        FeedKind::TripUpdates,
+        vec![canceled("R1-0800")],
+    );
+    assert!(matches!(
+        fails(ride_plan("R1-0800", "B", near_d(), now)),
+        PlanError::NotRunning(NotRunning::Canceled)
+    ));
+}
+
+#[test]
+fn json_plans_from_a_ride_parse_and_refuse_what_cant_be_meant() {
+    let parsed = crate::json::parse_ride_plan_for_test(
+        br#"{"from_ride":{"feed":"metro","trip_id":"R1-0800","start_date":"20260615","next_stop_id":"B","next_stop_arrival":1781535600},
+            "destination":{"lat":47.62,"lon":-122.299},"max_trips":4,"mode":"wheelchair"}"#,
+        FEED_TIME,
+    )
+    .expect("parses");
+    assert_eq!(
+        parsed.ride,
+        RideOrigin {
+            feed: "metro".to_owned(),
+            trip_id: "R1-0800".to_owned(),
+            start_date: JUNE_15.to_owned(),
+            next_stop_id: "B".to_owned(),
+            next_stop_arrival: Some(1_781_535_600),
+        }
+    );
+    assert_eq!(
+        (parsed.options.max_trips, parsed.mode, parsed.now),
+        (4, TravelMode::Wheelchair, FEED_TIME)
+    );
+    let ride = r#""from_ride":{"feed":"metro","trip_id":"R1-0800","start_date":"20260615","next_stop_id":"B"}"#;
+    let origin = r#""origin":{"lat":47.6,"lon":-122.33}"#;
+    let destination = r#""destination":{"lat":47.62,"lon":-122.299}"#;
+    for body in [
+        format!("{{{ride},{origin},{destination}}}"),
+        format!("{{{ride},{destination},\"departure\":1781535600}}"),
+        format!("{{{ride},{destination},\"window_seconds\":600}}"),
+        format!("{{{destination}}}"),
+        format!(r#"{{"from_ride":{{"feed":"metro"}},{destination}}}"#),
+    ] {
+        assert_eq!(
+            crate::json::parse_ride_plan_for_test(body.as_bytes(), FEED_TIME).err(),
+            Some(400),
+            "{body}"
+        );
+    }
 }

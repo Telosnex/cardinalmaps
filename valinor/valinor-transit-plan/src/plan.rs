@@ -9,7 +9,9 @@ use valinor_transit::{
 };
 
 use crate::error::PlanError;
-use crate::response::{NoJourneysReason, PlanResponse, WalkPath, build_response, empty_response};
+use crate::response::{
+    JourneyStart, NoJourneysReason, PlanResponse, WalkPath, build_response, empty_response,
+};
 use crate::state::{TransitSnapshot, TransitState};
 
 /// The longest departure window a query may ask for.
@@ -177,6 +179,18 @@ pub struct AccessRequest<'a> {
     pub snapshot: &'a TransitSnapshot,
 }
 
+/// What an [`AccessEgressSearch`] is asked for an egress table alone,
+/// as a plan from a ride the rider is on asks: where a rider can get to the destination from.
+#[derive(Debug, Clone, Copy)]
+pub struct EgressRequest<'a> {
+    /// Where the rider is going.
+    pub destination: LatLon,
+    /// How the rider travels.
+    pub mode: TravelMode,
+    /// The pinned state, for its stop numbering and locations.
+    pub snapshot: &'a TransitSnapshot,
+}
+
 /// Stop tables for one query.
 #[derive(Debug, Clone)]
 pub struct AccessEgressTables {
@@ -289,6 +303,29 @@ pub trait AccessEgressSearch {
             snapshot: request.snapshot,
         };
         Ok(self.tables(&both, interrupt)?.access)
+    }
+
+    /// Computes the egress table alone, by the same search as [`Self::tables`]'s.
+    ///
+    /// By default this computes both tables, the origin being the destination, and keeps the
+    /// egress; a search whose access or direct search costs anything should override it.
+    /// [`Self::egress_path`] then draws from this table's search.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::tables`].
+    fn egress_table(
+        &mut self,
+        request: &EgressRequest<'_>,
+        interrupt: &dyn Fn() -> bool,
+    ) -> Result<StopTable, Self::Error> {
+        let both = AccessEgressRequest {
+            origin: request.destination,
+            destination: request.destination,
+            mode: request.mode,
+            snapshot: request.snapshot,
+        };
+        Ok(self.tables(&both, interrupt)?.egress)
     }
 
     /// The walking path from the origin to `stop`, or `None` if it has none to show.
@@ -469,8 +506,14 @@ where
         })?;
 
     access_egress.enter_stage(PlanStage::Assemble);
-    build_response(snapshot, request, profile, &tables.direct, access_egress)
-        .map_err(PlanError::AccessEgress)
+    build_response(
+        snapshot,
+        request,
+        profile,
+        &tables.direct,
+        (access_egress, JourneyStart::Origin),
+    )
+    .map_err(PlanError::AccessEgress)
 }
 
 pub(crate) fn window_time<T: Error + 'static, A: Error + 'static>(
