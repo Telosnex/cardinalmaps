@@ -1,5 +1,6 @@
-/// Go mode's bubble: over every page of the app but go mode's own screen, it shows the
-/// one number go mode is counting, and leads back to the screen.
+/// Go mode's bubble: over the app's sheet pages, the home map and turn-by-turn, though
+/// not go mode's own screen, and under dialogs and Settings, it shows the one number
+/// go mode is counting, and leads back to the screen.
 library;
 
 import 'dart:async';
