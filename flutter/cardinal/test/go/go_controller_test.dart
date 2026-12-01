@@ -1868,6 +1868,28 @@ void main() {
     });
   });
 
+  group('signals', () {
+    test('a line out and back has its stops on the way back on the way back, '
+        'and counts them left', () {
+      final leg = outAndBack();
+      final along = stopsAlong(leg)!;
+      final turn = along[1];
+      expect(along[0], closeTo(0, 1));
+      expect(along[2], closeTo(2 * turn, 1));
+      // Halfway back from B, A3 still to come.
+      expect(stopsLeftAlong(leg, 1.5 * turn), 1);
+      // Past B on the way back, the nearest point is the way back's.
+      final halfway = progressAlong(
+        leg.shape,
+        (stopA.$1 + stopB.$1) / 2,
+        stopA.$2,
+        from: turn,
+      )!;
+      expect(halfway.along, closeTo(1.5 * turn, 1));
+      expect(halfway.off, closeTo(0, 1));
+    });
+  });
+
   group('bubble', () {
     test('waiting: min until the vehicle comes, as real-time data has it', () {
       fakeAsync((async, h) {

@@ -142,8 +142,9 @@ typedef LineProgress = ({double along, double off, double length});
 
 /// Where the point at [lat], [lng] is along [line]: at the nearest point on it, how
 /// far that is from the line's start, and how far the point is from it, in meters.
-/// Only from the [from] meters along on, if that's given. Null for a line of fewer than
-/// two points.
+/// Only from the [from] meters along on, if that's given: the line before it isn't
+/// there, for how far off it the point is either. Null for a line of fewer than two
+/// points.
 ///
 /// With [extend], the line carries on straight past its end, as its last segment
 /// heads, so a point past the end is that far along beyond [LineProgress.length], and
@@ -177,6 +178,12 @@ LineProgress? progressAlong(
       var t = squared == 0 ? 0.0 : (px * bx + py * by) / squared;
       final last = extend && i + 2 == line.length;
       t = last ? math.max(t, 0.0) : t.clamp(0.0, 1.0);
+      // No nearer the start than [from], for how far off it is as well: on a line
+      // that comes back on itself, a point the way out passes before [from] is off
+      // it by how far it is from there, so the way back is the nearer.
+      if (from > start && length > 0) {
+        t = math.max(t, (from - start) / length);
+      }
       final along = math.max(start + t * length, from);
       final off = math.sqrt(
         math.pow(px - t * bx, 2) + math.pow(py - t * by, 2),

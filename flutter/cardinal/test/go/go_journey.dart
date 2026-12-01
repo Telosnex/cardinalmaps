@@ -337,6 +337,19 @@ TransitLeg onwardFromA({String trip = '40a', bool turnWest = false}) =>
       ),
     );
 
+/// The 40 out from A to B and back down the same street to A, as a run that turns at
+/// the end of its line has it: its last stop, A3, is where A is.
+TransitLeg outAndBack() => TransitLeg.fromJson(
+  _ride(
+    route: route40,
+    trip: '40r',
+    stops: [('A', stopA), ('B', stopB), ('A3', stopA)],
+    departs: t0 + 5 * 60,
+    seconds: 1200,
+    departures: const [],
+  ),
+);
+
 /// The departures the plan lists for the 40's ride from A to B, as a departures lookup
 /// between A and B would give them now, the 40 [firstRideDelay] seconds late.
 List<RideDeparture> departuresFromA({int firstRideDelay = 0}) =>
