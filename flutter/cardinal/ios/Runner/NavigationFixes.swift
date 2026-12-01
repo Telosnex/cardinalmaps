@@ -3,17 +3,23 @@ import Flutter
 
 /// Navigation's location updates, on `cardinal/navigation/fixes`, from a Core Location
 /// manager of navigation's own: as precise as the device gives them, with no distance
-/// filter, tuned for the trip's mode (the `mode` listen argument: `driving`, `cycling`
-/// or `walking`), and not paused at a long stop.
+/// filter, tuned for what the listener is doing (the `activity` listen argument, a
+/// `LocationActivity`: `walking`, `cycling`, `transit` or `driving`), and not paused at a
+/// long stop.
 ///
 /// They're navigation's own, rather than geolocator's: geolocator has one position
 /// stream per app, which the map's location dot already holds with its own, looser
 /// settings, and hands to any later caller whatever settings it asks for. Those
 /// settings don't allow background updates, so fixes would stop with the screen off.
 ///
-/// Fixes keep coming with the screen off: navigation starts in the foreground, and
-/// background updates are allowed (with the `location` background mode), so "while
-/// using the app" is enough; the status bar shows that the app is using your location.
+/// Fixes keep coming with the screen off only while a listener needs them: the
+/// `background` listen argument as the stream starts, then `setBackground` (on
+/// `cardinal/navigation/background`, from `SharedFixes.background`) as that changes.
+/// Then background updates are allowed (with the `location` background mode), so "while
+/// using the app" is enough, since navigation starts in the foreground, and the status
+/// bar shows that the app is using your location. Otherwise, as for trip details' fixes
+/// before Go is tapped, they're the foreground's only: they stop as the app is hidden,
+/// with no indicator.
 ///
 /// Errors, by code, as `NavigationFixes.kt` sends them: `off`, location services are off
 /// (the stream stays open, and fixes come again once they're on); `denied`, the app isn't
@@ -21,6 +27,8 @@ import Flutter
 final class NavigationFixes: NSObject, FlutterStreamHandler, CLLocationManagerDelegate {
   private let manager = CLLocationManager()
   private var sink: FlutterEventSink?
+  /// Whether a listener needs fixes with the screen off, as Dart last said.
+  private var background = false
 
   override init() {
     super.init()
@@ -31,7 +39,10 @@ final class NavigationFixes: NSObject, FlutterStreamHandler, CLLocationManagerDe
     -> FlutterError?
   {
     _ = onCancel(withArguments: nil)
-    let mode = (arguments as? [String: Any])?["mode"] as? String
+    let activity = (arguments as? [String: Any])?["activity"] as? String
+    if let needed = (arguments as? [String: Any])?["background"] as? Bool {
+      background = needed
+    }
     switch manager.authorizationStatus {
     case .denied, .restricted:
       // With location services off, the app's own permission reads as denied too.
@@ -44,12 +55,11 @@ final class NavigationFixes: NSObject, FlutterStreamHandler, CLLocationManagerDe
     }
     manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
     manager.distanceFilter = kCLDistanceFilterNone
-    manager.activityType = Self.activity(mode)
+    manager.activityType = Self.activityType(activity)
     // Core Location would otherwise stop updates at a long red light, and only start
     // them again when the app comes to the foreground.
     manager.pausesLocationUpdatesAutomatically = false
-    manager.allowsBackgroundLocationUpdates = true
-    manager.showsBackgroundLocationIndicator = true
+    allowBackground()
     sink = events
     manager.startUpdatingLocation()
     if !CLLocationManager.locationServicesEnabled() {
@@ -62,17 +72,31 @@ final class NavigationFixes: NSObject, FlutterStreamHandler, CLLocationManagerDe
     guard sink != nil else { return nil }
     manager.stopUpdatingLocation()
     manager.allowsBackgroundLocationUpdates = false
+    manager.showsBackgroundLocationIndicator = false
     sink = nil
     return nil
   }
 
+  /// Whether fixes are needed with the screen off, from `cardinal/navigation/background`:
+  /// applied at once while they come, else as they next start.
+  func setBackground(_ needed: Bool) {
+    background = needed
+    if sink != nil { allowBackground() }
+  }
+
+  /// Allows background updates, and their indicator, only while they're needed.
+  private func allowBackground() {
+    manager.allowsBackgroundLocationUpdates = background
+    manager.showsBackgroundLocationIndicator = background
+  }
+
   /// What Core Location is told the fixes are for, which tunes its filtering: a car stays
-  /// on roads, while a bicycle and a walker don't.
-  private static func activity(_ mode: String?) -> CLActivityType {
-    switch mode {
+  /// on roads, while a bicycle, a train and a walker don't.
+  private static func activityType(_ activity: String?) -> CLActivityType {
+    switch activity {
     case "driving": return .automotiveNavigation
     // Apple's category for navigating by any vehicle but a car.
-    case "cycling": return .otherNavigation
+    case "cycling", "transit": return .otherNavigation
     case "walking": return .fitness
     default: return .otherNavigation
     }

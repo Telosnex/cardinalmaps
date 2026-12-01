@@ -12,6 +12,8 @@ import UIKit
 
   /// Navigation's own location updates, kept for as long as the engine is.
   private var navigationFixes: FlutterEventChannel?
+  /// Whether those are needed with the screen off, as that changes.
+  private var navigationBackground: FlutterMethodChannel?
   private let navigationFixHandler = NavigationFixes()
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -21,6 +23,18 @@ import UIKit
         name: "cardinal/navigation/fixes", binaryMessenger: registrar.messenger())
       channel.setStreamHandler(navigationFixHandler)
       navigationFixes = channel
+      let background = FlutterMethodChannel(
+        name: "cardinal/navigation/background", binaryMessenger: registrar.messenger())
+      let fixes = navigationFixHandler
+      background.setMethodCallHandler { call, result in
+        guard call.method == "setBackground", let needed = call.arguments as? Bool else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        fixes.setBackground(needed)
+        result(nil)
+      }
+      navigationBackground = background
       // A car's screen is told of the trip from this engine (see `CarPlayBridge`).
       CarPlayBridge.shared.attachPhone(messenger: registrar.messenger())
     }
