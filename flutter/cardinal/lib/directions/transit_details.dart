@@ -260,9 +260,9 @@ class JourneyHeader extends StatelessWidget {
 enum _Line { none, dotted, thin, bar }
 
 /// The mark on the rail level with a row's first line: an end of the trip, a stop the
-/// rider gets on or off at, one passed, or where a stay-seated ride goes on as another
-/// route.
-enum _Marker { none, end, stop, pass, seat }
+/// rider gets on or off at, one passed, where a stay-seated ride goes on as another
+/// route, where the rider is ([ItineraryProgress]), or the legs they've done, folded.
+enum _Marker { none, end, stop, pass, seat, you, done }
 
 /// The rail beside one row of the itinerary.
 @immutable
@@ -345,7 +345,10 @@ class _RailPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final y =
         rail.at ??
-        (rail.marker == _Marker.none || rail.marker == _Marker.seat
+        (rail.marker == _Marker.none ||
+                rail.marker == _Marker.seat ||
+                rail.marker == _Marker.you ||
+                rail.marker == _Marker.done
             ? size.height / 2
             : _markerY);
     final above = rail.above;
@@ -408,6 +411,18 @@ class _RailPainter extends CustomPainter {
           );
       case _Marker.pass:
         canvas.drawCircle(center, 2, Paint()..color = Colors.white);
+      case _Marker.you:
+        final you = riderColor(scheme.brightness);
+        canvas
+          ..drawCircle(center, 12, Paint()..color = you.withValues(alpha: 0.2))
+          ..drawCircle(center, 7.5, Paint()..color = Colors.white)
+          ..drawCircle(center, 5.5, Paint()..color = you);
+      case _Marker.done:
+        final done = scheme.onSurfaceVariant;
+        canvas
+          ..drawCircle(center, 9, Paint()..color = scheme.surface)
+          ..drawCircle(center, 8, Paint()..color = done);
+        _glyph(canvas, Icons.check, center, scheme.surface, 12);
       case _Marker.seat:
         final color = rail.belowColor ?? scheme.primary;
         canvas
@@ -421,27 +436,33 @@ class _RailPainter extends CustomPainter {
               ..color = color,
           );
         final icon = rail.icon;
-        if (icon != null) {
-          final glyph = TextPainter(
-            text: TextSpan(
-              text: String.fromCharCode(icon.codePoint),
-              style: TextStyle(
-                fontFamily: icon.fontFamily,
-                package: icon.fontPackage,
-                fontSize: 11,
-                height: 1,
-                color: color,
-              ),
-            ),
-            textDirection: TextDirection.ltr,
-          )..layout();
-          glyph.paint(
-            canvas,
-            center - Offset(glyph.width / 2, glyph.height / 2),
-          );
-          glyph.dispose();
-        }
+        if (icon != null) _glyph(canvas, icon, center, color, 11);
     }
+  }
+
+  /// [icon] centered on [center], [size] tall, in [color].
+  void _glyph(
+    Canvas canvas,
+    IconData icon,
+    Offset center,
+    Color color,
+    double size,
+  ) {
+    final glyph = TextPainter(
+      text: TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+          fontFamily: icon.fontFamily,
+          package: icon.fontPackage,
+          fontSize: size,
+          height: 1,
+          color: color,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    glyph.paint(canvas, center - Offset(glyph.width / 2, glyph.height / 2));
+    glyph.dispose();
   }
 
   /// A line from [from] to [to] down the row. A bar that [start]s or [end]s here, rather
@@ -729,6 +750,64 @@ class RideStops extends StatelessWidget {
   }
 }
 
+/// The color of where the rider is, as the map's dot has it: on the itinerary's rail
+/// and go mode's bar.
+Color riderColor(Brightness brightness) => brightness == Brightness.dark
+    ? const Color(0xff8ab4f8)
+    : const Color(0xff1a73e8);
+
+/// Where a rider following a journey is, for go mode's screen to show its itinerary
+/// live ([JourneyItinerary.progress]): the leg they're on marked, the legs before it
+/// folded into one row, and what they can do from here.
+@immutable
+class ItineraryProgress {
+  const ItineraryProgress({
+    required this.leg,
+    this.waiting = false,
+    this.riding = false,
+    this.stopsLeft,
+    this.summary = '',
+    this.streetAction,
+    this.action,
+    this.gone,
+    this.left,
+  });
+
+  /// The leg the rider is on, by its index in [Journey.legs]: the walk or ride on the
+  /// streets they're on, or the ride they wait for or ride.
+  final int leg;
+
+  /// Whether they're at the boarding stop of [leg], a ride, for its vehicle.
+  final bool waiting;
+
+  /// Whether they're on [leg]'s vehicle: the ride's stops passed fold with the legs
+  /// before, and those left show, with where the rider is among them.
+  final bool riding;
+
+  /// While [riding], the stops left on the ride, the alighting stop included, if
+  /// they're known.
+  final int? stopsLeft;
+
+  /// What the row of the legs folded says of them.
+  final String summary;
+
+  /// What's at the end of the row of a leg on the streets, by its index in
+  /// [Journey.legs], from [leg] on: go mode's Directions; null for nothing.
+  final Widget? Function(int leg)? streetAction;
+
+  /// What the rider can say of the ride they're on, wait for or are on the way to: a
+  /// row under its departures, or once [riding], under its alighting stop.
+  final Widget? action;
+
+  /// Whether departure `departure` of ride `ride` (each by index) has left, so its
+  /// tile says Left, whatever the chain says of making it.
+  final bool Function(int ride, int departure)? gone;
+
+  /// The ride, by its index among the chain's, whose departure taken has left without
+  /// the rider: its boarding stop's time reads "Left 8:44", the time they saw.
+  final int? left;
+}
+
 /// A journey's legs from top to bottom, as slivers' worth of rows, with the departures
 /// chosen in [chain]: each ride's departures to choose from, and its route, times and
 /// stops as the one chosen has them.
@@ -737,6 +816,11 @@ class RideStops extends StatelessWidget {
 /// departure only its boarding and alighting stops show until its leg, looked up apart
 /// from the plan, is [fetched]; then its stops and trips grow in below its departures,
 /// as the suggested trip's show.
+///
+/// With [progress], it's go mode's live itinerary: the legs before the rider's fold
+/// into one row, which opens them; the leg they're on is marked where they are; and
+/// once they're riding, the ride's stops left show, the next marked, with the
+/// vehicle's status above them. Without it, as Trip details shows it, from the start.
 class JourneyItinerary extends StatefulWidget {
   const JourneyItinerary({
     super.key,
@@ -748,10 +832,14 @@ class JourneyItinerary extends StatefulWidget {
     required this.access,
     required this.now,
     this.fetched = const [],
+    this.progress,
   });
 
   /// The journey, with the departures chosen of its rides.
   final ConnectionChain chain;
+
+  /// Where the rider following it is, for go mode's screen; null for Trip details.
+  final ItineraryProgress? progress;
 
   /// For each of [chain]'s rides, by its index there, the leg of the departure it takes
   /// when that's another than the plan's own and has been looked up; null, or past the
@@ -789,6 +877,9 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
   /// The room each ride's title keeps, by its index in the journey's legs, for the
   /// opening: see [_TitleRoom].
   final _titles = <int, _TitleRoom>{};
+
+  /// Whether the legs the rider has done are showing, rather than folded.
+  bool _pastOpen = false;
 
   /// The leg of the departure ride [ride] (by its index in [ConnectionChain.rides])
   /// takes, when its stops are known.
@@ -864,29 +955,53 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
       TransitLeg() => _Line.thin,
     };
 
-    rows.add(
-      _RailRow(
-        key: const ValueKey('start'),
-        rail: _Rail(
-          marker: _Marker.end,
-          below: connector(legs.firstOrNull),
-          at: _endAt(context),
+    final progress = widget.progress;
+    final current = progress?.leg ?? 0;
+    final riding = progress?.riding ?? false;
+    // Go mode folds what the rider has done, once there's anything: the legs before
+    // theirs, and the stops of the ride they're on that they've passed.
+    final folds = progress != null && (current > 0 || riding);
+    final pastShows = progress == null || (folds && _pastOpen);
+    if (folds) {
+      rows.add(
+        _RailRow(
+          key: const ValueKey('past'),
+          rail: const _Rail(marker: _Marker.done, below: _Line.dotted),
+          onTap: () => setState(() => _pastOpen = !_pastOpen),
+          child: _PastText(summary: progress.summary, open: _pastOpen),
         ),
-        child: _EndText(
-          name: widget.start,
-          // With every departure of the first ride gone, there's no time to leave.
-          time: chain.gone
-              ? ''
-              : 'Leave ${clock(context, chain.departure, utcOffset: offset)}',
-          prefix: 'Leave ',
+      );
+    }
+    if (pastShows) {
+      rows.add(
+        _RailRow(
+          key: const ValueKey('start'),
+          rail: _Rail(
+            marker: _Marker.end,
+            below: connector(legs.firstOrNull),
+            at: _endAt(context),
+          ),
+          child: _EndText(
+            name: widget.start,
+            // With every departure of the first ride gone, there's no time to leave.
+            time: chain.gone
+                ? ''
+                : 'Leave ${clock(context, chain.departure, utcOffset: offset)}',
+            prefix: 'Leave ',
+          ),
         ),
-      ),
-    );
+      );
+    }
 
     var ride = 0;
     for (final (i, leg) in legs.indexed) {
       final next = i + 1 < legs.length ? legs[i + 1] : null;
       final previous = i > 0 ? legs[i - 1] : null;
+      // A leg the rider has done, folded.
+      if (i < current && !pastShows) {
+        if (leg is TransitLeg) ride++;
+        continue;
+      }
       switch (leg) {
         case StreetLeg() when _isChange(leg):
           // Shown with the next ride, as a change of vehicle.
@@ -897,11 +1012,31 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
               key: ValueKey(('street', i)),
               leg: leg,
               units: widget.units,
+              you: progress != null && i == current,
+              action: progress == null || i < current
+                  ? null
+                  : progress.streetAction?.call(i),
             ),
           );
         case TransitLeg():
           final choice = chain.rides[ride];
           final index = ride++;
+          if (progress != null && riding && i == current) {
+            rows.addAll(
+              _ridingRows(
+                context,
+                i,
+                choice,
+                _taken(index),
+                progress: progress,
+                // The ride's top shows with what's folded.
+                head: pastShows,
+                onSelect: (departure) => widget.onSelect(index, departure),
+                below: connector(next),
+              ),
+            );
+            continue;
+          }
           final change =
               previous is TransitLeg ||
               (previous is StreetLeg && _isChange(previous));
@@ -926,6 +1061,14 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
               ),
             );
           }
+          // The ride the rider waits for, or is on the way to, has what they can
+          // say of it.
+          final ahead =
+              progress != null &&
+              i >= current &&
+              !chain.journey.legs
+                  .sublist(current, i)
+                  .any((l) => l is TransitLeg);
           rows.addAll(
             _rideRows(
               context,
@@ -935,6 +1078,12 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
               onSelect: (departure) => widget.onSelect(index, departure),
               above: waits ? _Line.thin : before,
               below: connector(next),
+              you: progress != null && progress.waiting && i == current,
+              action: ahead ? progress.action : null,
+              gone: progress?.gone == null
+                  ? null
+                  : (departure) => progress!.gone!(index, departure),
+              left: progress?.left == index,
             ),
           );
       }
@@ -971,6 +1120,12 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
   /// Everything above its departures is the same whether [taken] is known or not, so
   /// its arrival moves nothing above them. Its boarding and alighting times are the
   /// choice's, as its tile and the rides after have them.
+  ///
+  /// [you] marks the boarding stop as where the rider is, waiting; [action] is a row
+  /// under its departures, as go mode's "I'm on board"; [gone] says which of its
+  /// departures have left, as go mode has them; and [left] that the one taken has,
+  /// its boarding time reading "Left 8:44". With [headOnly], only its rows down to
+  /// its departures, as go mode shows the ride being ridden with what's folded.
   List<Widget> _rideRows(
     BuildContext context,
     int index,
@@ -979,6 +1134,11 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
     required ValueChanged<int> onSelect,
     required _Line above,
     required _Line below,
+    bool you = false,
+    Widget? action,
+    bool Function(int departure)? gone,
+    bool left = false,
+    bool headOnly = false,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -1028,7 +1188,7 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
         rail: _Rail(
           above: _Line.bar,
           below: _Line.bar,
-          marker: _Marker.stop,
+          marker: you ? _Marker.you : _Marker.stop,
           aboveColor: first,
           belowColor: first,
           at: _stopAt(context, strong: true),
@@ -1036,7 +1196,8 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
         child: _StopText(
           visit: ride.boarding,
           time: leaves,
-          live: live.$1,
+          prefix: left ? 'Left ' : null,
+          live: live.$1 && !left,
           scheduled: departure != null
               ? departure.scheduledDeparture
               : ride.boarding.scheduledDeparture,
@@ -1059,10 +1220,27 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
             access: widget.access,
             now: widget.now,
             onSelect: onSelect,
+            gone: gone,
           ),
         ),
       );
     }
+    if (action != null && !headOnly) {
+      rows.add(
+        _RailRow(
+          key: ValueKey(('action', index)),
+          rail: _Rail.through(_Line.bar, color: first),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: action,
+            ),
+          ),
+        ),
+      );
+    }
+    if (headOnly) return rows;
     final stops = taken?.stops ?? const <StopVisit>[];
     final lastStop = stops.length - 1;
     // The leg's own times, but at the ends the choice's.
@@ -1171,6 +1349,323 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
       ),
     );
     return rows;
+  }
+}
+
+extension on _JourneyItineraryState {
+  /// The rows of the ride the rider is on, by its index [index] in the journey's legs:
+  /// with [head], its rows down to its departures, as Trip details shows them; then
+  /// where the rider is, with the vehicle's status; the stops left before the
+  /// alighting stop, the next marked; the alighting stop; and [ItineraryProgress.action].
+  /// Without the leg taken's stops, or the count of those left, no stops between show.
+  List<Widget> _ridingRows(
+    BuildContext context,
+    int index,
+    RideChoice choice,
+    TransitLeg? taken, {
+    required ItineraryProgress progress,
+    required bool head,
+    required ValueChanged<int> onSelect,
+    required _Line below,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final ride = choice.ride;
+    final route = choice.route;
+    final segments = _JourneyItineraryState._trips(taken);
+    final color =
+        parseRouteColor(
+          (segments.last == null ? route : segmentRoute(taken!, segments.last!))
+              ?.color,
+        ) ??
+        scheme.primary;
+    final rows = <Widget>[
+      if (head)
+        ..._rideRows(
+          context,
+          index,
+          choice,
+          taken,
+          onSelect: onSelect,
+          above: _Line.dotted,
+          below: _Line.bar,
+          headOnly: true,
+        ),
+      _RailRow(
+        key: ValueKey(('you', index)),
+        rail: _Rail(
+          above: head ? _Line.bar : _Line.none,
+          below: _Line.bar,
+          marker: _Marker.you,
+          aboveColor: color,
+          belowColor: color,
+          at: 16,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 8),
+          child: VehicleStatus(
+            ride: ride,
+            departure: choice.departure,
+            access: widget.access,
+          ),
+        ),
+      ),
+    ];
+    final stops = taken?.stops;
+    final left = progress.stopsLeft;
+    if (stops != null && left != null && stops.length > 2) {
+      // The stops it still stops at, the alighting stop last, of which those before
+      // it show.
+      final served = [
+        for (var k = 1; k < stops.length - 1; k++)
+          if (!stops[k].skipped) k,
+      ];
+      final ahead = served.skip(math.max(0, served.length - (left - 1)));
+      for (final (n, k) in ahead.indexed) {
+        final visit = stops[k];
+        rows.add(
+          _RailRow(
+            key: ValueKey(('ahead', index, k, visit.stop.id)),
+            rail: _Rail(
+              above: _Line.bar,
+              below: _Line.bar,
+              marker: _Marker.pass,
+              aboveColor: color,
+              belowColor: color,
+              at: _stopAt(context, strong: false),
+            ),
+            child: _StopText(
+              visit: visit,
+              time: visit.departure,
+              live: visit.predicted,
+              scheduled: visit.scheduledDeparture,
+              keepsScheduled: visit.predicted,
+              skipped: false,
+              tag: n == 0 ? 'Next' : null,
+            ),
+          ),
+        );
+      }
+    }
+    final departure = choice.departure;
+    final mayBeOff = ride.realtime || choice.departures.any((d) => d.realtime);
+    rows.add(
+      _RailRow(
+        key: ValueKey(('alighting', index)),
+        rail: _Rail(
+          above: _Line.bar,
+          below: below,
+          marker: _Marker.stop,
+          aboveColor: color,
+          at: _stopAt(context, strong: true),
+        ),
+        child: _StopText(
+          visit: ride.alighting,
+          time: choice.arrival,
+          live: choice.suggested ? ride.alighting.predicted : choice.realtime,
+          scheduled: departure != null
+              ? departure.scheduledArrival
+              : ride.alighting.scheduledArrival,
+          keepsScheduled: mayBeOff,
+          skipped: taken?.alighting.skipped ?? false,
+          strong: true,
+        ),
+      ),
+    );
+    final action = progress.action;
+    if (action != null) {
+      rows.add(
+        _RailRow(
+          key: ValueKey(('action', index)),
+          rail: _Rail.through(below),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: action,
+            ),
+          ),
+        ),
+      );
+    }
+    return rows;
+  }
+}
+
+/// The row of the legs the rider has done, folded: what [summary] says of them, and
+/// whether they're [open].
+class _PastText extends StatelessWidget {
+  const _PastText({required this.summary, required this.open});
+
+  final String summary;
+  final bool open;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      expanded: open,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  summary,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                open ? Icons.expand_less : Icons.expand_more,
+                size: 18,
+                color: muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A journey taken, from top to bottom, a line for each leg, as go mode's screen shows
+/// it once the rider has arrived: where they started and when, each walk or ride on the
+/// streets and how long it took, each ride's route, stops and times, and the
+/// destination, with when they got there ([arrived]), in the live color.
+class JourneySummary extends StatelessWidget {
+  const JourneySummary({
+    super.key,
+    required this.chain,
+    required this.start,
+    required this.destination,
+    required this.arrived,
+  });
+
+  final ConnectionChain chain;
+  final String start;
+  final String destination;
+  final DateTime arrived;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final text = theme.textTheme;
+    final muted = text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant);
+    final journey = chain.journey;
+    final offset = journeyUtcOffset(journey);
+    final times = chain.legTimes;
+    String at(DateTime time) => clock(context, time, utcOffset: offset);
+    final rows = <Widget>[
+      _RailRow(
+        rail: _Rail(
+          marker: _Marker.end,
+          below: _Line.dotted,
+          at: _endAt(context),
+        ),
+        child: _EndText(
+          name: 'Started from $start',
+          time: at(chain.departure),
+          prefix: '',
+        ),
+      ),
+    ];
+    var ride = 0;
+    for (final (i, leg) in journey.legs.indexed) {
+      switch (leg) {
+        case StreetLeg() when _isChange(leg):
+          break;
+        case StreetLeg():
+          rows.add(
+            _RailRow(
+              rail: const _Rail.through(_Line.dotted),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  '${streetVerb(leg.mode)} '
+                  '${formatDuration(leg.duration.toDouble())}',
+                  style: muted,
+                ),
+              ),
+            ),
+          );
+        case TransitLeg():
+          final choice = chain.rides[ride++];
+          final color = parseRouteColor(choice.route?.color) ?? scheme.primary;
+          final span = times?[i];
+          final stops = leg.stops.skip(1).where((s) => !s.skipped).length;
+          final minutes = span == null
+              ? null
+              : formatDuration(
+                  span.end.difference(span.start).inSeconds.toDouble(),
+                );
+          rows.add(
+            _RailRow(
+              rail: _Rail.through(_Line.bar, color: color),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: _Timed(
+                  text: [
+                    stops == 1 ? '1 stop' : '$stops stops',
+                    ?minutes,
+                  ].join(' · '),
+                  style: text.bodyMedium,
+                  leading: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: RouteBadge(route: choice.route),
+                  ),
+                  timeStyle: text.bodyMedium,
+                  time: span == null
+                      ? null
+                      : (alignment) => _TimeSlot(
+                          '${at(span.start)} – ${at(span.end)}',
+                          style: muted,
+                          alignment: alignment,
+                        ),
+                ),
+              ),
+            ),
+          );
+      }
+    }
+    rows.add(
+      _RailRow(
+        rail: _Rail(
+          marker: _Marker.end,
+          above: _Line.dotted,
+          at: _endAt(context),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: _EndText.padding),
+          child: _Timed(
+            text: destination,
+            style: text.titleSmall,
+            timeStyle: text.bodyMedium,
+            time: (alignment) => _TimeSlot(
+              at(arrived),
+              style: text.bodyMedium?.copyWith(
+                color: liveColor(theme),
+                fontWeight: FontWeight.w500,
+              ),
+              alignment: alignment,
+            ),
+          ),
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: rows,
+      ),
+    );
   }
 }
 
@@ -1315,6 +1810,7 @@ class _Timed extends StatelessWidget {
     required this.time,
     required this.timeStyle,
     this.trailing = const [],
+    this.leading,
   });
 
   final String text;
@@ -1326,6 +1822,9 @@ class _Timed extends StatelessWidget {
   /// The time, in its slot, or null for none.
   final Widget Function(AlignmentGeometry alignment)? time;
   final List<Widget> trailing;
+
+  /// Before the text, on its first line, as a route's badge.
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
@@ -1339,6 +1838,7 @@ class _Timed extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              ?leading,
               Flexible(
                 child: Text(
                   text,
@@ -1553,9 +2053,22 @@ class _WaitText extends StatelessWidget {
 /// A walk or ride on the streets, how long and how far, its steps a tap away, and any
 /// moved stop at its end above it.
 class _StreetRow extends StatefulWidget {
-  const _StreetRow({super.key, required this.leg, required this.units});
+  const _StreetRow({
+    super.key,
+    required this.leg,
+    required this.units,
+    this.you = false,
+    this.action,
+  });
 
   final StreetLeg leg;
+
+  /// Whether the rider is on it ([ItineraryProgress]).
+  final bool you;
+
+  /// At the row's end, in place of the toggle of its steps, which a tap on the row
+  /// still opens: go mode's Directions.
+  final Widget? action;
 
   /// Metric or imperial, for the distances on foot.
   final UnitSystem units;
@@ -1578,8 +2091,16 @@ class _StreetRowState extends State<_StreetRow> {
     final leg = widget.leg;
     final walk = leg.walk;
     final steps = walk?.maneuvers ?? const [];
+    final action = widget.action;
     return _RailRow(
-      rail: const _Rail.through(_Line.dotted),
+      rail: widget.you
+          ? const _Rail(
+              above: _Line.dotted,
+              below: _Line.dotted,
+              marker: _Marker.you,
+              at: 22,
+            )
+          : const _Rail.through(_Line.dotted),
       onTap: steps.isEmpty ? null : () => setState(() => _open = !_open),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1621,7 +2142,10 @@ class _StreetRowState extends State<_StreetRow> {
                       overflow: roomy ? null : TextOverflow.ellipsis,
                     ),
                   ),
-                  if (steps.isNotEmpty)
+                  if (action != null && !roomy) ...[
+                    const SizedBox(width: 8),
+                    action,
+                  ] else if (action == null && steps.isNotEmpty)
                     Icon(
                       _open ? Icons.expand_less : Icons.expand_more,
                       size: 18,
@@ -1631,6 +2155,15 @@ class _StreetRowState extends State<_StreetRow> {
               ),
             ),
           ),
+          // At the roomier text sizes, on a line of its own under the walk.
+          if (action != null && roomy)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: action,
+              ),
+            ),
           if (leg.mode == 'wheelchair' &&
               leg.accessibility != Accessibility.unknown)
             Padding(
@@ -1867,6 +2400,8 @@ class _StopText extends StatelessWidget {
     this.scheduled,
     this.keepsScheduled = false,
     this.strong = false,
+    this.tag,
+    this.prefix,
   });
 
   /// The room above and below a stop's text whose first line is [line] tall: a stop
@@ -1893,6 +2428,12 @@ class _StopText extends StatelessWidget {
   /// Whether the rider gets on or off here, rather than passing it.
   final bool strong;
 
+  /// A word after its name, in the primary color, as go mode's "Next".
+  final String? tag;
+
+  /// Before its time, as go mode's "Left " for a departure gone without the rider.
+  final String? prefix;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -1908,7 +2449,7 @@ class _StopText extends StatelessWidget {
     final time = this.time;
     final shown = time == null
         ? null
-        : clock(context, time, utcOffset: visit.utcOffset);
+        : '${prefix ?? ''}${clock(context, time, utcOffset: visit.utcOffset)}';
     final planned = switch (this.scheduled) {
       final s? when live && shown != null && !skipped => clock(
         context,
@@ -1934,6 +2475,17 @@ class _StopText extends StatelessWidget {
           color: skipped ? muted : null,
         ),
         trailing: [
+          if (tag case final tag?)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 6),
+              child: Text(
+                tag,
+                style: nameStyle?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           if (stop.accessibility == Accessibility.inaccessible)
             Padding(
               padding: const EdgeInsetsDirectional.only(start: 6, top: 2),
@@ -2081,6 +2633,7 @@ class DepartureRange extends StatefulWidget {
     required this.access,
     required this.now,
     required this.onSelect,
+    this.gone,
   });
 
   final RideChoice choice;
@@ -2089,6 +2642,11 @@ class DepartureRange extends StatefulWidget {
 
   /// The rider chose a departure, by its index in the ride's departures.
   final ValueChanged<int> onSelect;
+
+  /// Whether a departure, by its index, has left, so its tile says Left though the
+  /// choice could make it, as go mode, whose chain has no time, has them; null for
+  /// none.
+  final bool Function(int departure)? gone;
 
   @override
   State<DepartureRange> createState() => _DepartureRangeState();
@@ -2224,7 +2782,13 @@ class _DepartureRangeState extends State<DepartureRange> {
                                   departure: d,
                                   route: mixed ? d.route ?? ride.route : null,
                                   countdown: countdowns[i],
-                                  catchable: choice.catchable[i],
+                                  catchable:
+                                      choice.catchable[i] &&
+                                      !(widget.gone?.call(i) ?? false),
+                                  left: widget.gone?.call(i) ?? false,
+                                  // Go mode, which says what has left, never
+                                  // says Missed.
+                                  saysMissed: widget.gone == null,
                                   selected: i == choice.index,
                                   utcOffset: ride.boarding.utcOffset,
                                   onTap: () {
@@ -2346,6 +2910,8 @@ class ConnectionTile extends StatelessWidget {
     required this.selected,
     required this.utcOffset,
     required this.onTap,
+    this.left = false,
+    this.saysMissed = true,
   });
 
   /// Whether a departure leaving as [countdown] says would count down, if it can be
@@ -2362,6 +2928,13 @@ class ConnectionTile extends StatelessWidget {
   /// Whether the rider can make it, as the rides before have it.
   final bool catchable;
   final bool selected;
+
+  /// Whether it has left, as go mode has it: "Left".
+  final bool left;
+
+  /// Whether one the rider can't make says "Missed", as Trip details has it; go mode
+  /// never says it, and leaves such a tile muted without a label.
+  final bool saysMissed;
 
   /// The boarding stop's offset from UTC, for its clock time.
   final int? utcOffset;
@@ -2390,7 +2963,8 @@ class ConnectionTile extends StatelessWidget {
     final (label, labelColor) = switch (d) {
       RideDeparture(status: DepartureStatus.canceled) => ('Canceled', faded),
       RideDeparture(status: DepartureStatus.skipped) => ('Skips stop', faded),
-      _ when !catchable => ('Missed', faded),
+      _ when left => ('Left', faded),
+      _ when !catchable => (saysMissed ? 'Missed' : null, faded),
       RideDeparture(suggested: true, lastOfDay: true) => (
         'Suggested · Last',
         scheme.primary,

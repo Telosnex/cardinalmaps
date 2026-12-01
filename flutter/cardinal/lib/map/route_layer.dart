@@ -450,7 +450,10 @@ final _transitLayers = <Map<String, Object?>>[
     'filter': _roleFilter('street'),
     'layout': {'line-cap': 'butt', 'line-join': 'round'},
     'paint': {
-      'line-color': _selectedColor,
+      'line-color': [
+        'to-color',
+        ['get', 'color'],
+      ],
       'line-width': 4,
       'line-dasharray': [1.2, 1],
     },
@@ -506,9 +509,13 @@ typedef DrawnRide = ({List<DirectionsPoint> shape, TransitRoute? route});
 /// [journey]'s legs and the stops it boards and leaves vehicles at, as GeoJSON, with
 /// each ride in [rides], by its index in [Journey.legs], drawn as it says rather than
 /// as the plan has it: another departure between the same two stops.
+///
+/// With [current], as go mode draws the journey it follows, that leg is drawn as ever
+/// and every other is dimmed: grey for the legs done, toward grey for those to come.
 Map<String, Object?> journeyGeoJson(
   Journey? journey, {
   Map<int, DrawnRide> rides = const {},
+  int? current,
 }) => {
   'type': 'FeatureCollection',
   'features': [
@@ -519,12 +526,22 @@ Map<String, Object?> journeyGeoJson(
           {
             'type': 'Feature',
             'properties': switch (leg) {
-              TransitLeg() => {
-                'role': 'ride',
-                'color': _hex(route?.color) ?? _defaultRideColor,
-                'casing': _darker(_hex(route?.color) ?? _defaultRideColor),
+              TransitLeg() => () {
+                final color = _dim(
+                  _hex(route?.color) ?? _defaultRideColor,
+                  current,
+                  i,
+                );
+                return {
+                  'role': 'ride',
+                  'color': color,
+                  'casing': _darker(color),
+                };
+              }(),
+              StreetLeg() => {
+                'role': 'street',
+                'color': _dim(_selectedColor, current, i),
               },
-              StreetLeg() => {'role': 'street'},
             },
             'geometry': {
               'type': 'LineString',
@@ -547,6 +564,23 @@ Map<String, Object?> journeyGeoJson(
             },
   ],
 };
+
+/// The grey of a leg done.
+const _doneColor = '#9aa0a6';
+
+/// [hex] for leg [leg] while [current] is the leg the rider is on: as it is for that
+/// one, or with no [current]; grey for one before it; toward grey for one after.
+String _dim(String hex, int? current, int leg) {
+  if (current == null || leg == current) return hex;
+  if (leg < current) return _doneColor;
+  final value = int.parse(hex.substring(1), radix: 16);
+  const grey = 0xc4;
+  int mix(int c) => (c * 0.45 + grey * 0.55).round();
+  final r = mix(value >> 16 & 0xff);
+  final g = mix(value >> 8 & 0xff);
+  final b = mix(value & 0xff);
+  return '#${[r, g, b].map((c) => c.toRadixString(16).padLeft(2, '0')).join()}';
+}
 
 /// How [leg] is drawn: as [ride] says, or as the plan has it.
 DrawnRide _drawn(JourneyLeg leg, DrawnRide? ride) =>
