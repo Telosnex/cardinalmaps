@@ -27,10 +27,10 @@ import 'go_journey.dart';
 
 final words = lookupAppLocalizations(const Locale('en'));
 
-/// Clock times as the tests write them, at the machine's own offset, as the journeys'
-/// stops have none.
+/// Clock times as the tests write them, in the journeys' stops' time zone
+/// ([stopUtcOffset]), as the notification has them whatever the device's.
 String hm(DateTime at) {
-  final local = at.toLocal();
+  final local = at.toUtc().add(const Duration(seconds: stopUtcOffset));
   return clock(local.hour, local.minute);
 }
 
