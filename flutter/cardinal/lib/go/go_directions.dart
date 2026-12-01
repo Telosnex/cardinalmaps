@@ -15,7 +15,7 @@ import 'go_controller.dart';
 ///
 /// | In | When | Then |
 /// |---|---|---|
-/// | none | [start] for a street leg | turn-by-turn from where the rider is (or the leg's start) to the leg's end, the leg remembered |
+/// | none | [start] for the street leg the rider is on (transferring) | turn-by-turn from where the rider is (or the leg's start) to the leg's end, the leg remembered |
 /// | turn-by-turn for a leg | go mode takes the rider past it: at the next ride's boarding stop (`atStop`, waiting), on board, at the destination, or ended | turn-by-turn ended, so its screen closes back to go mode's |
 /// | turn-by-turn for a leg | the journey followed changes (planned again) | the leg forgotten: turn-by-turn goes on to where it was going, as it would without go mode |
 /// | turn-by-turn for a leg | turn-by-turn ends otherwise | the leg forgotten |
@@ -44,13 +44,21 @@ class GoDirections {
   int? _leg;
   Journey? _journey;
 
-  /// Starts turn-by-turn for street leg [index] of the journey followed, from where
-  /// the rider is, or the leg's start, to its end. Completes with whether it started:
-  /// not with no trip, nothing to route between, turn-by-turn already running, or no
-  /// way found. What routing throws is passed on.
+  /// Starts turn-by-turn for street leg [index] of the journey followed, the one the
+  /// rider is on, from where they are, or the leg's start, to its end.
+  ///
+  /// Completes with whether it started: not with no trip, for a leg the rider isn't
+  /// on (from where they are, a later leg's way would skip the rides before it),
+  /// nothing to route between, turn-by-turn already running, or no way found. What
+  /// routing throws is passed on.
   Future<bool> start(int index) async {
     final chain = go.chain;
-    if (chain == null || navigation.state != NavigationState.idle) return false;
+    if (chain == null ||
+        go.state != GoState.transferring ||
+        go.leg != index ||
+        navigation.state != NavigationState.idle) {
+      return false;
+    }
     final legs = chain.journey.legs;
     if (index >= legs.length || legs[index] is! StreetLeg) return false;
     final leg = legs[index] as StreetLeg;

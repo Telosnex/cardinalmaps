@@ -791,8 +791,9 @@ class ItineraryProgress {
   /// What the row of the legs folded says of them.
   final String summary;
 
-  /// What's at the end of the row of a leg on the streets, by its index in
-  /// [Journey.legs], from [leg] on: go mode's Directions; null for nothing.
+  /// What's at the end of the row of the leg on the streets the rider is on, by its
+  /// index in [Journey.legs]: go mode's Directions; null for nothing. Rows of the legs
+  /// after it have none, and open their steps as trip details' do.
   final Widget? Function(int leg)? streetAction;
 
   /// What the rider can say of the ride they're on, wait for or are on the way to: a
@@ -1013,7 +1014,7 @@ class _JourneyItineraryState extends State<JourneyItinerary> {
               leg: leg,
               units: widget.units,
               you: progress != null && i == current,
-              action: progress == null || i < current
+              action: progress == null || i != current
                   ? null
                   : progress.streetAction?.call(i),
             ),

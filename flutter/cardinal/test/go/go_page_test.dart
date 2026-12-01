@@ -1,14 +1,17 @@
 import 'dart:async';
 
 import 'package:cardinal/directions/route_source.dart';
+import 'package:cardinal/directions/transit_plan.dart';
 import 'package:cardinal/directions/transit_details.dart';
 import 'package:cardinal/go/go_controller.dart';
 import 'package:cardinal/go/go_hero.dart';
 import 'package:cardinal/go/go_prompts.dart';
+import 'package:cardinal/go/go_scope.dart';
 import 'package:cardinal/map/route_layer.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_page.dart';
 import 'package:cardinal/sheet/sheet.dart';
+import 'package:cardinal/store/store.dart' show LngLat;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -652,8 +655,8 @@ void main() {
     );
 
     testWidgets(
-      'for a walk after the ride, goes on while riding, and closes at '
-      'the next stop',
+      'for a walk after the ride, only once the rider is on it: none while '
+      'riding; then it closes at the next stop',
       (tester) async {
         final screen = GoScreen();
         walkRoute(screen);
@@ -662,12 +665,17 @@ void main() {
         screen.controller.onBoard();
         await tester.pumpAndSettle();
         expect(screen.state, GoState.riding);
-        await _tap(tester, find.text('Directions').first);
-        expect(screen.navigation.state, isNot(NavigationState.idle));
-        expect(find.byType(NavigationPage), findsOneWidget);
+        SheetScaffold.controllerOf(tester.element(hero))
+            .animateTo(const SheetAnchor.full());
+        await tester.pumpAndSettle();
+        // The walk to C is listed, without Directions.
+        expect(find.text('Walk 3 min'), findsWidgets);
+        expect(find.text('Directions'), findsNothing);
         screen.controller.gotOff();
         await tester.pumpAndSettle();
         expect(screen.state, GoState.transferring);
+        await _tap(tester, find.text('Directions'));
+        expect(screen.navigation.state, isNot(NavigationState.idle));
         expect(find.byType(NavigationPage), findsOneWidget);
         await screen.send(tester, stopC);
         await tester.pumpAndSettle();
@@ -677,6 +685,26 @@ void main() {
         await screen.finish(tester);
       },
     );
+
+    testWidgets("isn't started for a leg the rider isn't on", (tester) async {
+      final screen = GoScreen();
+      walkRoute(screen);
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.send(tester, startPoint);
+      expect(screen.state, GoState.transferring);
+      expect(screen.controller.leg, 0);
+      final directions = GoScope.of(tester.element(goPage)).directions;
+      final legs = screen.chain.journey.legs;
+      // The walk from B to C, after the 40.
+      final transfer = legs.indexWhere(
+        (l) => l is StreetLeg && l.kind == StreetLegKind.transfer,
+      );
+      expect(await directions.start(transfer), isFalse);
+      expect(await directions.start(legs.length - 1), isFalse);
+      expect(screen.routes.asked, isEmpty);
+      expect(screen.navigation.state, NavigationState.idle);
+      await screen.finish(tester);
+    });
   });
 
   group('text scales', () {
