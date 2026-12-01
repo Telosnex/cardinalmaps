@@ -18,6 +18,9 @@ import 'directions/map_requests.dart';
 import 'directions/route_source.dart';
 import 'geocoder/geocoder.dart';
 import 'geocoder/offline_geocoder.dart';
+import 'go/go_controller.dart';
+import 'go/go_planner.dart';
+import 'go/go_scope.dart';
 import 'l10n/app_localizations.dart';
 import 'l10n/lookup.dart';
 import 'map/location.dart';
@@ -163,8 +166,16 @@ void main() {
           : null,
     ).start();
   }
-  // Directions and nearby transit share each area's real-time messages.
+  // Directions, go mode and nearby transit share each area's real-time messages.
   final realtime = AreaRealtimeFeeds(offline: offlineMode.current);
+  final transit = OfflineTransitSource(offline.area, realtime);
+  // Go mode follows a transit trip on the same fixes as turn-by-turn, planning on the
+  // device as directions do.
+  final go = GoController(
+    location: fixes,
+    planner: TransitGoPlanner(transit),
+    source: transit,
+  );
   final nearby = OfflineNearbySource(offline.area, realtime);
   final offlineGeocoder = OfflineGeocoder(
     index: offline.search,
@@ -188,7 +199,7 @@ void main() {
             offline: offlineGeocoder,
             child: DirectionsScope(
               routes: routes,
-              transit: OfflineTransitSource(offline.area, realtime),
+              transit: transit,
               location: const GeolocatorSource(),
               child: MapScope(
                 controller: map,
@@ -204,9 +215,12 @@ void main() {
                   child: NavigationScope(
                     controller: navigation,
                     screen: NavigationScreen(),
-                    child: NearbyTransitScope(
-                      source: nearby,
-                      child: MainApp(router: router),
+                    child: GoScope(
+                      controller: go,
+                      child: NearbyTransitScope(
+                        source: nearby,
+                        child: MainApp(router: router),
+                      ),
                     ),
                   ),
                 ),
