@@ -45,7 +45,7 @@ import 'go_scope.dart';
 /// | any | a finger down anywhere in the window | go mode held ([GoController.hold]) until no finger is |
 /// | any | End, or Done once arrived | go mode ended, and the screen goes back |
 /// | any | go mode ends otherwise (5 min after arriving) | the screen goes back |
-/// | on the streets | Directions on the row of the leg they're on | turn-by-turn for it, from where the rider is to its end, over this screen |
+/// | on the streets | Directions on the row of the leg they're on | turn-by-turn for it, from where the rider is (the leg's start without a fix go mode's rules would read) to its end, over this screen |
 /// | waiting, or on the way to a ride | I'm on board | riding it ([GoController.onBoard]) |
 /// | riding | I got off | off at its stop ([GoController.gotOff]) |
 /// | riding, "On the 44?" | Change | the lines that left the stop; one picked is the ride's ([GoController.correctLine]) |

@@ -15,7 +15,7 @@ import 'go_controller.dart';
 ///
 /// | In | When | Then |
 /// |---|---|---|
-/// | none | [start] for the street leg the rider is on (transferring) | turn-by-turn from where the rider is (or the leg's start) to the leg's end, the leg remembered |
+/// | none | [start] for the street leg the rider is on (transferring) | turn-by-turn from where the rider is (or, with no usable fix, the leg's start) to the leg's end, the leg remembered |
 /// | turn-by-turn for a leg | go mode takes the rider past it: at the next ride's boarding stop (`atStop`, waiting), on board, at the destination, or ended | turn-by-turn ended, so its screen closes back to go mode's |
 /// | turn-by-turn for a leg | the journey followed changes (planned again) | the leg forgotten: turn-by-turn goes on to where it was going, as it would without go mode |
 /// | turn-by-turn for a leg | turn-by-turn ends otherwise | the leg forgotten |
@@ -45,7 +45,9 @@ class GoDirections {
   Journey? _journey;
 
   /// Starts turn-by-turn for street leg [index] of the journey followed, the one the
-  /// rider is on, from where they are, or the leg's start, to its end.
+  /// rider is on, from where they are, or the leg's start, to its end. Where they are
+  /// is a fix go mode's rules would read ([GoController.usableFix]): an old one, from
+  /// before fixes stopped, says where they were.
   ///
   /// Completes with whether it started: not with no trip, for a leg the rider isn't
   /// on (from where they are, a later leg's way would skip the rides before it),
@@ -63,13 +65,14 @@ class GoDirections {
     if (index >= legs.length || legs[index] is! StreetLeg) return false;
     final leg = legs[index] as StreetLeg;
     final shape = leg.shape;
-    final fix = go.lastFix;
+    final fix = go.usableFix;
     final end = leg.to?.point ?? (shape.isEmpty ? null : shape.last);
+    final start = shape.isEmpty ? leg.from?.point : shape.first;
     final from = fix != null
         ? LngLat(fix.lng, fix.lat)
-        : shape.isEmpty
+        : start == null
         ? null
-        : LngLat(shape.first.lng, shape.first.lat);
+        : LngLat(start.lng, start.lat);
     final to = end != null
         ? LngLat(end.lng, end.lat)
         : index == legs.length - 1

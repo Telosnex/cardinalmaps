@@ -618,6 +618,13 @@ class GoController extends ChangeNotifier {
   NavLocation? get lastFix => _lastFix;
   NavLocation? _lastFix;
 
+  /// [lastFix] if go mode's rules can read it now: [usable] by the controller's
+  /// clock. Null otherwise, as underground once fixes have stopped.
+  NavLocation? get usableFix {
+    final fix = _lastFix;
+    return fix != null && usable(fix, _clock()) ? fix : null;
+  }
+
   /// What there is to tell the rider, oldest first.
   List<GoNotice> get notices => List.unmodifiable(_notices);
   final _notices = <GoNotice>[];

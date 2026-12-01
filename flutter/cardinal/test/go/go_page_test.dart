@@ -7,6 +7,7 @@ import 'package:cardinal/go/go_controller.dart';
 import 'package:cardinal/go/go_hero.dart';
 import 'package:cardinal/go/go_prompts.dart';
 import 'package:cardinal/go/go_scope.dart';
+import 'package:cardinal/go/go_signals.dart' show freshFix;
 import 'package:cardinal/map/route_layer.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_page.dart';
@@ -705,6 +706,38 @@ void main() {
       expect(screen.navigation.state, NavigationState.idle);
       await screen.finish(tester);
     });
+
+    testWidgets(
+      "from the leg's start when the rider's last fix is too old to say where "
+      'they are',
+      (tester) async {
+        final screen = GoScreen();
+        walkRoute(screen);
+        await screen.open(tester, goTrip(), from: startPoint);
+        await screen.waitAtA(tester);
+        await screen.board(tester, stopA);
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.riding);
+        screen.controller.gotOff();
+        await tester.pumpAndSettle();
+        expect(screen.state, GoState.transferring);
+        // No fix since boarding, as underground.
+        await screen.wait(tester, freshFix * 3);
+        await _tap(tester, find.text('Directions'));
+        expect(screen.routes.asked.last.from, LngLat(stopB.$2, stopB.$1));
+        unawaited(screen.navigation.end());
+        await tester.pumpAndSettle();
+        // With a fresh fix, from where the rider is.
+        final here = (stopB.$1, stopB.$2 + 0.001);
+        await screen.send(tester, here);
+        await tester.pumpAndSettle();
+        await _tap(tester, find.text('Directions'));
+        expect(screen.routes.asked.last.from, LngLat(here.$2, here.$1));
+        unawaited(screen.navigation.end());
+        await tester.pumpAndSettle();
+        await screen.finish(tester);
+      },
+    );
   });
 
   group('text scales', () {

@@ -228,7 +228,8 @@ https://claude.ai/artifact/EVVQUtRMPVc8oiAmxsDXeR), at `/go` (`GoPage`):
 - **The itinerary** is trip details' (`JourneyItinerary` with `ItineraryProgress`):
   the legs done fold into one row that opens them; the rider's leg is marked; the walk
   or ride on the streets they're on has Directions, which opens the existing
-  turn-by-turn over go mode's screen (`/go/navigate`). Later legs on the
+  turn-by-turn over go mode's screen (`/go/navigate`), from where they are if a fix
+  is fresh enough for go mode's rules, else from the leg's start. Later legs on the
   streets have none: from where the rider is, their way would skip the rides before
   them, and turn-by-turn from their start would only route from the rider again. Turn-by-turn closes itself,
   back to go mode's screen, as go mode takes the rider past that leg: at the next
