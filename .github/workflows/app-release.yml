@@ -30,9 +30,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      # Installed up front: the Rust plugins otherwise each add missing targets during the
-      # build, concurrently, and race on rustup's download directory.
-      - run: rustup toolchain install 1.98 --profile minimal --target aarch64-linux-android,x86_64-linux-android && rustup default 1.98
+      # Cargokit, which builds the Rust plugins, always uses the toolchain named stable.
+      # Its targets are installed up front: otherwise each plugin adds them during the
+      # build, concurrently, and they race on rustup's download directory.
+      - run: rustup toolchain install stable --profile minimal --target aarch64-linux-android,x86_64-linux-android && rustup default stable
       - run: sudo apt-get update && sudo apt-get install -y clang libclang-dev cmake pkg-config protobuf-compiler
       - uses: subosito/flutter-action@v2
         with:
@@ -89,8 +90,8 @@ jobs:
         working-directory: flutter/cardinal
     steps:
       - uses: actions/checkout@v5
-      # Installed up front, as for Android: concurrent target installs race in rustup.
-      - run: rustup toolchain install 1.98 --profile minimal --target aarch64-apple-ios && rustup default 1.98
+      # Cargokit's stable toolchain and targets, installed up front as for Android.
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-ios && rustup default stable
       - run: command -v protoc || brew install protobuf
       - uses: subosito/flutter-action@v2
         with:
