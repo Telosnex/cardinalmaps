@@ -5,3 +5,5 @@ target/
 **/perf.data.old
 *.mbtiles
 k8s/local/
+deploy/hostname-proxy/wrangler.toml
+deploy/hostname-proxy/.wrangler/
