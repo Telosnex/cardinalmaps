@@ -107,8 +107,26 @@ def main():
         {name: (EM, getattr(table[name], "xMin", 0)) for name in glyphs}
     )
     font.setupHorizontalHeader(ascent=EM, descent=0)
-    font.setupNameTable({"familyName": "CardinalIcons", "styleName": "Regular"})
-    font.setupOS2(sTypoAscender=EM, sTypoDescender=0, usWinAscent=EM, usWinDescent=0)
+    # Apple's font validation (TN3214) wants every name a font is looked up by: the
+    # unique ID, full name, version and PostScript name as well as family and style.
+    font.setupNameTable(
+        {
+            "familyName": "CardinalIcons",
+            "styleName": "Regular",
+            "uniqueFontIdentifier": "CardinalIcons-Regular",
+            "fullName": "CardinalIcons Regular",
+            "version": "Version 1.000",
+            "psName": "CardinalIcons-Regular",
+        }
+    )
+    font.setupOS2(
+        sTypoAscender=EM,
+        sTypoDescender=0,
+        usWinAscent=EM,
+        usWinDescent=0,
+        fsSelection=1 << 6,  # REGULAR
+        achVendID="NONE",
+    )
     font.setupPost()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     font.save(OUT)
