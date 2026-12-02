@@ -380,4 +380,22 @@ void main() {
       expect(rows({'start_date': '2011-09-13'}), [('Opened', '2011')]);
     });
   });
+
+  group('sparselyMapped', () {
+    test('a name and a kind alone is sparse', () {
+      expect(sparselyMapped(elSombrero), isTrue);
+      expect(sparselyMapped(viewpoint), isTrue);
+    });
+
+    test('a well-mapped place is not', () {
+      expect(sparselyMapped(wayward), isFalse);
+      expect(sparselyMapped(seattleArtMuseum), isFalse);
+    });
+
+    test('one thing known is still sparse; two is not', () {
+      const hours = {'amenity': 'cafe', 'opening_hours': '08:00-16:00'};
+      expect(sparselyMapped(hours), isTrue);
+      expect(sparselyMapped({...hours, 'wheelchair': 'yes'}), isFalse);
+    });
+  });
 }

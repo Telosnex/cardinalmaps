@@ -35,4 +35,11 @@ void main() {
     expect(UnitSystem.metric.resolve(us), UnitSystem.metric);
     expect(UnitSystem.imperial.resolve(france), UnitSystem.imperial);
   });
+
+  test('heights are in whole feet or meters', () {
+    expect(formatTaggedHeight(184, units: UnitSystem.metric), '184 m');
+    expect(formatTaggedHeight(184.4, units: UnitSystem.metric), '184 m');
+    expect(formatTaggedHeight(184, units: UnitSystem.imperial), '604 ft');
+    expect(formatTaggedHeight(-2, units: UnitSystem.imperial), '-7 ft');
+  });
 }

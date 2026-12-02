@@ -453,7 +453,8 @@ class AppCloseButton extends StatelessWidget {
 
 /// One of a row of actions, as a place card has: on iOS a rounded button with its
 /// [icon] over its [label], made to share a row equally; elsewhere a compact button with
-/// the icon before the label, filled if [kind] is filled and outlined otherwise.
+/// the icon before the label, filled in the accent if [kind] is filled and in the
+/// secondary container's tone otherwise.
 class AppActionButton extends StatelessWidget {
   const AppActionButton({
     super.key,
@@ -461,6 +462,7 @@ class AppActionButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.kind = AppButtonKind.tinted,
+    this.roomFor = const [],
   });
 
   final IconData icon;
@@ -468,22 +470,49 @@ class AppActionButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final AppButtonKind kind;
 
+  /// Other labels the button may change to (Save's Manage), which it keeps room for
+  /// where it takes its own width, so that changing doesn't move what's beside it.
+  final List<String> roomFor;
+
   @override
   Widget build(BuildContext context) {
     if (!isCupertinoOf(context)) {
       const style = ButtonStyle(visualDensity: VisualDensity.compact);
+      final text = roomFor.isEmpty
+          ? Text(label)
+          : Builder(
+              builder: (context) {
+                final style = DefaultTextStyle.of(context).style;
+                final scaler = MediaQuery.textScalerOf(context);
+                var widest = 0.0;
+                for (final other in roomFor) {
+                  final painter = TextPainter(
+                    text: TextSpan(text: other, style: style),
+                    textDirection: Directionality.of(context),
+                    textScaler: scaler,
+                    maxLines: 1,
+                  )..layout();
+                  if (painter.width > widest) widest = painter.width;
+                  painter.dispose();
+                }
+                return ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: widest.ceilToDouble()),
+                  child: Text(label, textAlign: TextAlign.center),
+                );
+              },
+            );
       return kind == AppButtonKind.filled
           ? FilledButton.icon(
               onPressed: onPressed,
               style: style,
               icon: Icon(icon),
-              label: Text(label),
+              label: text,
             )
-          : OutlinedButton.icon(
+          : FilledButton.tonalIcon(
               onPressed: onPressed,
               style: style,
               icon: Icon(icon),
-              label: Text(label),
+              label: text,
             );
     }
     final theme = Theme.of(context);

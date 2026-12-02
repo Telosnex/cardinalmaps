@@ -1,12 +1,10 @@
 import 'dart:async';
 
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoActivityIndicator, CupertinoIcons;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sparkle/sparkle.dart';
 
-import '../geocoder/address.dart';
+import '../directions/route_source.dart' show DirectionsScope;
 import '../geocoder/geocoder.dart';
 import '../map/map.dart';
 import '../map/selection.dart';
@@ -21,16 +19,42 @@ import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
+import '../units.dart';
+import 'link_opener.dart';
+import 'place_glance.dart';
+import 'place_links.dart';
+import 'place_sections.dart';
 
-/// A place's card: its name and where it is, with its pin (and boundary) on the map.
+/// A place's card: its glance (title, what it is, where, open now, and actions), and
+/// below it everything OpenStreetMap knows of it, with its pin (and boundary) on the
+/// map.
 ///
 /// Reads the place from the store by [id]; if it isn't there (a restored or linked
 /// route), fetches it from the geocoder. The map flies to show it in what the sheet
 /// leaves uncovered, following the sheet as it settles and moves.
 ///
-/// Pulled down out of sight, the card leaves for home, collapsed there too, and the
-/// app's bar comes back ([goHomeCollapsed]): wherever it was opened from, as its close
-/// button does when there's nothing to go back to.
+/// The sheet rests at one anchor, the glance ([PlaceGlance]: the header and actions),
+/// and anywhere from there up to the full screen, a free range whose fling carries on
+/// into scrolling the sections ([PlaceSections]). Pulled down out of sight, the card
+/// leaves for home, collapsed there too, and the app's bar comes back
+/// ([goHomeCollapsed]): wherever it was opened from, as its close button does when
+/// there's nothing to go back to.
+///
+/// The glance never changes once shown: it's drawn from the place as the card first had
+/// it. A map pin carries only the tile's tags, so the card asks the geocoder for the
+/// rest, once, and its answer fills in the sections below the glance:
+///
+/// | State                         | Glance              | Sections                  |
+/// |-------------------------------|---------------------|---------------------------|
+/// | no place yet                  | progress            | none                      |
+/// | no place found                | "Place not found"   | none                      |
+/// | a pin, its fuller copy asked  | the pin's           | the pin's, then "More     |
+/// | for                           |                     | details are on their way" |
+/// | settled (the answer came, or  | as first shown      | all of them, with the     |
+/// | none was needed or it failed) |                     | footer                    |
+///
+/// A place needs its fuller copy if it's a POI whose OSM element isn't known
+/// ([Place.osm]): what the geocoder sends always says it, a tile never does.
 class PlacePage extends StatefulWidget {
   const PlacePage({super.key, required this.id});
 
@@ -43,18 +67,42 @@ class PlacePage extends StatefulWidget {
 class _PlacePageState extends State<PlacePage> with RouteAware {
   static const _header = #placeHeader;
 
+  /// The one anchor: the glance showing.
+  static const _glance = SheetAnchor.section(_header);
+
+  /// From the glance up to the full screen, the sheet rests wherever it's let go, and
+  /// a fling up carries on into scrolling, so reading down the card is one motion.
+  static const _range = SheetRange(
+    _glance,
+    SheetAnchor.full(),
+    carriesIntoScroll: true,
+  );
+
   Place? _place;
+
+  /// The place as the card first had it, which the glance is drawn from.
+  Place? _first;
   bool _missing = false;
   bool _fetched = false;
+
+  /// Whether the place's fuller copy has been asked for, and whether all there is to
+  /// know of it is in (see the class's documentation).
+  bool _fillingIn = false;
+  bool _settled = false;
 
   /// Whether the map has been sent to the place.
   bool _focused = false;
   StreamSubscription<Place?>? _watch;
   StreamSubscription<SavedTree>? _watchSaved;
+  StreamSubscription<UnitSystem>? _watchUnits;
   late SparkleMapController _map;
 
   SavedTree? _savedTree;
   List<SavedPlace> get _copies => _savedTree?.copiesOf(widget.id) ?? const [];
+
+  /// The app's [unitSystem] setting, resolved for the device's region as each build
+  /// shows it.
+  UnitSystem _units = UnitSystem.locale;
 
   /// This page's route animation: once it has come all the way in, the page is leaving
   /// whenever it's less than all the way in (closing, or a back gesture under way).
@@ -72,6 +120,9 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   /// Whether directions are open over this card, drawing the map's trip themselves.
   bool _covered = false;
 
+  /// Whether "All tags" is open over this card, which leaves the map to it.
+  bool _tagsOver = false;
+
   ModalRoute<Object?>? _modalRoute;
 
   @override
@@ -87,8 +138,13 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       final places = StoreScope.of(context).places;
       _place = places.cached(widget.id);
       _watch = places.watch(widget.id).listen(_changed);
-      if (_place != null) _show();
+      if (_place != null) _arrive();
     }
+    _watchUnits ??= StoreScope.of(context).settings
+        .watch(unitSystem)
+        .listen((units) {
+          if (units != _units) setState(() => _units = units);
+        });
     _watchSaved ??= StoreScope.of(context).saved.watch().listen((tree) {
       setState(() => _savedTree = tree);
     });
@@ -113,6 +169,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     sheetPages.unsubscribe(this);
     _watch?.cancel();
     _watchSaved?.cancel();
+    _watchUnits?.cancel();
     _route?.removeListener(_routeMoved);
     clearSelection(_map, widget.id);
     super.dispose();
@@ -128,17 +185,71 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       _place = place;
       _missing = false;
     });
+    _arrive();
+  }
+
+  /// The place is in, or changed: the first time, it's what the glance shows, and if
+  /// it's a map pin, its fuller copy is asked for.
+  void _arrive() {
+    final place = _place!;
+    if (_first == null) {
+      _first = place;
+      // A place just fetched is as full as the geocoder has it.
+      if (_needsFillingIn(place) && !_fetched) {
+        unawaited(_fillIn());
+      } else {
+        _settled = true;
+      }
+    }
     _show();
   }
 
+  /// Whether [place] is a POI as a map tile has it, without what only the geocoder
+  /// knows: its OSM element, and the tags tiles leave out.
+  bool _needsFillingIn(Place place) =>
+      place.kind == 'poi' &&
+      place.osm == null &&
+      !isLocalPlaceId(place.id) &&
+      pointOfPlaceId(place.id) == null;
+
+  /// Asks the geocoder for the place's fuller copy, once, into the store, where the
+  /// card hears of it; then the sections are settled, whatever the answer.
+  Future<void> _fillIn() async {
+    if (_fillingIn) return;
+    _fillingIn = true;
+    final places = StoreScope.of(context).places;
+    final geocoders = GeocoderScope.of(context);
+    try {
+      final mode = OfflineModeScope.maybeRead(context);
+      final online = !(await mode?.current() ?? true);
+      final place = await geocoders.chosen(online: online).place(widget.id);
+      if (place != null) await places.put(place);
+    } on Object catch (e) {
+      debugPrint('filling in ${widget.id}: $e');
+    }
+    if (mounted) setState(() => _settled = true);
+  }
+
+  /// Opens "All tags" over the card, leaving the map as it is.
+  void _showTags() {
+    _tagsOver = true;
+    unawaited(context.push<void>(placeTagsLocation(widget.id)));
+  }
+
   @override
-  void didPushNext() => _covered = true;
+  void didPushNext() {
+    if (!_tagsOver) _covered = true;
+  }
 
   /// Directions closed: the place is what the map shows again. Gone back to straight
   /// from the navigation screen, which leaves the map tilted and turned to the road
   /// ahead, it comes back flat and north up, as directions would.
   @override
   void didPopNext() {
+    if (_tagsOver) {
+      _tagsOver = false;
+      return;
+    }
     _covered = false;
     final place = _place;
     showSelection(_map, place, dark: _dark);
@@ -256,110 +367,79 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     );
   }
 
-  /// The place's actions: sharing a row equally on iOS, as Apple's place cards do;
-  /// wrapped at their own widths elsewhere.
-  Widget _actions(bool cupertino, List<Widget> actions) => cupertino
-      ? Row(
-          children: [
-            for (final (i, action) in actions.indexed) ...[
-              if (i > 0) const SizedBox(width: 8),
-              Expanded(child: action),
-            ],
-          ],
-        )
-      : Wrap(spacing: 8, runSpacing: 4, children: actions);
+  /// The glance's actions, from what [place] (as the card first had it) says.
+  List<PlaceAction> _actions(Place place) {
+    final cupertino = isCupertinoOf(context);
+    final symbols = AppSymbols.of(context);
+    final icons = actionIcons(cupertino);
+    final isSaved = _copies.isNotEmpty;
+    final links = glanceLinks(place.tags);
+    final directions = PlaceAction(
+      filled: true,
+      icon: icons.directions,
+      label: 'Directions',
+      onPressed: () => context.push<void>(directionsLocation(widget.id)),
+    );
+    final save = PlaceAction(
+      icon: isSaved ? symbols.saved : symbols.save,
+      label: isSaved ? 'Manage' : 'Save',
+      // Saved is read after the card shows: the button doesn't grow when it says so.
+      roomFor: const ['Save', 'Manage'],
+      // Until Saved is read, there's no knowing which it is.
+      onPressed: _savedTree == null
+          ? null
+          : isSaved
+          ? _manage
+          : _save,
+    );
+    final reach = [
+      for (final link in links)
+        PlaceAction(
+          icon: link.kind == LinkKind.phone ? icons.call : icons.website,
+          label: link.label,
+          onPressed: () => openPlaceLink(link.uri),
+        ),
+    ];
+    // Apple's cards end with Save; Material leads with its two labelled actions.
+    return cupertino
+        ? [directions, ...reach, save]
+        : [directions, save, ...reach];
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cupertino = isCupertinoOf(context);
-    final symbols = AppSymbols.of(context);
     final place = _place;
-    final isSaved = _copies.isNotEmpty;
-    final subtitle = place == null ? null : placeSubtitle(place);
-    final actions = _actions(cupertino, [
-      AppActionButton(
-        kind: AppButtonKind.filled,
-        icon: cupertino ? CupertinoIcons.arrow_turn_up_right : Icons.directions,
-        label: 'Directions',
-        onPressed: () => context.push<void>(directionsLocation(widget.id)),
-      ),
-      if (_savedTree != null)
-        AppActionButton(
-          icon: isSaved ? symbols.saved : symbols.save,
-          label: isSaved ? 'Manage' : 'Save',
-          onPressed: isSaved ? _manage : _save,
-        ),
-    ]);
-    final header = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                place != null
-                    ? placeTitle(place)
-                    : _missing
-                    ? 'Place not found'
-                    : '',
-                style: theme.textTheme.headlineSmall,
-              ),
-              if (subtitle != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    subtitle,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              if (place == null && !_missing)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: cupertino
-                      ? const CupertinoActivityIndicator()
-                      : const LinearProgressIndicator(),
-                ),
-              // Elsewhere the actions sit under the address, beside the close button.
-              if (place != null && !cupertino)
-                Padding(padding: const EdgeInsets.only(top: 8), child: actions),
-            ],
-          ),
-        ),
-        AppCloseButton(
-          onPressed: () => context.canPop() ? context.pop() : context.go('/'),
-        ),
-      ],
-    );
+    final first = _first;
+    final now = DirectionsScope.of(context).clock();
     return SheetContent(
       // Pulled down out of sight, it leaves for home, where the bar comes back.
       collapsible: true,
       onCollapsed: () => goHomeCollapsed(context),
-      anchors: const [SheetAnchor.section(_header)],
+      anchors: const [_glance],
+      freeRanges: const [_range],
       slivers: [
         SliverToBoxAdapter(
           child: SheetSection(
             id: _header,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 8, 16),
-              child: cupertino && place != null
-                  // On iOS the actions are a row across the card, under its title.
-                  ? Column(
-                      children: [
-                        header,
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(0, 16, 8, 0),
-                          child: actions,
-                        ),
-                      ],
-                    )
-                  : header,
+            child: PlaceGlance(
+              place: first,
+              missing: _missing,
+              now: now,
+              actions: first == null ? const [] : _actions(first),
+              onClose: () => context.canPop() ? context.pop() : context.go('/'),
             ),
           ),
         ),
+        if (place != null)
+          SliverToBoxAdapter(
+            child: PlaceSections(
+              place: place,
+              now: now,
+              units: _units.onDevice,
+              settled: _settled,
+              onAllTags: _showTags,
+            ),
+          ),
       ],
     );
   }

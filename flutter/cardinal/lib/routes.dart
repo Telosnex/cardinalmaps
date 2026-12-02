@@ -22,6 +22,7 @@ import 'navigation/navigation_page.dart';
 import 'offline/download_page.dart';
 import 'offline/geocoder_models.dart';
 import 'offline/offline_page.dart';
+import 'place/all_tags_page.dart';
 import 'place/place_page.dart';
 import 'saved/saved_page.dart';
 import 'search/search_sheet.dart';
@@ -55,6 +56,9 @@ void goHomeCollapsed(BuildContext context) {
 /// IDs such as `osm:way/123` contain a slash, so the ID is escaped; the route's `id`
 /// parameter is the ID again.
 String placeLocation(String id) => '/place/${Uri.encodeComponent(id)}';
+
+/// The location of the page listing every tag of the place with [id], over its card.
+String placeTagsLocation(String id) => '${placeLocation(id)}/tags';
 
 /// The location of the screen with directions to the place with [id]: from where you
 /// are, or from the place with ID [from]; and by [mode], or as last chosen.
@@ -214,6 +218,11 @@ List<RouteBase> sheetRoutes() => [
         pageBuilder: (context, state) =>
             _page(state, PlacePage(id: state.pathParameters['id']!)),
         routes: [
+          GoRoute(
+            path: 'tags',
+            pageBuilder: (context, state) =>
+                _page(state, AllTagsPage(id: state.pathParameters['id']!)),
+          ),
           GoRoute(
             path: 'directions',
             pageBuilder: (context, state) => _page(

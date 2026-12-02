@@ -23,6 +23,8 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'kinds.dart';
+import 'opening_hours.dart';
+import 'place_links.dart';
 
 /// How a heads-up note reads: [warn] can stop a visit (reservation required, cards
 /// only), [info] changes how it goes (QR menu, no tipping).
@@ -755,6 +757,29 @@ List<Detail> detailsOf(Map<String, String> tags) {
     );
   }
   return details;
+}
+
+/// Whether so little is mapped at a place that its sheet asks for help adding to it:
+/// at most one of these is known from [tags].
+///
+/// | Known                         | From                                  |
+/// |-------------------------------|---------------------------------------|
+/// | Hours                         | `opening_hours`                       |
+/// | Good-to-know facts            | [goodToKnow]                          |
+/// | Ways to reach it              | [contactLinks]                        |
+/// | Details                       | [detailsOf]                           |
+/// | Diets                         | `diet:*` ([menuOf])                   |
+/// | A street address              | `addr:street` or `addr:housenumber`   |
+bool sparselyMapped(Map<String, String> tags) {
+  final known = [
+    PlaceHours.fromTags(tags) != null,
+    goodToKnow(tags).isNotEmpty,
+    contactLinks(tags).isNotEmpty,
+    detailsOf(tags).isNotEmpty,
+    menuOf(tags).diets.isNotEmpty,
+    tags.containsKey('addr:street') || tags.containsKey('addr:housenumber'),
+  ].where((k) => k).length;
+  return known <= 1;
 }
 
 /// A tag that's a whole number of things, or null.

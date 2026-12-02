@@ -515,3 +515,100 @@ const _months = [
 
 /// "Oct 2026".
 String monthYear(DateTime date) => '${_months[date.month - 1]} ${date.year}';
+
+/// The weekdays' short names, Monday first, as the hours section labels its rows.
+const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/// [minutes] after a midnight as a time of day (a time past the next midnight wraps):
+/// "8 AM", "2:30 PM", "noon", "midnight"; with [h24], "08:00", "14:30", "00:00".
+String hoursClock(int minutes, {bool h24 = false}) {
+  final m = minutes % _day;
+  final hour = m ~/ 60;
+  final minute = m % 60;
+  if (h24) {
+    return '${hour.toString().padLeft(2, '0')}:'
+        '${minute.toString().padLeft(2, '0')}';
+  }
+  if (m == 0) return 'midnight';
+  if (m == 12 * 60) return 'noon';
+  final h12 = hour % 12 == 0 ? 12 : hour % 12;
+  final suffix = hour < 12 ? 'AM' : 'PM';
+  return minute == 0
+      ? '$h12 $suffix'
+      : '$h12:${minute.toString().padLeft(2, '0')} $suffix';
+}
+
+/// [span] as a day's row says it: "8 AM–2:30 PM", and "4–8 PM" when both ends share
+/// AM or PM; with [h24], "08:00–14:30". A span all day is "Open 24 hours".
+String spanText(HoursSpan span, {bool h24 = false}) {
+  if (span.allDay) return 'Open 24 hours';
+  var start = hoursClock(span.start, h24: h24);
+  final end = hoursClock(span.end, h24: h24);
+  if (!h24 &&
+      start.length > 3 &&
+      end.length > 3 &&
+      start.endsWith('M') &&
+      start.substring(start.length - 2) == end.substring(end.length - 2)) {
+    start = start.substring(0, start.length - 3);
+  }
+  return '$start–$end';
+}
+
+/// What the sheet says of [status], found at [now]: a [head] to color by its state, and
+/// a [detail] after it, if there's one.
+///
+/// | [HoursStatus.state]       | head          | detail                                |
+/// |---------------------------|---------------|---------------------------------------|
+/// | [HoursState.alwaysOpen]   | Open 24 hours | none                                  |
+/// | [HoursState.open]         | Open          | until 2:30 PM (, reopens 4 PM)        |
+/// | [HoursState.closingSoon]  | Closes soon   | 2:30 PM (, reopens 4 PM)              |
+/// | [HoursState.closed]       | Closed        | opens 4 PM / tomorrow 8 AM / Fri 8 AM |
+/// | [HoursState.closed], never opening | Closed | none                               |
+///
+/// "reopens" is said only when it opens again the same day it closes.
+({String head, String? detail}) statusText(
+  HoursStatus status,
+  DateTime now, {
+  bool h24 = false,
+}) {
+  String clock(DateTime t) => hoursClock(t.hour * 60 + t.minute, h24: h24);
+  bool sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+  String reopens() {
+    final closes = status.closesAt!;
+    final opens = status.opensAt;
+    return opens != null && sameDay(opens, closes)
+        ? ', reopens ${clock(opens)}'
+        : '';
+  }
+
+  switch (status.state) {
+    case HoursState.alwaysOpen:
+      return (head: 'Open 24 hours', detail: null);
+    case HoursState.open:
+      return (
+        head: 'Open',
+        detail: 'until ${clock(status.closesAt!)}${reopens()}',
+      );
+    case HoursState.closingSoon:
+      return (
+        head: 'Closes soon',
+        detail: '${clock(status.closesAt!)}${reopens()}',
+      );
+    case HoursState.closed:
+      final opens = status.opensAt;
+      if (opens == null) return (head: 'Closed', detail: null);
+      final today = DateTime(now.year, now.month, now.day);
+      final days = DateTime(
+        opens.year,
+        opens.month,
+        opens.day,
+      ).difference(today).inDays;
+      final when = switch (days) {
+        0 => '',
+        1 => 'tomorrow ',
+        _ => '${weekdayNames[opens.weekday - 1]} ',
+      };
+      return (head: 'Closed', detail: 'opens $when${clock(opens)}');
+  }
+}

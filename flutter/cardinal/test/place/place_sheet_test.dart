@@ -1,0 +1,507 @@
+import 'dart:async';
+
+import 'package:cardinal/place/kinds.dart';
+import 'package:cardinal/place/link_opener.dart';
+import 'package:cardinal/place/place_glance.dart';
+import 'package:cardinal/place/place_page.dart';
+import 'package:cardinal/place/all_tags_page.dart';
+import 'package:cardinal/routes.dart';
+import 'package:cardinal/sheet/sheet.dart';
+import 'package:cardinal/store/store.dart';
+import 'package:cardinal/ui/adaptive.dart';
+import 'package:cardinal/units.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../fakes/fake_app.dart';
+import '../fakes/fake_geocoder.dart';
+import 'samples.dart' as samples;
+
+/// The mocks' clock: Thursday 3 December 2026, 2:10 PM.
+DateTime _clock() => DateTime(2026, 12, 3, 14, 10);
+
+const _element = OsmElement(OsmType.node, 1695212221);
+
+/// A place with [tags], as the geocoder sends it: its OSM element known.
+Place _full(Map<String, String> tags, {String id = 'poi:1'}) => Place(
+  id: id,
+  kind: 'poi',
+  version: 7,
+  name: tags['name'],
+  center: const LngLat(-122.3157, 47.6758),
+  admins: const [AdminRef(id: 'wof:1', placetype: 'locality', name: 'Seattle')],
+  tags: tags,
+  osm: _element,
+);
+
+/// The Wayward Cafe as its map pin has it: only what tiles carry, no OSM element.
+/// Its phone is in `contact:phone`, which tiles leave out.
+final _pin = Place(
+  id: 'poi:1',
+  kind: 'poi',
+  version: 7,
+  name: 'The Wayward Cafe',
+  center: const LngLat(-122.3157, 47.6758),
+  tags: {
+    for (final key in const [
+      'name',
+      'amenity',
+      'cuisine',
+      'opening_hours',
+      'addr:housenumber',
+      'addr:street',
+      'website',
+      'wheelchair',
+      'diet:vegan',
+    ])
+      key: samples.wayward[key]!,
+  },
+);
+
+/// A geocoder whose answer waits for [answer].
+class _LaterGeocoder extends FakeGeocoder {
+  _LaterGeocoder(this.answers);
+
+  final Place answers;
+  final answer = Completer<void>();
+
+  /// The IDs asked for.
+  final looked = <String>[];
+
+  @override
+  Future<Place?> place(String id, {String? lang, Future<void>? abort}) async {
+    looked.add(id);
+    await answer.future;
+    return id == answers.id ? answers : null;
+  }
+}
+
+SheetController _sheet(WidgetTester tester) =>
+    SheetScaffold.controllerOf(tester.element(find.byType(PlacePage).last));
+
+/// The links the sheet opens, in order, instead of opening them.
+List<Uri> _opened() {
+  final opened = <Uri>[];
+  final before = placeLinkOpener;
+  placeLinkOpener = (uri) async => opened.add(uri);
+  addTearDown(() => placeLinkOpener = before);
+  return opened;
+}
+
+Future<Store> _storeWith(Place place) async {
+  final store = fakeStore();
+  await store.places.put(place);
+  return store;
+}
+
+Future<GoRouter> _open(
+  WidgetTester tester,
+  Place place, {
+  TargetPlatform? platform,
+  Brightness brightness = Brightness.light,
+  Store? store,
+  FakeGeocoder? offline,
+}) async => pumpFakeApp(
+  tester,
+  store: store ?? await _storeWith(place),
+  platform: platform,
+  brightness: brightness,
+  clock: _clock,
+  offline: offline,
+  location: placeLocation(place.id),
+);
+
+/// Brings [finder] into view at full height, and taps it.
+Future<void> _tapBelow(WidgetTester tester, Finder finder) async {
+  _sheet(tester).animateTo(const SheetAnchor.full());
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Finder _action(String label) => find.widgetWithText(AppActionButton, label);
+
+void main() {
+  group('the glance', () {
+    testWidgets(
+      "doesn't move when the geocoder's fuller copy of a pin arrives",
+      (tester) async {
+        final geocoder = _LaterGeocoder(_full(samples.wayward));
+        await _open(tester, _pin, offline: geocoder);
+        expect(geocoder.looked, ['poi:1']);
+        expect(find.text('More details are on their way'), findsOneWidget);
+        final sheet = _sheet(tester);
+        final glance = [
+          find.text('The Wayward Cafe'),
+          find.text('Restaurant · American, burgers, sandwiches'),
+          find.byType(PlaceActionRow),
+          _action('Directions'),
+          _action('Save'),
+          _action('Website'),
+        ];
+        final before = [for (final f in glance) tester.getRect(f)];
+        final extent = sheet.extent;
+        // The tile has no phone: no Call.
+        expect(_action('Call'), findsNothing);
+
+        geocoder.answer.complete();
+        await tester.pumpAndSettle();
+
+        expect([for (final f in glance) tester.getRect(f)], before);
+        expect(sheet.extent, extent);
+        expect(sheet.anchors.last.extent, extent);
+        // Still no Call in the glance, though the fuller copy has a phone...
+        expect(_action('Call'), findsNothing);
+        // ...which fills in below it.
+        expect(find.text('More details are on their way'), findsNothing);
+        expect(find.text('Contact'), findsOneWidget);
+        expect(find.text('(206) 524-0204'), findsOneWidget);
+        expect(find.text('Cards only'), findsOneWidget);
+      },
+    );
+
+    testWidgets("a place the geocoder sent isn't asked for again", (
+      tester,
+    ) async {
+      final geocoder = _LaterGeocoder(_full(samples.wayward));
+      await _open(tester, _full(samples.wayward), offline: geocoder);
+      expect(geocoder.looked, isEmpty);
+      expect(find.text('More details are on their way'), findsNothing);
+      // Its phone is known from the start, so it's in the glance.
+      expect(_action('Call'), findsOneWidget);
+    });
+
+    testWidgets('says whether it is open now, from the hours', (tester) async {
+      await _open(tester, _full(samples.wayward));
+      expect(
+        find.text('Closes soon · 2:30 PM, reopens 4 PM', findRichText: true),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an unnamed place is titled by its kind', (tester) async {
+      await _open(tester, _full(samples.viewpoint));
+      expect(find.text('Viewpoint'), findsOneWidget);
+      expect(find.text('Looks west-southwest'), findsWidgets);
+    });
+  });
+
+  testWidgets("saving doesn't move the actions beside Save", (tester) async {
+    await _open(
+      tester,
+      _full(samples.wayward),
+      platform: TargetPlatform.android,
+    );
+    final save = tester.getRect(_action('Save'));
+    final call = tester.getRect(_action('Call'));
+    await tester.tap(_action('Save'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(_action('Manage')), save);
+    expect(tester.getRect(_action('Call')), call);
+  });
+
+  group('heights', () {
+    testWidgets('rest at the glance, and anywhere from there up to full', (
+      tester,
+    ) async {
+      await _open(tester, _full(samples.wayward));
+      final sheet = _sheet(tester);
+      // Collapsed, then the glance.
+      expect(sheet.anchors.map((a) => a.anchor), [
+        const SheetAnchor.collapsed(),
+        const SheetAnchor.section(#placeHeader),
+      ]);
+      final glance = sheet.anchors.last.extent;
+      expect(sheet.extent, glance);
+      // The glance shows down to the end of the actions, no further.
+      final top = appScreen.height - glance;
+      expect(
+        tester.getRect(find.byType(PlaceActionRow)).bottom,
+        lessThanOrEqualTo(appScreen.height - appNavigationBar),
+      );
+      expect(
+        tester.getRect(find.text('The Wayward Cafe')).top,
+        greaterThan(top),
+      );
+      // A little way up, it stays where it was let go.
+      await tester.timedDrag(
+        find.text('The Wayward Cafe'),
+        const Offset(0, -150),
+        const Duration(seconds: 2),
+      );
+      final released = sheet.extent;
+      await tester.pumpAndSettle();
+      expect(sheet.extent, greaterThan(glance));
+      expect(sheet.extent, lessThan(appScreen.height));
+      expect(sheet.extent, moreOrLessEquals(released, epsilon: 5));
+      expect(sheet.restingIn, isNotNull);
+      // All the way up is full.
+      await tester.drag(find.text('The Wayward Cafe'), const Offset(0, -700));
+      await tester.pumpAndSettle();
+      expect(sheet.extent, appScreen.height);
+    });
+
+    testWidgets('pulled down out of sight, the card leaves for home', (
+      tester,
+    ) async {
+      final router = await _open(tester, _full(samples.wayward));
+      _sheet(tester).animateTo(const SheetAnchor.collapsed());
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, '/');
+    });
+  });
+
+  group('sections', () {
+    testWidgets('come from the tags, in order', (tester) async {
+      await _open(tester, _full(samples.wayward));
+      _sheet(tester).animateTo(const SheetAnchor.full());
+      await tester.pumpAndSettle();
+      final order = [
+        'Cards only',
+        'Hours',
+        'Checked Oct 2026',
+        'Menu',
+        'Serves',
+        'Good to know',
+        'No high chairs',
+        'Pay with',
+        'Contact',
+      ];
+      for (final text in order) {
+        await tester.ensureVisible(find.text(text));
+        expect(find.text(text), findsOneWidget, reason: text);
+      }
+      // Not a viewpoint, a charger or a gas station.
+      expect(find.text('The view'), findsNothing);
+      expect(find.text('Connectors'), findsNothing);
+      expect(find.text('Fuel'), findsNothing);
+      // Well mapped: no ask.
+      expect(find.text('Not much is mapped here yet'), findsNothing);
+    });
+
+    testWidgets("a charger's connectors, a gas station's fuels", (
+      tester,
+    ) async {
+      await _open(tester, _full(samples.supercharger));
+      expect(find.text('Connectors'), findsOneWidget);
+      expect(find.text('NACS'), findsOneWidget);
+      expect(find.text('up to 250 kW'), findsOneWidget);
+    });
+
+    testWidgets('a gas station has its fuels', (tester) async {
+      await _open(tester, _full(samples.chevron));
+      expect(find.text('Fuel'), findsOneWidget);
+      expect(find.text('Diesel'), findsOneWidget);
+    });
+
+    testWidgets("a viewpoint's view, without a word on sunsets", (
+      tester,
+    ) async {
+      await _open(tester, _full(samples.viewpoint));
+      expect(find.text('The view'), findsOneWidget);
+      expect(find.byKey(const ValueKey('compass')), findsOneWidget);
+      expect(find.text('250°'), findsOneWidget);
+      expect(find.textContaining('sunset'), findsNothing);
+    });
+
+    testWidgets('unreadable hours show as written, with no open-now', (
+      tester,
+    ) async {
+      const hours = 'Mo-Fr 09:00-17:00; Dec 25 off';
+      await _open(tester, _full({...samples.wayward, 'opening_hours': hours}));
+      _sheet(tester).animateTo(const SheetAnchor.full());
+      await tester.pumpAndSettle();
+      expect(find.text(hours), findsOneWidget);
+      expect(find.byKey(const ValueKey('hours day 0')), findsNothing);
+      expect(find.textContaining('Closes soon'), findsNothing);
+      expect(find.textContaining('Open ·'), findsNothing);
+    });
+
+    testWidgets('heights are in the reader\'s units', (tester) async {
+      final store = await _storeWith(_full(samples.waterTower));
+      await store.settings.set(unitSystem, UnitSystem.metric);
+      await _open(tester, _full(samples.waterTower), store: store);
+      _sheet(tester).animateTo(const SheetAnchor.full());
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Height'));
+      expect(find.text('23 m'), findsOneWidget);
+
+      await store.settings.set(unitSystem, UnitSystem.imperial);
+      await tester.pumpAndSettle();
+      expect(find.text('75 ft'), findsOneWidget);
+    });
+
+    testWidgets('a sparse place gets a short card that asks for help', (
+      tester,
+    ) async {
+      final opened = _opened();
+      await _open(tester, _full(samples.elSombrero));
+      expect(find.text('Hours'), findsNothing);
+      expect(find.text('Good to know'), findsNothing);
+      expect(find.text('Not much is mapped here yet'), findsOneWidget);
+      await _tapBelow(tester, find.text('Not much is mapped here yet'));
+      expect(opened, [_element.editUri]);
+    });
+  });
+
+  group('Fix something', () {
+    testWidgets('opens the OSM element on openstreetmap.org', (tester) async {
+      final opened = _opened();
+      await _open(tester, _full(samples.wayward));
+      await _tapBelow(tester, find.text('Fix something'));
+      expect(opened, [
+        Uri.parse('https://www.openstreetmap.org/node/1695212221'),
+      ]);
+    });
+
+    testWidgets("leaves a note while the element isn't known", (tester) async {
+      final opened = _opened();
+      // A pin the geocoder doesn't know.
+      await _open(tester, _pin, offline: FakeGeocoder());
+      expect(find.text('More details are on their way'), findsNothing);
+      await _tapBelow(tester, find.text('Fix something'));
+      expect(opened, [
+        Uri.parse(
+          'https://www.openstreetmap.org/note/new#map=19/47.675800/-122.315700',
+        ),
+      ]);
+    });
+  });
+
+  group('All tags', () {
+    testWidgets('lists every tag, and opens the element', (tester) async {
+      final opened = _opened();
+      final router = await _open(tester, _full(samples.wayward));
+      final count = samples.wayward.length;
+      await _tapBelow(tester, find.text('All $count tags'));
+      expect(router.state.uri.path, placeTagsLocation('poi:1'));
+      expect(find.byType(AllTagsPage), findsOneWidget);
+      expect(
+        find.text('The Wayward Cafe · node 1695212221 · version 7'),
+        findsOneWidget,
+      );
+      expect(find.text('contact:phone'), findsOneWidget);
+      expect(find.text('+1-206-524-0204'), findsOneWidget);
+      await tester.ensureVisible(find.text('Open on openstreetmap.org'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open on openstreetmap.org'));
+      expect(opened, [_element.browseUri]);
+
+      // Back up to the bar, and back to the card.
+      await tester.fling(find.text('website'), const Offset(0, 2000), 3000);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, placeLocation('poi:1'));
+    });
+
+    testWidgets('opens restored, by its location', (tester) async {
+      await pumpFakeApp(
+        tester,
+        store: await _storeWith(_full(samples.viewpoint)),
+        location: placeTagsLocation('poi:1'),
+      );
+      expect(find.text('direction'), findsOneWidget);
+      expect(find.text('250'), findsOneWidget);
+    });
+  });
+
+  group('platforms', () {
+    testWidgets('Android: labelled buttons in a row that scrolls', (
+      tester,
+    ) async {
+      await _open(
+        tester,
+        _full(samples.wayward),
+        platform: TargetPlatform.android,
+      );
+      final row = find.byType(PlaceActionRow);
+      expect(
+        find.descendant(of: row, matching: find.byType(SingleChildScrollView)),
+        findsOneWidget,
+      );
+      for (final label in ['Directions', 'Save', 'Call', 'Website']) {
+        expect(find.descendant(of: row, matching: find.text(label)), findsOne);
+      }
+      // Material leads with its two main actions.
+      expect(
+        tester.getRect(_action('Save')).left,
+        lessThan(tester.getRect(_action('Call')).left),
+      );
+    });
+
+    testWidgets('iOS: equal tiles across the card, Save last', (tester) async {
+      await _open(tester, _full(samples.wayward), platform: TargetPlatform.iOS);
+      final widths = {
+        for (final label in ['Directions', 'Call', 'Website', 'Save'])
+          tester.getSize(_action(label)).width,
+      };
+      expect(widths, hasLength(1));
+      expect(
+        tester.getRect(_action('Save')).left,
+        greaterThan(tester.getRect(_action('Website')).left),
+      );
+    });
+
+    testWidgets('iOS: tiles too narrow for the text scroll instead', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _open(tester, _full(samples.wayward), platform: TargetPlatform.iOS);
+      expect(
+        find.descendant(
+          of: find.byType(PlaceActionRow),
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets(
+        '${platform.name}: renders dark, the badge in its dark color',
+        (tester) async {
+          await _open(
+            tester,
+            _full(samples.wayward),
+            platform: platform,
+            brightness: Brightness.dark,
+          );
+          final badge = tester.widget<Container>(
+            find.descendant(
+              of: find.byType(KindBadge),
+              matching: find.byType(Container),
+            ),
+          );
+          expect(
+            (badge.decoration! as BoxDecoration).color,
+            KindGroup.amenity.dark,
+          );
+          // All the way down, without a fault.
+          _sheet(tester).animateTo(const SheetAnchor.full());
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('Fix something'));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  });
+
+  testWidgets('a place the geocoder answers without its element settles', (
+    tester,
+  ) async {
+    final geocoder = _LaterGeocoder(_pin);
+    await _open(tester, _pin, offline: geocoder);
+    geocoder.answer.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('More details are on their way'), findsNothing);
+    _sheet(tester).animateTo(const SheetAnchor.full());
+    await tester.pumpAndSettle();
+    expect(find.text('Fix something'), findsOneWidget);
+  });
+}

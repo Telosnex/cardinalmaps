@@ -357,4 +357,57 @@ void main() {
       expect(monthYear(DateTime(2025, 1)), 'Jan 2025');
     });
   });
+
+  group('as words', () {
+    test('a time of day', () {
+      expect(hoursClock(hm(8)), '8 AM');
+      expect(hoursClock(hm(14, 30)), '2:30 PM');
+      expect(hoursClock(hm(12)), 'noon');
+      expect(hoursClock(hm(0)), 'midnight');
+      expect(hoursClock(hm(24)), 'midnight');
+      expect(hoursClock(hm(25, 5)), '1:05 AM');
+      expect(hoursClock(hm(8), h24: true), '08:00');
+      expect(hoursClock(hm(26), h24: true), '02:00');
+    });
+
+    test('a span shares its AM or PM', () {
+      expect(spanText(HoursSpan(hm(16), hm(20))), '4–8 PM');
+      expect(spanText(HoursSpan(hm(8), hm(14, 30))), '8 AM–2:30 PM');
+      expect(spanText(HoursSpan(hm(17), hm(25))), '5 PM–1 AM');
+      expect(spanText(HoursSpan(hm(10), hm(12))), '10 AM–noon');
+      expect(spanText(const HoursSpan(0, 1440)), 'Open 24 hours');
+      expect(spanText(HoursSpan(hm(8), hm(20)), h24: true), '08:00–20:00');
+    });
+
+    final wayward = OpeningHours.parse(
+      'Mo,Tu,Th 08:00-14:30,16:00-20:00; Fr-Su 08:00-20:00; We off',
+    )!;
+    String said(DateTime now) {
+      final (:head, :detail) = statusText(wayward.statusAt(now), now);
+      return detail == null ? head : '$head · $detail';
+    }
+
+    test('the status, with when it changes', () {
+      expect(said(thu(9)), 'Open · until 2:30 PM, reopens 4 PM');
+      expect(said(thu(14, 10)), 'Closes soon · 2:30 PM, reopens 4 PM');
+      expect(said(thu(17)), 'Open · until 8 PM');
+      expect(said(thu(15)), 'Closed · opens 4 PM');
+      expect(said(thu(21)), 'Closed · opens tomorrow 8 AM');
+      // Tuesday night: Wednesday is off.
+      expect(said(thu(21, 0, -2)), 'Closed · opens Thu 8 AM');
+    });
+
+    test('always and never open', () {
+      final always = OpeningHours.parse('24/7')!;
+      expect(statusText(always.statusAt(thu(3)), thu(3)), (
+        head: 'Open 24 hours',
+        detail: null,
+      ));
+      final never = OpeningHours.parse('Mo-Su off')!;
+      expect(statusText(never.statusAt(thu(3)), thu(3)), (
+        head: 'Closed',
+        detail: null,
+      ));
+    });
+  });
 }
