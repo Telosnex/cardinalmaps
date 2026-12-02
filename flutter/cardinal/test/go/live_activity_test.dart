@@ -414,16 +414,7 @@ void main() {
         goQuestionId(RodePastPrompt(1, stop: ridePast.stop)),
         isNot(goQuestionId(ridePast)),
       );
-      expect(
-        goQuestionId(
-          ApproachAlert(
-            0,
-            stop: ridePast.stop,
-            arrival: DateTime.utc(2026, 11, 30, 9),
-          ),
-        ),
-        isNull,
-      );
+      expect(goQuestionId(ApproachAlert(0, stop: ridePast.stop)), isNull);
       expect(goAnswersTo(ridePast), [GoAnswer.stillOn, GoAnswer.gotOff]);
       // Only "Still on the 44?" is a question: go mode never asks whether a
       // vehicle left without the rider.

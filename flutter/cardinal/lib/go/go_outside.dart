@@ -155,7 +155,7 @@ NavigationNotice? goNoticeOf(
               walkSeconds: walk.seconds,
             ).secondsToSpare;
             if (spare >= 0) {
-              text = words.goNotificationToSpare(text, spare ~/ 60);
+              text = words.goNotificationToSpare(text, spareMinutes(spare));
             }
           }
         }
@@ -217,7 +217,8 @@ NavigationNotice? goNoticeOf(
       };
       final leg =
           choice.legTaken(go.fetched.elementAtOrNull(ride!)) ?? choice.ride;
-      final arrival = leg.alighting.arrival;
+      // As go mode estimates it, as the top says it.
+      final arrival = choice.arrival ?? leg.alighting.arrival;
       text = words.goNotificationRiding(
         choice.headsign ?? _routeName(route),
         math.max(0, Countdown.at(arrival, now: now).minutesUntil),
@@ -333,7 +334,10 @@ List<NavigationAlert> goAlertsOf(
     final name = _routeName(route);
     final badge = route == null ? null : _badge(route);
     switch (notice) {
-      case ApproachAlert(:final stop, :final arrival):
+      case ApproachAlert(:final stop):
+        // As go mode estimates the arrival now, not as it did when the alert came.
+        final arrival = choice.arrival;
+        if (arrival == null) continue;
         final leg =
             choice.legTaken(go.fetched.elementAtOrNull(notice.ride)) ??
             choice.ride;
@@ -426,20 +430,17 @@ NoticeBadge _badge(TransitRoute route) => NoticeBadge(
 /// Whole minutes for [seconds] of walking, rounded up, and at least one.
 int _wholeMinutes(int seconds) => math.max(1, (seconds / 60).ceil());
 
-/// What's left of [street] for the rider at [go]'s last fix: seconds, by how far along
-/// its line they are ([streetDone]), and that as a fraction of it; all of it, with no
-/// fraction, where that isn't known. Null with no street leg.
+/// What's left of [street] for the rider at [go]'s last fix ([streetLeft]): seconds,
+/// and how much of it they've done, null where that isn't known. Null with no street
+/// leg.
 ({int seconds, double? fraction})? _streetLeft(
   GoController go,
   StreetLeg? street,
   DateTime now,
 ) {
   if (street == null) return null;
-  final done = streetDone(street, go.lastFix, now);
-  return (
-    seconds: (street.duration * (1 - (done ?? 0))).round(),
-    fraction: done,
-  );
+  final left = streetLeft(street, go.lastFix, now);
+  return (seconds: left.seconds, fraction: left.done);
 }
 
 /// The waiting line: the stop and when the vehicle leaves it, with how it stands

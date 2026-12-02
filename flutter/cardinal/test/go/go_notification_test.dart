@@ -328,7 +328,8 @@ void main() {
         h.getOff(stopB);
         expect(h.go.state, GoState.transferring);
         expect(h.go.ride, isNull);
-        expect(h.last!.title, 'Arrive in 2 min');
+        // The arrival is the walk left from now, so the two agree.
+        expect(h.last!.title, 'Arrive in 3 min');
         expect(h.last!.text, 'Walk 3 min to Destination');
         expect(h.last!.chipGlyph, Icons.flag);
         expect(h.last!.badge, isNull);

@@ -643,7 +643,8 @@ class GoLine extends StatelessWidget {
         tinted: true,
       );
     } else if (notices.whereType<TripRetimed>().lastOrNull case final told?) {
-      final arrival = told.arrival;
+      // When the trip arrives as go mode estimates it now, not as it did then.
+      final arrival = controller.chain?.arrival;
       line = (
         icon: Icons.history,
         text: TextSpan(
@@ -1030,7 +1031,7 @@ class GoView {
             : leavesAt?.difference(now).inSeconds;
         final spare = secondsUntil == null
             ? null
-            : ((secondsUntil - left.seconds) / 60).floor();
+            : spareMinutes(secondsUntil - left.seconds);
         final walkText =
             '${formatDuration(left.seconds.toDouble())} '
             '${_noun(mode)}'
@@ -1214,7 +1215,9 @@ class GoView {
               if (minutesLeft != null && bubble is GoStops)
                 TextSpan(text: '$minutesLeft min · '),
               if (arrival != null) ...[
-                if (c.realtime &&
+                // Live, from the rider's progress or real-time data, against the
+                // timetable; the timetable's own time plain.
+                if (c.arrivalSource.live &&
                     scheduled != null &&
                     at(scheduled) != at(arrival)) ...[
                   TextSpan(
@@ -1229,7 +1232,7 @@ class GoView {
                   text: at(arrival),
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
-                    color: c.realtime ? live : scheme.onSurface,
+                    color: c.arrivalSource.live ? live : scheme.onSurface,
                   ),
                 ),
               ],
@@ -1398,22 +1401,14 @@ String _noun(String mode) => switch (mode) {
   _ => 'walk',
 };
 
-/// How much is left of [street], the leg on the streets the rider is on: by their
-/// progress along it from their latest fix ([streetDone]), if it's usable at [now];
-/// otherwise all of it. With no leg, nothing. [done] is that progress, 0 where it
-/// isn't known.
+/// How much is left of [street], the leg on the streets the rider is on ([streetLeft]):
+/// all of it where progress along it isn't known. With no leg, nothing.
 ({int seconds, double? meters, double done}) _streetLeft(
   GoController controller,
   StreetLeg? street,
   DateTime now,
 ) {
   if (street == null) return (seconds: 0, meters: null, done: 0);
-  final distance = street.walk?.distance;
-  final done = streetDone(street, controller.lastFix, now) ?? 0;
-  final fraction = 1 - done;
-  return (
-    seconds: (street.duration * fraction).round(),
-    meters: distance == null ? null : distance * fraction,
-    done: done,
-  );
+  final left = streetLeft(street, controller.lastFix, now);
+  return (seconds: left.seconds, meters: left.meters, done: left.done ?? 0);
 }

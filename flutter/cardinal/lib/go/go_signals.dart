@@ -262,6 +262,31 @@ int stopsLeftBySchedule(
   return left;
 }
 
+/// What's left of [street], the leg on the streets the rider is on, at [fix]: its
+/// seconds and meters by how far along its line they are ([streetDone]), and that
+/// progress; all of it, with no progress, where that isn't known.
+///
+/// The one reckoning of a walk left: go mode's top, its notification, and its
+/// estimate of when the rider reaches a stop or the destination all use it.
+({int seconds, double? meters, double? done}) streetLeft(
+  StreetLeg street,
+  NavLocation? fix,
+  DateTime now,
+) {
+  final done = streetDone(street, fix, now);
+  final fraction = 1 - (done ?? 0);
+  final distance = street.walk?.distance;
+  return (
+    seconds: (street.duration * fraction).round(),
+    meters: distance == null ? null : distance * fraction,
+    done: done,
+  );
+}
+
+/// Whole minutes to spare of [seconds] to spare: rounded down, so a minute is only
+/// promised when it's all there, and below zero when the rider is short.
+int spareMinutes(int seconds) => (seconds / 60).floor();
+
 /// How much of [street], the leg on the streets the rider is on, they've done at
 /// [fix]: how far along its line they are, as a share of its length, from 0 to 1.
 /// Null when that isn't known: no fix [usable] at [now], or no line to measure along.
