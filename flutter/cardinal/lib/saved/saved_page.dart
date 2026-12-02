@@ -30,7 +30,9 @@ import 'saved_names.dart';
 /// Saved: one list's nested lists and places, the top level if [listId] is null.
 ///
 /// Browsing, or selecting the page's items, a mode of the page itself. The sheet stays
-/// at the height it's at, either way, and can't be collapsed while selecting.
+/// at the height it's at, either way, and can't be collapsed while selecting. Pulled
+/// down out of sight, a list or the lists, it leaves for home, collapsed there too
+/// ([goHomeCollapsed]).
 ///
 /// Both platforms:
 ///
@@ -420,6 +422,8 @@ class _SavedPageState extends State<SavedPage> {
               showsBottomBar: !(_editing && cupertino),
               // Not while selecting: on iOS the bar that would bring it back is away.
               collapsible: !_editing,
+              // Pulled down out of sight, a list or the lists, it leaves for home.
+              onCollapsed: () => goHomeCollapsed(context),
               // The same height going into a list and back out of it.
               keepsHeight: true,
               anchors: const [SheetAnchor.fraction(0.4), SheetAnchor.full()],

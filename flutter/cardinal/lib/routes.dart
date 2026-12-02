@@ -42,6 +42,14 @@ final sheetPages = RouteObserver<PageRoute<Object?>>();
 /// `SearchSheet` hears of them.
 final searchRequests = ValueNotifier<int>(0);
 
+/// Back to the home screen, the search page, with the sheet down out of sight: for a
+/// page that leaves for home when it's pulled down out of sight
+/// ([SheetContent.onCollapsed]), rather than resting there.
+void goHomeCollapsed(BuildContext context) {
+  SheetScaffold.controllerOf(context).arriveCollapsed();
+  GoRouter.of(context).go('/');
+}
+
 /// The location of a place's screen, `/place/<id>`, for a [Place](store/store.dart) ID.
 ///
 /// IDs such as `osm:way/123` contain a slash, so the ID is escaped; the route's `id`

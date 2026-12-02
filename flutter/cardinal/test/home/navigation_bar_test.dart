@@ -249,22 +249,29 @@ void main() {
     expect(field.focusNode!.hasFocus, isFalse);
   });
 
-  testWidgets('collapsed, it comes back at the page\'s first anchor', (
-    tester,
-  ) async {
-    await pumpFakeApp(tester, store: _store());
-    await tester.tap(_tab('Saved places'));
-    await tester.pumpAndSettle();
-    final first = _sheet(tester).extent;
-    await _collapse(tester);
-    await tester.tap(_tab('Saved places'));
-    await tester.pump();
-    // Current again as soon as it starts back up.
-    expect(_selected(tester), ['Saved places']);
-    await tester.pumpAndSettle();
-    expect(_sheet(tester).extent, first);
-    expect(find.byType(SavedPage), findsOneWidget);
-  });
+  for (final (tab, location, page) in [
+    ('Saved places', '/saved', SavedPage),
+    ('Offline maps', '/offline', OfflinePage),
+  ]) {
+    testWidgets('$tab, pulled down out of sight, leaves for Search, collapsed; '
+        'its button opens it again at its first anchor', (tester) async {
+      final router = await pumpFakeApp(tester, store: _store());
+      await tester.tap(_tab(tab));
+      await tester.pumpAndSettle();
+      final first = _sheet(tester).extent;
+      await _collapse(tester);
+      expect(router.state.uri.path, '/');
+      expect(_sheet(tester).isCollapsed, isTrue);
+      expect(_sheet(tester).extent, 0);
+      expect(_selected(tester), isEmpty);
+      await tester.tap(_tab(tab));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, location);
+      expect(_selected(tester), [tab]);
+      expect(_sheet(tester).extent, first);
+      expect(find.byType(page), findsOneWidget);
+    });
+  }
 
   testWidgets('collapsed, another page\'s button opens it with the sheet up', (
     tester,

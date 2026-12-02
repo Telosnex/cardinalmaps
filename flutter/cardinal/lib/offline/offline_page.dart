@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sparkle/sparkle.dart';
 
+import '../routes.dart';
 import '../map/map.dart';
 import '../sheet/sheet.dart';
 import '../ui/adaptive.dart';
@@ -34,6 +35,9 @@ const downloadAreaLocation = '/offline/download';
 /// or being deleted. Deleting one asks first: from its menu on Android, by swiping it
 /// on iOS. Tapping one shows its bounds on the map, framed above the sheet, until it's
 /// tapped again, Download an area is tapped, it's deleted, or the tab is left.
+///
+/// Pulled down out of sight, the sheet leaves for home, collapsed there too
+/// ([goHomeCollapsed]).
 class OfflinePage extends StatefulWidget {
   const OfflinePage({super.key});
 
@@ -174,6 +178,8 @@ class _OfflinePageState extends State<OfflinePage> {
     return SheetContent(
       showsBottomBar: true,
       collapsible: true,
+      // Pulled down out of sight, it leaves for home.
+      onCollapsed: () => goHomeCollapsed(context),
       anchors: const [SheetAnchor.section(_content)],
       slivers: [
         SliverToBoxAdapter(
