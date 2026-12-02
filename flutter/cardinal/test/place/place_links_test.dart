@@ -184,6 +184,17 @@ void main() {
       );
     });
 
+    test('comes from what the geocoder sent, for any ID', () {
+      const pin = Place(
+        id: 'poi:97175',
+        kind: 'poi',
+        version: 44,
+        center: LngLat(0, 0),
+        osm: OsmElement(OsmType.node, 7),
+      );
+      expect(osmElementOf(pin), const OsmElement(OsmType.node, 7, version: 44));
+    });
+
     test("isn't known for other IDs", () {
       for (final id in ['poi:123', 'wof:85', 'local:4', 'osm:area/1']) {
         expect(

@@ -128,6 +128,46 @@ class AdminRef {
   int get hashCode => Object.hash(id, placetype, name, abbreviation);
 }
 
+/// An OSM element's kind.
+enum OsmType { node, way, relation }
+
+/// The OSM element a place comes from: its [type] and [id], and the [version] the app
+/// has, if known.
+class OsmElement {
+  const OsmElement(this.type, this.id, {this.version});
+
+  final OsmType type;
+  final int id;
+
+  /// The version the app has, if known. [Place] keeps its version itself
+  /// ([Place.version]); this is for passing the element around whole.
+  final int? version;
+
+  /// [type] as OSM names it (`node`, `way`, `relation`), or null for anything else.
+  static OsmType? typeNamed(String? name) =>
+      OsmType.values.where((t) => t.name == name).firstOrNull;
+
+  /// The element's page on openstreetmap.org, with its tags and history.
+  Uri get browseUri => Uri.https('www.openstreetmap.org', '/${type.name}/$id');
+
+  /// The element in openstreetmap.org's editor.
+  Uri get editUri =>
+      Uri.https('www.openstreetmap.org', '/edit', {type.name: '$id'});
+
+  @override
+  bool operator ==(Object other) =>
+      other is OsmElement &&
+      other.type == type &&
+      other.id == id &&
+      other.version == version;
+
+  @override
+  int get hashCode => Object.hash(type, id, version);
+
+  @override
+  String toString() => 'OsmElement(${type.name}/$id v$version)';
+}
+
 /// A place with its own screen: a POI, an address or an administrative area.
 ///
 /// What's known about a place depends on where it came from: a map pin knows its center,
@@ -146,6 +186,7 @@ class Place {
     this.address,
     this.admins,
     this.tags = const {},
+    this.osm,
   });
 
   /// The geocoder's identifier: `poi:<id>` for POIs with a stable identifier, `wof:<id>`
@@ -187,6 +228,12 @@ class Place {
   /// some.
   final Map<String, String> tags;
 
+  /// The OSM element it comes from, without a version (that's [version]): known once
+  /// the geocoder has sent the place; null from a map pin alone, for administrative
+  /// areas, and for what the geocoder found by other means. A `poi:` ID doesn't say
+  /// which element it is, so this is the only way to know.
+  final OsmElement? osm;
+
   /// What to store when [incoming] arrives and this is what's stored.
   ///
   /// If both versions are known and differ, the newer place wins whole: its shape or
@@ -212,6 +259,7 @@ class Place {
       address: incoming.address ?? address,
       admins: incoming.admins ?? admins,
       tags: {...tags, ...incoming.tags},
+      osm: incoming.osm ?? osm,
     );
   }
 
@@ -230,7 +278,8 @@ class Place {
       _deep.equals(other.shape, shape) &&
       other.address == address &&
       _deep.equals(other.admins, admins) &&
-      _deep.equals(other.tags, tags);
+      _deep.equals(other.tags, tags) &&
+      other.osm == osm;
 
   @override
   int get hashCode => Object.hash(id, kind, version, name, center);

@@ -174,6 +174,10 @@ Place placeFromResult(Map<String, Object?> result) {
       for (final MapEntry(:key, :value) in (tags ?? const {}).entries)
         if (value is String) key: value,
     },
+    osm: switch ((OsmElement.typeNamed(osm?['type'] as String?), osm?['id'])) {
+      (final type?, final int id) => OsmElement(type, id),
+      _ => null,
+    },
   );
 }
 

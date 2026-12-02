@@ -294,45 +294,13 @@ WikidataItem? wikidataItem(Map<String, String> tags) {
   return (id: id, uri: Uri.https('www.wikidata.org', '/wiki/$id'));
 }
 
-/// An OSM element's kind.
-enum OsmType { node, way, relation }
-
-/// The OSM element a place comes from, and links to fix it.
-@immutable
-class OsmElement {
-  const OsmElement(this.type, this.id, {this.version});
-
-  final OsmType type;
-  final int id;
-
-  /// The version the app has, if known.
-  final int? version;
-
-  /// The element's page on openstreetmap.org, with its tags and history.
-  Uri get browseUri => Uri.https('www.openstreetmap.org', '/${type.name}/$id');
-
-  /// The element in openstreetmap.org's editor.
-  Uri get editUri =>
-      Uri.https('www.openstreetmap.org', '/edit', {type.name: '$id'});
-
-  @override
-  bool operator ==(Object other) =>
-      other is OsmElement &&
-      other.type == type &&
-      other.id == id &&
-      other.version == version;
-
-  @override
-  int get hashCode => Object.hash(type, id, version);
-
-  @override
-  String toString() => 'OsmElement(${type.name}/$id v$version)';
-}
-
-/// The OSM element [place] comes from, if its ID says (`osm:way/13800188`); null
-/// otherwise. Places with a stable `poi:` ID don't carry their element yet: the
-/// geocoder sends it, but [Place] doesn't keep it.
+/// The OSM element [place] comes from, with its version: [Place.osm] once the geocoder
+/// has sent it, else what its ID says (`osm:way/13800188`); null if neither (a `poi:`
+/// map pin before the geocoder answers).
 OsmElement? osmElementOf(Place place) {
+  if (place.osm case final osm?) {
+    return OsmElement(osm.type, osm.id, version: place.version);
+  }
   final match = RegExp(r'^osm:(node|way|relation)/(\d+)$').firstMatch(place.id);
   if (match == null) return null;
   return OsmElement(

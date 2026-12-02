@@ -5,6 +5,8 @@ import 'package:drift_dev/api/migrations_native.dart';
 import 'package:cardinal/store/src/database.dart';
 import 'package:cardinal/store/src/headsigns.dart';
 import 'package:cardinal/store/src/saved.dart';
+import 'package:cardinal/store/src/place.dart';
+import 'package:cardinal/store/src/places.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'generated/schema.dart';
@@ -113,6 +115,37 @@ void main() {
     expect(await headsigns.recall([stop]), {
       stop: RememberedHeadsign('Ballard', at),
     });
+  });
+
+  test('v9 keeps stored places, with no OSM element yet', () async {
+    final schema = await verifier.schemaAt(8);
+    schema.rawDatabase.execute(
+      "INSERT INTO places (id, kind, version, center_lon, center_lat, tags, "
+      "updated_at, accessed_at) VALUES ('poi:1', 'poi', 3, 0, 0, "
+      "'{\"amenity\":\"cafe\"}', 0, 0)",
+    );
+    final db = CardinalDatabase(schema.newConnection());
+    addTearDown(db.close);
+    await verifier.migrateAndValidate(db, 9);
+
+    final places = PlaceStore(db);
+    final place = (await places.get('poi:1'))!;
+    expect(place.version, 3);
+    expect(place.tags, {'amenity': 'cafe'});
+    expect(place.osm, null);
+    await places.put(
+      Place(
+        id: 'poi:1',
+        kind: 'poi',
+        version: 3,
+        center: const LngLat(0, 0),
+        osm: const OsmElement(OsmType.node, 42),
+      ),
+    );
+    expect(
+      (await PlaceStore(db).get('poi:1'))!.osm,
+      const OsmElement(OsmType.node, 42),
+    );
   });
 
   // The following template shows how to write tests ensuring your migrations

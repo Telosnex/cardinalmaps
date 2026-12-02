@@ -161,6 +161,26 @@ class $PlacesTable extends Places with TableInfo<$PlacesTable, PlaceRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _osmTypeMeta = const VerificationMeta(
+    'osmType',
+  );
+  @override
+  late final GeneratedColumn<String> osmType = GeneratedColumn<String>(
+    'osm_type',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _osmIdMeta = const VerificationMeta('osmId');
+  @override
+  late final GeneratedColumn<int> osmId = GeneratedColumn<int>(
+    'osm_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _updatedAtMeta = const VerificationMeta(
     'updatedAt',
   );
@@ -200,6 +220,8 @@ class $PlacesTable extends Places with TableInfo<$PlacesTable, PlaceRow> {
     address,
     admins,
     tags,
+    osmType,
+    osmId,
     updatedAt,
     accessedAt,
   ];
@@ -315,6 +337,18 @@ class $PlacesTable extends Places with TableInfo<$PlacesTable, PlaceRow> {
     } else if (isInserting) {
       context.missing(_tagsMeta);
     }
+    if (data.containsKey('osm_type')) {
+      context.handle(
+        _osmTypeMeta,
+        osmType.isAcceptableOrUnknown(data['osm_type']!, _osmTypeMeta),
+      );
+    }
+    if (data.containsKey('osm_id')) {
+      context.handle(
+        _osmIdMeta,
+        osmId.isAcceptableOrUnknown(data['osm_id']!, _osmIdMeta),
+      );
+    }
     if (data.containsKey('updated_at')) {
       context.handle(
         _updatedAtMeta,
@@ -400,6 +434,14 @@ class $PlacesTable extends Places with TableInfo<$PlacesTable, PlaceRow> {
         DriftSqlType.string,
         data['${effectivePrefix}tags'],
       )!,
+      osmType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}osm_type'],
+      ),
+      osmId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}osm_id'],
+      ),
       updatedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}updated_at'],
@@ -441,6 +483,11 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
   final String? address;
   final String? admins;
   final String tags;
+
+  /// The OSM element it comes from (see `Place.osm`): `node`, `way` or `relation`,
+  /// and its ID; both null if unknown.
+  final String? osmType;
+  final int? osmId;
   final DateTime updatedAt;
   final DateTime accessedAt;
   const PlaceRow({
@@ -459,6 +506,8 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
     this.address,
     this.admins,
     required this.tags,
+    this.osmType,
+    this.osmId,
     required this.updatedAt,
     required this.accessedAt,
   });
@@ -500,6 +549,12 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
       map['admins'] = Variable<String>(admins);
     }
     map['tags'] = Variable<String>(tags);
+    if (!nullToAbsent || osmType != null) {
+      map['osm_type'] = Variable<String>(osmType);
+    }
+    if (!nullToAbsent || osmId != null) {
+      map['osm_id'] = Variable<int>(osmId);
+    }
     map['updated_at'] = Variable<DateTime>(updatedAt);
     map['accessed_at'] = Variable<DateTime>(accessedAt);
     return map;
@@ -540,6 +595,12 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
           ? const Value.absent()
           : Value(admins),
       tags: Value(tags),
+      osmType: osmType == null && nullToAbsent
+          ? const Value.absent()
+          : Value(osmType),
+      osmId: osmId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(osmId),
       updatedAt: Value(updatedAt),
       accessedAt: Value(accessedAt),
     );
@@ -566,6 +627,8 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
       address: serializer.fromJson<String?>(json['address']),
       admins: serializer.fromJson<String?>(json['admins']),
       tags: serializer.fromJson<String>(json['tags']),
+      osmType: serializer.fromJson<String?>(json['osmType']),
+      osmId: serializer.fromJson<int?>(json['osmId']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       accessedAt: serializer.fromJson<DateTime>(json['accessedAt']),
     );
@@ -589,6 +652,8 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
       'address': serializer.toJson<String?>(address),
       'admins': serializer.toJson<String?>(admins),
       'tags': serializer.toJson<String>(tags),
+      'osmType': serializer.toJson<String?>(osmType),
+      'osmId': serializer.toJson<int?>(osmId),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'accessedAt': serializer.toJson<DateTime>(accessedAt),
     };
@@ -610,6 +675,8 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
     Value<String?> address = const Value.absent(),
     Value<String?> admins = const Value.absent(),
     String? tags,
+    Value<String?> osmType = const Value.absent(),
+    Value<int?> osmId = const Value.absent(),
     DateTime? updatedAt,
     DateTime? accessedAt,
   }) => PlaceRow(
@@ -628,6 +695,8 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
     address: address.present ? address.value : this.address,
     admins: admins.present ? admins.value : this.admins,
     tags: tags ?? this.tags,
+    osmType: osmType.present ? osmType.value : this.osmType,
+    osmId: osmId.present ? osmId.value : this.osmId,
     updatedAt: updatedAt ?? this.updatedAt,
     accessedAt: accessedAt ?? this.accessedAt,
   );
@@ -650,6 +719,8 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
       address: data.address.present ? data.address.value : this.address,
       admins: data.admins.present ? data.admins.value : this.admins,
       tags: data.tags.present ? data.tags.value : this.tags,
+      osmType: data.osmType.present ? data.osmType.value : this.osmType,
+      osmId: data.osmId.present ? data.osmId.value : this.osmId,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       accessedAt: data.accessedAt.present
           ? data.accessedAt.value
@@ -675,6 +746,8 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
           ..write('address: $address, ')
           ..write('admins: $admins, ')
           ..write('tags: $tags, ')
+          ..write('osmType: $osmType, ')
+          ..write('osmId: $osmId, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('accessedAt: $accessedAt')
           ..write(')'))
@@ -698,6 +771,8 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
     address,
     admins,
     tags,
+    osmType,
+    osmId,
     updatedAt,
     accessedAt,
   );
@@ -720,6 +795,8 @@ class PlaceRow extends DataClass implements Insertable<PlaceRow> {
           other.address == this.address &&
           other.admins == this.admins &&
           other.tags == this.tags &&
+          other.osmType == this.osmType &&
+          other.osmId == this.osmId &&
           other.updatedAt == this.updatedAt &&
           other.accessedAt == this.accessedAt);
 }
@@ -740,6 +817,8 @@ class PlacesCompanion extends UpdateCompanion<PlaceRow> {
   final Value<String?> address;
   final Value<String?> admins;
   final Value<String> tags;
+  final Value<String?> osmType;
+  final Value<int?> osmId;
   final Value<DateTime> updatedAt;
   final Value<DateTime> accessedAt;
   final Value<int> rowid;
@@ -759,6 +838,8 @@ class PlacesCompanion extends UpdateCompanion<PlaceRow> {
     this.address = const Value.absent(),
     this.admins = const Value.absent(),
     this.tags = const Value.absent(),
+    this.osmType = const Value.absent(),
+    this.osmId = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.accessedAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -779,6 +860,8 @@ class PlacesCompanion extends UpdateCompanion<PlaceRow> {
     this.address = const Value.absent(),
     this.admins = const Value.absent(),
     required String tags,
+    this.osmType = const Value.absent(),
+    this.osmId = const Value.absent(),
     required DateTime updatedAt,
     required DateTime accessedAt,
     this.rowid = const Value.absent(),
@@ -805,6 +888,8 @@ class PlacesCompanion extends UpdateCompanion<PlaceRow> {
     Expression<String>? address,
     Expression<String>? admins,
     Expression<String>? tags,
+    Expression<String>? osmType,
+    Expression<int>? osmId,
     Expression<DateTime>? updatedAt,
     Expression<DateTime>? accessedAt,
     Expression<int>? rowid,
@@ -825,6 +910,8 @@ class PlacesCompanion extends UpdateCompanion<PlaceRow> {
       if (address != null) 'address': address,
       if (admins != null) 'admins': admins,
       if (tags != null) 'tags': tags,
+      if (osmType != null) 'osm_type': osmType,
+      if (osmId != null) 'osm_id': osmId,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (accessedAt != null) 'accessed_at': accessedAt,
       if (rowid != null) 'rowid': rowid,
@@ -847,6 +934,8 @@ class PlacesCompanion extends UpdateCompanion<PlaceRow> {
     Value<String?>? address,
     Value<String?>? admins,
     Value<String>? tags,
+    Value<String?>? osmType,
+    Value<int?>? osmId,
     Value<DateTime>? updatedAt,
     Value<DateTime>? accessedAt,
     Value<int>? rowid,
@@ -867,6 +956,8 @@ class PlacesCompanion extends UpdateCompanion<PlaceRow> {
       address: address ?? this.address,
       admins: admins ?? this.admins,
       tags: tags ?? this.tags,
+      osmType: osmType ?? this.osmType,
+      osmId: osmId ?? this.osmId,
       updatedAt: updatedAt ?? this.updatedAt,
       accessedAt: accessedAt ?? this.accessedAt,
       rowid: rowid ?? this.rowid,
@@ -921,6 +1012,12 @@ class PlacesCompanion extends UpdateCompanion<PlaceRow> {
     if (tags.present) {
       map['tags'] = Variable<String>(tags.value);
     }
+    if (osmType.present) {
+      map['osm_type'] = Variable<String>(osmType.value);
+    }
+    if (osmId.present) {
+      map['osm_id'] = Variable<int>(osmId.value);
+    }
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
@@ -951,6 +1048,8 @@ class PlacesCompanion extends UpdateCompanion<PlaceRow> {
           ..write('address: $address, ')
           ..write('admins: $admins, ')
           ..write('tags: $tags, ')
+          ..write('osmType: $osmType, ')
+          ..write('osmId: $osmId, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('accessedAt: $accessedAt, ')
           ..write('rowid: $rowid')
@@ -2852,6 +2951,8 @@ typedef $$PlacesTableCreateCompanionBuilder = PlacesCompanion Function({
   Value<String?> address,
   Value<String?> admins,
   required String tags,
+  Value<String?> osmType,
+  Value<int?> osmId,
   required DateTime updatedAt,
   required DateTime accessedAt,
   Value<int> rowid,
@@ -2872,6 +2973,8 @@ typedef $$PlacesTableUpdateCompanionBuilder = PlacesCompanion Function({
   Value<String?> address,
   Value<String?> admins,
   Value<String> tags,
+  Value<String?> osmType,
+  Value<int?> osmId,
   Value<DateTime> updatedAt,
   Value<DateTime> accessedAt,
   Value<int> rowid,
@@ -3000,6 +3103,16 @@ class $$PlacesTableFilterComposer
 
   ColumnFilters<String> get tags => $composableBuilder(
     column: $table.tags,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get osmType => $composableBuilder(
+    column: $table.osmType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get osmId => $composableBuilder(
+    column: $table.osmId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3148,6 +3261,16 @@ class $$PlacesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get osmType => $composableBuilder(
+    column: $table.osmType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get osmId => $composableBuilder(
+    column: $table.osmId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
     column: $table.updatedAt,
     builder: (column) => ColumnOrderings(column),
@@ -3214,6 +3337,12 @@ class $$PlacesTableAnnotationComposer
 
   GeneratedColumn<String> get tags =>
       $composableBuilder(column: $table.tags, builder: (column) => column);
+
+  GeneratedColumn<String> get osmType =>
+      $composableBuilder(column: $table.osmType, builder: (column) => column);
+
+  GeneratedColumn<int> get osmId =>
+      $composableBuilder(column: $table.osmId, builder: (column) => column);
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
@@ -3320,6 +3449,8 @@ class $$PlacesTableTableManager
                 Value<String?> address = const Value.absent(),
                 Value<String?> admins = const Value.absent(),
                 Value<String> tags = const Value.absent(),
+                Value<String?> osmType = const Value.absent(),
+                Value<int?> osmId = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<DateTime> accessedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -3339,6 +3470,8 @@ class $$PlacesTableTableManager
                 address: address,
                 admins: admins,
                 tags: tags,
+                osmType: osmType,
+                osmId: osmId,
                 updatedAt: updatedAt,
                 accessedAt: accessedAt,
                 rowid: rowid,
@@ -3360,6 +3493,8 @@ class $$PlacesTableTableManager
                 Value<String?> address = const Value.absent(),
                 Value<String?> admins = const Value.absent(),
                 required String tags,
+                Value<String?> osmType = const Value.absent(),
+                Value<int?> osmId = const Value.absent(),
                 required DateTime updatedAt,
                 required DateTime accessedAt,
                 Value<int> rowid = const Value.absent(),
@@ -3379,6 +3514,8 @@ class $$PlacesTableTableManager
                 address: address,
                 admins: admins,
                 tags: tags,
+                osmType: osmType,
+                osmId: osmId,
                 updatedAt: updatedAt,
                 accessedAt: accessedAt,
                 rowid: rowid,

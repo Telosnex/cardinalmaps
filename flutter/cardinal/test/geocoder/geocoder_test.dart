@@ -97,6 +97,18 @@ void main() {
     expect(place.address?.street, 'Broad Street');
     expect(place.admins?.first.name, 'Seattle');
     expect(place.tags, {'tourism': 'attraction', 'height': '184'});
+    expect(place.osm, const OsmElement(OsmType.way, 12903132));
+  });
+
+  test('a result without its OSM element has none', () {
+    final result = spaceNeedle()
+      ..['osm'] = <String, Object?>{
+        'type': null,
+        'id': null,
+        'version': null,
+        'tags': <String, Object?>{},
+      };
+    expect(placeFromResult(result).osm, isNull);
   });
 
   test('a point geometry is no shape', () {

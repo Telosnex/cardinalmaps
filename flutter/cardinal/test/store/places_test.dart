@@ -54,6 +54,7 @@ const searched = Place(
     ),
   ],
   tags: {'tourism': 'attraction', 'height': '184', 'wikidata': 'Q8475'},
+  osm: OsmElement(OsmType.way, 12903132),
 );
 
 const seattle = Place(
@@ -106,6 +107,7 @@ void main() {
       expect(merged.address, searched.address);
       expect(merged.admins, searched.admins);
       expect(merged.tags, {...searched.tags, 'fee': 'yes'});
+      expect(merged.osm, searched.osm);
     });
 
     test('places without versions merge too', () {
