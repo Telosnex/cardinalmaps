@@ -168,6 +168,43 @@ void main() {
       expect(placeSubtitle(place), 'King, Washington, United States');
     });
 
+    test('an unnamed POI: its kind, then all its address', () {
+      const place = Place(
+        id: 'poi:3',
+        kind: 'poi',
+        countryCode: 'US',
+        center: LngLat(-122.32, 47.61),
+        address: Address(housenumber: '1520', street: 'Bellevue Avenue'),
+        admins: _seattle,
+        tags: {'amenity': 'toilets', 'access': 'customers'},
+      );
+      expect(placeTitle(place), 'Public toilets');
+      expect(placeSubtitle(place), '1520 Bellevue Avenue, Seattle, WA');
+    });
+
+    test('an unnamed POI without a kind or address: its ID', () {
+      const place = Place(
+        id: 'poi:4',
+        kind: 'poi',
+        center: LngLat(0, 0),
+        tags: {'building': 'yes'},
+      );
+      expect(placeTitle(place), 'poi:4');
+    });
+
+    test('an address keeps its street address as its title, whatever its '
+        'tags', () {
+      const place = Place(
+        id: 'osm:node/5',
+        kind: 'address',
+        countryCode: 'US',
+        center: LngLat(-122.32, 47.61),
+        address: Address(housenumber: '1520', street: 'Bellevue Avenue'),
+        tags: {'amenity': 'toilets'},
+      );
+      expect(placeTitle(place), '1520 Bellevue Avenue');
+    });
+
     test('nothing known: no subtitle', () {
       const place = Place(
         id: 'poi:2',

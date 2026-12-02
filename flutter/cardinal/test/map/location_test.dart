@@ -67,9 +67,10 @@ void main() {
         final ids = [
           for (final layer in style['layers']! as List) (layer as Map)['id'],
         ];
-        expect(ids.sublist(ids.length - 3), [
+        expect(ids.sublist(ids.length - 4), [
           'location-accuracy',
           'location-dot',
+          'selection-pin-trim',
           'selection-pin',
         ], reason: '$s');
         expect((style['sources']! as Map).containsKey(locationSource), isTrue);

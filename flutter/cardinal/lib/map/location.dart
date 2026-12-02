@@ -20,6 +20,7 @@ import '../ui/startup_offers.dart';
 import '../ui/symbols.dart';
 import 'map.dart';
 import 'map_control.dart';
+import 'selection.dart';
 
 /// The style's GeoJSON source for where you are.
 const locationSource = 'location';
@@ -35,7 +36,9 @@ void addLocationLayers(Map<String, Object?> style) {
     'data': _empty,
   };
   final layers = style['layers'] as List<Object?>;
-  final pin = layers.indexWhere((l) => (l as Map)['id'] == 'selection-pin');
+  final pin = layers.indexWhere(
+    (l) => (l as Map)['id'] == selectionPinLayers.first,
+  );
   layers.insertAll(pin < 0 ? layers.length : pin, [
     {
       'id': 'location-accuracy',

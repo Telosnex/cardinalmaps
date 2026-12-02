@@ -18,17 +18,58 @@ class _ZoomedMap extends FakeMap {
 const _place = Place(id: 'poi:1', kind: 'poi', center: LngLat(-122.3, 47.6));
 
 void main() {
-  test('the pin says whether it is for dark mode', () {
-    Object? dark(bool value) {
+  test("the pin is in its kind's color, for the app's theme", () {
+    Map<Object?, Object?> pin(Place place, {required bool dark}) {
       final map = FakeMap();
-      showSelection(map, _place, dark: value);
+      showSelection(map, place, dark: dark);
       final data = map.geoJson[selectionSource]! as Map<String, Object?>;
       final pin = (data['features']! as List).cast<Map<String, Object?>>().last;
-      return (pin['properties']! as Map)['dark'];
+      return pin['properties']! as Map;
     }
 
-    expect(dark(true), isTrue);
-    expect(dark(false), isFalse);
+    const cafe = Place(
+      id: 'poi:2',
+      kind: 'poi',
+      center: LngLat(-122.3, 47.6),
+      tags: {'amenity': 'cafe'},
+    );
+    expect(pin(cafe, dark: false), {
+      'role': 'pin',
+      'color': '#c2461b',
+      'trim': '#ffffff',
+    });
+    expect(pin(cafe, dark: true), {
+      'role': 'pin',
+      'color': '#f4a27e',
+      'trim': '#202124',
+    });
+    // No kind: the fallback.
+    expect(pin(_place, dark: false)['color'], '#5f6368');
+  });
+
+  test('the pin is drawn trim first, then its body, on top of everything', () {
+    final style = <String, Object?>{
+      'sources': <String, Object?>{},
+      'layers': <Object?>[
+        {'id': 'labels', 'type': 'symbol'},
+      ],
+    };
+    addSelectionLayers(style);
+    final layers = (style['layers']! as List).cast<Map<String, Object?>>();
+    expect(layers.map((l) => l['id']), [
+      'selection-fill',
+      'selection-outline',
+      'labels',
+      ...selectionPinLayers,
+    ]);
+    expect(
+      [for (final l in layers.skip(3)) (l['layout']! as Map)['icon-image']],
+      ['selection_pin_trim', 'selection_pin_body'],
+    );
+    expect((layers.last['paint']! as Map)['icon-color'], [
+      'to-color',
+      ['get', 'color'],
+    ]);
   });
 
   test('an area big enough to see shows its boundary and no pin; other places keep their pin', () {
