@@ -341,7 +341,8 @@ class _GoPageState extends State<GoPage> {
         parts.add('${_did(mode)} ${formatDuration(duration.toDouble())}');
       }
       final choice = chain.rides[go.ride!];
-      if (choice.departureTime case final leaves?) {
+      // When the rider boarded, as go mode saw it; else when the departure left.
+      if (go.boardedAt(go.ride!) ?? choice.departureTime case final leaves?) {
         parts.add('boarded ${at(leaves)}');
       }
       final leg =

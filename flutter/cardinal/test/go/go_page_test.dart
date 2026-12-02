@@ -190,8 +190,8 @@ void main() {
       for (final n in screen.controller.notices.toList()) {
         screen.controller.dismiss(n);
       }
-      // A2 is due at 11:40; the approach alert at 12.
-      await screen.until(tester, at(12, 1));
+      // A2 is due at 11:40; the approach alert at 12, within two checks.
+      await screen.until(tester, at(12).add(alertWithin));
       await tester.pumpAndSettle();
       expect(inHero('Next stop'), findsOneWidget);
       expect(inHero('Passed A2'), findsOneWidget);

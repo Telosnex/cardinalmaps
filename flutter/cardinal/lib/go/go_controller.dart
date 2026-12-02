@@ -51,9 +51,10 @@ const arrivedTimeout = Duration(minutes: 5);
 /// from boarding, that gets one: a rider who just boarded a shorter one is watching.
 const approachLead = Duration(minutes: 3);
 
-/// How far the ride's estimated arrival moves before the approach alert is timed
-/// again from it.
-const approachRetime = Duration(seconds: 30);
+/// How long the approach alert's reason must hold, over two of go mode's estimates at
+/// least this far apart, before it comes: a moment's dip in the estimate, as when the
+/// ride's progress starts over, doesn't bring it.
+const approachConfirm = Duration(seconds: 5);
 
 /// How far either side of the boarding time another departure from the boarding stop
 /// may have left to be the vehicle the rider is on.
@@ -646,8 +647,16 @@ class GoController extends ChangeNotifier implements GoQuestions {
   /// rider standing still.
   Timer? _estimator;
 
-  /// The arrival the approach alert was timed from ([_armApproach]).
-  DateTime? _approachFrom;
+  /// When the approach alert's reason was first seen holding, until it comes or
+  /// stops holding ([_checkApproach]).
+  DateTime? _approachSince;
+
+  /// When the rider boarded each ride of the journey followed, by its index.
+  final _boardedAt = <int, DateTime>{};
+
+  /// When the rider boarded [ride], by its index, if go mode saw it: as boarding was
+  /// noticed or said, not as the departure was listed.
+  DateTime? boardedAt(int ride) => _boardedAt[ride];
 
   /// [lastFix] if go mode's rules can read it now: [usable] by the controller's
   /// clock. Null otherwise, as underground once fixes have stopped.
@@ -736,7 +745,6 @@ class GoController extends ChangeNotifier implements GoQuestions {
 
   /// The rides that have had their approach alert, by index.
   final _approached = <int>{};
-  Timer? _approach;
   Timer? _arrived;
 
   /// When the card asking about the line should be looked at again, by the
@@ -777,9 +785,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _follow(chain.untimed, boarded: boarded, boardedAt: boardedAt);
     _refresher = Timer.periodic(refreshEvery, (_) => _refresh());
     _estimator = Timer.periodic(estimateEvery, (_) {
-      final before = _chain;
-      _reestimate();
-      if (!identical(before, _chain)) super.notifyListeners();
+      if (_reestimate()) notifyListeners();
     });
     notifyListeners();
   }
@@ -1089,20 +1095,15 @@ class GoController extends ChangeNotifier implements GoQuestions {
   DateTime? _arrival(int ride) =>
       _chain!.estimating(_estimate()).rides[ride].arrival;
 
-  /// The chain judged from go mode's estimates as they are now ([_estimate]); after
-  /// that, the approach alert timed again if the ride's arrival moved.
-  void _reestimate() {
+  /// The chain judged from go mode's estimates as they are now ([_estimate]), then the
+  /// approach alert checked against them ([_checkApproach]). Whether either changed
+  /// anything.
+  bool _reestimate() {
     final chain = _chain;
-    if (chain == null || _state == GoState.idle) return;
+    if (chain == null || _state == GoState.idle) return false;
     _chain = chain.estimating(_estimate());
-    final ride = _ride;
-    final from = _approachFrom;
-    if (_state == GoState.riding && ride != null && from != null) {
-      final arrival = _chain!.rides[ride].arrival;
-      if (arrival != null && arrival.difference(from).abs() >= approachRetime) {
-        _armApproach();
-      }
-    }
+    final alerted = _checkApproach();
+    return alerted || !identical(chain, _chain);
   }
 
   /// Go mode's estimates of the trip now: see [TripEstimates]. Each is of a ride the
@@ -1181,8 +1182,13 @@ class GoController extends ChangeNotifier implements GoQuestions {
   /// When [ride], being ridden, reaches its alighting stop, from where the rider, or
   /// else their vehicle, is along it ([_alongRidden]) and its timetable: the ride bar
   /// puts them that share of the ride's scheduled time along ([rideTimelineOf]), and
-  /// they're as late as the clock is past that, early counting as on time, since a
-  /// vehicle ahead of its timetable waits for it. Null where neither is known.
+  /// the timetable's time from there to the alighting stop is left. Null where
+  /// neither is known.
+  ///
+  /// Only the timetable's time between places counts, never its clock times, so the
+  /// estimate holds whichever run of the line go mode takes the rider to be on. Running
+  /// early, it's early too: a vehicle that waits at a timepoint makes it a little too
+  /// soon, the safe side for getting off.
   ({DateTime at, TimeSource source})? _measuredArrival(int ride, DateTime now) {
     final leg = _legRidden(ride);
     if (leg == null) return null;
@@ -1196,11 +1202,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
         .add(shift);
     final span = reaches.difference(leaves);
     final here = leaves.add(span * timeline.you);
-    final late = now.difference(here);
-    return (
-      at: late.isNegative ? reaches : reaches.add(late),
-      source: TimeSource.measured,
-    );
+    return (at: now.add(reaches.difference(here)), source: TimeSource.measured);
   }
 
   /// Whether [ride]'s own vehicle is reported, within [vehicleFresh] of [now], before
@@ -1791,8 +1793,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
   }) {
     _journeys++;
     _chain = chain;
-    // Its rides are another journey's: what was got off of is behind.
+    // Its rides are another journey's: what was boarded and got off of is behind.
     _gotOffAt.clear();
+    _boardedAt.clear();
     // Live data looked up for the journey before is of other rides.
     _refreshes++;
     _lists.forget();
@@ -1821,7 +1824,6 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _chain = chain;
     _followLegs();
     if (_state == GoState.riding) {
-      _armApproach();
       _passedFirstStop();
       _followOnward();
     }
@@ -1962,7 +1964,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     final arrival = _arrival(ride);
     _approachDue =
         arrival != null && arrival.difference(_clock()) >= approachLead;
-    _armApproach();
+    _boardedAt[ride] = boardedAt;
     _followOnward();
     if (lines) _offerCorrection(ride, boardedAt, card: noticed);
   }
@@ -2143,9 +2145,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _carriedPast = false;
     _atStopAt = null;
     _approachDue = false;
-    _approach?.cancel();
-    _approach = null;
-    _approachFrom = null;
+    _approachSince = null;
     _boardedLines = [];
     _correctionOffered = false;
     _correctionWanted = false;
@@ -2160,37 +2160,57 @@ class GoController extends ChangeNotifier implements GoQuestions {
   TransitLeg? _standIn(RideChoice choice) =>
       choice.made && choice.departure?.route == null ? choice.ride : null;
 
-  /// Times the approach alert for the ride being ridden, from its arrival as the
-  /// departure taken has it now.
-  void _armApproach() {
-    _approach?.cancel();
-    _approach = null;
-    _approachFrom = null;
+  /// Posts the approach alert for the ride being ridden, once, when its reason has held
+  /// on two estimates [approachConfirm] apart: the ride's estimated arrival is
+  /// [approachLead] or less away, or the rider is past the stop before the alighting
+  /// stop, by where they or their vehicle are along the line ([rideTimeline]), whatever
+  /// the time says. Never on
+  /// a ride that had less than [approachLead] left at boarding ([_approachDue]).
+  /// Whether it posted it.
+  ///
+  /// | Reason | Seen | Then |
+  /// |---|---|---|
+  /// | holds | first | noted, [_approachSince] |
+  /// | holds | [approachConfirm] or more after it was noted | the alert, once for the ride |
+  /// | doesn't hold | any | the note dropped |
+  bool _checkApproach() {
     final ride = _ride;
     if (_state != GoState.riding ||
         ride == null ||
         !_approachDue ||
         _approached.contains(ride)) {
-      return;
+      _approachSince = null;
+      return false;
     }
+    final now = _clock();
     final choice = _chain!.rides[ride];
-    final arrival = _arrival(ride);
-    _approachFrom = arrival;
-    if (arrival == null) return;
-    final trip = _trip;
-    final wait = arrival.subtract(approachLead).difference(_clock());
-    void alert() {
-      if (trip != _trip || _state != GoState.riding || _ride != ride) return;
-      if (!_approached.add(ride)) return;
-      _notices.add(ApproachAlert(ride, stop: choice.ride.alighting.stop));
-      notifyListeners();
+    final arrival = choice.arrival;
+    // Past the stop before by where the rider or vehicle is, not by the timetable,
+    // which is the time reason again.
+    final timeline = choice.arrivalSource == TimeSource.measured
+        ? rideTimeline
+        : null;
+    final nextIsLast =
+        timeline != null &&
+        timeline.passed > 0 &&
+        timeline.ticks.length - timeline.passed == 1;
+    final near =
+        nextIsLast ||
+        (arrival != null && arrival.difference(now) <= approachLead);
+    if (!near) {
+      _approachSince = null;
+      return false;
     }
-
-    if (wait <= Duration.zero) {
-      alert();
-    } else {
-      _approach = Timer(wait, alert);
+    final since = _approachSince;
+    if (since == null) {
+      _approachSince = now;
+      return false;
     }
+    if (now.difference(since) < approachConfirm) return false;
+    _approachSince = null;
+    _approached.add(ride);
+    _notices.add(ApproachAlert(ride, stop: choice.ride.alighting.stop));
+    return true;
   }
 
   BoardedLine _assumed(RideChoice choice) => assumedLine(choice);
@@ -2502,7 +2522,8 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _estimator?.cancel();
     _estimator = null;
     _gotOffAt.clear();
-    _approachFrom = null;
+    _boardedAt.clear();
+    _approachSince = null;
     _refreshes++;
     _legs.follow(_refreshes, null, _access!);
     _lists.forget();

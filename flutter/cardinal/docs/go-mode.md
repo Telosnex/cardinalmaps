@@ -269,6 +269,14 @@ One alert per ride, about 3 minutes before the alighting stop: "Get off at Pine 
 3 min". There is no second alert. With tightly packed stops, the rider is already
 getting ready by then.
 
+It comes on whichever is first: the ride's estimated arrival is 3 minutes or less away,
+or the rider is past the stop before the alighting stop by where they or their vehicle
+are along the line, whatever the time says. The stop count catches a ride the timetable
+gets wrong, as when go mode takes the rider to be on another run of the line. Either
+reason must hold on two of go mode's estimates at least 5 s apart, so a moment's dip
+doesn't bring it; checked on every fix and every 5 s, it comes within about 10 s of
+being due. Rides with less than 3 minutes left at boarding get none.
+
 - Android: a high-priority notification on its own channel.
 - iOS: a Live Activity update with an alert, which expands the Dynamic Island and plays
   a sound. Without an activity showing (Live Activities turned off or unavailable, or

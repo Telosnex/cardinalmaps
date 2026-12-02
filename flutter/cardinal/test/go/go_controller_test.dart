@@ -1379,7 +1379,7 @@ void main() {
       fakeAsync((async, h) {
         h.rideFromA();
         h.dismissAll();
-        h.until(at(12));
+        h.until(at(12).add(alertWithin));
         expect(h.controller.notices.single, isA<ApproachAlert>());
         h.controller.gotOff();
         expect(h.controller.notices, isEmpty);
@@ -1755,7 +1755,8 @@ void main() {
         h.controller.dismiss(h.controller.notices.single);
         h.until(at(12).subtract(const Duration(seconds: 1)));
         expect(h.controller.notices, isEmpty);
-        async.elapse(const Duration(seconds: 1));
+        // Within two checks of the estimates of when it's due.
+        async.elapse(alertWithin);
         final alert = h.controller.notices.single as ApproachAlert;
         expect(alert.ride, 0);
         expect(alert.stop.name, 'B');
@@ -1776,7 +1777,8 @@ void main() {
         h.answerLegs(goTrip(firstRideDelay: 120).journey.rides.first);
         h.until(at(13, 59));
         expect(h.controller.notices, isEmpty);
-        async.elapse(const Duration(seconds: 1));
+        // Within two checks of the estimates of when it's due.
+        async.elapse(alertWithin);
         expect(h.controller.notices.single, isA<ApproachAlert>());
       });
     });
@@ -1792,7 +1794,8 @@ void main() {
         h.dismissAll();
         h.until(at(20).subtract(const Duration(seconds: 1)));
         expect(h.controller.notices.whereType<ApproachAlert>(), isEmpty);
-        async.elapse(const Duration(seconds: 1));
+        // Within two checks of the estimates of when it's due.
+        async.elapse(alertWithin);
         expect(h.controller.notices.single, isA<ApproachAlert>());
         expect(h.controller.chain!.rides[0].arrival, at(23));
       });
@@ -1805,9 +1808,48 @@ void main() {
         expect(h.state, GoState.riding);
         h.until(at(12).subtract(const Duration(seconds: 1)));
         expect(h.controller.notices, isEmpty);
-        async.elapse(const Duration(seconds: 1));
+        // Within two checks of the estimates of when it's due.
+        async.elapse(alertWithin);
         expect(h.controller.notices.single, isA<ApproachAlert>());
         h.until(at(14));
+        expect(h.controller.notices.whereType<ApproachAlert>(), hasLength(1));
+      });
+    });
+
+    test('a reason that holds only for a moment brings none', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.dismissAll();
+        // Long without a fix, one past A2 starts the ride's progress there: the next
+        // stop is B.
+        h.until(at(9));
+        h.send((stopA2.$1 + 0.0005, stopA2.$2), speed: 9);
+        expect(h.controller.stopsLeft, 1);
+        // Two seconds on, two fixes that agree put the rider back at A1, where they
+        // are.
+        h.second();
+        h.send(stopA1, speed: 9);
+        h.second();
+        h.send((stopA1.$1 + 0.0001, stopA1.$2), speed: 9);
+        expect(h.controller.stopsLeft, 2);
+        h.until(at(9, 30));
+        expect(h.controller.notices, isEmpty);
+      });
+    });
+
+    test('past the stop before the alighting stop, by where the rider is: the '
+        'alert, however far the time says the stop is', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.dismissAll();
+        // At 9, already past A2 on the way to B, as on a run ahead of the one go
+        // mode takes the rider to be on.
+        h.until(at(9));
+        h.send((stopA2.$1 + 0.0005, stopA2.$2), speed: 9);
+        h.second();
+        h.send((stopA2.$1 + 0.0006, stopA2.$2), speed: 9);
+        expect(h.controller.stopsLeft, 1);
+        async.elapse(alertWithin);
         expect(h.controller.notices.whereType<ApproachAlert>(), hasLength(1));
       });
     });
@@ -1872,18 +1914,17 @@ void main() {
       });
     });
 
-    test(
-      'riding ahead of the timetable: on time, as a vehicle waits for it',
-      () {
-        fakeAsync((async, h) {
-          h.rideFromA();
-          h.until(at(7));
-          h.send(stopA1);
-          expect(h.chain.rides[0].arrival, at(15));
-          expect(h.chain.rides[0].arrivalSource, TimeSource.measured);
-        });
-      },
-    );
+    test('riding ahead of the timetable: early too, by the time the timetable '
+        'has left from there, whichever run it is', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.until(at(7));
+        h.send(stopA1);
+        // At A1 at 7, 6:40 from B as timetabled.
+        expect(h.chain.rides[0].arrival, at(13, 40));
+        expect(h.chain.rides[0].arrivalSource, TimeSource.measured);
+      });
+    });
 
     test('standing still with no fixes: later as time passes', () {
       fakeAsync((async, h) {

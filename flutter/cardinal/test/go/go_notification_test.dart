@@ -446,7 +446,7 @@ void main() {
       fakeAsync((async, h) {
         h.rideFromA();
         h.dismissAll();
-        h.until(at(12));
+        h.until(at(12).add(alertWithin));
         final alert = h.notifier.alerted.single;
         expect(alert.key, 'approach:0');
         expect(alert.title, 'Get off at B in 3 min');
@@ -467,7 +467,7 @@ void main() {
         h.foreground = true;
         h.rideFromA();
         h.dismissAll();
-        h.until(at(12));
+        h.until(at(12).add(alertWithin));
         final alert = h.notifier.alerted.single;
         expect(alert.key, 'approach:0');
         expect(alert.quiet, isTrue);
@@ -484,7 +484,7 @@ void main() {
       fakeAsync((async, h) {
         h.rideFromA();
         h.dismissAll();
-        h.until(at(12));
+        h.until(at(12).add(alertWithin));
         expect(h.notifier.alerted.single.quiet, isFalse);
       });
     });

@@ -239,7 +239,7 @@ void main() {
     fakeAsync((async, h) {
       h.rideFromA();
       h.dismissAll();
-      h.until(at(12));
+      h.until(at(12).add(alertWithin));
       final alerts = [
         for (final c in h.activity.calls)
           if (c.method == 'alert') c,
@@ -263,7 +263,7 @@ void main() {
       h.activity.starts = false;
       h.rideFromA();
       h.dismissAll();
-      h.until(at(12));
+      h.until(at(12).add(alertWithin));
       expect(h.activity.running, isFalse);
       final alert = h.activity.calls.singleWhere((c) => c.method == 'alert');
       final worded = goAlertsOf(
@@ -301,7 +301,7 @@ void main() {
       h.foreground = true;
       h.rideFromA();
       h.dismissAll();
-      h.until(at(12));
+      h.until(at(12).add(alertWithin));
       final alert = h.activity.calls.lastWhere((c) => c.method == 'alert');
       expect((alert.extra! as (String, String, String, bool)).$4, isTrue);
       expect([
