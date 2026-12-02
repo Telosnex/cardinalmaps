@@ -143,8 +143,11 @@ typedef LineProgress = ({double along, double off, double length});
 /// Where the point at [lat], [lng] is along [line]: at the nearest point on it, how
 /// far that is from the line's start, and how far the point is from it, in meters.
 /// Only from the [from] meters along on, if that's given: the line before it isn't
-/// there, for how far off it the point is either. Null for a line of fewer than two
-/// points.
+/// there, for how far off it the point is either; nor past [to] meters along, if that's
+/// given. Of places on the line within [tie] meters as near the point, the one nearest
+/// [expected] meters along, if that's given: which pass of a line that comes back on
+/// itself the point is on, when the two are as near it. Null for a line of fewer than
+/// two points.
 ///
 /// With [extend], the line carries on straight past its end, as its last segment
 /// heads, so a point past the end is that far along beyond [LineProgress.length], and
@@ -157,6 +160,9 @@ LineProgress? progressAlong(
   double lat,
   double lng, {
   double from = 0,
+  double to = double.infinity,
+  double? expected,
+  double tie = 0,
   bool extend = false,
 }) {
   if (line.length < 2) return null;
@@ -166,6 +172,7 @@ LineProgress? progressAlong(
     final a = line[i], b = line[i + 1];
     final length = metersBetween(a.lat, a.lng, b.lat, b.lng);
     final end = start + length;
+    if (start > to) break;
     if (end >= from) {
       // Meters east and north of a.
       final cos = math.cos(a.lat * math.pi / 180);
@@ -184,11 +191,20 @@ LineProgress? progressAlong(
       if (from > start && length > 0) {
         t = math.max(t, (from - start) / length);
       }
+      if (to < end && length > 0) {
+        t = math.min(t, math.max(0.0, (to - start) / length));
+      }
       final along = math.max(start + t * length, from);
       final off = math.sqrt(
         math.pow(px - t * bx, 2) + math.pow(py - t * by, 2),
       );
-      if (best == null || off < best.off) best = (along: along, off: off);
+      if (best == null ||
+          off < best.off - tie ||
+          (expected != null &&
+              off <= best.off + tie &&
+              (along - expected).abs() < (best.along - expected).abs())) {
+        best = (along: along, off: off);
+      }
     }
     start = end;
   }

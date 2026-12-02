@@ -975,8 +975,9 @@ void main() {
         h.until(at(5, 40));
         h.send((47.6040, -122.330), speed: 8);
         expect(h.controller.notices, [card]);
-        // 22 m before A1: as stops left counts it, passed.
-        h.second();
+        // 22 m before A1: as stops left counts it, passed. 200 m on at 8 m/s, as
+        // far as a bus goes in the time.
+        async.elapse(const Duration(seconds: 25));
         h.send((47.6058, -122.330), speed: 8);
         expect(h.controller.notices, isEmpty);
         // Still there to change the line from the screen.
@@ -1834,11 +1835,33 @@ void main() {
         // At A1.
         expect(h.controller.stopsLeft, 2);
         expect(h.controller.bubble, const GoStops(2));
-        h.second();
+        // 690 m on at 9 m/s, as far as a bus goes in the time.
+        async.elapse(const Duration(seconds: 77));
         h.send((47.6120, -122.330), speed: 9);
         expect(h.controller.stopsLeft, 1);
       });
     });
+
+    test(
+      'a stray fix far down the line changes nothing; two that agree move it '
+      'there',
+      () {
+        fakeAsync((async, h) {
+          h.rideFromA();
+          h.until(at(8));
+          h.send((47.6058, -122.330), speed: 0);
+          expect(h.controller.stopsLeft, 2);
+          // 690 m on a second later: faster than a bus goes.
+          h.second();
+          h.send((47.6120, -122.330), speed: 9);
+          expect(h.controller.stopsLeft, 2);
+          // A second fix there, as far on as a bus goes in the second: it was right.
+          h.second();
+          h.send((47.6121, -122.330), speed: 9);
+          expect(h.controller.stopsLeft, 1);
+        });
+      },
+    );
 
     test("without fresh fixes, from the vehicle's real-time position", () {
       fakeAsync((async, h) {

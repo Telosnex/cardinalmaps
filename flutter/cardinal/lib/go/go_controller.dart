@@ -14,6 +14,7 @@ import '../store/store.dart' show LngLat;
 import '../transit/countdown.dart';
 import 'go_answers.dart';
 import 'go_signals.dart';
+import 'ride_progress.dart';
 
 /// Where a trip stands, as [GoController] follows it.
 enum GoState {
@@ -629,6 +630,11 @@ class GoController extends ChangeNotifier implements GoQuestions {
   NavLocation? get lastFix => _lastFix;
   NavLocation? _lastFix;
 
+  /// How far along the ride being ridden the rider is, from their fixes
+  /// ([RideProgress]), and the ride and line it's for ([_progressKey]).
+  RideProgress? _progress;
+  Object? _progressKey;
+
   /// [lastFix] if go mode's rules can read it now: [usable] by the controller's
   /// clock. Null otherwise, as underground once fixes have stopped.
   NavLocation? get usableFix {
@@ -935,8 +941,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
   }
 
   /// Stops left on [ride] while riding, the alighting stop included: from the rider's
-  /// progress along the ride's line, and without a [usable] fix, from the vehicle's
-  /// real-time position, then from the timetable. Null when not riding, or when the
+  /// progress along the ride's line as their fixes have it ([RideProgress]), and
+  /// without a fresh one, from the vehicle's real-time position, then from the
+  /// timetable. Null when not riding, or when the
   /// stops of the departure taken aren't known.
   int? get stopsLeft {
     final chain = _chain;
@@ -946,10 +953,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
     final leg = _legRidden(ride);
     if (leg == null) return null;
     final now = _clock();
-    final fix = _lastFix;
-    if (fix != null && usable(fix, now)) {
-      final at = progressAlong(leg.shape, fix.lat, fix.lng);
-      final left = at == null ? null : stopsLeftAlong(leg, at.along);
+    final along = _progressOf(ride, leg)?.alongAt(now);
+    if (along != null) {
+      final left = stopsLeftAlong(leg, along);
       if (left != null) return left;
     }
     // The stand-in's vehicle runs another departure.
@@ -976,6 +982,63 @@ class GoController extends ChangeNotifier implements GoQuestions {
   /// own standing in for it ([_standIn]); null when neither is known.
   TransitLeg? _legRidden(int ride) =>
       _legTaken(ride) ?? _standIn(_chain!.rides[ride]);
+
+  /// What [_progress] is for: [ride], and [leg]'s trip and line. The leg looked up
+  /// again, as every refresh does, is the same; another departure's, or a line
+  /// change's, isn't.
+  static Object _progressKeyOf(int ride, TransitLeg leg) {
+    final shape = leg.shape;
+    return (
+      ride,
+      leg.tripId,
+      shape.length,
+      shape.firstOrNull?.lat,
+      shape.firstOrNull?.lng,
+      shape.lastOrNull?.lat,
+      shape.lastOrNull?.lng,
+    );
+  }
+
+  /// [_progress] if it's for [ride] along [leg]; else null.
+  RideProgress? _progressOf(int ride, TransitLeg leg) =>
+      _progressKey == _progressKeyOf(ride, leg) ? _progress : null;
+
+  /// Gives [fix] to the [RideProgress] of the ride being ridden, starting one for a
+  /// new ride or line. What it makes of a fix it doesn't take is logged, for reading a
+  /// trip back.
+  void _trackProgress(NavLocation fix) {
+    final ride = _ride;
+    if (ride == null) return;
+    final leg = _legRidden(ride);
+    if (leg == null || leg.shape.length < 2) return;
+    final key = _progressKeyOf(ride, leg);
+    if (key != _progressKey) {
+      final kind = _chain!.rides[ride].route?.kind;
+      _progress = RideProgress(
+        leg.shape,
+        topSpeed: topSpeedOf(
+          rail:
+              kind == VehicleKind.tram ||
+              kind == VehicleKind.subway ||
+              kind == VehicleKind.rail,
+        ),
+      );
+      _progressKey = key;
+    }
+    final progress = _progress!;
+    final decision = progress.update(
+      fix.lat,
+      fix.lng,
+      accuracy: fix.horizontalAccuracy,
+      at: fixTime(fix),
+    );
+    if (decision != ProgressDecision.accepted) {
+      debugPrint(
+        'go: progress: ${decision.name} ±${fix.horizontalAccuracy.round()} m, '
+        'along ${progress.along?.round()} m',
+      );
+    }
+  }
 
   /// How much later than [_legRidden]'s times [ride]'s departure runs: nothing for
   /// its own leg, and for a stand-in, as much as the departure taken leaves after it.
@@ -1401,6 +1464,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
         case GoState.waiting:
           _whileWaiting(fix);
         case GoState.riding:
+          _trackProgress(fix);
           _whileRiding(fix);
         case GoState.idle || GoState.arrived:
           break;
@@ -1921,6 +1985,8 @@ class GoController extends ChangeNotifier implements GoQuestions {
 
   /// Clears what the fixes have been counting toward, and the ride's timers.
   void _reset() {
+    _progress = null;
+    _progressKey = null;
     _arrivedAt = null;
     _carriedPast = false;
     _atStopAt = null;
