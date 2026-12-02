@@ -1,0 +1,15 @@
+# Copy to wrangler.toml (git ignores it), fill in your hostnames, then
+#   npx wrangler deploy
+name = "hostname-proxy"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# One route per public hostname; each needs a proxied (orange cloud) DNS record
+# in the zone. Its target doesn't matter once the route catches it.
+routes = [
+  { pattern = "geocoder.example.com/*", zone_name = "example.com" },
+  { pattern = "public.example.com/*", zone_name = "example.com" },
+]
+
+[vars]
+ORIGINS = { "geocoder.example.com" = "https://cardinal.your-tailnet.ts.net", "public.example.com" = "https://your-bucket.t3.tigrisfiles.io" }
