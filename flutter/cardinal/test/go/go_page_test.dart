@@ -136,11 +136,17 @@ void main() {
       final screen = GoScreen();
       await screen.open(tester, goTrip(), from: startPoint);
       await screen.waitAtA(tester);
+      // The top eases to waiting's height.
+      await tester.pumpAndSettle();
       expect(inHero('Wait at A'), findsOneWidget);
       expect(inHero('arrives in'), findsOneWidget);
       expect(inHero('1 min'), findsOneWidget);
-      expect(inHero('Your stop'), findsOneWidget);
-      expect(inHero('Not tracked yet'), findsOneWidget);
+      // No labels under the bar while waiting: the top is shorter by their line.
+      expect(inHero('Your stop'), findsNothing);
+      expect(inHero('Not tracked yet'), findsNothing);
+      final metrics = GoHeroMetrics.of(tester.element(hero));
+      expect(tester.getSize(hero).height, metrics.heightFor(GoState.waiting));
+      expect(metrics.heightFor(GoState.waiting), lessThan(metrics.height));
       // The later departures that can be made.
       expect(inHero('or '), findsOneWidget);
       expect(find.text('Walked 3 min · at the stop'), findsOneWidget);
@@ -190,7 +196,10 @@ void main() {
       expect(inHero('Next stop'), findsOneWidget);
       expect(inHero('Passed A2'), findsOneWidget);
       final box = tester.widget<AnimatedContainer>(
-        find.descendant(of: hero, matching: find.byType(AnimatedContainer)),
+        // The inner one: the outer only eases the top's height.
+        find
+            .descendant(of: hero, matching: find.byType(AnimatedContainer))
+            .last,
       );
       expect(
         (box.decoration! as BoxDecoration).color,
@@ -318,6 +327,7 @@ void main() {
         final screen = GoScreen();
         await screen.open(tester, goTrip(firstRideDelay: 60), from: startPoint);
         await screen.waitAtA(tester);
+        await tester.pumpAndSettle();
         final height = tester.getSize(hero).height;
         await screen.until(tester, at(7, 30));
         await screen.send(tester, (stopA.$1, stopA.$2 + 0.0034));
@@ -860,8 +870,10 @@ void main() {
   group('text scales', () {
     for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
       for (final scale in _scales) {
-        testWidgets('nothing cut off, one height in every state, at '
-            '$scale× on ${platform.name}', (tester) async {
+        testWidgets('nothing cut off, one height in every state but '
+            'waiting\'s shorter one, at $scale× on ${platform.name}', (
+          tester,
+        ) async {
           final screen = GoScreen();
           await screen.open(
             tester,
@@ -874,7 +886,14 @@ void main() {
           final heights = <double>{};
           void check(String state) {
             _expectNoTextCutOff(tester, state);
-            heights.add(tester.getSize(hero).height);
+            final height = tester.getSize(hero).height;
+            final metrics = GoHeroMetrics.of(tester.element(hero));
+            expect(
+              height,
+              metrics.heightFor(screen.state),
+              reason: '$state: as tall as its state',
+            );
+            if (screen.state != GoState.waiting) heights.add(height);
           }
 
           check('transferring');
