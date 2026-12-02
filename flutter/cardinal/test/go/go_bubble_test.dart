@@ -466,7 +466,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(screen.state, GoState.riding);
       expect(_inBubble('3 stops'), findsOneWidget);
-      expect(_progress(tester), closeTo(0.5 / 3, 0.01));
+      // At the boarding stop as the vehicle leaves it: the start of the bar.
+      expect(_progress(tester), closeTo(0, 0.01));
       expect(_progress(tester), _track(tester, screen).progress);
       await screen.until(tester, at(12, 1));
       await tester.pumpAndSettle();

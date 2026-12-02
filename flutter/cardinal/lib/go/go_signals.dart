@@ -363,3 +363,135 @@ int? boardedDeparture(
   }
   return best == choice.index ? null : best;
 }
+
+/// Where go mode's ride bar puts [leg]'s stops and the rider ([rideTimelineOf]).
+///
+/// [ticks] are the stops [leg] stops at after boarding, the alighting stop last, each
+/// as how far along the bar it is, from 0 at boarding to 1 at the alighting stop.
+/// [passed] of them are behind the rider, as [stopsLeftAlong] or
+/// [stopsLeftBySchedule] count them, and the rider is [you] of the way along.
+typedef RideTimeline = ({List<double> ticks, int passed, double you});
+
+/// [leg]'s stops on go mode's ride bar, by when the timetable has its vehicle at each,
+/// and the rider among them: see [RideTimeline].
+///
+/// A stop's place is its scheduled arrival's share of the ride's scheduled time. Stops
+/// a timetable gives the same time, as one that lists whole minutes does to stops
+/// close together, are spread out by how far apart they are along the line, between
+/// the times either side of them: the first of them keeps the time, the others share
+/// the stretch to the next time. Without where the stops are, they're spread evenly.
+///
+/// The rider is put in two steps: which stops they're between, then how far between
+/// them. With [along], meters along [leg]'s line, both are by distance: the stops by
+/// [stopsLeftAlong]'s rule, the place between them by how much of the line between the
+/// two the rider has covered. Without it, both are by the clock at [now], as
+/// [stopsLeftBySchedule] has the stops, with [leg]'s times [shift] later. So the rider
+/// is on a stop's tick when they're at it, whatever its time says.
+RideTimeline rideTimelineOf(
+  TransitLeg leg, {
+  double? along,
+  required DateTime now,
+  Duration shift = Duration.zero,
+}) {
+  // The boarding stop, then those stopped at.
+  final served = [
+    0,
+    for (var i = 1; i < leg.stops.length; i++)
+      if (!leg.stops[i].skipped) i,
+  ];
+  final positions = stopsAlong(leg);
+  final meters = positions == null
+      ? null
+      : [for (final i in served) positions[i]];
+  DateTime scheduled(int i) {
+    final visit = leg.stops[i];
+    return i == 0
+        ? visit.scheduledDeparture ?? visit.departure
+        : visit.scheduledArrival ?? visit.arrival;
+  }
+
+  final seconds = _spreadTies([
+    for (final i in served)
+      scheduled(i).difference(scheduled(0)).inMilliseconds / 1000,
+  ], meters);
+  final span = seconds.last - seconds.first;
+  final n = served.length;
+  final x = [
+    for (var k = 0; k < n; k++)
+      span > 0
+          ? ((seconds[k] - seconds.first) / span).clamp(0.0, 1.0)
+          : k / math.max(1, n - 1),
+  ];
+  final ticks = x.skip(1).toList();
+
+  if (n < 2) return (ticks: ticks, passed: 0, you: 1);
+  int passed;
+  double between;
+  if (along != null && meters != null) {
+    passed = 0;
+    for (var k = 1; k < n; k++) {
+      if (meters[k] - atStopRadius <= along) passed = k;
+    }
+    if (passed == n - 1) return (ticks: ticks, passed: passed, you: 1);
+    final from = meters[passed], to = meters[passed + 1];
+    between = to > from ? ((along - from) / (to - from)).clamp(0.0, 1.0) : 0;
+  } else {
+    final times = [
+      for (final i in served)
+        (i == 0 ? leg.stops[i].departure : leg.stops[i].arrival).add(shift),
+    ];
+    passed = 0;
+    for (var k = 1; k < n; k++) {
+      if (!times[k].isAfter(now)) passed = k;
+    }
+    if (passed == n - 1) return (ticks: ticks, passed: passed, you: 1);
+    final from = times[passed], to = times[passed + 1];
+    final total = to.difference(from).inMilliseconds;
+    between = total > 0
+        ? (now.difference(from).inMilliseconds / total).clamp(0.0, 1.0)
+        : 0;
+  }
+  final you = x[passed] + (x[passed + 1] - x[passed]) * between;
+  return (ticks: ticks, passed: passed, you: you);
+}
+
+/// [seconds], each stop's scheduled time from the first's, with each run of stops given
+/// the same time spread out: the first of the run keeps it, and the others share the
+/// stretch to the next stop with a later time by how far along the line they are
+/// ([meters]), or evenly without it. A run at the end, with no later time, shares the
+/// stretch from the stop before it instead, its last keeping the time.
+List<double> _spreadTies(List<double> seconds, List<double>? meters) {
+  final out = [...seconds];
+  final n = out.length;
+  double share(int from, int to, int k) {
+    if (meters == null) return (k - from) / (to - from);
+    final d = meters[to] - meters[from];
+    return d > 0 ? ((meters[k] - meters[from]) / d).clamp(0.0, 1.0) : 0;
+  }
+
+  var j = 0;
+  while (j < n) {
+    var k = j;
+    while (k + 1 < n && seconds[k + 1] == seconds[j]) {
+      k++;
+    }
+    if (k > j) {
+      if (k + 1 < n) {
+        // j keeps its time; j + 1 ..= k share the stretch to k + 1.
+        for (var m = j + 1; m <= k; m++) {
+          out[m] =
+              seconds[j] + (seconds[k + 1] - seconds[j]) * share(j, k + 1, m);
+        }
+      } else if (j > 0) {
+        // At the end: k keeps its time; j ..< k share the stretch from j - 1.
+        for (var m = j; m < k; m++) {
+          out[m] =
+              seconds[j - 1] +
+              (seconds[k] - seconds[j - 1]) * share(j - 1, k, m);
+        }
+      }
+    }
+    j = k + 1;
+  }
+  return out;
+}

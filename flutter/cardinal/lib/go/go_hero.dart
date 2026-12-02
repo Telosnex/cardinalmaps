@@ -1186,9 +1186,20 @@ class GoView {
         final next = passed < served.length ? served[passed] : null;
         final last = passed > 0 ? served[passed - 1] : null;
         final (thenIcon, then) = after(ride);
+        // Without the stops of the departure taken, evenly, the rider at the start.
+        final timeline =
+            controller.rideTimeline ??
+            (
+              ticks: [
+                for (var i = 1; i <= served.length; i++) i / served.length,
+              ],
+              passed: 0,
+              you: 0.0,
+            );
         final track = RideTrack(
-          stops: served.length,
-          passed: passed,
+          ticks: timeline.ticks,
+          passed: timeline.passed,
+          you: timeline.you,
           color: rideColor,
         );
         return GoView._(

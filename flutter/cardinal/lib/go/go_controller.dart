@@ -940,25 +940,43 @@ class GoController extends ChangeNotifier implements GoQuestions {
     await _replan(_assumed(choice), supersede: true);
   }
 
-  /// Stops left on [ride] while riding, the alighting stop included: from the rider's
-  /// progress along the ride's line as their fixes have it ([RideProgress]), and
-  /// without a fresh one, from the vehicle's real-time position, then from the
-  /// timetable. Null when not riding, or when the
-  /// stops of the departure taken aren't known.
+  /// Stops left on [ride] while riding, the alighting stop included, as the ride bar
+  /// has them ([rideTimeline]). Null when not riding, or when the stops of the
+  /// departure taken aren't known.
   int? get stopsLeft {
+    final timeline = rideTimeline;
+    return timeline == null ? null : timeline.ticks.length - timeline.passed;
+  }
+
+  /// The ride being ridden's stops on go mode's ride bar, and the rider among them
+  /// ([rideTimelineOf]): by distance along its line, from the rider's
+  /// progress as their fixes have it ([RideProgress]), and without a fresh one, the
+  /// vehicle's real-time position; else by the timetable. Null when not riding, or
+  /// when the stops of the departure taken aren't known.
+  RideTimeline? get rideTimeline {
     final chain = _chain;
     final ride = _ride;
     if (_state != GoState.riding || chain == null || ride == null) return null;
-    final taken = _legTaken(ride);
     final leg = _legRidden(ride);
     if (leg == null) return null;
     final now = _clock();
+    return rideTimelineOf(
+      leg,
+      along: _alongRidden(ride, leg, now),
+      now: now,
+      shift: _shift(ride),
+    );
+  }
+
+  /// How far along [leg]'s line the rider on [ride] is, in meters: as their fixes have
+  /// it ([RideProgress]), and without a fresh one, as the vehicle's real-time
+  /// position does. Null when neither says, or where [leg]'s stops are isn't known.
+  double? _alongRidden(int ride, TransitLeg leg, DateTime now) {
+    if (stopsAlong(leg) == null) return null;
     final along = _progressOf(ride, leg)?.alongAt(now);
-    if (along != null) {
-      final left = stopsLeftAlong(leg, along);
-      if (left != null) return left;
-    }
+    if (along != null) return along;
     // The stand-in's vehicle runs another departure.
+    final taken = _legTaken(ride);
     final vehicle = taken?.vehicle;
     final point = vehicle?.point;
     final seen = vehicle?.timestamp;
@@ -966,11 +984,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
         seen != null &&
         now.difference(seen) <= vehicleFresh &&
         (vehicle!.tripId == null || vehicle.tripId == taken!.tripId)) {
-      final at = progressAlong(leg.shape, point.lat, point.lng);
-      final left = at == null ? null : stopsLeftAlong(leg, at.along);
-      if (left != null) return left;
+      return progressAlong(leg.shape, point.lat, point.lng)?.along;
     }
-    return stopsLeftBySchedule(leg, now, shift: _shift(ride));
+    return null;
   }
 
   /// The leg of the departure [ride] takes, as [RideChoice.legTaken] has it from the

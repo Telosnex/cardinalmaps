@@ -1,8 +1,7 @@
 /// The bar under go mode's number: how close the next state is.
 library;
 
-import 'dart:math' as math;
-
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../directions/transit_details.dart' show riderColor;
@@ -87,33 +86,35 @@ class WaitTrack extends GoTrack {
   int get hashCode => Object.hash(vehicle, color, icon);
 }
 
-/// On board: the ride's [stops] after boarding, the alighting stop last and ringed,
-/// evenly along the bar, those [passed] faded, and the rider between the last passed
-/// and the next.
+/// On board: the ride's stops after boarding at [ticks] of the way along, by the
+/// timetable, the alighting stop last and ringed, those [passed] faded, and the rider
+/// at [you], placed between the stops they're between ([rideTimelineOf]).
 class RideTrack extends GoTrack {
   const RideTrack({
-    required this.stops,
+    required this.ticks,
     required this.passed,
+    required this.you,
     required this.color,
   });
 
-  final int stops;
+  final List<double> ticks;
   final int passed;
+  final double you;
   final Color color;
 
-  /// Where the rider is: between the last stop passed and the next.
   @override
-  double get progress => ((passed + 0.5) / math.max(1, stops)).clamp(0.0, 1.0);
+  double get progress => you.clamp(0.0, 1.0);
 
   @override
   bool operator ==(Object other) =>
       other is RideTrack &&
-      other.stops == stops &&
+      listEquals(other.ticks, ticks) &&
       other.passed == passed &&
+      other.you == you &&
       other.color == color;
 
   @override
-  int get hashCode => Object.hash(stops, passed, color);
+  int get hashCode => Object.hash(Object.hashAll(ticks), passed, you, color);
 }
 
 /// Go mode's bar: see [GoTrack]'s kinds. [height] tall, as wide as it's given.
@@ -126,21 +127,37 @@ class GoTrackBar extends StatelessWidget {
   final GoTrack track;
   final double height;
 
+  /// How long the rider takes to ease from where the bar had them to where it has
+  /// them now, on board: about as long as fixes come apart, so they glide.
+  static const glide = Duration(milliseconds: 900);
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    Widget paint(GoTrack track) => CustomPaint(
+      painter: _TrackPainter(
+        track,
+        scheme: theme.colorScheme,
+        rider: riderColor(theme.brightness),
+        spare: liveColor(theme),
+      ),
+    );
+    final track = this.track;
     return ExcludeSemantics(
       child: SizedBox(
         height: height,
         width: double.infinity,
-        child: CustomPaint(
-          painter: _TrackPainter(
-            track,
-            scheme: theme.colorScheme,
-            rider: riderColor(theme.brightness),
-            spare: liveColor(theme),
-          ),
-        ),
+        child: switch (track) {
+          RideTrack(:final ticks, :final passed, :final you, :final color) =>
+            TweenAnimationBuilder<double>(
+              tween: Tween(end: you),
+              duration: glide,
+              builder: (context, you, _) => paint(
+                RideTrack(ticks: ticks, passed: passed, you: you, color: color),
+              ),
+            ),
+          _ => paint(track),
+        },
       ),
     );
   }
@@ -193,16 +210,16 @@ class _TrackPainter extends CustomPainter {
         _bar(canvas, v, x1, y, color, 4);
         _ring(canvas, Offset(x1, y), color);
         _chip(canvas, Offset(v, y), color, icon);
-      case RideTrack(:final stops, :final passed, :final color):
-        final n = math.max(1, stops);
+      case RideTrack(:final ticks, :final passed, :final color):
         final you = at(track.progress);
         _bar(canvas, x0, x1, y, color, 4);
         _bar(canvas, x0, you, y, color.withValues(alpha: 0.35), 4);
-        for (var i = 1; i < n; i++) {
+        // The alighting stop, last, is the ring.
+        for (var i = 0; i + 1 < ticks.length; i++) {
           canvas.drawCircle(
-            Offset(at(i / n), y),
+            Offset(at(ticks[i]), y),
             2,
-            Paint()..color = i <= passed ? scheme.surface : Colors.white,
+            Paint()..color = i < passed ? scheme.surface : Colors.white,
           );
         }
         _ring(canvas, Offset(x1, y), color);
