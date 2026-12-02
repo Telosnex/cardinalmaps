@@ -381,32 +381,28 @@ void main() {
       await screen.finish(tester);
     });
 
-    testWidgets(
-      'a departure that left whose later ones could not be looked up: '
-      'only that it left, Re-plan from here still there',
-      (tester) async {
-        final screen = GoScreen();
-        await screen.open(tester, goTrip(), from: startPoint);
-        await screen.waitAtA(tester);
-        await screen.until(tester, at(22, 30));
-        await screen.send(tester, stopA);
-        await tester.pump();
-        pendingStopDepartures(screen.transit).single.answer
-            .completeError(Exception('no timetable'));
-        await tester.pumpAndSettle();
-        expect(find.text('No more departures today'), findsNothing);
-        expect(inHero('left'), findsOneWidget);
-        expect(inHero('Left 9:05 AM'), findsOneWidget);
-        expect(inHero('Next'), findsNothing);
-        expect(screen.controller.bubble, isNull);
-        // No claim in the line under the bar, and planning again stays the rider's.
-        expect(inHero('Re-plan'), findsNothing);
-        screen.planner.answer = goTrip(access: false).journey;
-        await _tap(tester, find.text('Re-plan from here'));
-        expect(screen.planner.fromHereAsked, hasLength(1));
-        await screen.finish(tester);
-      },
-    );
+    testWidgets('a departure that left whose later ones could not be looked up: '
+        'only that it left, and no Re-plan', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      await screen.until(tester, at(22, 30));
+      await screen.send(tester, stopA);
+      await tester.pump();
+      pendingStopDepartures(screen.transit).single.answer
+          .completeError(Exception('no timetable'));
+      await tester.pumpAndSettle();
+      expect(find.text('No more departures today'), findsNothing);
+      expect(inHero('left'), findsOneWidget);
+      expect(inHero('Left 9:05 AM'), findsOneWidget);
+      expect(inHero('Next'), findsNothing);
+      expect(screen.controller.bubble, isNull);
+      // No claim in the line under the bar, and nothing to plan again from the
+      // itinerary: ending go mode and planning anew is the rider's.
+      expect(inHero('Re-plan'), findsNothing);
+      expect(find.textContaining('Re-plan'), findsNothing);
+      await screen.finish(tester);
+    });
 
     testWidgets('a departure that left with none of its line listed after it: '
         'the next the timetable has later, counted to', (tester) async {
@@ -574,19 +570,6 @@ void main() {
       expect(seven.left, isTrue);
       expect(find.text('Missed'), findsNothing);
       expect(tester.widget<ConnectionTile>(_tile('40a')).selected, isTrue);
-      await screen.finish(tester);
-    });
-
-    testWidgets('Re-plan from here plans from where the rider is, and follows '
-        'the new journey', (tester) async {
-      final screen = GoScreen();
-      await screen.open(tester, goTrip(), from: startPoint);
-      await screen.send(tester, startPoint);
-      final again = goTrip(access: false);
-      screen.planner.answer = again.journey;
-      await _tap(tester, find.text('Re-plan from here'));
-      expect(screen.planner.fromHereAsked, hasLength(1));
-      expect(screen.chain.journey, same(again.journey));
       await screen.finish(tester);
     });
 

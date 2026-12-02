@@ -33,7 +33,7 @@ import 'go_scope.dart';
 
 /// Go mode's screen, as a sheet page of its own: at its top the hero ([GoHero]), held
 /// in view as the itinerary scrolls under it; under it the itinerary, live
-/// ([JourneyItinerary.progress]), with Re-plan from here at its end; once arrived, the
+/// ([JourneyItinerary.progress]); once arrived, the
 /// journey as it was taken ([JourneySummary]). The map draws the journey with the leg
 /// the rider is on as ever and the rest dimmed, and the camera on that leg.
 ///
@@ -51,7 +51,11 @@ import 'go_scope.dart';
 /// | riding, "On the 44?" | Change | the lines that left the stop; one picked is the ride's ([GoController.correctLine]) |
 /// | riding, other lines left the stop then ([GoController.lineChoices]) | Change line on the ride's row, for the whole ride | the same lines and the same sheet as Change on the card, re-timed with Undo |
 /// | any but arrived | a ride's departure picked | the trip re-timed ([GoController.select]), told with Undo |
-/// | any but arrived | Re-plan from here | planned again ([GoController.replan]); the plan shown meanwhile |
+/// | the plan broke, as the line under the bar says | Re-plan there | planned again from where the rider is ([GoController.replan]); the plan shown meanwhile |
+///
+/// There's no Re-plan otherwise: planned again early, a trip that works is lost, and
+/// late, there's nothing in it over ending go mode and planning anew. Changing the
+/// trip is picking another departure, or Change line.
 class GoPage extends StatefulWidget {
   const GoPage({super.key});
 
@@ -451,20 +455,6 @@ class _GoPageState extends State<GoPage> {
         ),
       );
     }
-    final replan = go.state == GoState.arrived
-        ? null
-        : SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: GoButton(
-                label: 'Re-plan from here',
-                icon: Icons.alt_route,
-                onPressed: go.replanning ? null : () => unawaited(go.replan()),
-                height: GoHeroMetrics.of(context).button,
-                kind: GoButtonKind.outlined,
-              ),
-            ),
-          );
     return SheetContent(
       anchors: const [_lower],
       freeRanges: const [_range],
@@ -493,7 +483,6 @@ class _GoPageState extends State<GoPage> {
         else
           itinerary,
         if (cupertino) const SliverToBoxAdapter(child: SizedBox(height: 12)),
-        ?replan,
         const SliverToBoxAdapter(child: SheetSection(id: _bottom)),
       ],
     );
