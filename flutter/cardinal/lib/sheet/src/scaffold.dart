@@ -252,6 +252,8 @@ class _SheetScaffoldState extends State<SheetScaffold>
     final top = _entries.lastWhereOrNull((e) => e.isAnimating);
 
     if (top == null) {
+      // A page arriving without a transition: not the one already showing.
+      if (current != null && current != _active) _takeArrival(current);
       _setActive(current);
       if (current != null) _barShown.value = current._barValue;
       if (_transition != null) {
@@ -301,6 +303,9 @@ class _SheetScaffoldState extends State<SheetScaffold>
       }
       top.memory ??= top.resting;
       under?.memory ??= under.resting;
+      // The page arriving: the one pushed, or the one gone back to.
+      final arrivingEntry = _isCurrent(top) ? top : under;
+      if (arrivingEntry != null) _takeArrival(arrivingEntry);
       _transition = (
         top: top,
         under: under,
@@ -327,6 +332,21 @@ class _SheetScaffoldState extends State<SheetScaffold>
       top._barValue,
       t,
     )!;
+  }
+
+  static bool _isCurrent(_SheetEntry entry) => entry.route?.isCurrent ?? false;
+
+  /// Rests [entry], the page arriving, collapsed if the controller asked for it
+  /// ([SheetController.arriveCollapsed]) and it can be; the request is spent.
+  void _takeArrival(_SheetEntry entry) {
+    final controller = _controller;
+    if (!controller._arriveCollapsed) return;
+    controller._arriveCollapsed = false;
+    const collapsed = SheetAnchor.collapsed();
+    if (entry.anchors.contains(collapsed)) {
+      entry.memory = const _AtAnchor(collapsed);
+      controller._collapsingArrival = true;
+    }
   }
 
   void _setActive(_SheetEntry? entry) {

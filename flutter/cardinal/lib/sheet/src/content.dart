@@ -16,6 +16,7 @@ class SheetContent extends StatefulWidget {
     this.showsBottomBar = false,
     this.draggable = true,
     this.collapsible = false,
+    this.onCollapsed,
     this.keepsHeight = false,
     this.scrollId,
     this.footer,
@@ -63,6 +64,11 @@ class SheetContent extends StatefulWidget {
   /// brings it back. Usually for a page that [showsBottomBar], where the bar is the
   /// way to bring it back.
   final bool collapsible;
+
+  /// Called when the sheet comes to rest collapsed while this page shows, pulled down
+  /// out of sight: for a page that leaves on it, as for one that shows nothing once
+  /// it's gone. Not when the page arrives collapsed. Only for a [collapsible] page.
+  final VoidCallback? onCollapsed;
 
   /// Whether the sheet stays where it rests when this page comes in, pushed or gone
   /// back to, if this page has that anchor (or range) too. Otherwise, as for any page,
@@ -163,6 +169,11 @@ class _SheetContentState extends State<SheetContent>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = _SheetScope.of(context);
+    if (scope.controller != _collapsedOf) {
+      _collapsedOf?.collapsed.removeListener(_onCollapsedChanged);
+      _collapsedOf = scope.controller
+        ..collapsed.addListener(_onCollapsedChanged);
+    }
     if (scope.state != _scaffold) {
       _scaffold?._unregister(_entry);
       _scroll?.dispose();
@@ -223,10 +234,34 @@ class _SheetContentState extends State<SheetContent>
 
   @override
   void dispose() {
+    _collapsedOf?.collapsed.removeListener(_onCollapsedChanged);
     _scaffold?._unregister(_entry);
     _scroll?.dispose();
     _entry.dispose();
     super.dispose();
+  }
+
+  /// The controller whose [SheetController.collapsed] this page listens to.
+  SheetController? _collapsedOf;
+
+  /// Tells [SheetContent.onCollapsed] of the sheet pulled down out of sight while this
+  /// page shows: not of it arriving collapsed.
+  void _onCollapsedChanged() {
+    final controller = _collapsedOf;
+    final callback = widget.onCollapsed;
+    if (controller == null ||
+        callback == null ||
+        !widget.collapsible ||
+        !controller.isCollapsed ||
+        controller._arriving ||
+        _scaffold?._active != _entry) {
+      return;
+    }
+    // After the frame, so a page that leaves on it doesn't change the routes while
+    // the sheet is still settling.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted && (_collapsedOf?.isCollapsed ?? false)) callback();
+    });
   }
 
   @override
