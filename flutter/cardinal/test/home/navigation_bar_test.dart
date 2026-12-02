@@ -326,6 +326,47 @@ void main() {
     },
   );
 
+  testWidgets('a place card pulled down out of sight leaves for home, '
+      'collapsed, the bar back', (tester) async {
+    final router = await pumpFakeApp(tester, store: _store());
+    final sheet = _sheet(tester);
+    final peek = sheet.extent;
+    unawaited(router.push(placeLocation('poi:1')));
+    await tester.pumpAndSettle();
+    expect(router.state.uri.path, placeLocation('poi:1'));
+    sheet.animateTo(const SheetAnchor.collapsed());
+    await tester.pumpAndSettle();
+    expect(router.state.uri.path, '/');
+    expect(sheet.isCollapsed, isTrue);
+    expect(sheet.extent, 0);
+    expect(_selected(tester), isEmpty);
+    // The bar is back to bring the search sheet up.
+    await tester.tap(_tab('Search'));
+    await tester.pumpAndSettle();
+    expect(sheet.extent, peek);
+    expect(_selected(tester), ['Search']);
+  });
+
+  testWidgets('a place card opened from a search, pulled down out of sight: '
+      'home collapsed, not searching, no keyboard', (tester) async {
+    final router = await pumpFakeApp(tester, store: _store());
+    final sheet = _sheet(tester);
+    // Searching: the Search button on the search page starts it.
+    await tester.tap(_tab('Search'));
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.focusNode!.hasFocus, isTrue);
+    unawaited(router.push(placeLocation('poi:1')));
+    await tester.pumpAndSettle();
+    sheet.animateTo(const SheetAnchor.collapsed());
+    await tester.pumpAndSettle();
+    expect(router.state.uri.path, '/');
+    expect(sheet.isCollapsed, isTrue);
+    expect(sheet.extent, 0);
+    expect(field.focusNode!.hasFocus, isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
   testWidgets('collapsed is an anchor like any other', (tester) async {
     await pumpFakeApp(tester, store: _store());
     final sheet = _sheet(tester);

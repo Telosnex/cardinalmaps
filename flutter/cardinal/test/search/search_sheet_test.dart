@@ -803,8 +803,12 @@ void main() {
         tester.element(find.byType(PlacePage)),
       );
       await tester.pumpAndSettle();
-      expect(sheet.restingAt, sheet.anchors.first.anchor);
-      expect(sheet.extent, moreOrLessEquals(sheet.anchors.first.extent));
+      // Its lowest anchor but the collapsed one, out of sight below it.
+      final header = sheet.anchors.firstWhere(
+        (a) => a.anchor != const SheetAnchor.collapsed(),
+      );
+      expect(sheet.restingAt, header.anchor);
+      expect(sheet.extent, moreOrLessEquals(header.extent));
     },
   );
 

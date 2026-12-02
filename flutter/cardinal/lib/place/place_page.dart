@@ -26,6 +26,10 @@ import '../ui/symbols.dart';
 /// Reads the place from the store by [id]; if it isn't there (a restored or linked
 /// route), fetches it from the geocoder. The map flies to show it in what the sheet
 /// leaves uncovered, following the sheet as it settles and moves.
+///
+/// Pulled down out of sight, the card leaves for home, collapsed there too, and the
+/// app's bar comes back ([goHomeCollapsed]): wherever it was opened from, as its close
+/// button does when there's nothing to go back to.
 class PlacePage extends StatefulWidget {
   const PlacePage({super.key, required this.id});
 
@@ -326,6 +330,9 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       ],
     );
     return SheetContent(
+      // Pulled down out of sight, it leaves for home, where the bar comes back.
+      collapsible: true,
+      onCollapsed: () => goHomeCollapsed(context),
       anchors: const [SheetAnchor.section(_header)],
       slivers: [
         SliverToBoxAdapter(

@@ -218,6 +218,16 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
     final covered = _covered;
     _covered = null;
     if (covered == null) return;
+    // Coming back collapsed, as from a place card pulled down out of sight: browsing,
+    // as the bar's Search button brings it back, with nothing it had up.
+    if (_sheet!.arrivingCollapsed) {
+      if (covered.searching) {
+        setState(() => _searching = false);
+        _text.clear();
+        _search!.update('');
+      }
+      return;
+    }
     setState(() => _searching = covered.searching);
     if (covered.anchor case final anchor?) _sheet!.animateTo(anchor);
     if (covered.keyboard) _focusWhenAllowed();
