@@ -40,3 +40,85 @@ by its ID at the end.
 
 See `NOTICE.md`, including the maneuver icons built into `assets/fonts/CardinalIcons.ttf`
 by `tool/icon_font.py`.
+
+## Release builds with Fastlane
+
+From `flutter/cardinal`, with Flutter 3.47.9, Rust 1.98, Ruby 3.3 and Bundler
+installed, run `bundle install`. Android also needs the Android SDK and JDK 17;
+iOS needs macOS and Xcode. Pass your real backend configuration in
+`dart_defines.json` (see `dart_defines.example.json`), or use `defines:/path/to/file.json`.
+
+```sh
+bundle exec fastlane android release   # Play Store AAB (play flavor)
+bundle exec fastlane android apk       # directly installable APK (sideload flavor)
+bundle exec fastlane ios release       # App Store IPA, on macOS
+```
+
+Android uses the existing `android/key.properties` and release keystore. Alternatively,
+set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` and
+`ANDROID_STORE_PASSWORD` in your environment. For local iOS builds, configure the
+Runner target's signing team and distribution signing in Xcode; you can also pass
+`export_options:/absolute/path/to/ExportOptions.plist` to the iOS lane.
+
+The version and build number come from `pubspec.yaml` (for example, `0.2.0+2`).
+All lanes accept `build_name:0.2.0` and `build_number:3` overrides without editing
+that file. Increment the build number before producing a new store submission.
+
+Output locations (relative to this directory):
+
+- AAB: `build/app/outputs/bundle/playRelease/`
+- APK: `build/app/outputs/flutter-apk/app-sideload-release.apk`
+- IPA: `build/ios/ipa/`
+
+### GitHub Actions
+
+The **App release builds** workflow runs for tags matching `v*` or `app-v*`, or manually
+from the Actions tab. Manual runs let you select Android, iOS, or both and optionally
+override the build number. Each platform uploads its signed binary to the workflow
+run's Artifacts section. Tagged builds also publish the signed APK to GitHub
+Releases, independently of whether the iOS build succeeds. Manual builds only
+produce workflow artifacts. Nothing is automatically uploaded to the app stores.
+
+Release tags such as `v0.3.0-alpha.1`, `v0.3.0-beta.1` and `v0.3.0-rc.1`
+(or the equivalent `app-v` tags) create GitHub **prereleases**, never marked
+as Latest. Plain `v0.3.0` tags create regular releases. Obtainium skips
+prereleases when its Include prereleases option is disabled, while users who
+opt in can install alpha/beta APKs. Increment the Android build number for each
+release, including alpha and beta builds, so updates remain installable.
+
+Configure the following repository Actions secrets (Settings → Secrets and
+variables → Actions). Only the secrets for the selected platforms are required.
+
+| Secret | Value |
+| --- | --- |
+| `CARDINAL_DART_DEFINES` | Contents of the production `dart_defines.json` |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded existing Android release/upload keystore |
+| `ANDROID_KEY_ALIAS` | Key alias from `key.properties` |
+| `ANDROID_KEY_PASSWORD` | Key password |
+| `ANDROID_STORE_PASSWORD` | Keystore password |
+| `APPLE_TEAM_ID` | Apple Developer team ID |
+| `MATCH_GIT_URL` | HTTPS URL of the private Fastlane Match signing repository |
+| `MATCH_PASSWORD` | Match repository encryption password |
+| `MATCH_GIT_BASIC_AUTHORIZATION` | Base64 of `username:token` with read access to the Match repository |
+
+For Android, encode the existing keystore, not a new one (to preserve compatibility
+with existing releases). For example, `base64 < /path/to/upload.jks` produces the
+value for `ANDROID_KEYSTORE_BASE64`.
+
+For iOS, initialize a private signing repository with [Fastlane Match](https://docs.fastlane.tools/actions/match/)
+from an Apple-authenticated Mac. Import existing signing assets with `match import`
+or create them with `match appstore` if needed, for both app identifiers,
+`com.cardinalcarto.cardinal` and its widget extension `com.cardinalcarto.cardinal.GoActivity`,
+with the correct Apple team. The workflow uses Match in
+read-only mode and does not create or revoke certificates. It builds with temporary
+manual signing settings and restores the Xcode project afterward.
+
+Once secrets are set up, test with a manual workflow run. To trigger subsequent
+builds from tags, update `pubspec.yaml`, commit it and tag that commit, for example:
+
+```sh
+git tag v0.3.0-beta.1
+git push origin v0.3.0-beta.1
+```
+
+The tag triggers the build; `pubspec.yaml`, not the tag, supplies its version.

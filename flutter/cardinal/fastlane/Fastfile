@@ -1,0 +1,104 @@
+require 'json'
+require 'tempfile'
+
+APP_ROOT = File.expand_path('..', __dir__)
+BUNDLE_ID = 'com.cardinalcarto.cardinal'
+# Each signed iOS target and its bundle ID; every one needs its own App Store profile.
+IOS_TARGETS = {
+  'Runner' => BUNDLE_ID,
+  'GoActivity' => "#{BUNDLE_ID}.GoActivity"
+}.freeze
+
+# Both platforms use Flutter so native Rust plugins and Dart assets are built
+# exactly as they are in a normal Flutter release.
+def release_args(options)
+  defines = File.expand_path(options[:defines] || 'dart_defines.json', APP_ROOT)
+  UI.user_error!('Missing release Dart defines file') unless File.file?(defines)
+  UI.user_error!('Release Dart defines must be a JSON object') unless JSON.parse(File.read(defines)).is_a?(Hash)
+  args = ['--release', "--dart-define-from-file=#{defines}"]
+  args << "--build-name=#{options[:build_name]}" if options[:build_name]
+  if options[:build_number]
+    number = options[:build_number].to_s
+    UI.user_error!('build_number must be a positive integer') unless number.match?(/\A[1-9]\d*\z/)
+    args << "--build-number=#{number}"
+  end
+  args
+rescue JSON::ParserError
+  UI.user_error!('Invalid release Dart defines JSON')
+end
+
+def android_signing!
+  credentials = %w[ANDROID_KEYSTORE_PATH ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_STORE_PASSWORD]
+  return if credentials.all? { |key| !ENV.fetch(key, '').empty? }
+  return if File.file?(File.join(APP_ROOT, 'android/key.properties'))
+
+  UI.user_error!('Configure Android release signing in android/key.properties or the signing environment variables')
+end
+
+def flutter_build(format, args)
+  Dir.chdir(APP_ROOT) do
+    sh('flutter', 'pub', 'get')
+    sh('flutter', 'build', format, *args)
+  end
+end
+
+platform :android do
+  # The store flavors are separate app IDs with separate RevenueCat apps (see
+  # android/app/build.gradle.kts): Play gets the play flavor, direct installs the sideload one.
+  desc 'Build a signed Play Store Android App Bundle (play flavor)'
+  lane :release do |options|
+    android_signing!
+    flutter_build('appbundle', release_args(options) + ['--flavor', 'play'])
+  end
+
+  desc 'Build a signed Android APK for direct installation (sideload flavor)'
+  lane :apk do |options|
+    android_signing!
+    flutter_build('apk', release_args(options) + ['--flavor', 'sideload'])
+  end
+end
+
+platform :ios do
+  desc 'Build a signed App Store IPA (macOS only)'
+  lane :release do |options|
+    args = release_args(options)
+    if is_ci
+      setup_ci
+      match(type: 'appstore', app_identifier: IOS_TARGETS.values, readonly: true)
+      mapping = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
+      profiles = IOS_TARGETS.values.to_h { |id| [id, mapping.fetch(id)] }
+      team = ENV.fetch('APPLE_TEAM_ID')
+      project = File.join(APP_ROOT, 'ios/Runner.xcodeproj')
+      pbxproj = File.join(project, 'project.pbxproj')
+      original = File.binread(pbxproj)
+      begin
+        IOS_TARGETS.each do |target, id|
+          update_code_signing_settings(
+            path: project, use_automatic_signing: false, targets: [target],
+            build_configurations: ['Release'], team_id: team,
+            code_sign_identity: 'Apple Distribution', profile_name: profiles.fetch(id)
+          )
+        end
+        require 'plist'
+        Tempfile.create(['cardinal-export', '.plist']) do |file|
+          file.write(Plist::Emit.dump({
+            'method' => 'app-store-connect', 'signingStyle' => 'manual',
+            'teamID' => team, 'provisioningProfiles' => profiles,
+            'manageAppVersionAndBuildNumber' => false
+          }))
+          file.flush
+          flutter_build('ipa', args + ["--export-options-plist=#{file.path}"])
+        end
+      ensure
+        File.binwrite(pbxproj, original)
+      end
+    else
+      if options[:export_options]
+        args << "--export-options-plist=#{File.expand_path(options[:export_options], APP_ROOT)}"
+      else
+        args << '--export-method=app-store'
+      end
+      flutter_build('ipa', args)
+    end
+  end
+end

@@ -19,9 +19,13 @@ val appIdSuffix = (project.findProperty("cardinalAppIdSuffix") as String?) ?: ""
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
 
+
+// CI supplies signing credentials through the environment; local builds retain key.properties.
+fun signingProperty(property: String, environment: String): String? =
+    System.getenv(environment) ?: keystoreProperties.getProperty(property)
 
 android {
     namespace = "com.cardinalcarto.cardinal"
@@ -77,10 +81,10 @@ android {
 
     signingConfigs {
         create("release") {
-            keyAlias = keystoreProperties.getProperty("keyAlias")
-            keyPassword = keystoreProperties.getProperty("keyPassword")
-            storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
-            storePassword = keystoreProperties.getProperty("storePassword")
+            keyAlias = signingProperty("keyAlias", "ANDROID_KEY_ALIAS")
+            keyPassword = signingProperty("keyPassword", "ANDROID_KEY_PASSWORD")
+            storeFile = signingProperty("storeFile", "ANDROID_KEYSTORE_PATH")?.let { file(it) }
+            storePassword = signingProperty("storePassword", "ANDROID_STORE_PASSWORD")
         }
     }
 
