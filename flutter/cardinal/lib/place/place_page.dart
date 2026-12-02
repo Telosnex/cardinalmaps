@@ -10,6 +10,7 @@ import '../geocoder/address.dart';
 import '../geocoder/geocoder.dart';
 import '../map/map.dart';
 import '../map/selection.dart';
+import '../navigation/navigation_scope.dart';
 import '../offline/offline_mode.dart';
 import '../saved/destination_picker.dart';
 import '../saved/manage_saved.dart';
@@ -133,13 +134,17 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   @override
   void didPushNext() => _covered = true;
 
-  /// Directions closed: the place is what the map shows again.
+  /// Directions closed: the place is what the map shows again. Gone back to straight
+  /// from the navigation screen, which leaves the map tilted and turned to the road
+  /// ahead, it comes back flat and north up, as directions would.
   @override
   void didPopNext() {
     _covered = false;
     final place = _place;
     showSelection(_map, place, dark: _dark);
-    if (place != null) focusPlace(_map, place);
+    if (place != null) {
+      focusPlace(_map, place, flat: NavigationScope.of(context).screen.shown);
+    }
   }
 
   /// Fetch the place from the geocoder, once, into the store.

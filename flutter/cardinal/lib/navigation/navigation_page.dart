@@ -22,6 +22,7 @@ import '../directions/route_source.dart';
 import '../l10n/app_localizations.dart';
 import '../map/map.dart';
 import '../map/map_control.dart';
+import '../routes.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
@@ -43,11 +44,16 @@ import 'trip_progress.dart';
 /// The navigation screen's page in the sheet: it hides the sheet and shows the
 /// navigation screen over the map while it's open.
 ///
-/// End, and back, end the trip, and the page goes back to the directions under it
-/// whenever the trip ends, however it's ended: by End on the navigation notification
-/// too, at once if the app is showing, or for when it's next opened. Opened with no
-/// trip under way, as when the app is restored to it after being closed, it goes back
-/// at once.
+/// End, and back, end the trip, and the page leaves whenever the trip ends, however
+/// it's ended: by End on the navigation notification too, at once if the app is
+/// showing, or for when it's next opened. Opened with no trip under way, as when the
+/// app is restored to it after being closed, it leaves at once.
+///
+/// | Opened over | The trip ends | Then |
+/// |---|---|---|
+/// | directions to a place | after arriving | home, the sheet down out of sight ([goHomeCollapsed]) |
+/// | directions to a place | before arriving | the place's card, past directions |
+/// | go mode's screen | any time | back to go mode's screen, whose trip goes on |
 class NavigationPage extends StatefulWidget {
   const NavigationPage({super.key});
 
@@ -61,6 +67,9 @@ class _NavigationPageState extends State<NavigationPage> {
 
   /// The controller whose trip ending takes the page back, while it's listened to.
   NavigationController? _controller;
+
+  /// Whether the trip arrived before it ended.
+  bool _arrived = false;
 
   @override
   void didChangeDependencies() {
@@ -82,10 +91,12 @@ class _NavigationPageState extends State<NavigationPage> {
     });
   }
 
-  /// The trip ended: back to directions, once, if this page is still the one showing.
+  /// The trip ended: the page leaves, once, if it's still the one showing.
   void _tripChanged() {
     final controller = _controller;
-    if (controller == null || controller.state != NavigationState.idle) return;
+    if (controller == null) return;
+    if (controller.state == NavigationState.arrived) _arrived = true;
+    if (controller.state != NavigationState.idle) return;
     controller.removeListener(_tripChanged);
     _controller = null;
     if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) _leave();
@@ -103,7 +114,18 @@ class _NavigationPageState extends State<NavigationPage> {
     super.dispose();
   }
 
-  void _leave() => context.canPop() ? context.pop() : context.go('/');
+  /// Leaves for where the trip's end takes it: see [NavigationPage].
+  void _leave() {
+    final place = GoRouterState.of(context).pathParameters['id'];
+    if (place == null) {
+      // Over go mode's screen.
+      context.canPop() ? context.pop() : context.go('/');
+    } else if (_arrived) {
+      goHomeCollapsed(context);
+    } else {
+      context.go(placeLocation(place));
+    }
+  }
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -120,8 +142,7 @@ class _NavigationPageState extends State<NavigationPage> {
   );
 }
 
-/// Ends the trip, which takes the navigation screen back to the directions under it
-/// ([NavigationPage]).
+/// Ends the trip, which takes the navigation screen away ([NavigationPage]).
 void endNavigation(BuildContext context) =>
     unawaited(NavigationScope.of(context).controller.end());
 

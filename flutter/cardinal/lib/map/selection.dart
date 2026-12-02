@@ -170,7 +170,9 @@ const _margin = 48.0;
 /// Makes [place] the map's subject: it flies to show its pin at [placeZoom], or closer if
 /// the map is already closer, or all of its bounds (with the pin) if they need a wider
 /// view, and keeps it in view in what the sheet leaves uncovered as the sheet moves.
-void focusPlace(SparkleMapController map, Place place) {
+/// With [flat], it turns north up and untilts on the way; otherwise it keeps the map's
+/// bearing and tilt.
+void focusPlace(SparkleMapController map, Place place, {bool flat = false}) {
   final c = place.center;
   final bbox =
       place.bbox ??
@@ -183,5 +185,7 @@ void focusPlace(SparkleMapController map, Place place) {
     north: math.max(bbox.north, c.lat),
     maxZoom: math.max(placeZoom, map.camera?.zoom ?? placeZoom),
     margin: _margin,
+    bearing: flat ? 0 : null,
+    pitch: flat ? 0 : null,
   );
 }
