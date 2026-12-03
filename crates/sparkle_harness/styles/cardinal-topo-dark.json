@@ -3922,39 +3922,6 @@
             }
         },
         {
-            "id": "peak-marker",
-            "type": "circle",
-            "source": "openmaptiles",
-            "source-layer": "mountain_peak",
-            "minzoom": 9,
-            "filter": [
-                "==",
-                [
-                    "get",
-                    "class"
-                ],
-                "peak"
-            ],
-            "paint": {
-                "circle-color": "#e6d6bc",
-                "circle-radius": [
-                    "interpolate",
-                    [
-                        "linear"
-                    ],
-                    [
-                        "zoom"
-                    ],
-                    9,
-                    4,
-                    14,
-                    5.5
-                ],
-                "circle-stroke-color": "#1d1f1c",
-                "circle-stroke-width": 1
-            }
-        },
-        {
             "id": "place-small",
             "type": "symbol",
             "source": "openmaptiles",
@@ -4104,32 +4071,15 @@
                 ]
             ],
             "layout": {
-                "icon-image": [
-                    "match",
-                    [
-                        "get",
-                        "subclass"
-                    ],
-                    "trailhead",
-                    "entrance_15",
-                    "circle_11"
-                ],
+                "icon-image": "trailhead_15",
                 "icon-size": 0.9,
                 "text-field": [
-                    "step",
+                    "coalesce",
                     [
-                        "zoom"
+                        "get",
+                        "name"
                     ],
-                    "",
-                    12,
-                    [
-                        "coalesce",
-                        [
-                            "get",
-                            "name"
-                        ],
-                        ""
-                    ]
+                    ""
                 ],
                 "text-font": [
                     "Noto Sans Regular"
@@ -4146,6 +4096,39 @@
                 "text-color": "#ece6da",
                 "text-halo-color": "#1d1f1c",
                 "text-halo-width": 1
+            }
+        },
+        {
+            "id": "peak-marker",
+            "type": "circle",
+            "source": "openmaptiles",
+            "source-layer": "mountain_peak",
+            "minzoom": 9,
+            "filter": [
+                "==",
+                [
+                    "get",
+                    "class"
+                ],
+                "peak"
+            ],
+            "paint": {
+                "circle-color": "#e6d6bc",
+                "circle-radius": [
+                    "interpolate",
+                    [
+                        "linear"
+                    ],
+                    [
+                        "zoom"
+                    ],
+                    9,
+                    4,
+                    14,
+                    5.5
+                ],
+                "circle-stroke-color": "#1d1f1c",
+                "circle-stroke-width": 1
             }
         },
         {

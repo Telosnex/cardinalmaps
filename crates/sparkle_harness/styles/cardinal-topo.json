@@ -4071,32 +4071,15 @@
                 ]
             ],
             "layout": {
-                "icon-image": [
-                    "match",
-                    [
-                        "get",
-                        "subclass"
-                    ],
-                    "trailhead",
-                    "entrance_15",
-                    "circle_11"
-                ],
+                "icon-image": "trailhead_15",
                 "icon-size": 0.9,
                 "text-field": [
-                    "step",
+                    "coalesce",
                     [
-                        "zoom"
+                        "get",
+                        "name"
                     ],
-                    "",
-                    12,
-                    [
-                        "coalesce",
-                        [
-                            "get",
-                            "name"
-                        ],
-                        ""
-                    ]
+                    ""
                 ],
                 "text-font": [
                     "Noto Sans Regular"

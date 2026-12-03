@@ -18,6 +18,17 @@ directions-icons:
   Ferrostar's iOS copies are, `uturn` to `turn_uturn` and `notificaiton_sharp_right` to
   `notification_sharp_right`.
 
+## Temaki
+
+The topo map's trailhead icon, `trailhead_15` in the sprite sheet, drawn by
+`tool/trailhead_sprite.py`, is Temaki's `sign_and_pedestrian`:
+
+- Source: https://github.com/rapideditor/temaki, `icons/sign_and_pedestrian.svg`, at commit
+  `5583986d633e4ee1ba2b62defdbcd0bf62825e73`, in `tool/icons/temaki/`.
+- License: CC0 1.0 Universal (public domain dedication); the full text is in
+  `tool/icons/temaki/LICENSE.md`.
+- Changes: drawn in green inside the badge the topo map's other POI icons have.
+
 ## Material icons
 
 The navigation notification's status-bar icon,
