@@ -4,6 +4,8 @@
 /// | Section          | From                                    | Shown when                 |
 /// |------------------|-----------------------------------------|----------------------------|
 /// | heads-up notes   | [headsUpNotes]                          | any                        |
+/// | Next departures, | [transitSections]: a stop's departures  | a transit stop or station  |
+/// | Routes here      | and routes (`place_departures.dart`)    | (see there)                |
 /// | kind modules     | [kindModules]: view, connectors, fuel   | their tags are there       |
 /// | Hours            | [PlaceHours.fromTags], as [HoursWeek]   | `opening_hours`            |
 /// | Menu             | [menuOf]: diets, cuisine, drinks        | diets or drinks, or more   |
@@ -24,7 +26,8 @@
 /// About and the facts entry come last of the sections, so a summary arriving, or a
 /// lookup coming to nothing, moves only the footer below them.
 ///
-/// Step 5 (a stop's departures) will add its section to [PlaceSections.build]'s list.
+/// The departures load after the card opens; their skeleton has their rows' height
+/// (`place_departures.dart`).
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -37,6 +40,7 @@ import 'kinds.dart';
 import 'link_opener.dart';
 import 'opening_hours.dart';
 import 'place_about.dart';
+import 'place_departures.dart';
 import 'place_hours.dart';
 import 'place_links.dart';
 import 'place_modules.dart';
@@ -55,6 +59,7 @@ class PlaceSections extends StatelessWidget {
     required this.onAllTags,
     this.wiki,
     this.onFacts,
+    this.transit = const [],
   });
 
   /// The place as it's known now: the geocoder's fuller copy once it's arrived.
@@ -78,6 +83,10 @@ class PlaceSections extends StatelessWidget {
   /// Opens "Facts about this place".
   final VoidCallback? onFacts;
 
+  /// A stop's or station's departures and routes ([transitSections]), right after the
+  /// heads-up notes.
+  final List<PlaceSection> transit;
+
   @override
   Widget build(BuildContext context) {
     final tags = place.tags;
@@ -90,6 +99,7 @@ class PlaceSections extends StatelessWidget {
           card: false,
           child: _HeadsUp(notes: notes),
         ),
+      ...transit,
       ...kindModules(tags),
       if (PlaceHours.fromTags(tags) case final hours?)
         PlaceSection(

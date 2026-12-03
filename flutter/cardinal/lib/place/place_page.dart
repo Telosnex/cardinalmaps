@@ -17,14 +17,18 @@ import '../saved/saved_names.dart';
 import '../routes.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
+import '../transit/nearby_page.dart' show NearbyTransitScope;
+import '../transit/nearby_transit.dart';
 import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
 import '../units.dart';
 import 'link_opener.dart';
 import 'place_about.dart';
+import 'place_departures.dart';
 import 'place_glance.dart';
 import 'place_links.dart';
 import 'place_sections.dart';
+import 'stop_match.dart';
 import 'wikimedia.dart';
 
 /// A place's card: its glance (title, what it is, where, open now, and actions), and
@@ -74,6 +78,10 @@ import 'wikimedia.dart';
 /// has `wikidata`), and isn't started again when the fuller copy arrives. An answer for
 /// a card that's gone is dropped (the session's cache keeps it). Turned off while the
 /// card is open, offline mode takes the sections away; turned on, it starts the lookup.
+///
+/// A transit stop or station shows its next departures ([StopDepartures],
+/// `place_departures.dart`), matched from the place once it's settled, so its numbers
+/// are known: the skeleton until then. Tapping one opens its route from the stop.
 class PlacePage extends StatefulWidget {
   const PlacePage({super.key, required this.id});
 
@@ -147,6 +155,9 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   WikiQuery? _wikiQuery;
   PlaceWiki? _wiki;
 
+  /// A stop's or station's departures, once the place is settled.
+  StopDepartures? _departures;
+
   /// How long the card waits for Wikimedia before letting the About section go.
   static const _wikiPatience = Duration(seconds: 12);
 
@@ -200,6 +211,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     _watchSaved?.cancel();
     _watchUnits?.cancel();
     _route?.removeListener(_routeMoved);
+    _departures?.dispose();
     clearSelection(_map, widget.id);
     super.dispose();
   }
@@ -231,7 +243,42 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       }
     }
     _lookUpWiki();
+    _startDepartures();
     _show();
+  }
+
+  /// Starts asking for a stop's or station's departures, once the place is settled and
+  /// if it's one.
+  void _startDepartures() {
+    final place = _place;
+    if (_departures != null || !_settled || place == null) return;
+    final stop = OsmStop.of(place.tags, place.center);
+    final scope = NearbyTransitScope.maybeOf(context);
+    if (stop == null || scope == null) return;
+    _departures =
+        StopDepartures(source: scope.source, stop: stop, clock: scope.clock)
+          ..addListener(_departuresChanged)
+          ..covered = _covered || _subpageOver
+          ..start();
+  }
+
+  void _departuresChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Opens [route]'s [page] from its stop, over the card.
+  void _openRoute(NearbyRoute route, HeadsignPage page) {
+    unawaited(
+      context.push<void>(
+        routeDetailLocation(
+          feed: route.feed,
+          routeId: route.route.id,
+          stopId: page.stop.id,
+          headsigns: page.headsigns,
+        ),
+        extra: route,
+      ),
+    );
   }
 
   /// Starts the card's Wikimedia lookup, if it hasn't started and it can (see the
@@ -313,7 +360,9 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     } on Object catch (e) {
       debugPrint('filling in ${widget.id}: $e');
     }
-    if (mounted) setState(() => _settled = true);
+    if (!mounted) return;
+    setState(() => _settled = true);
+    _startDepartures();
   }
 
   /// Opens "All tags" over the card, leaving the map as it is.
@@ -331,6 +380,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   @override
   void didPushNext() {
     if (!_subpageOver) _covered = true;
+    _departures?.covered = true;
   }
 
   /// Directions closed: the place is what the map shows again. Gone back to straight
@@ -338,6 +388,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   /// ahead, it comes back flat and north up, as directions would.
   @override
   void didPopNext() {
+    _departures?.covered = false;
     if (_subpageOver) {
       _subpageOver = false;
       return;
@@ -534,6 +585,15 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
               onAllTags: _showTags,
               wiki: online ? _wiki : null,
               onFacts: _showFacts,
+              transit: transitSections(
+                tags: place.tags,
+                // Until it's settled, the skeleton; then only if it's asking.
+                stop:
+                    OsmStop.of(place.tags, place.center) != null &&
+                    (!_settled || _departures != null),
+                departures: _departures,
+                onOpen: _openRoute,
+              ),
             ),
           ),
       ],
