@@ -976,6 +976,26 @@ mod tests {
         assert!(left.is_empty(), "the times file is unlinked once mapped");
     }
 
+    /// A build that stops partway, as one does when the disk fills, leaves no file behind,
+    /// neither while it runs nor after.
+    #[test]
+    fn a_build_that_stops_leaves_no_times_file() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let files = || {
+            std::fs::read_dir(directory.path())
+                .expect("read dir")
+                .count()
+        };
+        let mut times =
+            crate::timetable::arena::Times::spilling_to(directory.path()).expect("spill file");
+        times.extend(0..100);
+        times.spill_if_large().expect("spill");
+        assert_eq!(times.len(), 100);
+        assert_eq!(files(), 0, "removed while it is written");
+        drop(times);
+        assert_eq!(files(), 0, "nothing left once dropped");
+    }
+
     #[test]
     fn inactive_dates_get_the_empty_block() {
         let mut builder = TimetableBuilder::new();

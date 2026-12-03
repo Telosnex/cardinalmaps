@@ -58,6 +58,7 @@ use crate::window::{
 /// Materialized windows kept for reuse: the current one, its predecessor, and an on-demand one.
 ///
 /// A window is the expensive thing to build, so rollovers and repeat on-demand dates reuse it.
+/// Building another releases all but the current one first; see [`TransitState::obtain_window`].
 const WINDOW_CACHE_SIZE: usize = 3;
 
 /// On-demand snapshots kept, each tied to one state of the feeds.
@@ -895,6 +896,10 @@ impl TransitState {
     /// The window of `dates`: a cached one, or one built now, without the writer.
     ///
     /// Concurrent calls for the same dates build it once. Returns whether this call built it.
+    ///
+    /// Before building, the caches release every window but the current snapshot's. A planet's
+    /// window has about 24 GB of time grids in the window directory, and without this a server
+    /// kept four of them on disk at once: three cached and the one being built.
     fn obtain_window(
         &self,
         dates: &[ServiceDate],
@@ -916,6 +921,7 @@ impl TransitState {
             if let Some(window) = self.cached_window(dates, placement) {
                 Ok((window, false))
             } else {
+                self.release_unused_windows();
                 WindowData::materialize(
                     &self.data.set,
                     dates.to_vec(),
@@ -939,6 +945,20 @@ impl TransitState {
             building.remove(dates);
         }
         result
+    }
+
+    /// Drops every cached window and on-demand snapshot except the current snapshot's window.
+    ///
+    /// A query that pinned one of them keeps it until the query ends.
+    fn release_unused_windows(&self) {
+        let current = self.read_current();
+        let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        writer.windows.retain(|window| {
+            current
+                .as_ref()
+                .is_some_and(|snapshot| Arc::ptr_eq(window, &snapshot.window))
+        });
+        writer.on_demand.clear();
     }
 
     /// A cached window of `dates`; moved to the front if `placement` says it is used now.

@@ -298,7 +298,20 @@ pub(crate) struct Times {
 #[derive(Debug)]
 struct SpillFile {
     writer: std::io::BufWriter<std::fs::File>,
-    path: std::path::PathBuf,
+    /// The file's name, where it couldn't be removed while open; see [`Times::finish`].
+    path: Option<std::path::PathBuf>,
+}
+
+impl Drop for Times {
+    /// Removes a file left by a build that stopped before [`Times::finish`].
+    fn drop(&mut self) {
+        if let Some(SpillFile {
+            path: Some(path), ..
+        }) = self.file.take()
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// How many times the heap holds before they are written to the file (64 MB);
@@ -323,12 +336,17 @@ impl Times {
             .create_new(true)
             .open(&path)
             .map_err(spill_error)?;
+        // Removed now where the system allows it, so that neither a failed build nor a crash
+        // leaves the file on disk: the handle keeps it until the window is dropped.
+        let path = std::fs::remove_file(&path).is_err().then_some(path);
         Ok(Self {
             file: Some(SpillFile {
                 writer: std::io::BufWriter::with_capacity(1 << 20, file),
                 path,
             }),
-            ..Self::default()
+            heap: Vec::new(),
+            spilled: 0,
+            mapped: None,
         })
     }
 
@@ -347,7 +365,7 @@ impl Times {
     }
 
     /// Writes the heap's times to the file if there are many of them.
-    fn spill_if_large(&mut self) -> Result<(), BuildError> {
+    pub(crate) fn spill_if_large(&mut self) -> Result<(), BuildError> {
         if self.heap.len() >= SPILL_TIMES {
             self.spill()?;
         }
@@ -369,8 +387,8 @@ impl Times {
         Ok(())
     }
 
-    /// Writes the rest to the file, maps it, and removes its name: the mapping keeps the pages,
-    /// and nothing is left on disk once the window is dropped. Without a file, does nothing.
+    /// Writes the rest to the file and maps it: the mapping keeps the pages, and nothing is left
+    /// on disk once the window is dropped. Without a file, does nothing.
     pub(crate) fn finish(&mut self) -> Result<(), BuildError> {
         if self.file.is_none() {
             return Ok(());
@@ -379,10 +397,10 @@ impl Times {
         let Some(SpillFile { writer, path }) = self.file.take() else {
             return Ok(());
         };
+        let removed = path.map_or(Ok(()), std::fs::remove_file);
         let file = writer
             .into_inner()
             .map_err(|e| spill_error(e.into_error()))?;
-        let removed = std::fs::remove_file(&path);
         if self.spilled > 0 {
             // SAFETY: the file is this process's own, just written and unlinked, so nothing
             // else can change it while it is mapped.

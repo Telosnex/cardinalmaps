@@ -873,6 +873,47 @@ fn review_raw_trip_vs_response() {
     }
 }
 
+/// Building a window releases the cached ones the current snapshot doesn't use, so a server
+/// keeps two windows on disk at most: the current one and the one being built.
+#[test]
+fn building_a_window_releases_those_the_current_snapshot_does_not_use() {
+    use std::sync::Arc;
+    let state = synthetic_state();
+    let today = crate::testing::june_15(12, 0);
+    let current = state.refresh(today).expect("today");
+    assert!(state.prepare_window(today + 86_400).expect("prepare"));
+    let prepared = Arc::downgrade(&state.writer.lock().expect("lock").windows[1]);
+
+    let later = today + 7 * 86_400;
+    let on_demand = state
+        .pin_for_departure(today, later, later + 3600)
+        .expect("on demand");
+    assert!(
+        prepared.upgrade().is_none(),
+        "the prepared window is released"
+    );
+    let windows = state.writer.lock().expect("lock").windows.clone();
+    assert_eq!(windows.len(), 2);
+    assert!(Arc::ptr_eq(&windows[0], &on_demand.window));
+    assert!(Arc::ptr_eq(&windows[1], &current.window));
+
+    // The current window survives any number of on-demand builds. A query holding a window
+    // keeps it; this one has finished.
+    let first = Arc::downgrade(&on_demand.window);
+    drop((on_demand, windows));
+    state
+        .pin_for_departure(today, later + 86_400, later + 86_400 + 3600)
+        .expect("another day");
+    assert!(
+        first.upgrade().is_none(),
+        "the first on-demand window is released"
+    );
+    assert!(Arc::ptr_eq(
+        &state.pin(today).expect("pin").window,
+        &current.window
+    ));
+}
+
 /// A window prepared ahead is the one the rollover uses, the current snapshot is untouched
 /// until then, and preparing what is cached builds nothing.
 #[test]
