@@ -518,6 +518,8 @@ class StopRef {
       name = json['name'] as String? ?? json['stop_id'] as String? ?? '',
       code = json['code'] as String?,
       platform = json['platform'] as String?,
+      parentStation = json['parent_station'] as String?,
+      parentStationName = json['parent_station_name'] as String?,
       accessibility = Accessibility.parse(json['accessibility']),
       point = json['latitude'] is num && json['longitude'] is num
           ? DirectionsPoint(
@@ -532,6 +534,10 @@ class StopRef {
   final String name;
   final String? code;
   final String? platform;
+
+  /// GTFS `parent_station`'s `stop_id` and its name, for a platform of a station.
+  final String? parentStation;
+  final String? parentStationName;
   final Accessibility accessibility;
   final DirectionsPoint? point;
 }
