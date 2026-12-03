@@ -23,6 +23,7 @@ import 'offline/download_page.dart';
 import 'offline/geocoder_models.dart';
 import 'offline/offline_page.dart';
 import 'place/all_tags_page.dart';
+import 'place/facts_page.dart';
 import 'place/place_page.dart';
 import 'saved/saved_page.dart';
 import 'search/search_sheet.dart';
@@ -59,6 +60,10 @@ String placeLocation(String id) => '/place/${Uri.encodeComponent(id)}';
 
 /// The location of the page listing every tag of the place with [id], over its card.
 String placeTagsLocation(String id) => '${placeLocation(id)}/tags';
+
+/// The location of "Facts about this place", what Wikidata says of the place with [id],
+/// over its card.
+String placeFactsLocation(String id) => '${placeLocation(id)}/facts';
 
 /// The location of the screen with directions to the place with [id]: from where you
 /// are, or from the place with ID [from]; and by [mode], or as last chosen.
@@ -222,6 +227,11 @@ List<RouteBase> sheetRoutes() => [
             path: 'tags',
             pageBuilder: (context, state) =>
                 _page(state, AllTagsPage(id: state.pathParameters['id']!)),
+          ),
+          GoRoute(
+            path: 'facts',
+            pageBuilder: (context, state) =>
+                _page(state, PlaceFactsPage(id: state.pathParameters['id']!)),
           ),
           GoRoute(
             path: 'directions',

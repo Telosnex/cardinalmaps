@@ -11,14 +11,20 @@
 /// | Good to know     | [goodToKnow], then [paymentMethods]     | any of either              |
 /// | Contact          | [contactLinks]: rows, then social chips | any                        |
 /// | Details          | [detailsOf], lengths in the reader's units | any                     |
+/// | About            | [wikiSections]: the Wikipedia summary,  | while it's looked up, then |
+/// |                  | or its skeleton while it's on its way   | if there's a summary       |
+/// | facts entry      | [wikiSections]: "Facts about this place" | the Wikidata entity is    |
+/// |                  |                                         | [WikiFacts.populated]      |
 /// | the ask          | [sparselyMapped]                        | sparse, once [settled]     |
 /// | footer           | where it's from, Fix something, All tags | any tags, once [settled]  |
 ///
 /// Until [settled] (the geocoder's fuller copy of a map pin is on its way), a line in
 /// the footer's place says more is coming.
 ///
-/// Step 4 (Wikipedia, "Facts about this place") and step 5 (a stop's departures) will
-/// add their sections to [PlaceSections.build]'s list.
+/// About and the facts entry come last of the sections, so a summary arriving, or a
+/// lookup coming to nothing, moves only the footer below them.
+///
+/// Step 5 (a stop's departures) will add its section to [PlaceSections.build]'s list.
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -30,11 +36,13 @@ import '../units.dart';
 import 'kinds.dart';
 import 'link_opener.dart';
 import 'opening_hours.dart';
+import 'place_about.dart';
 import 'place_hours.dart';
 import 'place_links.dart';
 import 'place_modules.dart';
 import 'place_section.dart';
 import 'place_tags.dart';
+import 'wiki_facts.dart' show WikiFacts;
 
 /// The sections of [place]'s card below the glance.
 class PlaceSections extends StatelessWidget {
@@ -45,6 +53,8 @@ class PlaceSections extends StatelessWidget {
     required this.units,
     required this.settled,
     required this.onAllTags,
+    this.wiki,
+    this.onFacts,
   });
 
   /// The place as it's known now: the geocoder's fuller copy once it's arrived.
@@ -62,9 +72,16 @@ class PlaceSections extends StatelessWidget {
   /// Opens "All tags".
   final VoidCallback onAllTags;
 
+  /// Where the place's Wikimedia lookup is, or null if there's none.
+  final PlaceWiki? wiki;
+
+  /// Opens "Facts about this place".
+  final VoidCallback? onFacts;
+
   @override
   Widget build(BuildContext context) {
     final tags = place.tags;
+    final wiki = wikiSections(this.wiki, onFacts: onFacts ?? () {});
     final sections = <Widget>[
       if (headsUpNotes(tags) case final notes when notes.isNotEmpty)
         PlaceSection(
@@ -87,6 +104,8 @@ class PlaceSections extends StatelessWidget {
       ?_goodToKnow(tags),
       ?_contact(tags),
       ?_details(tags),
+      ?wiki.about,
+      ?wiki.facts,
     ];
     final footer = <Widget>[
       if (!settled)

@@ -26,6 +26,7 @@ import 'package:cardinal/offline/downloads/engine.dart';
 import 'package:cardinal/offline/geocoder_models.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/offline/offline_scope.dart';
+import 'package:cardinal/place/wikimedia.dart';
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/routes.dart';
@@ -134,6 +135,7 @@ Future<GoRouter> pumpFakeApp(
   bool settingsButton = false,
   Entitlements? entitlements,
   OfflineMode? offlineMode,
+  Wikimedia? wikimedia,
   GoController? go,
   Brightness brightness = Brightness.light,
   Size size = appScreen,
@@ -243,18 +245,22 @@ Future<GoRouter> pumpFakeApp(
                         source: nearby ?? FakeNearbySource(),
                         clock: clock ?? DateTime.now,
                         vehicleMarkers: vehicleMarkers ?? fakeVehicleMarkers,
-                        child: MaterialApp.router(
-                          debugShowCheckedModeBanner: false,
-                          // The app's theme for [platform], or the test's default theme.
-                          theme:
-                              platform == null && brightness == Brightness.light
-                              ? null
-                              : appTheme(brightness, platform: platform),
-                          routerConfig: router,
-                          // The app's strings, as `main.dart` gives them.
-                          localizationsDelegates:
-                              AppLocalizations.localizationsDelegates,
-                          supportedLocales: AppLocalizations.supportedLocales,
+                        child: _withWikimedia(
+                          wikimedia,
+                          MaterialApp.router(
+                            debugShowCheckedModeBanner: false,
+                            // The app's theme for [platform], or the test's default theme.
+                            theme:
+                                platform == null &&
+                                    brightness == Brightness.light
+                                ? null
+                                : appTheme(brightness, platform: platform),
+                            routerConfig: router,
+                            // The app's strings, as `main.dart` gives them.
+                            localizationsDelegates:
+                                AppLocalizations.localizationsDelegates,
+                            supportedLocales: AppLocalizations.supportedLocales,
+                          ),
                         ),
                       ),
                     ),
@@ -270,3 +276,9 @@ Future<GoRouter> pumpFakeApp(
   await tester.pumpAndSettle();
   return router;
 }
+
+/// [child] with [wikimedia], as `main.dart` gives it; without one, places aren't looked
+/// up on Wikimedia.
+Widget _withWikimedia(Wikimedia? wikimedia, Widget child) => wikimedia == null
+    ? child
+    : WikimediaScope(wikimedia: wikimedia, child: child);

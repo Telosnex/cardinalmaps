@@ -81,7 +81,9 @@ class _AllTagsPageState extends State<AllTagsPage> {
     return SheetContent(
       anchors: const [SheetAnchor.full()],
       slivers: [
-        SliverToBoxAdapter(child: _Bar(onBack: _back)),
+        SliverToBoxAdapter(
+          child: PlaceSubpageBar(title: 'All tags', onBack: _back),
+        ),
         if (place != null)
           SliverToBoxAdapter(
             // A place has tens of tags, not thousands: built all at once.
@@ -154,10 +156,12 @@ class _AllTagsPageState extends State<AllTagsPage> {
   }
 }
 
-/// The page's bar: back to the card, and its title.
-class _Bar extends StatelessWidget {
-  const _Bar({required this.onBack});
+/// The bar of a page over a place's card ("All tags", "Facts about this place"): back
+/// to the card, and the page's [title].
+class PlaceSubpageBar extends StatelessWidget {
+  const PlaceSubpageBar({super.key, required this.title, required this.onBack});
 
+  final String title;
   final VoidCallback onBack;
 
   @override
@@ -177,7 +181,7 @@ class _Bar extends StatelessWidget {
             Expanded(
               child: Semantics(
                 header: true,
-                child: Text('All tags', style: theme.textTheme.titleLarge),
+                child: Text(title, style: theme.textTheme.titleLarge),
               ),
             ),
           ],
@@ -214,7 +218,7 @@ class _Bar extends StatelessWidget {
             child: Semantics(
               header: true,
               child: Text(
-                'All tags',
+                title,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.titleMedium,
               ),

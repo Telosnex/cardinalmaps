@@ -21,9 +21,11 @@ import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
 import '../units.dart';
 import 'link_opener.dart';
+import 'place_about.dart';
 import 'place_glance.dart';
 import 'place_links.dart';
 import 'place_sections.dart';
+import 'wikimedia.dart';
 
 /// A place's card: its glance (title, what it is, where, open now, and actions), and
 /// below it everything OpenStreetMap knows of it, with its pin (and boundary) on the
@@ -55,6 +57,23 @@ import 'place_sections.dart';
 ///
 /// A place needs its fuller copy if it's a POI whose OSM element isn't known
 /// ([Place.osm]): what the geocoder sends always says it, a tile never does.
+///
+/// As the card opens, a place tagged `wikidata` or `wikipedia` is looked up on
+/// Wikimedia ([WikimediaScope]), once, for the card's About section and its facts
+/// entry ([PlaceWiki], `place_about.dart`). Never in offline mode:
+///
+/// | Offline mode | Tags                   | Cached  | About and facts entry               |
+/// |--------------|------------------------|---------|-------------------------------------|
+/// | on           | any                    | any     | none, nothing asked                 |
+/// | off          | neither tag            | -       | none, nothing asked                 |
+/// | off          | either                 | yes     | what was found, at once             |
+/// | off          | either                 | no      | the skeleton, then what's found;    |
+/// |              |                        |         | none if nothing, or after [_wikiPatience] |
+///
+/// The lookup starts from the place as the card first has it with either tag (a pin
+/// has `wikidata`), and isn't started again when the fuller copy arrives. An answer for
+/// a card that's gone is dropped (the session's cache keeps it). Turned off while the
+/// card is open, offline mode takes the sections away; turned on, it starts the lookup.
 class PlacePage extends StatefulWidget {
   const PlacePage({super.key, required this.id});
 
@@ -120,8 +139,16 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   /// Whether directions are open over this card, drawing the map's trip themselves.
   bool _covered = false;
 
-  /// Whether "All tags" is open over this card, which leaves the map to it.
-  bool _tagsOver = false;
+  /// Whether "All tags" or "Facts about this place" is open over this card, which
+  /// leaves the map to it.
+  bool _subpageOver = false;
+
+  /// The card's Wikimedia lookup, once started, and where it is.
+  WikiQuery? _wikiQuery;
+  PlaceWiki? _wiki;
+
+  /// How long the card waits for Wikimedia before letting the About section go.
+  static const _wikiPatience = Duration(seconds: 12);
 
   ModalRoute<Object?>? _modalRoute;
 
@@ -156,6 +183,8 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       }
       _modalRoute = modalRoute;
     }
+    // Offline mode turned off since the card opened: it can look the place up now.
+    _lookUpWiki();
     final route = modalRoute?.animation;
     if (route != _route) {
       _route?.removeListener(_routeMoved);
@@ -201,7 +230,64 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
         _settled = true;
       }
     }
+    _lookUpWiki();
     _show();
+  }
+
+  /// Starts the card's Wikimedia lookup, if it hasn't started and it can (see the
+  /// class's documentation). From a frame being built, [later] if not.
+  void _lookUpWiki({bool later = false}) {
+    final place = _place;
+    if (_wikiQuery != null || place == null) return;
+    final wikimedia = WikimediaScope.maybeOf(context);
+    final mode = OfflineModeScope.maybeRead(context);
+    if (wikimedia == null || mode == null) return;
+    final query = WikiQuery.fromTags(
+      place.tags,
+      device: WidgetsBinding.instance.platformDispatcher.locales,
+    );
+    if (query == null) return;
+    switch (mode.value) {
+      case true:
+        return;
+      case null:
+        // Milliseconds after launch, the setting not read yet.
+        unawaited(
+          mode.current().then((_) {
+            if (mounted) _lookUpWiki(later: true);
+          }),
+        );
+        return;
+      case false:
+    }
+    _wikiQuery = query;
+    final known = wikimedia.cached(query);
+    final wiki = known == null
+        ? const PlaceWiki.loading()
+        : known.isEmpty
+        ? null
+        : PlaceWiki.done(known);
+    if (later) {
+      setState(() => _wiki = wiki);
+    } else {
+      _wiki = wiki;
+    }
+    if (known == null) unawaited(_awaitWiki(wikimedia, query));
+  }
+
+  /// Waits for the lookup, and shows what it found; nothing if it found nothing,
+  /// failed, or took too long.
+  Future<void> _awaitWiki(Wikimedia wikimedia, WikiQuery query) async {
+    WikiAbout? about;
+    try {
+      about = await wikimedia.about(query).timeout(_wikiPatience);
+    } on Object catch (e) {
+      debugPrint('wikimedia for ${widget.id}: $e');
+    }
+    if (!mounted) return;
+    setState(() {
+      _wiki = about == null || about.isEmpty ? null : PlaceWiki.done(about);
+    });
   }
 
   /// Whether [place] is a POI as a map tile has it, without what only the geocoder
@@ -232,13 +318,19 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
 
   /// Opens "All tags" over the card, leaving the map as it is.
   void _showTags() {
-    _tagsOver = true;
+    _subpageOver = true;
     unawaited(context.push<void>(placeTagsLocation(widget.id)));
+  }
+
+  /// Opens "Facts about this place" over the card, leaving the map as it is.
+  void _showFacts() {
+    _subpageOver = true;
+    unawaited(context.push<void>(placeFactsLocation(widget.id)));
   }
 
   @override
   void didPushNext() {
-    if (!_tagsOver) _covered = true;
+    if (!_subpageOver) _covered = true;
   }
 
   /// Directions closed: the place is what the map shows again. Gone back to straight
@@ -246,8 +338,8 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
   /// ahead, it comes back flat and north up, as directions would.
   @override
   void didPopNext() {
-    if (_tagsOver) {
-      _tagsOver = false;
+    if (_subpageOver) {
+      _subpageOver = false;
       return;
     }
     _covered = false;
@@ -411,6 +503,8 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     final place = _place;
     final first = _first;
     final now = DirectionsScope.of(context).clock();
+    // Offline mode, turned on while the card is open, takes Wikimedia's sections away.
+    final online = OfflineModeScope.maybeOf(context)?.value == false;
     return SheetContent(
       // Pulled down out of sight, it leaves for home, where the bar comes back.
       collapsible: true,
@@ -438,6 +532,8 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
               units: _units.onDevice,
               settled: _settled,
               onAllTags: _showTags,
+              wiki: online ? _wiki : null,
+              onFacts: _showFacts,
             ),
           ),
       ],
