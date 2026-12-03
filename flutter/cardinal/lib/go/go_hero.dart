@@ -22,8 +22,9 @@ import 'go_controller.dart';
 import 'go_signals.dart';
 import 'go_track.dart';
 
-/// How go mode's top is laid out at a text scale: one height for every state, and for
-/// the prompts that take it over, so nothing under it ever moves as the trip goes on.
+/// How go mode's top is laid out at a text scale: one height for every state but
+/// waiting, which has no labels under its bar, and the prompts that take it over fit
+/// in it, so nothing under it moves but as the state changes ([heightFor]).
 /// Each line keeps the room its text takes at the scale; at the roomier text sizes
 /// ([isRoomyText]) the number and its facts stack, and so do the bar's two labels.
 @immutable
@@ -112,16 +113,30 @@ class GoHeroMetrics {
   final double promptMessage;
   final TextScaler bigScaler;
 
-  /// How tall a state's lines are, with the gaps between them.
-  double get _state =>
-      top + sub + value + GoTrackBar.barHeight + labels + line + gap * 5;
+  /// How tall a state's lines are, with the gaps between them: with the bar's
+  /// labels, or without them and their gap.
+  double _state({bool labelled = true}) =>
+      top +
+      sub +
+      value +
+      GoTrackBar.barHeight +
+      line +
+      gap * 4 +
+      (labelled ? labels + gap : 0);
 
   /// How tall a prompt's are.
   double get _prompt =>
       promptHeader + promptTitle + promptMessage + button + gap * 4;
 
-  /// How tall the top is, its padding included, whatever it shows.
-  double get height => math.max(_state, _prompt) + padding.vertical;
+  /// How tall the top is, its padding included, whatever state it shows.
+  double get height => math.max(_state(), _prompt) + padding.vertical;
+
+  /// How tall the top is in [state], its padding included: as tall as [height] but
+  /// while waiting, which leaves the bar's labels out ([GoView.labels]). A prompt
+  /// that takes it over fits either way.
+  double heightFor(GoState state) =>
+      math.max(_state(labelled: state != GoState.waiting), _prompt) +
+      padding.vertical;
 }
 
 /// Go mode's top, as its controller has the trip at [now]: see the library's
@@ -186,26 +201,40 @@ class GoHero extends StatelessWidget {
         ? groupedRowColor(context)
         : null;
     final rounded = prompt != null || cupertino;
-    return SizedBox(
-      height: metrics.height,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOut,
-        margin: rounded
-            ? const EdgeInsets.symmetric(horizontal: 8)
-            : EdgeInsets.zero,
-        padding: rounded
-            ? GoHeroMetrics.padding.copyWith(left: 8, right: 8)
-            : GoHeroMetrics.padding,
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(rounded ? 20 : 0),
-        ),
-        child: DefaultTextStyle.merge(
-          style: TextStyle(color: tone ? scheme.onPrimaryContainer : null),
-          child: IconTheme.merge(
-            data: IconThemeData(color: tone ? scheme.onPrimaryContainer : null),
-            child: content,
+    // Only waiting is shorter, its bar unlabelled: the top eases to it and back,
+    // its lines held at the top and clipped while it grows.
+    final height = metrics.heightFor(controller.state);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+      height: height,
+      clipBehavior: Clip.hardEdge,
+      decoration: const BoxDecoration(),
+      child: OverflowBox(
+        alignment: Alignment.topCenter,
+        minHeight: height,
+        maxHeight: height,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+          margin: rounded
+              ? const EdgeInsets.symmetric(horizontal: 8)
+              : EdgeInsets.zero,
+          padding: rounded
+              ? GoHeroMetrics.padding.copyWith(left: 8, right: 8)
+              : GoHeroMetrics.padding,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(rounded ? 20 : 0),
+          ),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: tone ? scheme.onPrimaryContainer : null),
+            child: IconTheme.merge(
+              data: IconThemeData(
+                color: tone ? scheme.onPrimaryContainer : null,
+              ),
+              child: content,
+            ),
           ),
         ),
       ),
@@ -368,19 +397,24 @@ class _StateLines extends StatelessWidget {
     final labelStyle = text.labelMedium?.copyWith(
       color: scheme.onSurfaceVariant,
     );
-    final left = Text.rich(
-      view.left,
-      style: labelStyle,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
-    final right = Text.rich(
-      view.right,
-      style: labelStyle,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      textAlign: metrics.roomy ? TextAlign.start : TextAlign.end,
-    );
+    final labels = view.labels;
+    final left = labels == null
+        ? null
+        : Text.rich(
+            labels.left,
+            style: labelStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+    final right = labels == null
+        ? null
+        : Text.rich(
+            labels.right,
+            style: labelStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: metrics.roomy ? TextAlign.start : TextAlign.end,
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: GoHeroMetrics.gap,
@@ -465,21 +499,22 @@ class _StateLines extends StatelessWidget {
                 ),
         ),
         view.bar,
-        SizedBox(
-          height: metrics.labels,
-          child: metrics.roomy
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [left, right],
-                )
-              : Row(
-                  spacing: 8,
-                  children: [
-                    Expanded(child: left),
-                    Flexible(child: right),
-                  ],
-                ),
-        ),
+        if (left != null && right != null)
+          SizedBox(
+            height: metrics.labels,
+            child: metrics.roomy
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [left, right],
+                  )
+                : Row(
+                    spacing: 8,
+                    children: [
+                      Expanded(child: left),
+                      Flexible(child: right),
+                    ],
+                  ),
+          ),
         SizedBox(
           height: metrics.line,
           child: GoLine(
@@ -608,7 +643,8 @@ class GoLine extends StatelessWidget {
         tinted: true,
       );
     } else if (notices.whereType<TripRetimed>().lastOrNull case final told?) {
-      final arrival = told.arrival;
+      // When the trip arrives as go mode estimates it now, not as it did then.
+      final arrival = controller.chain?.arrival;
       line = (
         icon: Icons.history,
         text: TextSpan(
@@ -806,8 +842,7 @@ class GoView {
     required this.bar,
     this.track,
     this.street,
-    required this.left,
-    required this.right,
+    required this.labels,
     required this.then,
     required this.thenIcon,
     required this.offset,
@@ -996,7 +1031,7 @@ class GoView {
             : leavesAt?.difference(now).inSeconds;
         final spare = secondsUntil == null
             ? null
-            : ((secondsUntil - left.seconds) / 60).floor();
+            : spareMinutes(secondsUntil - left.seconds);
         final walkText =
             '${formatDuration(left.seconds.toDouble())} '
             '${_noun(mode)}'
@@ -1031,21 +1066,23 @@ class GoView {
           bar: GoTrackBar(track: track),
           track: track,
           street: (mode: mode, seconds: left.seconds),
-          left: TextSpan(
-            text: walkText,
-            style: TextStyle(color: rider),
+          labels: (
+            left: TextSpan(
+              text: walkText,
+              style: TextStyle(color: rider),
+            ),
+            right: destination || spare == null
+                ? const TextSpan()
+                : spare < 0
+                ? TextSpan(
+                    text: '${-spare} min short',
+                    style: TextStyle(color: scheme.error),
+                  )
+                : TextSpan(
+                    text: '$spare min to spare',
+                    style: TextStyle(color: live),
+                  ),
           ),
-          right: destination || spare == null
-              ? const TextSpan()
-              : spare < 0
-              ? TextSpan(
-                  text: '${-spare} min short',
-                  style: TextStyle(color: scheme.error),
-                )
-              : TextSpan(
-                  text: '$spare min to spare',
-                  style: TextStyle(color: live),
-                ),
           then: destination
               ? TextSpan(
                   text: arrival == null
@@ -1059,26 +1096,6 @@ class GoView {
       case GoState.waiting:
         final c = choice!;
         final secondsUntil = leavesAt?.difference(now).inSeconds;
-        final vehicle = c
-            .legTaken(controller.fetched.elementAtOrNull(ride!))
-            ?.vehicle;
-        final stop = c.ride.boarding.stop.point;
-        final seen = vehicle?.timestamp;
-        // The vehicle reported is the departure's that left, once it has.
-        final tracked =
-            departed == null &&
-            vehicle?.point != null &&
-            stop != null &&
-            seen != null &&
-            now.difference(seen) <= vehicleFresh;
-        final away = tracked
-            ? metersBetween(
-                vehicle!.point!.lat,
-                vehicle.point!.lng,
-                stop.lat,
-                stop.lng,
-              )
-            : null;
         // Later departures that can be made, as the line under the bar lists them.
         final others = [
           for (final (i, d) in c.departures.indexed)
@@ -1110,14 +1127,9 @@ class GoView {
           facts: leaving(c),
           bar: GoTrackBar(track: track),
           track: track,
-          left: TextSpan(
-            text: away != null
-                ? '${formatDistance(away, units: units)} away'
-                : 'Not tracked yet',
-          ),
-          right: const TextSpan(text: 'Your stop'),
+          labels: null,
           then: others.isEmpty
-              ? rideOn(ride)
+              ? rideOn(ride!)
               : TextSpan(
                   children: [
                     const TextSpan(text: 'or '),
@@ -1175,9 +1187,20 @@ class GoView {
         final next = passed < served.length ? served[passed] : null;
         final last = passed > 0 ? served[passed - 1] : null;
         final (thenIcon, then) = after(ride);
+        // Without the stops of the departure taken, evenly, the rider at the start.
+        final timeline =
+            controller.rideTimeline ??
+            (
+              ticks: [
+                for (var i = 1; i <= served.length; i++) i / served.length,
+              ],
+              passed: 0,
+              you: 0.0,
+            );
         final track = RideTrack(
-          stops: served.length,
-          passed: passed,
+          ticks: timeline.ticks,
+          passed: timeline.passed,
+          you: timeline.you,
           color: rideColor,
         );
         return GoView._(
@@ -1192,7 +1215,9 @@ class GoView {
               if (minutesLeft != null && bubble is GoStops)
                 TextSpan(text: '$minutesLeft min · '),
               if (arrival != null) ...[
-                if (c.realtime &&
+                // Live, from the rider's progress or real-time data, against the
+                // timetable; the timetable's own time plain.
+                if (c.arrivalSource.live &&
                     scheduled != null &&
                     at(scheduled) != at(arrival)) ...[
                   TextSpan(
@@ -1207,7 +1232,7 @@ class GoView {
                   text: at(arrival),
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
-                    color: c.realtime ? live : scheme.onSurface,
+                    color: c.arrivalSource.live ? live : scheme.onSurface,
                   ),
                 ),
               ],
@@ -1215,12 +1240,14 @@ class GoView {
           ),
           bar: GoTrackBar(track: track),
           track: track,
-          left: stopsLeft == 1 && last != null
-              ? TextSpan(text: 'Passed ${last.stop.name}')
-              : next == null || stopsLeft == null
-              ? const TextSpan()
-              : TextSpan(text: 'Next ${next.stop.name}'),
-          right: TextSpan(text: c.ride.alighting.stop.name),
+          labels: (
+            left: stopsLeft == 1 && last != null
+                ? TextSpan(text: 'Passed ${last.stop.name}')
+                : next == null || stopsLeft == null
+                ? const TextSpan()
+                : TextSpan(text: 'Next ${next.stop.name}'),
+            right: TextSpan(text: c.ride.alighting.stop.name),
+          ),
           then: then,
           thenIcon: thenIcon,
           offset: offset,
@@ -1266,13 +1293,15 @@ class GoView {
               ),
             ),
           ),
-          left: TextSpan(
-            text: [
-              rides == 1 ? '1 ride' : '$rides rides',
-              ?streetTime(journey),
-            ].join(' · '),
+          labels: (
+            left: TextSpan(
+              text: [
+                rides == 1 ? '1 ride' : '$rides rides',
+                ?streetTime(journey),
+              ].join(' · '),
+            ),
+            right: TextSpan(text: '${at(started)} – ${at(arrived)}'),
           ),
-          right: TextSpan(text: '${at(started)} – ${at(arrived)}'),
           then: TextSpan(text: 'Go mode ends by itself at ${at(ends)}'),
           thenIcon: Icons.timer_outlined,
           offset: offset,
@@ -1305,9 +1334,10 @@ class GoView {
   /// On the streets: how the rider goes, and the time left of it.
   final ({String mode, int seconds})? street;
 
-  /// The bar's labels, at its start and end.
-  final InlineSpan left;
-  final InlineSpan right;
+  /// The bar's labels, at its start and end; null for none, as while waiting, when
+  /// the line they'd take is left out and the top is shorter
+  /// ([GoHeroMetrics.heightFor]).
+  final ({InlineSpan left, InlineSpan right})? labels;
 
   /// The line under the bar, when go mode has nothing to tell.
   final InlineSpan then;
@@ -1371,22 +1401,14 @@ String _noun(String mode) => switch (mode) {
   _ => 'walk',
 };
 
-/// How much is left of [street], the leg on the streets the rider is on: by their
-/// progress along it from their latest fix ([streetDone]), if it's usable at [now];
-/// otherwise all of it. With no leg, nothing. [done] is that progress, 0 where it
-/// isn't known.
+/// How much is left of [street], the leg on the streets the rider is on ([streetLeft]):
+/// all of it where progress along it isn't known. With no leg, nothing.
 ({int seconds, double? meters, double done}) _streetLeft(
   GoController controller,
   StreetLeg? street,
   DateTime now,
 ) {
   if (street == null) return (seconds: 0, meters: null, done: 0);
-  final distance = street.walk?.distance;
-  final done = streetDone(street, controller.lastFix, now) ?? 0;
-  final fraction = 1 - done;
-  return (
-    seconds: (street.duration * fraction).round(),
-    meters: distance == null ? null : distance * fraction,
-    done: done,
-  );
+  final left = streetLeft(street, controller.lastFix, now);
+  return (seconds: left.seconds, meters: left.meters, done: left.done ?? 0);
 }

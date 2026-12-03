@@ -14,6 +14,7 @@ import '../store/store.dart' show LngLat;
 import '../transit/countdown.dart';
 import 'go_answers.dart';
 import 'go_signals.dart';
+import 'ride_progress.dart';
 
 /// Where a trip stands, as [GoController] follows it.
 enum GoState {
@@ -50,6 +51,11 @@ const arrivedTimeout = Duration(minutes: 5);
 /// from boarding, that gets one: a rider who just boarded a shorter one is watching.
 const approachLead = Duration(minutes: 3);
 
+/// How long the approach alert's reason must hold, over two of go mode's estimates at
+/// least this far apart, before it comes: a moment's dip in the estimate, as when the
+/// ride's progress starts over, doesn't bring it.
+const approachConfirm = Duration(seconds: 5);
+
 /// How far either side of the boarding time another departure from the boarding stop
 /// may have left to be the vehicle the rider is on.
 ///
@@ -72,6 +78,11 @@ const serviceDayLength = Duration(hours: 28);
 /// their stops. As often as Trip details shows its times again, and as real-time feeds
 /// report.
 const refreshEvery = Duration(seconds: 30);
+
+/// How often go mode estimates the trip again between fixes ([TripEstimates]): time
+/// passing says a vehicle standing still is later, with no fix to say so, as when the
+/// location service rests.
+const estimateEvery = Duration(seconds: 5);
 
 /// What the bubble, and the notification and Live Activity like it, show beside the
 /// route badge.
@@ -223,23 +234,17 @@ sealed class GoNotice {
 /// arrive 9:35 AM · Undo". [GoController.undo] takes the ride back to the departure it
 /// took before, [previous].
 class TripRetimed extends GoNotice {
-  const TripRetimed(super.ride, {required this.previous, this.arrival});
+  const TripRetimed(super.ride, {required this.previous});
 
   /// The run the ride took before; null where it took the ride's own, listing none.
   final DepartureRun? previous;
-
-  /// When the trip now arrives, if it's known.
-  final DateTime? arrival;
 }
 
 /// The alighting stop is coming up: "Get off at Pine St in 3 min".
 class ApproachAlert extends GoNotice {
-  const ApproachAlert(super.ride, {required this.stop, required this.arrival});
+  const ApproachAlert(super.ride, {required this.stop});
 
   final StopRef stop;
-
-  /// When the vehicle reaches [stop].
-  final DateTime arrival;
 }
 
 /// The departure the ride ahead takes left, by its time, without the rider aboard
@@ -629,6 +634,30 @@ class GoController extends ChangeNotifier implements GoQuestions {
   NavLocation? get lastFix => _lastFix;
   NavLocation? _lastFix;
 
+  /// How far along the ride being ridden the rider is, from their fixes
+  /// ([RideProgress]), and the ride and line it's for ([_progressKey]).
+  RideProgress? _progress;
+  Object? _progressKey;
+
+  /// When the rider got off each ride of the journey followed, by its index: the
+  /// actual arrival the estimates start from ([_estimate]).
+  final _gotOffAt = <int, DateTime>{};
+
+  /// Re-estimates the trip between fixes ([estimateEvery]), as time passes with the
+  /// rider standing still.
+  Timer? _estimator;
+
+  /// When the approach alert's reason was first seen holding, until it comes or
+  /// stops holding ([_checkApproach]).
+  DateTime? _approachSince;
+
+  /// When the rider boarded each ride of the journey followed, by its index.
+  final _boardedAt = <int, DateTime>{};
+
+  /// When the rider boarded [ride], by its index, if go mode saw it: as boarding was
+  /// noticed or said, not as the departure was listed.
+  DateTime? boardedAt(int ride) => _boardedAt[ride];
+
   /// [lastFix] if go mode's rules can read it now: [usable] by the controller's
   /// clock. Null otherwise, as underground once fixes have stopped.
   NavLocation? get usableFix {
@@ -716,7 +745,6 @@ class GoController extends ChangeNotifier implements GoQuestions {
 
   /// The rides that have had their approach alert, by index.
   final _approached = <int>{};
-  Timer? _approach;
   Timer? _arrived;
 
   /// When the card asking about the line should be looked at again, by the
@@ -756,6 +784,11 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _startedAt = _clock();
     _follow(chain.untimed, boarded: boarded, boardedAt: boardedAt);
     _refresher = Timer.periodic(refreshEvery, (_) => _refresh());
+    _estimator = Timer.periodic(estimateEvery, (_) {
+      // Through the controller's own notifyListeners, so what follows from the
+      // estimates (tight connections, the rides held) is told from them too.
+      if (_reestimate()) notifyListeners();
+    });
     notifyListeners();
   }
 
@@ -820,7 +853,6 @@ class GoController extends ChangeNotifier implements GoQuestions {
                   tripId: departure.tripId,
                   startDate: departure.startDate ?? before.ride.startDate,
                 ),
-          arrival: selected.arrival,
         ),
       );
   }
@@ -934,25 +966,43 @@ class GoController extends ChangeNotifier implements GoQuestions {
     await _replan(_assumed(choice), supersede: true);
   }
 
-  /// Stops left on [ride] while riding, the alighting stop included: from the rider's
-  /// progress along the ride's line, and without a [usable] fix, from the vehicle's
-  /// real-time position, then from the timetable. Null when not riding, or when the
-  /// stops of the departure taken aren't known.
+  /// Stops left on [ride] while riding, the alighting stop included, as the ride bar
+  /// has them ([rideTimeline]). Null when not riding, or when the stops of the
+  /// departure taken aren't known.
   int? get stopsLeft {
+    final timeline = rideTimeline;
+    return timeline == null ? null : timeline.ticks.length - timeline.passed;
+  }
+
+  /// The ride being ridden's stops on go mode's ride bar, and the rider among them
+  /// ([rideTimelineOf]): by distance along its line, from the rider's
+  /// progress as their fixes have it ([RideProgress]), and without a fresh one, the
+  /// vehicle's real-time position; else by the timetable. Null when not riding, or
+  /// when the stops of the departure taken aren't known.
+  RideTimeline? get rideTimeline {
     final chain = _chain;
     final ride = _ride;
     if (_state != GoState.riding || chain == null || ride == null) return null;
-    final taken = _legTaken(ride);
     final leg = _legRidden(ride);
     if (leg == null) return null;
     final now = _clock();
-    final fix = _lastFix;
-    if (fix != null && usable(fix, now)) {
-      final at = progressAlong(leg.shape, fix.lat, fix.lng);
-      final left = at == null ? null : stopsLeftAlong(leg, at.along);
-      if (left != null) return left;
-    }
+    return rideTimelineOf(
+      leg,
+      along: _alongRidden(ride, leg, now),
+      now: now,
+      shift: _shift(ride),
+    );
+  }
+
+  /// How far along [leg]'s line the rider on [ride] is, in meters: as their fixes have
+  /// it ([RideProgress]), and without a fresh one, as the vehicle's real-time
+  /// position does. Null when neither says, or where [leg]'s stops are isn't known.
+  double? _alongRidden(int ride, TransitLeg leg, DateTime now) {
+    if (stopsAlong(leg) == null) return null;
+    final along = _progressOf(ride, leg)?.alongAt(now);
+    if (along != null) return along;
     // The stand-in's vehicle runs another departure.
+    final taken = _legTaken(ride);
     final vehicle = taken?.vehicle;
     final point = vehicle?.point;
     final seen = vehicle?.timestamp;
@@ -960,11 +1010,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
         seen != null &&
         now.difference(seen) <= vehicleFresh &&
         (vehicle!.tripId == null || vehicle.tripId == taken!.tripId)) {
-      final at = progressAlong(leg.shape, point.lat, point.lng);
-      final left = at == null ? null : stopsLeftAlong(leg, at.along);
-      if (left != null) return left;
+      return progressAlong(leg.shape, point.lat, point.lng)?.along;
     }
-    return stopsLeftBySchedule(leg, now, shift: _shift(ride));
+    return null;
   }
 
   /// The leg of the departure [ride] takes, as [RideChoice.legTaken] has it from the
@@ -977,6 +1025,53 @@ class GoController extends ChangeNotifier implements GoQuestions {
   TransitLeg? _legRidden(int ride) =>
       _legTaken(ride) ?? _standIn(_chain!.rides[ride]);
 
+  /// What [_progress] is for: [ride], and [leg]'s run (its trip and service day) and
+  /// line ([TransitLeg.shapeIdentity]). The leg looked up again, as every refresh
+  /// does, is the same; another run's, or a line change's, isn't.
+  static Object _progressKeyOf(int ride, TransitLeg leg) =>
+      (ride, leg.tripId, leg.startDate, leg.shapeIdentity);
+
+  /// [_progress] if it's for [ride] along [leg]; else null.
+  RideProgress? _progressOf(int ride, TransitLeg leg) =>
+      _progressKey == _progressKeyOf(ride, leg) ? _progress : null;
+
+  /// Gives [fix] to the [RideProgress] of the ride being ridden, starting one for a
+  /// new ride or line. What it makes of a fix it doesn't take is logged, for reading a
+  /// trip back.
+  void _trackProgress(NavLocation fix) {
+    final ride = _ride;
+    if (ride == null) return;
+    final leg = _legRidden(ride);
+    if (leg == null || leg.shape.length < 2) return;
+    final key = _progressKeyOf(ride, leg);
+    if (key != _progressKey) {
+      final kind = _chain!.rides[ride].route?.kind;
+      _progress = RideProgress(
+        leg.shape,
+        topSpeed: topSpeedOf(
+          rail:
+              kind == VehicleKind.tram ||
+              kind == VehicleKind.subway ||
+              kind == VehicleKind.rail,
+        ),
+      );
+      _progressKey = key;
+    }
+    final progress = _progress!;
+    final decision = progress.update(
+      fix.lat,
+      fix.lng,
+      accuracy: fix.horizontalAccuracy,
+      at: fixTime(fix),
+    );
+    if (decision != ProgressDecision.accepted) {
+      debugPrint(
+        'go: progress: ${decision.name} ±${fix.horizontalAccuracy.round()} m, '
+        'along ${progress.along?.round()} m',
+      );
+    }
+  }
+
   /// How much later than [_legRidden]'s times [ride]'s departure runs: nothing for
   /// its own leg, and for a stand-in, as much as the departure taken leaves after it.
   Duration _shift(int ride) {
@@ -987,11 +1082,120 @@ class GoController extends ChangeNotifier implements GoQuestions {
         : leaves.difference(choice.ride.departure);
   }
 
-  /// When [ride]'s vehicle reaches the alighting stop: as the leg looked up of the
-  /// departure taken has it, which is newer than the departures listed for a ride
-  /// being ridden; else as the chain has it.
+  /// When [ride]'s vehicle reaches the alighting stop, as go mode estimates it now
+  /// ([_estimate]).
   DateTime? _arrival(int ride) =>
-      _legTaken(ride)?.alighting.arrival ?? _chain!.rides[ride].arrival;
+      _chain!.estimating(_estimate()).rides[ride].arrival;
+
+  /// The chain judged from go mode's estimates as they are now ([_estimate]), then the
+  /// approach alert checked against them ([_checkApproach]). Whether either changed
+  /// anything.
+  bool _reestimate() {
+    final chain = _chain;
+    if (chain == null || _state == GoState.idle) return false;
+    _chain = chain.estimating(_estimate());
+    final alerted = _checkApproach();
+    return alerted || !identical(chain, _chain);
+  }
+
+  /// Go mode's estimates of the trip now: see [TripEstimates]. Each is of a ride the
+  /// chain holds, whose departure stays whatever the estimates say; the rides ahead of
+  /// the rider follow from them by the chain's own rules, as listed.
+  ///
+  /// | Ride or leg | Estimate |
+  /// |---|---|
+  /// | a ride got off | its arrival: when the rider got off |
+  /// | the ride being ridden, where the rider or their vehicle is along it is known | the timetable's arrival, as late as the rider is behind it where they are ([_measuredArrival]) |
+  /// | the ride being ridden otherwise, or the one walked or waited for | as its departure's leg looked up has it, real-time or scheduled |
+  /// | the walk to a ride's stop, where the rider is along it is known | they're at the stop when the rest of it, and any legs on the streets after it, are done |
+  /// | the walk to the destination, the same | they're there then |
+  /// | arrived | when they arrived |
+  TripEstimates _estimate() {
+    final chain = _chain;
+    if (chain == null || _state == GoState.idle) return TripEstimates.none;
+    final now = _clock();
+    final arrivals = <int, RideEstimate>{
+      for (final MapEntry(key: ride, value: at) in _gotOffAt.entries)
+        if (ride < chain.rides.length)
+          ride: (at: at, source: TimeSource.actual, run: chain.rides[ride].run),
+    };
+    final ready = <int, DateTime>{};
+    DateTime? destination;
+    final ride = _ride;
+    if (ride != null && !arrivals.containsKey(ride)) {
+      final measured = _state == GoState.riding
+          ? _measuredArrival(ride, now)
+          : null;
+      final leg = _legTaken(ride);
+      final run = chain.rides[ride].run;
+      if (measured != null) {
+        arrivals[ride] = (at: measured.at, source: measured.source, run: run);
+      } else if (leg != null) {
+        final visit = leg.alighting;
+        arrivals[ride] = (
+          at: visit.arrival,
+          source: visit.predicted ? TimeSource.realtime : TimeSource.scheduled,
+          run: run,
+        );
+      }
+    }
+    switch (_state) {
+      case GoState.transferring:
+        final legs = chain.journey.legs;
+        final on = _leg;
+        final street = on == null ? null : legs[on];
+        if (street is! StreetLeg) break;
+        final left = streetLeft(street, _lastFix, now);
+        if (left.done == null) break;
+        final upTo = ride == null
+            ? legs.length
+            : legs.indexOf(chain.rides[ride].ride);
+        final after = legs
+            .sublist(on! + 1, upTo)
+            .fold(0, (sum, leg) => sum + leg.duration);
+        final at = now.add(Duration(seconds: left.seconds + after));
+        if (ride == null) {
+          destination = at;
+        } else {
+          ready[ride] = at;
+        }
+      case GoState.arrived:
+        destination = _arrivedAt;
+      case GoState.idle || GoState.waiting || GoState.riding:
+        break;
+    }
+    return TripEstimates(
+      arrivals: arrivals,
+      ready: ready,
+      destination: destination,
+    );
+  }
+
+  /// When [ride], being ridden, reaches its alighting stop, from where the rider, or
+  /// else their vehicle, is along it ([_alongRidden]) and its timetable: the ride bar
+  /// puts them that share of the ride's scheduled time along ([rideTimelineOf]), and
+  /// the timetable's time from there to the alighting stop is left. Null where
+  /// neither is known.
+  ///
+  /// Only the timetable's time between places counts, never its clock times, so the
+  /// estimate holds whichever run of the line go mode takes the rider to be on. Running
+  /// early, it's early too: a vehicle that waits at a timepoint makes it a little too
+  /// soon, the safe side for getting off.
+  ({DateTime at, TimeSource source})? _measuredArrival(int ride, DateTime now) {
+    final leg = _legRidden(ride);
+    if (leg == null) return null;
+    final along = _alongRidden(ride, leg, now);
+    if (along == null) return null;
+    final shift = _shift(ride);
+    final timeline = rideTimelineOf(leg, along: along, now: now);
+    final leaves = (leg.boarding.scheduledDeparture ?? leg.boarding.departure)
+        .add(shift);
+    final reaches = (leg.alighting.scheduledArrival ?? leg.alighting.arrival)
+        .add(shift);
+    final span = reaches.difference(leaves);
+    final here = leaves.add(span * timeline.you);
+    return (at: now.add(reaches.difference(here)), source: TimeSource.measured);
+  }
 
   /// Whether [ride]'s own vehicle is reported, within [vehicleFresh] of [now], before
   /// its boarding stop along its line or no more than [past] meters after it: with
@@ -1257,12 +1461,14 @@ class GoController extends ChangeNotifier implements GoQuestions {
     }
   }
 
-  /// Tells listeners of a change, having first taken fixes for the activity the state
-  /// now needs, if that changed.
+  /// Tells listeners of a change, having first held the rides taken, judged the chain
+  /// from go mode's estimates ([_reestimate]), so tight connections are told from them,
+  /// and taken fixes for the activity the state now needs, if that changed.
   @override
   void notifyListeners() {
     _withdrawLineNotices();
     _holdRides();
+    _reestimate();
     _tightConnections();
     _followActivity();
     super.notifyListeners();
@@ -1401,6 +1607,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
         case GoState.waiting:
           _whileWaiting(fix);
         case GoState.riding:
+          _trackProgress(fix);
           _whileRiding(fix);
         case GoState.idle || GoState.arrived:
           break;
@@ -1578,6 +1785,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
   }) {
     _journeys++;
     _chain = chain;
+    // Its rides are another journey's: what was boarded and got off of is behind.
+    _gotOffAt.clear();
+    _boardedAt.clear();
     // Live data looked up for the journey before is of other rides.
     _refreshes++;
     _lists.forget();
@@ -1606,7 +1816,6 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _chain = chain;
     _followLegs();
     if (_state == GoState.riding) {
-      _armApproach();
       _passedFirstStop();
       _followOnward();
     }
@@ -1747,7 +1956,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
     final arrival = _arrival(ride);
     _approachDue =
         arrival != null && arrival.difference(_clock()) >= approachLead;
-    _armApproach();
+    _boardedAt[ride] = boardedAt;
     _followOnward();
     if (lines) _offerCorrection(ride, boardedAt, card: noticed);
   }
@@ -1889,6 +2098,7 @@ class GoController extends ChangeNotifier implements GoQuestions {
   void _gotOff({bool watch = true}) {
     final chain = _chain!;
     final ride = _ride!;
+    _gotOffAt[ride] = _clock();
     if (ride + 1 < chain.rides.length) {
       _transfer(ride + 1);
     } else {
@@ -1921,12 +2131,13 @@ class GoController extends ChangeNotifier implements GoQuestions {
 
   /// Clears what the fixes have been counting toward, and the ride's timers.
   void _reset() {
+    _progress = null;
+    _progressKey = null;
     _arrivedAt = null;
     _carriedPast = false;
     _atStopAt = null;
     _approachDue = false;
-    _approach?.cancel();
-    _approach = null;
+    _approachSince = null;
     _boardedLines = [];
     _correctionOffered = false;
     _correctionWanted = false;
@@ -1941,41 +2152,57 @@ class GoController extends ChangeNotifier implements GoQuestions {
   TransitLeg? _standIn(RideChoice choice) =>
       choice.made && choice.departure?.route == null ? choice.ride : null;
 
-  /// Times the approach alert for the ride being ridden, from its arrival as the
-  /// departure taken has it now.
-  void _armApproach() {
-    _approach?.cancel();
-    _approach = null;
+  /// Posts the approach alert for the ride being ridden, once, when its reason has held
+  /// on two estimates [approachConfirm] apart: the ride's estimated arrival is
+  /// [approachLead] or less away, or the rider is past the stop before the alighting
+  /// stop, by where they or their vehicle are along the line ([rideTimeline]), whatever
+  /// the time says. Never on
+  /// a ride that had less than [approachLead] left at boarding ([_approachDue]).
+  /// Whether it posted it.
+  ///
+  /// | Reason | Seen | Then |
+  /// |---|---|---|
+  /// | holds | first | noted, [_approachSince] |
+  /// | holds | [approachConfirm] or more after it was noted | the alert, once for the ride |
+  /// | doesn't hold | any | the note dropped |
+  bool _checkApproach() {
     final ride = _ride;
     if (_state != GoState.riding ||
         ride == null ||
         !_approachDue ||
         _approached.contains(ride)) {
-      return;
+      _approachSince = null;
+      return false;
     }
+    final now = _clock();
     final choice = _chain!.rides[ride];
-    final arrival = _arrival(ride);
-    if (arrival == null) return;
-    final trip = _trip;
-    final wait = arrival.subtract(approachLead).difference(_clock());
-    void alert() {
-      if (trip != _trip || _state != GoState.riding || _ride != ride) return;
-      if (!_approached.add(ride)) return;
-      _notices.add(
-        ApproachAlert(
-          ride,
-          stop: choice.ride.alighting.stop,
-          arrival: _arrival(ride) ?? arrival,
-        ),
-      );
-      notifyListeners();
+    final arrival = choice.arrival;
+    // Past the stop before by where the rider or vehicle is, not by the timetable,
+    // which is the time reason again.
+    final timeline = choice.arrivalSource == TimeSource.measured
+        ? rideTimeline
+        : null;
+    final nextIsLast =
+        timeline != null &&
+        timeline.passed > 0 &&
+        timeline.ticks.length - timeline.passed == 1;
+    final near =
+        nextIsLast ||
+        (arrival != null && arrival.difference(now) <= approachLead);
+    if (!near) {
+      _approachSince = null;
+      return false;
     }
-
-    if (wait <= Duration.zero) {
-      alert();
-    } else {
-      _approach = Timer(wait, alert);
+    final since = _approachSince;
+    if (since == null) {
+      _approachSince = now;
+      return false;
     }
+    if (now.difference(since) < approachConfirm) return false;
+    _approachSince = null;
+    _approached.add(ride);
+    _notices.add(ApproachAlert(ride, stop: choice.ride.alighting.stop));
+    return true;
   }
 
   BoardedLine _assumed(RideChoice choice) => assumedLine(choice);
@@ -2234,10 +2461,17 @@ class GoController extends ChangeNotifier implements GoQuestions {
     if (_movedOn(line, replanned.ride, replanned.journeys)) return;
     _replanError = null;
     final journey = replanned.journey;
+    final boarded = line == null || journey.rides.isEmpty ? null : 0;
+    // Planned from the ride, the rider is still on the vehicle they boarded: when
+    // they boarded it carries into the new journey, whose first ride it is.
+    final boardedAt = boarded == null || replanned.ride == null
+        ? null
+        : _boardedAt[replanned.ride!];
     // Untimed, as [start] has it: only go mode's rules miss a departure.
     _follow(
       ConnectionChain(journey).untimed,
-      boarded: line == null || journey.rides.isEmpty ? null : 0,
+      boarded: boarded,
+      boardedAt: boardedAt,
       lines: false,
     );
     // Not a change of state for the notices in the line under the bar: the one that
@@ -2284,6 +2518,11 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _correctionCheck = null;
     _refresher?.cancel();
     _refresher = null;
+    _estimator?.cancel();
+    _estimator = null;
+    _gotOffAt.clear();
+    _boardedAt.clear();
+    _approachSince = null;
     _refreshes++;
     _legs.follow(_refreshes, null, _access!);
     _lists.forget();

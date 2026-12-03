@@ -436,3 +436,29 @@ TransitPlan planOf(Journey journey) {
     feedsReported: 0,
   );
 }
+
+/// A ride due north, its stops [stops] meters from the first and at the seconds after
+/// [t0] each gives, scheduled and as run: for the ride bar's timeline.
+TransitLeg legWithTimes(List<({double meters, int seconds})> stops) {
+  Point at(double meters) => (47.6 + meters / 111195, -122.33);
+  final first = stops.first.seconds, last = stops.last.seconds;
+  return TransitLeg.fromJson({
+    'type': 'transit',
+    'accessibility': 'accessible',
+    'departure': t0 + first,
+    'arrival': t0 + last,
+    'duration_seconds': last - first,
+    'wait_seconds': 0,
+    'route': route40,
+    'trip': {'trip_id': 'timed', 'start_date': '20261130', 'headsign': 'North'},
+    'stops': [
+      for (final (i, s) in stops.indexed)
+        _stop('S$i', at(s.meters), t0 + s.seconds),
+    ],
+    'shape': polyline6([
+      for (final s in stops) [at(s.meters).$2, at(s.meters).$1],
+    ]),
+    'alerts': <Object>[],
+    'departures': <Object>[],
+  });
+}

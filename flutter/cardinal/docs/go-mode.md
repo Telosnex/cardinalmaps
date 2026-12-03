@@ -122,11 +122,11 @@ Events that change the trip without changing the kind of state:
     that the departure left. The hero reads "[44] left" over "–" beside "Left 8:44",
     with what's next in the line under the bar; the bubble "Next [44] –"; the
     notification and the Live Activity "44 left at 8:44 AM", over the walk or the stop.
-    "Re-plan from here" stays at the itinerary's end. It's asked again quietly on each
+    Planning again is the rider's: they end go mode and plan anew. It's asked again quietly on each
     refresh, and the face changes only when an answer comes.
   - Only when a lookup succeeds and finds none for the rest of the service day does it
     say "No more departures today" (`DepartureLeft.noMoreToday`), with Re-plan in the
-    line under the bar; "Re-plan from here" stays at the itinerary's end.
+    line under the bar.
 
   This replaces "Did the 44 leave without you?" and the automatic re-timing after a
   miss: riders found the question upsetting, and when go mode guesses wrong it should
@@ -146,7 +146,11 @@ Events that change the trip without changing the kind of state:
   departures left that stop around then, go mode shows a prompt to correct it, because
   lines differ in their stops and the screen must show the vehicle the rider is on.
 - **Rider changes the trip.** The itinerary can always be changed in go mode: choose
-  another departure of a ride (re-timing what follows), or re-plan from here. A
+  another departure of a ride (re-timing what follows), or Change line. There's no
+  "Re-plan from here": riders took "here" for where they were on the bus, planned
+  again early it lost a trip that worked, and late it gave nothing over ending go mode
+  and planning anew. Re-plan shows only where go mode knows the plan broke (no
+  connection, no more departures today, a re-plan that failed). A
   re-timing the rider chose (another departure, a line correction onto one of the
   ride's departures, a tight connection's switch) says "Trip re-timed · arrive 9:35 AM ·
   Undo"; Undo puts the ride back on the departure it took before.
@@ -247,7 +251,7 @@ https://claude.ai/artifact/EVVQUtRMPVc8oiAmxsDXeR), at `/go` (`GoPage`):
   stops left, "I got off", and Change line while other lines left its stop around
   boarding (`GoController.lineChoices`), for the whole ride; departures gone say Left,
   the one taken "Left 8:44" on its row once it has (go mode's tiles never say Missed:
-  one the rider can't make is muted, without a label). "Re-plan from here" ends it. Arrived shows the journey taken
+  one the rider can't make is muted, without a label). Arrived shows the journey taken
   (`JourneySummary`).
 - **The lowered sheet** shows the hero alone. **The map** draws the journey with the
   rider's leg as ever and the rest dimmed, the camera on that leg; the rider's dot is
@@ -264,6 +268,14 @@ https://claude.ai/artifact/EVVQUtRMPVc8oiAmxsDXeR), at `/go` (`GoPage`):
 One alert per ride, about 3 minutes before the alighting stop: "Get off at Pine St in
 3 min". There is no second alert. With tightly packed stops, the rider is already
 getting ready by then.
+
+It comes on whichever is first: the ride's estimated arrival is 3 minutes or less away,
+or the rider is past the stop before the alighting stop by where they or their vehicle
+are along the line, whatever the time says. The stop count catches a ride the timetable
+gets wrong, as when go mode takes the rider to be on another run of the line. Either
+reason must hold on two of go mode's estimates at least 5 s apart, so a moment's dip
+doesn't bring it; checked on every fix and every 5 s, it comes within about 10 s of
+being due. Rides with less than 3 minutes left at boarding get none.
 
 - Android: a high-priority notification on its own channel.
 - iOS: a Live Activity update with an alert, which expands the Dynamic Island and plays

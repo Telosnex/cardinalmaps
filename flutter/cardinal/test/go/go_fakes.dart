@@ -83,3 +83,7 @@ void answerNoStopDeparturesNow(FakeTransit transit, void Function() flush) {
   }
   throw StateError('stop departures kept being asked');
 }
+
+/// How soon after it's due the approach alert comes: once its reason has held over
+/// two of go mode's checks of its estimates.
+final alertWithin = approachConfirm + estimateEvery;

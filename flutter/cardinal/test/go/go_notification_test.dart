@@ -328,7 +328,8 @@ void main() {
         h.getOff(stopB);
         expect(h.go.state, GoState.transferring);
         expect(h.go.ride, isNull);
-        expect(h.last!.title, 'Arrive in 2 min');
+        // The arrival is the walk left from now, so the two agree.
+        expect(h.last!.title, 'Arrive in 3 min');
         expect(h.last!.text, 'Walk 3 min to Destination');
         expect(h.last!.chipGlyph, Icons.flag);
         expect(h.last!.badge, isNull);
@@ -445,7 +446,7 @@ void main() {
       fakeAsync((async, h) {
         h.rideFromA();
         h.dismissAll();
-        h.until(at(12));
+        h.until(at(12).add(alertWithin));
         final alert = h.notifier.alerted.single;
         expect(alert.key, 'approach:0');
         expect(alert.title, 'Get off at B in 3 min');
@@ -466,7 +467,7 @@ void main() {
         h.foreground = true;
         h.rideFromA();
         h.dismissAll();
-        h.until(at(12));
+        h.until(at(12).add(alertWithin));
         final alert = h.notifier.alerted.single;
         expect(alert.key, 'approach:0');
         expect(alert.quiet, isTrue);
@@ -483,7 +484,7 @@ void main() {
       fakeAsync((async, h) {
         h.rideFromA();
         h.dismissAll();
-        h.until(at(12));
+        h.until(at(12).add(alertWithin));
         expect(h.notifier.alerted.single.quiet, isFalse);
       });
     });

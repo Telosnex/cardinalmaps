@@ -136,11 +136,17 @@ void main() {
       final screen = GoScreen();
       await screen.open(tester, goTrip(), from: startPoint);
       await screen.waitAtA(tester);
+      // The top eases to waiting's height.
+      await tester.pumpAndSettle();
       expect(inHero('Wait at A'), findsOneWidget);
       expect(inHero('arrives in'), findsOneWidget);
       expect(inHero('1 min'), findsOneWidget);
-      expect(inHero('Your stop'), findsOneWidget);
-      expect(inHero('Not tracked yet'), findsOneWidget);
+      // No labels under the bar while waiting: the top is shorter by their line.
+      expect(inHero('Your stop'), findsNothing);
+      expect(inHero('Not tracked yet'), findsNothing);
+      final metrics = GoHeroMetrics.of(tester.element(hero));
+      expect(tester.getSize(hero).height, metrics.heightFor(GoState.waiting));
+      expect(metrics.heightFor(GoState.waiting), lessThan(metrics.height));
       // The later departures that can be made.
       expect(inHero('or '), findsOneWidget);
       expect(find.text('Walked 3 min · at the stop'), findsOneWidget);
@@ -184,13 +190,16 @@ void main() {
       for (final n in screen.controller.notices.toList()) {
         screen.controller.dismiss(n);
       }
-      // A2 is due at 11:40; the approach alert at 12.
-      await screen.until(tester, at(12, 1));
+      // A2 is due at 11:40; the approach alert at 12, within two checks.
+      await screen.until(tester, at(12).add(alertWithin));
       await tester.pumpAndSettle();
       expect(inHero('Next stop'), findsOneWidget);
       expect(inHero('Passed A2'), findsOneWidget);
       final box = tester.widget<AnimatedContainer>(
-        find.descendant(of: hero, matching: find.byType(AnimatedContainer)),
+        // The inner one: the outer only eases the top's height.
+        find
+            .descendant(of: hero, matching: find.byType(AnimatedContainer))
+            .last,
       );
       expect(
         (box.decoration! as BoxDecoration).color,
@@ -318,6 +327,7 @@ void main() {
         final screen = GoScreen();
         await screen.open(tester, goTrip(firstRideDelay: 60), from: startPoint);
         await screen.waitAtA(tester);
+        await tester.pumpAndSettle();
         final height = tester.getSize(hero).height;
         await screen.until(tester, at(7, 30));
         await screen.send(tester, (stopA.$1, stopA.$2 + 0.0034));
@@ -371,32 +381,28 @@ void main() {
       await screen.finish(tester);
     });
 
-    testWidgets(
-      'a departure that left whose later ones could not be looked up: '
-      'only that it left, Re-plan from here still there',
-      (tester) async {
-        final screen = GoScreen();
-        await screen.open(tester, goTrip(), from: startPoint);
-        await screen.waitAtA(tester);
-        await screen.until(tester, at(22, 30));
-        await screen.send(tester, stopA);
-        await tester.pump();
-        pendingStopDepartures(screen.transit).single.answer
-            .completeError(Exception('no timetable'));
-        await tester.pumpAndSettle();
-        expect(find.text('No more departures today'), findsNothing);
-        expect(inHero('left'), findsOneWidget);
-        expect(inHero('Left 9:05 AM'), findsOneWidget);
-        expect(inHero('Next'), findsNothing);
-        expect(screen.controller.bubble, isNull);
-        // No claim in the line under the bar, and planning again stays the rider's.
-        expect(inHero('Re-plan'), findsNothing);
-        screen.planner.answer = goTrip(access: false).journey;
-        await _tap(tester, find.text('Re-plan from here'));
-        expect(screen.planner.fromHereAsked, hasLength(1));
-        await screen.finish(tester);
-      },
-    );
+    testWidgets('a departure that left whose later ones could not be looked up: '
+        'only that it left, and no Re-plan', (tester) async {
+      final screen = GoScreen();
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.waitAtA(tester);
+      await screen.until(tester, at(22, 30));
+      await screen.send(tester, stopA);
+      await tester.pump();
+      pendingStopDepartures(screen.transit).single.answer
+          .completeError(Exception('no timetable'));
+      await tester.pumpAndSettle();
+      expect(find.text('No more departures today'), findsNothing);
+      expect(inHero('left'), findsOneWidget);
+      expect(inHero('Left 9:05 AM'), findsOneWidget);
+      expect(inHero('Next'), findsNothing);
+      expect(screen.controller.bubble, isNull);
+      // No claim in the line under the bar, and nothing to plan again from the
+      // itinerary: ending go mode and planning anew is the rider's.
+      expect(inHero('Re-plan'), findsNothing);
+      expect(find.textContaining('Re-plan'), findsNothing);
+      await screen.finish(tester);
+    });
 
     testWidgets('a departure that left with none of its line listed after it: '
         'the next the timetable has later, counted to', (tester) async {
@@ -564,19 +570,6 @@ void main() {
       expect(seven.left, isTrue);
       expect(find.text('Missed'), findsNothing);
       expect(tester.widget<ConnectionTile>(_tile('40a')).selected, isTrue);
-      await screen.finish(tester);
-    });
-
-    testWidgets('Re-plan from here plans from where the rider is, and follows '
-        'the new journey', (tester) async {
-      final screen = GoScreen();
-      await screen.open(tester, goTrip(), from: startPoint);
-      await screen.send(tester, startPoint);
-      final again = goTrip(access: false);
-      screen.planner.answer = again.journey;
-      await _tap(tester, find.text('Re-plan from here'));
-      expect(screen.planner.fromHereAsked, hasLength(1));
-      expect(screen.chain.journey, same(again.journey));
       await screen.finish(tester);
     });
 
@@ -860,8 +853,10 @@ void main() {
   group('text scales', () {
     for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
       for (final scale in _scales) {
-        testWidgets('nothing cut off, one height in every state, at '
-            '$scale× on ${platform.name}', (tester) async {
+        testWidgets('nothing cut off, one height in every state but '
+            'waiting\'s shorter one, at $scale× on ${platform.name}', (
+          tester,
+        ) async {
           final screen = GoScreen();
           await screen.open(
             tester,
@@ -874,7 +869,14 @@ void main() {
           final heights = <double>{};
           void check(String state) {
             _expectNoTextCutOff(tester, state);
-            heights.add(tester.getSize(hero).height);
+            final height = tester.getSize(hero).height;
+            final metrics = GoHeroMetrics.of(tester.element(hero));
+            expect(
+              height,
+              metrics.heightFor(screen.state),
+              reason: '$state: as tall as its state',
+            );
+            if (screen.state != GoState.waiting) heights.add(height);
           }
 
           check('transferring');

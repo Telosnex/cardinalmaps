@@ -41,13 +41,20 @@
 /// | held ([ConnectionChain.holding]) | anything above makes it one that can't be made by when the rider is ready | it stays while it runs, [RideChoice.tight], the rides after following from it |
 /// | held | the rider chooses another they can make | that one, held in its place |
 ///
+/// Go mode also gives the chain its estimates ([TripEstimates], [ConnectionChain.estimating]):
+/// when a ride reaches its alighting stop as the rider's progress has it, when they'll
+/// be at a ride's boarding stop as their walk has it, and when they'll reach the
+/// destination. The rules above judge each connection from those in place of what the
+/// departures listed say, so a ride running late as the rider sees it makes a later
+/// one of the next ride, or none.
+///
 /// Holding rides is for go mode, whose rider has taken them, or is on the way to the
 /// last held one's stop, or at it: the data says when the rider can be there, but only
 /// where they are says whether they make it. Trip details holds none, and nothing
 /// above changes without a hold.
 library;
 
-import 'package:flutter/foundation.dart' show listEquals, mapEquals;
+import 'package:flutter/foundation.dart' show immutable, listEquals, mapEquals;
 
 import 'transit_plan.dart';
 
@@ -73,6 +80,65 @@ enum RideConnection {
   unknown,
 }
 
+/// Where a time came from, best first.
+enum TimeSource {
+  /// It happened: the rider got off then.
+  actual,
+
+  /// From where the rider, or else their vehicle, is along the ride, and the timetable.
+  measured,
+
+  /// As real-time data predicts it.
+  realtime,
+
+  /// As the timetable has it.
+  scheduled;
+
+  /// Whether it's from what's happening now, not the timetable alone.
+  bool get live => this != scheduled;
+}
+
+/// When a run of a ride reaches its alighting stop, as go mode estimates it, and from
+/// what.
+typedef RideEstimate = ({DateTime at, TimeSource source, DepartureRun? run});
+
+/// Go mode's estimates of a journey's times ([ConnectionChain.estimating]), each in
+/// place of what the departures listed say: by ride (its index in
+/// [ConnectionChain.rides]), when it reaches its alighting stop, where that came from,
+/// and the run it's of ([RideChoice.run]), and when the rider can be at its boarding
+/// stop; and when the rider reaches the destination.
+///
+/// A ride's arrival stands only while the departure taken is the run it's of: one
+/// chosen in its place has its own times until it's estimated in turn.
+@immutable
+class TripEstimates {
+  const TripEstimates({
+    this.arrivals = const {},
+    this.ready = const {},
+    this.destination,
+  });
+
+  static const none = TripEstimates();
+
+  final Map<int, RideEstimate> arrivals;
+  final Map<int, DateTime> ready;
+  final DateTime? destination;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TripEstimates &&
+      mapEquals(other.arrivals, arrivals) &&
+      mapEquals(other.ready, ready) &&
+      other.destination == destination;
+
+  @override
+  int get hashCode => Object.hash(
+    Object.hashAllUnordered(arrivals.entries.map((e) => (e.key, e.value))),
+    Object.hashAllUnordered(ready.entries.map((e) => (e.key, e.value))),
+    destination,
+  );
+}
+
 /// What's chosen for one ride of a journey.
 class RideChoice {
   RideChoice._({
@@ -85,9 +151,26 @@ class RideChoice {
     required this.chosen,
     required this.connection,
     this.held = false,
+    this.estimate,
   });
 
   final TransitLeg ride;
+
+  /// When go mode estimates the departure taken reaches the alighting stop, and from
+  /// what ([TripEstimates]); null where it has no estimate of this run, and [arrival]
+  /// is as listed.
+  final RideEstimate? estimate;
+
+  /// The run of the departure taken: the departure's, or where the ride lists none,
+  /// the ride's own; null where that names no trip.
+  DepartureRun? get run => runOf(departure, ride);
+
+  /// The run of [departure], one of [ride]'s, or of [ride] itself without one.
+  static DepartureRun? runOf(RideDeparture? departure, TransitLeg ride) {
+    if (departure != null) return _runOf(departure, ride);
+    final trip = ride.tripId;
+    return trip == null ? null : (tripId: trip, startDate: ride.startDate);
+  }
 
   /// Departures between the ride's two stops, by departure, as last known: the ride's
   /// own [TransitLeg.departures], those a newer plan lists between the same stops, as
@@ -143,8 +226,18 @@ class RideChoice {
   DateTime? get departureTime =>
       made ? departure?.departure ?? ride.departure : null;
 
-  /// When it reaches the alighting stop, if it's made.
-  DateTime? get arrival => made ? departure?.arrival ?? ride.arrival : null;
+  /// When it reaches the alighting stop, if it's made: as go mode estimates it, if it
+  /// does ([estimate]), else as listed ([listedArrival]).
+  DateTime? get arrival => made ? estimate?.at ?? listedArrival : null;
+
+  /// When the departure taken reaches the alighting stop as listed, if it's made.
+  DateTime? get listedArrival =>
+      made ? departure?.arrival ?? ride.arrival : null;
+
+  /// Where [arrival] came from.
+  TimeSource get arrivalSource =>
+      estimate?.source ??
+      (realtime ? TimeSource.realtime : TimeSource.scheduled);
 
   /// The route of the departure taken: another than the ride's, perhaps.
   TransitRoute? get route => departure?.route ?? ride.route;
@@ -204,6 +297,7 @@ class ConnectionChain {
     this.now,
     this._held,
     this._untimed,
+    this.estimates,
   );
 
   /// Works out each ride's choice from [picks], the departures chosen by ride, with
@@ -218,6 +312,7 @@ class ConnectionChain {
     DateTime? now, [
     Map<int, DepartureRun?> held = const {},
     bool untimed = false,
+    TripEstimates estimates = TripEstimates.none,
   ]) {
     final rides = journey.rides.toList();
     final choices = <RideChoice>[];
@@ -248,9 +343,11 @@ class ConnectionChain {
         continue;
       }
       final transfer = ride.transferSeconds;
-      final ready = i == 0 || before == null || transfer == null
-          ? null
-          : before.add(Duration(seconds: transfer));
+      final ready =
+          estimates.ready[i] ??
+          (i == 0 || before == null || transfer == null
+              ? null
+              : before.add(Duration(seconds: transfer)));
       bool makes(DateTime leaves) => switch ((i, ready, atStop)) {
         (_, final ready?, _) => !leaves.isBefore(ready),
         (0, null, final atStop?) => !leaves.isBefore(atStop),
@@ -314,6 +411,17 @@ class ConnectionChain {
         chosen: chosen,
         connection: made ? RideConnection.made : RideConnection.none,
         held: keepsHold,
+        estimate: switch (estimates.arrivals[i]) {
+          final e?
+              when made &&
+                  e.run ==
+                      RideChoice.runOf(
+                        index == null ? null : listed[index],
+                        ride,
+                      ) =>
+            e,
+          _ => null,
+        },
       );
       choices.add(choice);
       asPlanned = asPlanned && choice.suggested;
@@ -328,6 +436,7 @@ class ConnectionChain {
       now,
       stillHeld,
       untimed && now == null,
+      estimates,
     );
   }
 
@@ -382,6 +491,24 @@ class ConnectionChain {
   /// missed can be made.
   final bool _untimed;
 
+  /// Go mode's estimates the choices are judged from ([estimating]).
+  final TripEstimates estimates;
+
+  /// The same choices judged from [estimates]: see the library's description.
+  /// Unchanged if they're as they are.
+  ConnectionChain estimating(TripEstimates estimates) =>
+      estimates == this.estimates
+      ? this
+      : ConnectionChain._evaluate(
+          journey,
+          _picks,
+          _departures,
+          now,
+          _held,
+          _untimed,
+          estimates,
+        );
+
   /// With the rider taking departure [departure] of ride [ride] (its index in
   /// [Journey.rides]), and the rides after following from it; held instead, if the
   /// ride is. Unchanged if they can't make that one.
@@ -396,6 +523,7 @@ class ConnectionChain {
       now,
       _held.containsKey(ride) ? {..._held, ride: run} : _held,
       _untimed,
+      estimates,
     );
   }
 
@@ -418,6 +546,7 @@ class ConnectionChain {
       now,
       {..._held, ride: run},
       _untimed,
+      estimates,
     );
   }
 
@@ -443,12 +572,20 @@ class ConnectionChain {
       now,
       held,
       _untimed,
+      estimates,
     );
   }
 
   /// The same choices at [now]: those that can still be made then stay.
-  ConnectionChain at(DateTime now) =>
-      ConnectionChain._evaluate(journey, _picks, _departures, now, _held);
+  ConnectionChain at(DateTime now) => ConnectionChain._evaluate(
+    journey,
+    _picks,
+    _departures,
+    now,
+    _held,
+    false,
+    estimates,
+  );
 
   /// The same choices without the time, as go mode follows a journey that Trip details
   /// made by the clock: neither the clock nor the plan misses any of the first ride's
@@ -464,6 +601,7 @@ class ConnectionChain {
           null,
           _held,
           true,
+          estimates,
         );
 
   /// The same choices in [journey], a newer plan of this journey: each that it still
@@ -477,6 +615,7 @@ class ConnectionChain {
       now,
       same ? _held : const {},
       _untimed,
+      same ? estimates : TripEstimates.none,
     );
   }
 
@@ -509,6 +648,7 @@ class ConnectionChain {
       now,
       _held,
       _untimed,
+      estimates,
     );
   }
 
@@ -538,6 +678,7 @@ class ConnectionChain {
     now,
     _held,
     _untimed,
+    estimates,
   );
 
   static bool _sameStops(TransitLeg a, TransitLeg b) =>
@@ -659,9 +800,13 @@ class ConnectionChain {
     return journey.departure.add(leaves.difference(first.ride.departure));
   }
 
-  /// When the rider reaches the destination: the last ride's arrival, then the way from
-  /// its stop. Null when a ride has no connection.
+  /// When the rider reaches the destination: as go mode estimates it, if it does
+  /// ([TripEstimates.destination]); else the last ride's arrival, then the way from its
+  /// stop. Null when a ride has no connection.
   DateTime? get arrival {
+    if (brokenAt == null && estimates.destination != null) {
+      return estimates.destination;
+    }
     final last = rides.lastOrNull;
     if (last == null) return journey.arrival;
     final reaches = last.arrival;
@@ -694,6 +839,14 @@ class ConnectionChain {
         times.add((start: start, end: end));
         after = end;
       }
+    }
+    // The way to the destination ends when go mode estimates it does.
+    final destination = estimates.destination;
+    if (destination != null &&
+        times.isNotEmpty &&
+        journey.legs.last is! TransitLeg) {
+      final last = times.last;
+      times.last = (start: last.start, end: destination);
     }
     return times;
   }

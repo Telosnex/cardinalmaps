@@ -121,10 +121,17 @@ class GoScreen {
     await tester.pump();
   }
 
-  /// Moves the clock on by [by], and the test's timers with it.
+  /// Moves the clock on by [by], and the test's timers with it: in steps no longer than
+  /// go mode's checks of its estimates ([estimateEvery]), so each check reads the
+  /// clock as it is when it runs.
   Future<void> wait(WidgetTester tester, Duration by) async {
-    now = now.add(by);
-    await tester.pump(by);
+    var left = by;
+    while (left > Duration.zero) {
+      final step = left < estimateEvery ? left : estimateEvery;
+      now = now.add(step);
+      await tester.pump(step);
+      left -= step;
+    }
   }
 
   /// Moves the clock on to [time].

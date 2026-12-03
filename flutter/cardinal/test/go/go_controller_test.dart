@@ -287,8 +287,9 @@ void main() {
         expect(h.state, GoState.transferring);
         expect(h.controller.ride, isNull);
         expect(h.controller.leg, 2);
-        // Arrival at minute 18, after the three minute walk.
-        expect(h.controller.bubble, const GoMinutes(2));
+        // Off a few seconds after minute 15, at the start of the three minute walk:
+        // arrival three minutes from now, as the walk left has it.
+        expect(h.controller.bubble, const GoMinutes(3));
         h.until(at(17));
         final to = h.trip.destination;
         h.send((to.lat, to.lon));
@@ -975,8 +976,9 @@ void main() {
         h.until(at(5, 40));
         h.send((47.6040, -122.330), speed: 8);
         expect(h.controller.notices, [card]);
-        // 22 m before A1: as stops left counts it, passed.
-        h.second();
+        // 22 m before A1: as stops left counts it, passed. 200 m on at 8 m/s, as
+        // far as a bus goes in the time.
+        async.elapse(const Duration(seconds: 25));
         h.send((47.6058, -122.330), speed: 8);
         expect(h.controller.notices, isEmpty);
         // Still there to change the line from the screen.
@@ -1145,6 +1147,10 @@ void main() {
           firstRideTrip: '44a',
           secondRide: false,
         );
+        final boarded = h.controller.boardedAt(0);
+        expect(boarded, isNotNull);
+        // A minute on, so the time of the plan isn't the time of boarding.
+        async.elapse(const Duration(minutes: 1));
         h.planner.answer = again.journey;
         unawaited(h.controller.correctLine(the44));
         async.flushMicrotasks();
@@ -1159,6 +1165,8 @@ void main() {
         expect(ride.to, h.trip.destination);
         expect(ride.access, TransitAccess.walking);
         expect(h.chain.journey, same(again.journey));
+        // Still on the vehicle boarded then: boarded when they boarded it.
+        expect(h.controller.boardedAt(0), boarded);
         // Planned from the ride: Change line offers nothing on its rest.
         expect(h.controller.boardedLines, isEmpty);
         expect(h.controller.lineChoices, isNull);
@@ -1307,8 +1315,8 @@ void main() {
         h.controller.select(0, 2);
         final told = h.controller.notices.single as TripRetimed;
         expect(told.ride, 0);
-        expect(told.arrival, h.chain.arrival);
-        expect(told.arrival, isNot(arrival));
+        // The notice says the trip's arrival as it is, here the new departure's.
+        expect(h.chain.arrival, isNot(arrival));
         expect(told.previous?.tripId, '40a');
       });
     });
@@ -1377,7 +1385,7 @@ void main() {
       fakeAsync((async, h) {
         h.rideFromA();
         h.dismissAll();
-        h.until(at(12));
+        h.until(at(12).add(alertWithin));
         expect(h.controller.notices.single, isA<ApproachAlert>());
         h.controller.gotOff();
         expect(h.controller.notices, isEmpty);
@@ -1753,11 +1761,12 @@ void main() {
         h.controller.dismiss(h.controller.notices.single);
         h.until(at(12).subtract(const Duration(seconds: 1)));
         expect(h.controller.notices, isEmpty);
-        async.elapse(const Duration(seconds: 1));
+        // Within two checks of the estimates of when it's due.
+        async.elapse(alertWithin);
         final alert = h.controller.notices.single as ApproachAlert;
         expect(alert.ride, 0);
         expect(alert.stop.name, 'B');
-        expect(alert.arrival, at(15));
+        expect(h.controller.chain!.rides[0].arrival, at(15));
 
         h.controller.dismiss(alert);
         // Real-time data moving the arrival doesn't bring a second.
@@ -1774,7 +1783,8 @@ void main() {
         h.answerLegs(goTrip(firstRideDelay: 120).journey.rides.first);
         h.until(at(13, 59));
         expect(h.controller.notices, isEmpty);
-        async.elapse(const Duration(seconds: 1));
+        // Within two checks of the estimates of when it's due.
+        async.elapse(alertWithin);
         expect(h.controller.notices.single, isA<ApproachAlert>());
       });
     });
@@ -1790,9 +1800,10 @@ void main() {
         h.dismissAll();
         h.until(at(20).subtract(const Duration(seconds: 1)));
         expect(h.controller.notices.whereType<ApproachAlert>(), isEmpty);
-        async.elapse(const Duration(seconds: 1));
-        final alert = h.controller.notices.single as ApproachAlert;
-        expect(alert.arrival, at(23));
+        // Within two checks of the estimates of when it's due.
+        async.elapse(alertWithin);
+        expect(h.controller.notices.single, isA<ApproachAlert>());
+        expect(h.controller.chain!.rides[0].arrival, at(23));
       });
     });
 
@@ -1803,9 +1814,48 @@ void main() {
         expect(h.state, GoState.riding);
         h.until(at(12).subtract(const Duration(seconds: 1)));
         expect(h.controller.notices, isEmpty);
-        async.elapse(const Duration(seconds: 1));
+        // Within two checks of the estimates of when it's due.
+        async.elapse(alertWithin);
         expect(h.controller.notices.single, isA<ApproachAlert>());
         h.until(at(14));
+        expect(h.controller.notices.whereType<ApproachAlert>(), hasLength(1));
+      });
+    });
+
+    test('a reason that holds only for a moment brings none', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.dismissAll();
+        // Long without a fix, one past A2 starts the ride's progress there: the next
+        // stop is B.
+        h.until(at(9));
+        h.send((stopA2.$1 + 0.0005, stopA2.$2), speed: 9);
+        expect(h.controller.stopsLeft, 1);
+        // Two seconds on, two fixes that agree put the rider back at A1, where they
+        // are.
+        h.second();
+        h.send(stopA1, speed: 9);
+        h.second();
+        h.send((stopA1.$1 + 0.0001, stopA1.$2), speed: 9);
+        expect(h.controller.stopsLeft, 2);
+        h.until(at(9, 30));
+        expect(h.controller.notices, isEmpty);
+      });
+    });
+
+    test('past the stop before the alighting stop, by where the rider is: the '
+        'alert, however far the time says the stop is', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.dismissAll();
+        // At 9, already past A2 on the way to B, as on a run ahead of the one go
+        // mode takes the rider to be on.
+        h.until(at(9));
+        h.send((stopA2.$1 + 0.0005, stopA2.$2), speed: 9);
+        h.second();
+        h.send((stopA2.$1 + 0.0006, stopA2.$2), speed: 9);
+        expect(h.controller.stopsLeft, 1);
+        async.elapse(alertWithin);
         expect(h.controller.notices.whereType<ApproachAlert>(), hasLength(1));
       });
     });
@@ -1823,6 +1873,144 @@ void main() {
     });
   });
 
+  group('estimates', () {
+    // The 40 leaves A at minute 5 and reaches A1 at 8:20 and B at 15, as timetabled;
+    // the walk from B to C is 3 min, and the 8 leaves C at 20, 30 and 40.
+
+    test("the chain: a ride's estimate stands only for the run it's of, and "
+        'the rides after are judged from it', () {
+      final chain = ConnectionChain(goTrip().journey).untimed;
+      final forty = chain.rides[0].run;
+      expect(forty?.tripId, '40a');
+      final late = chain.estimating(
+        TripEstimates(
+          arrivals: {0: (at: at(19), source: TimeSource.measured, run: forty)},
+        ),
+      );
+      expect(late.rides[0].arrival, at(19));
+      expect(late.rides[1].ready, at(22));
+      expect(late.rides[1].departure?.tripId, '8b');
+      final other = chain.estimating(
+        TripEstimates(
+          arrivals: {
+            0: (
+              at: at(19),
+              source: TimeSource.measured,
+              run: (tripId: '7a', startDate: '20261130'),
+            ),
+          },
+        ),
+      );
+      expect(other.rides[0].estimate, isNull);
+      expect(other.rides[0].arrival, at(15));
+      expect(other.rides[1].departure?.tripId, '8a');
+    });
+
+    test('riding: the arrival from where the rider is, as late as they are '
+        'behind the timetable there', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.until(at(10));
+        h.send(stopA1);
+        final ride = h.chain.rides[0];
+        // 1:40 behind at A1, so 1:40 late at B.
+        expect(ride.arrival, at(16, 40));
+        expect(ride.arrivalSource, TimeSource.measured);
+        expect(ride.listedArrival, at(15));
+      });
+    });
+
+    test('riding ahead of the timetable: early too, by the time the timetable '
+        'has left from there, whichever run it is', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.until(at(7));
+        h.send(stopA1);
+        // At A1 at 7, 6:40 from B as timetabled.
+        expect(h.chain.rides[0].arrival, at(13, 40));
+        expect(h.chain.rides[0].arrivalSource, TimeSource.measured);
+      });
+    });
+
+    test('standing still with no fixes: later as time passes', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.until(at(10));
+        h.send(stopA1);
+        expect(h.chain.rides[0].arrival, at(16, 40));
+        // The fix stays fresh 10 s; 5 s on, the estimate has moved with the clock.
+        async.elapse(const Duration(seconds: 5));
+        expect(h.chain.rides[0].arrival, at(16, 45));
+      });
+    });
+
+    test('a ride running late as the rider sees it makes a later connection, '
+        'and the trip arrives by it', () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        expect(h.chain.rides[1].departure?.tripId, '8a');
+        h.until(at(12));
+        h.send(stopA1);
+        final rides = h.chain.rides;
+        // 3:40 behind: at B at 18:40, at C at 21:40, after the 8 at 20.
+        expect(rides[0].arrival, at(18, 40));
+        expect(rides[1].ready, at(21, 40));
+        expect(rides[1].departure?.tripId, '8b');
+        // The 8 at 30 reaches D at 38; the walk on is 3 min.
+        expect(h.chain.arrival, at(41));
+        expect(h.chain.legTimes!.last.end, h.chain.arrival);
+      });
+    });
+
+    test('the last walk: arriving when the walk left is done', () {
+      fakeAsync((async, h) {
+        h.start(goTrip(secondRide: false, egressPath: true), from: startPoint);
+        h.until(at(4));
+        h.send(stopA);
+        h.until(at(5));
+        h.board(stopA);
+        h.until(at(15));
+        h.getOff(stopB);
+        expect(h.state, GoState.transferring);
+        // Halfway to the destination a minute later.
+        h.until(at(16, 1));
+        final to = h.trip.destination;
+        h.send(((stopB.$1 + to.lat) / 2, (stopB.$2 + to.lon) / 2), speed: 1.4);
+        final arrival = h.chain.arrival!;
+        expect(
+          arrival.difference(at(16, 1)).inSeconds,
+          closeTo(90, 5),
+          reason: 'half the 3 min walk left',
+        );
+        expect(h.chain.legTimes!.last.end, arrival);
+      });
+    });
+
+    test('a change of line re-times the trip down to the last walk, '
+        "the line before's estimate dropped", () {
+      fakeAsync((async, h) {
+        h.rideFromA();
+        h.dismissAll();
+        h.until(at(10));
+        h.send(stopA1);
+        expect(h.chain.rides[0].arrival, at(16, 40));
+        final choices = h.controller.lineChoices!;
+        final seven = choices.candidates.firstWhere((l) => l.tripId == '7a');
+        unawaited(h.controller.correctLine(seven));
+        async.flushMicrotasks();
+        final rides = h.chain.rides;
+        expect(rides[0].departure?.tripId, '7a');
+        // The 7 as listed, until it's estimated: from A at 6, at B at 17.
+        expect(rides[0].estimate, isNull);
+        expect(rides[0].arrival, at(17));
+        expect(rides[1].ready, at(20));
+        expect(rides[1].departure?.tripId, '8a');
+        expect(h.chain.arrival, at(31));
+        expect(h.chain.legTimes!.last.end, h.chain.arrival);
+      });
+    });
+  });
+
   group('stops left', () {
     test('from progress along the line, in the bubble', () {
       fakeAsync((async, h) {
@@ -1834,11 +2022,33 @@ void main() {
         // At A1.
         expect(h.controller.stopsLeft, 2);
         expect(h.controller.bubble, const GoStops(2));
-        h.second();
+        // 690 m on at 9 m/s, as far as a bus goes in the time.
+        async.elapse(const Duration(seconds: 77));
         h.send((47.6120, -122.330), speed: 9);
         expect(h.controller.stopsLeft, 1);
       });
     });
+
+    test(
+      'a stray fix far down the line changes nothing; two that agree move it '
+      'there',
+      () {
+        fakeAsync((async, h) {
+          h.rideFromA();
+          h.until(at(8));
+          h.send((47.6058, -122.330), speed: 0);
+          expect(h.controller.stopsLeft, 2);
+          // 690 m on a second later: faster than a bus goes.
+          h.second();
+          h.send((47.6120, -122.330), speed: 9);
+          expect(h.controller.stopsLeft, 2);
+          // A second fix there, as far on as a bus goes in the second: it was right.
+          h.second();
+          h.send((47.6121, -122.330), speed: 9);
+          expect(h.controller.stopsLeft, 1);
+        });
+      },
+    );
 
     test("without fresh fixes, from the vehicle's real-time position", () {
       fakeAsync((async, h) {
@@ -1883,6 +2093,16 @@ void main() {
   });
 
   group('signals', () {
+    test("a leg's line is told apart by its shape, not its ends or length", () {
+      // Two copies of one leg, as each refresh brings, are the same line.
+      expect(onwardFromA().shapeIdentity, onwardFromA().shapeIdentity);
+      // The same trip turning another way past B is another.
+      expect(
+        onwardFromA(turnWest: true).shapeIdentity,
+        isNot(onwardFromA().shapeIdentity),
+      );
+    });
+
     test('a line out and back has its stops on the way back on the way back, '
         'and counts them left', () {
       final leg = outAndBack();
