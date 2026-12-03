@@ -194,14 +194,15 @@ void main() {
       expect(placeSubtitle(place), '1520 Bellevue Avenue, Seattle, WA');
     });
 
-    test('an unnamed POI without a kind or address: its ID', () {
+    test('an unnamed POI without a kind or address: "Unnamed place", not its '
+        'ID', () {
       const place = Place(
         id: 'poi:4',
         kind: 'poi',
         center: LngLat(0, 0),
         tags: {'building': 'yes'},
       );
-      expect(placeTitle(place), 'poi:4');
+      expect(placeTitle(place), 'Unnamed place');
     });
 
     test('an address keeps its street address as its title, whatever its '

@@ -437,7 +437,10 @@ public class Poi implements
     final List<String> includedTags =
       List.of("amenity", "shop", "emergency", "craft", "healthcare", "office", "tourism", "natural", "cuisine", "phone",
         "website", "wikidata", "brand", "building", "wheelchair", "elevator", "opening_hours", "access", "fee",
-        "reservation", "payment:cash", "check_date");
+        "reservation", "payment:cash", "check_date",
+        // The rest of the keys the place card names a kind by (kindKeys in lib/place/kinds.dart), so an unnamed POI
+        // is titled by its kind ("Playground") the moment it opens.
+        "railway", "highway", "public_transport", "aeroway", "aerialway", "leisure", "historic", "man_made", "barrier");
     final List<String> includedTagPrefixes = List.of("diet:", "brand:", "toilets:", "contact:");
     for (String key : includedTags) {
       feature.setAttr(key, source.getTag(key));

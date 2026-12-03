@@ -1,3 +1,4 @@
+import 'package:cardinal/geocoder/address.dart';
 import 'package:cardinal/map/poi.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -85,6 +86,37 @@ void main() {
     expect(place.name, isNull);
     expect(place.address, isNull);
     expect(place.version, isNull);
+  });
+
+  test(
+    "a tile without the kind's key: the kind put back from its subclass",
+    () {
+      // As tiles built before every kind's key was kept have it.
+      final picnic = placeFromPoi(
+        _feature({'class': 'park', 'subclass': 'picnic_table'}),
+      );
+      expect(picnic.tags, {'leisure': 'picnic_table'});
+      expect(placeTitle(picnic), 'Picnic table');
+      // A key that's there wins, and class and subclass stay out of the tags.
+      final cafe = placeFromPoi(
+        _feature({'amenity': 'cafe', 'class': 'cafe', 'subclass': 'cafe'}),
+      );
+      expect(cafe.tags, {'amenity': 'cafe'});
+      // A subclass no kind, or several kinds, has is left alone.
+      final odd = placeFromPoi(_feature({'class': 'x', 'subclass': 'zzz'}));
+      expect(odd.tags, isEmpty);
+    },
+  );
+
+  test('an unnamed POI of no known kind and no address: "Unnamed place", never '
+      'its ID', () {
+    final place = placeFromPoi(_feature({'class': 'x', 'subclass': 'zzz'}));
+    expect(placeTitle(place), 'Unnamed place');
+  });
+
+  test('an unnamed gate is titled by its kind', () {
+    final gate = placeFromPoi(_feature({'barrier': 'lift_gate'}));
+    expect(placeTitle(gate), 'Lift gate');
   });
 
   group('the areas it is in', () {
