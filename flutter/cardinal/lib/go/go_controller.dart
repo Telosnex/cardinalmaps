@@ -779,7 +779,9 @@ class GoController extends ChangeNotifier implements GoQuestions {
     _estimator = Timer.periodic(estimateEvery, (_) {
       final before = _chain;
       _reestimate();
-      if (!identical(before, _chain)) super.notifyListeners();
+      // Through the controller's own notifyListeners, so what follows from the
+      // estimates (tight connections, the rides held) is told from them too.
+      if (!identical(before, _chain)) notifyListeners();
     });
     notifyListeners();
   }
