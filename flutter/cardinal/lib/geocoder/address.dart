@@ -1,5 +1,6 @@
 import 'package:address_formatter/address_formatter.dart';
 
+import '../place/kinds.dart';
 import '../store/store.dart';
 
 /// The OpenCage address component each Who's On First placetype fills.
@@ -37,23 +38,36 @@ List<String> addressLines(Place place) {
   return formatted.split('\n').where((l) => l.isNotEmpty).toList();
 }
 
-/// The first line of a place's search result or card: its name, or for an address its
-/// street address.
+/// The first line of a place's search result or card: its name; for a POI without
+/// one, its kind ("Public toilets", see `kindTitle`); for an address, its street
+/// address.
 String placeTitle(Place place) {
   final name = place.name;
   if (name != null && name.isNotEmpty) return name;
+  if (_kindTitle(place) case final kind?) return kind;
   final lines = addressLines(place);
   return lines.isNotEmpty ? lines.first : place.id;
 }
 
+/// The kind an unnamed POI is titled by, or null if it has a name or no kind, or isn't
+/// a POI: an address searched for keeps its street address as its title, and a street
+/// isn't a kind of place.
+String? _kindTitle(Place place) =>
+    place.kind == 'poi' && !(place.name?.isNotEmpty ?? false)
+    ? kindTitle(place.tags)
+    : null;
+
 /// The second line: where the place is.
 ///
-/// Its street address by its country's conventions (the rest of it, for an address,
-/// whose first line is the title); else for an administrative area the areas containing
+/// Its street address by its country's conventions (the rest of it, for an address
+/// titled by its first line); else for an administrative area the areas containing
 /// it, and for anything else its city and region, also by its country's conventions.
 String? placeSubtitle(Place place) {
   final lines = addressLines(place);
-  final named = place.name != null && place.name!.isNotEmpty;
+  // Titled by its name or kind, all its address goes here.
+  final named =
+      (place.name != null && place.name!.isNotEmpty) ||
+      _kindTitle(place) != null;
   if (lines.isNotEmpty) {
     final rest = named ? lines : lines.skip(1);
     return rest.isEmpty ? null : rest.join(', ');

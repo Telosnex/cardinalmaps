@@ -432,10 +432,13 @@ public class Poi implements
       }
     }
 
+    // What the place card shows the moment it opens, and offline: its actions (phone, website and every contact:*),
+    // and what would catch a visitor out (fee, reservation, payment:cash) and how fresh it is (check_date).
     final List<String> includedTags =
       List.of("amenity", "shop", "emergency", "craft", "healthcare", "office", "tourism", "natural", "cuisine", "phone",
-        "website", "wikidata", "brand", "building", "wheelchair", "elevator", "opening_hours", "access");
-    final List<String> includedTagPrefixes = List.of("diet:", "brand:", "toilets:");
+        "website", "wikidata", "brand", "building", "wheelchair", "elevator", "opening_hours", "access", "fee",
+        "reservation", "payment:cash", "check_date");
+    final List<String> includedTagPrefixes = List.of("diet:", "brand:", "toilets:", "contact:");
     for (String key : includedTags) {
       feature.setAttr(key, source.getTag(key));
     }

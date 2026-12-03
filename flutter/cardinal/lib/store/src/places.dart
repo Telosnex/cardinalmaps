@@ -112,6 +112,8 @@ PlacesCompanion _toRow(Place place, DateTime now) {
           : jsonEncode([for (final a in place.admins!) a.toJson()]),
     ),
     tags: jsonEncode(place.tags),
+    osmType: Value(place.osm?.type.name),
+    osmId: Value(place.osm?.id),
     updatedAt: now,
     accessedAt: now,
   );
@@ -147,5 +149,9 @@ Place placeFromRow(PlaceRow row) {
               AdminRef.fromJson(a as Map<String, Object?>),
           ],
     tags: (jsonDecode(row.tags) as Map<String, Object?>).cast<String, String>(),
+    osm: switch ((OsmElement.typeNamed(row.osmType), row.osmId)) {
+      (final type?, final id?) => OsmElement(type, id),
+      _ => null,
+    },
   );
 }

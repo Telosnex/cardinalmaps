@@ -22,6 +22,8 @@ import 'navigation/navigation_page.dart';
 import 'offline/download_page.dart';
 import 'offline/geocoder_models.dart';
 import 'offline/offline_page.dart';
+import 'place/all_tags_page.dart';
+import 'place/facts_page.dart';
 import 'place/place_page.dart';
 import 'saved/saved_page.dart';
 import 'search/search_sheet.dart';
@@ -42,11 +44,26 @@ final sheetPages = RouteObserver<PageRoute<Object?>>();
 /// `SearchSheet` hears of them.
 final searchRequests = ValueNotifier<int>(0);
 
+/// Back to the home screen, the search page, with the sheet down out of sight: for a
+/// page that leaves for home when it's pulled down out of sight
+/// ([SheetContent.onCollapsed]), rather than resting there.
+void goHomeCollapsed(BuildContext context) {
+  SheetScaffold.controllerOf(context).arriveCollapsed();
+  GoRouter.of(context).go('/');
+}
+
 /// The location of a place's screen, `/place/<id>`, for a [Place](store/store.dart) ID.
 ///
 /// IDs such as `osm:way/123` contain a slash, so the ID is escaped; the route's `id`
 /// parameter is the ID again.
 String placeLocation(String id) => '/place/${Uri.encodeComponent(id)}';
+
+/// The location of the page listing every tag of the place with [id], over its card.
+String placeTagsLocation(String id) => '${placeLocation(id)}/tags';
+
+/// The location of "Facts about this place", what Wikidata says of the place with [id],
+/// over its card.
+String placeFactsLocation(String id) => '${placeLocation(id)}/facts';
 
 /// The location of the screen with directions to the place with [id]: from where you
 /// are, or from the place with ID [from]; and by [mode], or as last chosen.
@@ -206,6 +223,16 @@ List<RouteBase> sheetRoutes() => [
         pageBuilder: (context, state) =>
             _page(state, PlacePage(id: state.pathParameters['id']!)),
         routes: [
+          GoRoute(
+            path: 'tags',
+            pageBuilder: (context, state) =>
+                _page(state, AllTagsPage(id: state.pathParameters['id']!)),
+          ),
+          GoRoute(
+            path: 'facts',
+            pageBuilder: (context, state) =>
+                _page(state, PlaceFactsPage(id: state.pathParameters['id']!)),
+          ),
           GoRoute(
             path: 'directions',
             pageBuilder: (context, state) => _page(

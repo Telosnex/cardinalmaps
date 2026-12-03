@@ -46,3 +46,15 @@ final unitSystem = Setting.choice(
   UnitSystem.values,
   UnitSystem.locale,
 );
+
+/// A height or an elevation as mapped, [meters], for reading: whole feet in
+/// [UnitSystem.imperial], whole meters otherwise ("604 ft", "184 m"). Unlike a climb's
+/// rounded height (`scrub_track.dart`), a mapped one is said as tagged.
+///
+/// [units] is resolved already, as for `formatDistance`.
+String formatTaggedHeight(double meters, {required UnitSystem units}) {
+  assert(units != UnitSystem.locale, 'resolve the units for a locale first');
+  return units == UnitSystem.imperial
+      ? '${(meters * 3.28084).round()} ft'
+      : '${meters.round()} m';
+}

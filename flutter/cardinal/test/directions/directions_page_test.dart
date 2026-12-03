@@ -28,6 +28,8 @@ import 'package:cardinal/navigation/road_name.dart';
 import 'package:cardinal/navigation/step_list.dart';
 import 'package:cardinal/navigation/trip_progress.dart';
 import 'package:cardinal/routes.dart';
+import 'package:cardinal/search/search_sheet.dart';
+import 'package:cardinal/place/place_page.dart';
 import 'package:cardinal/settings/accessibility.dart';
 import 'package:cardinal/settings/settings_page.dart' show settingsLocation;
 import 'package:cardinal/sheet/sheet.dart';
@@ -1137,6 +1139,9 @@ void main() {
         await tester.pump();
         await tester.tap(find.byTooltip('End'));
         await tester.pumpAndSettle();
+        // Ended before arriving, on the place's card: directions again, and Start.
+        await tester.tap(find.text('Directions'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Start'));
         await tester.pumpAndSettle();
         expect(navigation.muted, isTrue);
@@ -1159,29 +1164,35 @@ void main() {
       );
     });
 
-    testWidgets('End goes back to directions, with the trip over', (
-      tester,
-    ) async {
-      await start(tester);
+    testWidgets('End before arriving goes to the place\'s card, past '
+        'directions, with the trip over', (tester) async {
+      final router = await open(tester);
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('End'));
       await tester.pumpAndSettle();
       expect(navigation.state, NavigationState.idle);
-      expect(find.text('Start'), findsOneWidget);
+      expect(router.state.uri.toString(), placeLocation(destination.id));
+      expect(find.byType(PlacePage), findsOneWidget);
+      expect(find.text('Start'), findsNothing);
       expect(find.byTooltip('End'), findsNothing);
-      expect(lines(), hasLength(2));
+      expect(lines(), isEmpty);
       expect(features(navigationSource), isEmpty);
       expect(map.subject, isTrue);
     });
 
     testWidgets(
-      'a trip ended from elsewhere, as by the notification, goes back too',
+      'a trip ended from elsewhere, as by the notification, goes to the card '
+      'too',
       (tester) async {
-        await start(tester);
+        final router = await open(tester);
+        await tester.tap(find.text('Start'));
+        await tester.pumpAndSettle();
         // As the notification's End does, with no tap on the screen.
         unawaited(navigation.end());
         await tester.pumpAndSettle();
         expect(navigation.state, NavigationState.idle);
-        expect(find.text('Start'), findsOneWidget);
+        expect(router.state.uri.toString(), placeLocation(destination.id));
         expect(find.byTooltip('End'), findsNothing);
         expect(features(navigationSource), isEmpty);
       },
@@ -1202,11 +1213,12 @@ void main() {
       },
     );
 
-    testWidgets('arrived, trip progress stays, with nothing left, until End', (
-      tester,
-    ) async {
+    testWidgets('arrived, trip progress stays, with nothing left, until End, '
+        'which goes home, the sheet down', (tester) async {
       navigateInTestTime();
-      await start(tester);
+      final router = await open(tester);
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
       await fix(tester);
       sessions.last.next = fakeUpdate(status: TripStatus.complete);
       navigationLocation.send(fakeFix(4, 1));
@@ -1217,12 +1229,16 @@ void main() {
       await tester.tap(find.byTooltip('End'));
       await tester.pumpAndSettle();
       expect(navigation.state, NavigationState.idle);
-      expect(find.text('Start'), findsOneWidget);
+      expect(router.state.uri.toString(), '/');
+      final sheet = SheetScaffold.controllerOf(
+        tester.element(find.byType(SearchSheet)),
+      );
+      expect(sheet.isCollapsed, isTrue);
+      expect(sheet.extent, 0);
     });
 
-    testWidgets('ending it fits the routes again, flat and north up', (
-      tester,
-    ) async {
+    testWidgets('ending it before arriving shows the place again, flat and '
+        'north up', (tester) async {
       await start(tester);
       // Directions' own fits keep whatever tilt and turn the map has.
       expect(map.subjectBearing, isNull);
@@ -1234,10 +1250,9 @@ void main() {
       expect(map.subjectBearing, 0);
       expect(map.subjectPitch, 0);
       final bounds = map.subjectBounds!;
-      for (final p in [...best.geometry, ...other.geometry]) {
-        expect(p.lng, inInclusiveRange(bounds.west, bounds.east));
-        expect(p.lat, inInclusiveRange(bounds.south, bounds.north));
-      }
+      final c = destination.center;
+      expect(c.lon, inInclusiveRange(bounds.west, bounds.east));
+      expect(c.lat, inInclusiveRange(bounds.south, bounds.north));
     });
 
     group('the status card', () {
@@ -1662,13 +1677,17 @@ void main() {
       );
     });
 
-    testWidgets('back ends the trip too', (tester) async {
-      await start(tester);
+    testWidgets('back ends the trip too, on to the place\'s card', (
+      tester,
+    ) async {
+      final router = await open(tester);
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
       final back = tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await back;
       expect(navigation.state, NavigationState.idle);
-      expect(find.text('Start'), findsOneWidget);
+      expect(router.state.uri.toString(), placeLocation(destination.id));
     });
   });
 

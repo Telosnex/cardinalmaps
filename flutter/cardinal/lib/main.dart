@@ -46,6 +46,7 @@ import 'offline/offline_area.dart';
 import 'offline/offline_mode.dart';
 import 'offline/offline_scope.dart';
 import 'offline/realtime.dart';
+import 'place/wikimedia.dart';
 import 'premium/entitlements.dart';
 import 'premium/revenuecat.dart';
 import 'routes.dart';
@@ -216,6 +217,8 @@ void main() {
   unawaited(offline.downloads.then((d) => d?.addListener(offlineGeocoder)));
   final onlineGeocoder = OnlineGeocoder(Uri.parse(geocoderUrl));
   final router = appRouter(map);
+  // What Wikipedia and Wikidata say of places, kept for the session.
+  final wikimedia = HttpWikimedia();
   // A tap on go mode's iOS Live Activity, which opens the app with go mode's link.
   WidgetsBinding.instance.addObserver(GoLinkObserver(router: router, go: go));
   // A tap on the approach alert posted in the Live Activity's place, without one.
@@ -258,7 +261,11 @@ void main() {
                       directions: goDirections,
                       child: NearbyTransitScope(
                         source: nearby,
-                        child: MainApp(router: router),
+                        // Wikipedia and Wikidata for the place card, never offline.
+                        child: WikimediaScope(
+                          wikimedia: wikimedia,
+                          child: MainApp(router: router),
+                        ),
                       ),
                     ),
                   ),

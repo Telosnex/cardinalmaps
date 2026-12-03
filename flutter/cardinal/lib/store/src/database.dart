@@ -34,6 +34,11 @@ class Places extends Table {
   TextColumn get admins => text().nullable()();
   TextColumn get tags => text()();
 
+  /// The OSM element it comes from (see `Place.osm`): `node`, `way` or `relation`,
+  /// and its ID; both null if unknown.
+  TextColumn get osmType => text().nullable()();
+  IntColumn get osmId => integer().nullable()();
+
   DateTimeColumn get updatedAt => dateTime()();
   DateTimeColumn get accessedAt => dateTime()();
 
@@ -162,7 +167,7 @@ class CardinalDatabase extends _$CardinalDatabase {
       );
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -194,6 +199,10 @@ class CardinalDatabase extends _$CardinalDatabase {
       },
       from6To7: (m, schema) => m.createTable(schema.rememberedHeadsigns),
       from7To8: (m, schema) => m.createTable(schema.recentSearches),
+      from8To9: (m, schema) async {
+        await m.addColumn(schema.places, schema.places.osmType);
+        await m.addColumn(schema.places, schema.places.osmId);
+      },
     ),
     // Deleting a list takes what's in it along.
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

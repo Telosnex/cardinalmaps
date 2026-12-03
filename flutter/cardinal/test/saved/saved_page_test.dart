@@ -1089,16 +1089,16 @@ void main() {
       tester,
     ) async {
       await card(tester);
-      await tapAndSettle(tester, find.widgetWithText(OutlinedButton, 'Save'));
+      await tapAndSettle(tester, find.widgetWithText(FilledButton, 'Save'));
       expect((await tree()).copiesOf('poi:1').single.parent, isNull);
-      expect(find.widgetWithText(OutlinedButton, 'Manage'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Manage'), findsOneWidget);
       expect(text('Move…'), findsOneWidget);
     });
 
     testWidgets('Move… files it in a list', (tester) async {
       final food = await store.saved.createList('Food');
       await card(tester);
-      await tapAndSettle(tester, find.widgetWithText(OutlinedButton, 'Save'));
+      await tapAndSettle(tester, find.widgetWithText(FilledButton, 'Save'));
       await tapAndSettle(tester, text('Move…'));
       await tapAndSettle(tester, text('Food'));
       await tapAndSettle(tester, text('Move here'));
@@ -1121,7 +1121,7 @@ void main() {
       final router = await open(tester, '/');
       router.push(placeLocation('poi:1')).ignore();
       await tester.pumpAndSettle();
-      await tapAndSettle(tester, find.widgetWithText(OutlinedButton, 'Manage'));
+      await tapAndSettle(tester, find.widgetWithText(FilledButton, 'Manage'));
     }
 
     Finder row(String label) => find.widgetWithText(CheckboxListTile, label);
@@ -1132,7 +1132,7 @@ void main() {
       final food = await store.saved.createList('Food');
       await store.saved.setShown((await tree()).list(food)!, true);
       await card(tester);
-      await tapAndSettle(tester, find.widgetWithText(OutlinedButton, 'Save'));
+      await tapAndSettle(tester, find.widgetWithText(FilledButton, 'Save'));
       await tapAndSettle(tester, text('Move…'));
       await tapAndSettle(tester, text('Food'));
       await tapAndSettle(tester, text('Move here'));
@@ -1205,7 +1205,7 @@ void main() {
       await tapAndSettle(tester, row('Saved'));
       await tapAndSettle(tester, text('Done'));
       expect((await tree()).copiesOf('poi:1'), isEmpty);
-      expect(find.widgetWithText(OutlinedButton, 'Save'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Save'), findsOneWidget);
       expect(text('Removed from Saved'), findsOneWidget);
     });
 

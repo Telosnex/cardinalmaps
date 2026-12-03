@@ -3,9 +3,11 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:ui' show Brightness, Color;
 
 import 'package:sparkle/sparkle.dart';
 
+import '../place/kinds.dart';
 import '../store/store.dart';
 
 /// The style's GeoJSON source for the selected place.
@@ -45,30 +47,42 @@ void addSelectionLayers(Map<String, Object?> style) {
       'paint': {'line-color': color, 'line-width': 2},
     },
   ]);
-  layers.add({
-    'id': 'selection-pin',
-    'type': 'symbol',
-    'source': selectionSource,
-    'filter': [
-      '==',
-      ['get', 'role'],
-      'pin',
-    ],
-    // Drawn by `tool/pin_sprite.py`. Its point is on the place, and it never gives way to
-    // labels or hides them.
-    'layout': {
-      'icon-image': [
-        'case',
-        ['get', 'dark'],
-        'selection_pin_dark',
-        'selection_pin',
-      ],
-      'icon-anchor': 'bottom',
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-    },
-  });
+  // The pin: its outline and dot in the trim color, and over them its body in the
+  // place's kind color, both signed distance fields drawn by `tool/pin_sprite.py`. Its
+  // point is on the place, and it never gives way to labels or hides them.
+  const pin = [
+    '==',
+    ['get', 'role'],
+    'pin',
+  ];
+  for (final (id, image, property) in [
+    (selectionPinLayers.first, 'selection_pin_trim', 'trim'),
+    (selectionPinLayers.last, 'selection_pin_body', 'color'),
+  ]) {
+    layers.add({
+      'id': id,
+      'type': 'symbol',
+      'source': selectionSource,
+      'filter': pin,
+      'layout': {
+        'icon-image': image,
+        'icon-anchor': 'bottom',
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+      },
+      'paint': {
+        'icon-color': [
+          'to-color',
+          ['get', property],
+        ],
+      },
+    });
+  }
 }
+
+/// The layers that draw the selected place's pin, bottom to top: everything else is
+/// drawn under them.
+const selectionPinLayers = ['selection-pin-trim', 'selection-pin'];
 
 /// How wide an area needs to be on screen, in logical pixels, at [placeZoom], for its
 /// boundary to show where it is without a pin.
@@ -118,8 +132,9 @@ bool showsAsArea(Place place) {
 String? _shown;
 
 /// Shows [place]'s boundary if it has a shape, and its pin unless it's an area big enough
-/// for its boundary to show where it is (see [showsAsArea]); or nothing for null. [dark]
-/// is whether the app is in dark mode, which has a pin of its own.
+/// for its boundary to show where it is (see [showsAsArea]); or nothing for null. The pin
+/// is in the color of the place's kind ([kindGroup]) for the app's theme: [dark] is
+/// whether it's in dark mode.
 void showSelection(
   SparkleMapController map,
   Place? place, {
@@ -131,6 +146,8 @@ void showSelection(
     return;
   }
   final area = showsAsArea(place);
+  final group = kindGroup(place.tags);
+  final brightness = dark ? Brightness.dark : Brightness.light;
   map.setGeoJson(selectionSource, {
     'type': 'FeatureCollection',
     'features': [
@@ -143,7 +160,11 @@ void showSelection(
       if (!area)
         {
           'type': 'Feature',
-          'properties': {'role': 'pin', 'dark': dark},
+          'properties': {
+            'role': 'pin',
+            'color': _css(group.color(brightness)),
+            'trim': _css(group.onColor(brightness)),
+          },
           'geometry': {
             'type': 'Point',
             'coordinates': [place.center.lon, place.center.lat],
@@ -152,6 +173,10 @@ void showSelection(
     ],
   });
 }
+
+/// [color] as CSS: `#rrggbb`.
+String _css(Color color) =>
+    '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
 
 /// Shows nothing, and lets the camera go, if the place with [id] is what's showing;
 /// another page may have shown its own place since.
@@ -170,7 +195,9 @@ const _margin = 48.0;
 /// Makes [place] the map's subject: it flies to show its pin at [placeZoom], or closer if
 /// the map is already closer, or all of its bounds (with the pin) if they need a wider
 /// view, and keeps it in view in what the sheet leaves uncovered as the sheet moves.
-void focusPlace(SparkleMapController map, Place place) {
+/// With [flat], it turns north up and untilts on the way; otherwise it keeps the map's
+/// bearing and tilt.
+void focusPlace(SparkleMapController map, Place place, {bool flat = false}) {
   final c = place.center;
   final bbox =
       place.bbox ??
@@ -183,5 +210,7 @@ void focusPlace(SparkleMapController map, Place place) {
     north: math.max(bbox.north, c.lat),
     maxZoom: math.max(placeZoom, map.camera?.zoom ?? placeZoom),
     margin: _margin,
+    bearing: flat ? 0 : null,
+    pitch: flat ? 0 : null,
   );
 }

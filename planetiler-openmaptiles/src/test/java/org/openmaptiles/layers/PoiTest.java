@@ -70,6 +70,25 @@ class PoiTest extends AbstractLayerTest {
   }
 
   @Test
+  void testKeepsPlaceCardTags() {
+    var tags = Map.<String, Object>of(
+      "contact:phone", "+1-206-524-0204",
+      "contact:website", "https://example.com/",
+      "contact:instagram", "https://www.instagram.com/example/",
+      "fee", "yes",
+      "reservation", "required",
+      "payment:cash", "no",
+      "check_date", "2026-10-08"
+    );
+    var withKind = new HashMap<>(tags);
+    withKind.putAll(Map.of("amenity", "restaurant", "name", "Wayward"));
+    assertFeatures(14, List.of(tags), process(pointFeature(withKind)));
+    // Other payment methods aren't carried: only cash, for "Cards only".
+    assertFeatures(14, List.of(Map.of("payment:cards", "<null>")),
+      process(pointFeature(Map.of("amenity", "restaurant", "name", "Wayward", "payment:cards", "yes"))));
+  }
+
+  @Test
   void testImportance() {
     assertFeatures(14, List.of(Map.of("cardinal:importance", 0.25f)),
       process(pointFeature(Map.of("amenity", "cafe", "name", "Ritual", "cardinal:importance", "0.25"))));

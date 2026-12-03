@@ -99,6 +99,25 @@ class SheetController extends ChangeNotifier
   ValueListenable<bool> get collapsed => _collapsed;
   final _collapsed = ValueNotifier<bool>(false);
 
+  /// Whether the next page to become current rests collapsed ([arriveCollapsed]).
+  bool _arriveCollapsed = false;
+
+  /// Has the next page to become current, pushed, gone back to or put in place of
+  /// this one, rest at [SheetAnchor.collapsed] if it's [SheetContent.collapsible],
+  /// rather than where it would: for leaving a page that was pulled down out of sight
+  /// for one that shows nothing until it's brought back, without the sheet coming up
+  /// on the way. A page that isn't collapsible rests as ever, and the request is spent
+  /// either way.
+  void arriveCollapsed() => _arriveCollapsed = true;
+
+  /// Whether the page arriving rests collapsed ([arriveCollapsed]): from the request
+  /// until its transition ends. A page coming back while it is shouldn't bring back
+  /// what it had up when it was left (its anchor, a search, the keyboard).
+  bool get arrivingCollapsed => _arriveCollapsed || _collapsingArrival;
+
+  /// Whether a page is arriving collapsed, its transition not yet over.
+  bool _collapsingArrival = false;
+
   /// Where the current page's sheet first rests (see [SheetContent.initialAnchor] and
   /// [SheetContent.initialSection]), for [expand].
   _Rest? _initial;
@@ -825,17 +844,27 @@ class SheetController extends ChangeNotifier
   void _endTransition(_Rest? rest) {
     if (!isTransitioning) return;
     _phase = _Phase.idle;
+    _collapsingArrival = false;
     final awaited = _placeOf(_awaited);
     _awaited = null;
     final target = rest?.extentIn(_anchors, _ranges);
-    if (awaited != null) {
-      _springTo(awaited.$1, awaited.$2, 0);
-    } else if (rest != null && target != null) {
-      _restOn(rest, target);
-    } else {
-      _settle(0);
+    _arriving = true;
+    try {
+      if (awaited != null) {
+        _springTo(awaited.$1, awaited.$2, 0);
+      } else if (rest != null && target != null) {
+        _restOn(rest, target);
+      } else {
+        _settle(0);
+      }
+    } finally {
+      _arriving = false;
     }
   }
+
+  /// Whether the sheet is coming to rest on a page just arrived at, as a transition
+  /// ends: what [SheetContent.onCollapsed] leaves out.
+  bool _arriving = false;
 
   /// Places the sheet at [rest], [extent] up, before it has been shown.
   void _place(_Rest rest, double extent) {

@@ -14,7 +14,8 @@ import 'app_icons.dart';
 /// On iOS it floats on glass, with the current page tinted on a lens. Elsewhere
 /// it uses Material 3's labeled destinations and pill-shaped active indicator. While the
 /// sheet is collapsed no page is current, and tapping the page under it brings the
-/// sheet back.
+/// sheet back. Only Search and Nearby Transit stay collapsed; Saved and Offline, pulled
+/// down out of sight, leave for Search, collapsed ([goHomeCollapsed]).
 class AppNavigationBar extends StatelessWidget {
   const AppNavigationBar({super.key});
 

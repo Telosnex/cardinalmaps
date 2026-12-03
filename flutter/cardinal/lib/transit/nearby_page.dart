@@ -73,8 +73,11 @@ class NearbyTransitScope extends InheritedWidget {
   /// Draws a route's vehicle markers for the map: the device's drawing, or a test's.
   final VehicleMarkerPainter vehicleMarkers;
 
-  static NearbyTransitScope of(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<NearbyTransitScope>()!;
+  static NearbyTransitScope of(BuildContext context) => maybeOf(context)!;
+
+  /// The scope above [context], or null if there's none.
+  static NearbyTransitScope? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<NearbyTransitScope>();
 
   @override
   bool updateShouldNotify(NearbyTransitScope oldWidget) =>
