@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:cardinal/go/go_signals.dart';
 import 'package:cardinal/go/ride_progress.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:routing/routing.dart' show DirectionsPoint;
@@ -185,5 +186,16 @@ void main() {
       expect(d, isNot(ProgressDecision.held), reason: 'at $i s');
     }
     expect(q.along, closeTo(4000, 25), reason: 'the way back');
+  });
+
+  test('a line bounded by `to` still says its whole length', () {
+    final whole = progressAlong(line, _at(500).$1, _at(500).$2)!;
+    final bounded = progressAlong(line, _at(500).$1, _at(500).$2, to: 1000)!;
+    expect(bounded.length, whole.length);
+    expect(bounded.along, closeTo(500, 1));
+    // Past the bound, a point is put at the bound, the nearest it may be.
+    final past = progressAlong(line, _at(5000).$1, _at(5000).$2, to: 1000)!;
+    expect(past.along, closeTo(1000, 1));
+    expect(past.length, whole.length);
   });
 }

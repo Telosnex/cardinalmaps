@@ -420,6 +420,12 @@ class TransitLeg extends JourneyLeg {
   /// The trips of a stay-seated ride, or empty for a ride on one trip.
   final List<RideSegment> segments;
   final String? _shape;
+
+  /// What tells [shape] apart from another line's: the encoded polyline it was read
+  /// from, or, for a leg drawn through its stops, every point of it. Equal for two
+  /// copies of the same leg, as each refresh brings.
+  Object get shapeIdentity => _shape ?? Object.hashAll(shape);
+
   final TransitVehicle? vehicle;
   final List<LegAlert> alerts;
 
