@@ -89,6 +89,16 @@ class PoiTest extends AbstractLayerTest {
   }
 
   @Test
+  void testKeepsKindKeys() {
+    assertFeatures(14, List.of(Map.of("leisure", "stadium")),
+      process(pointFeature(Map.of("leisure", "stadium", "name", "Fenway Park"))));
+    assertFeatures(14, List.of(Map.of("historic", "monument", "highway", "<null>")),
+      process(pointFeature(Map.of("historic", "monument", "name", "Elm Monument"))));
+    assertFeatures(14, List.of(Map.of("highway", "bus_stop")),
+      process(pointFeature(Map.of("highway", "bus_stop", "name", "Elm St & 3rd Ave"))));
+  }
+
+  @Test
   void testImportance() {
     assertFeatures(14, List.of(Map.of("cardinal:importance", 0.25f)),
       process(pointFeature(Map.of("amenity", "cafe", "name", "Ritual", "cardinal:importance", "0.25"))));
