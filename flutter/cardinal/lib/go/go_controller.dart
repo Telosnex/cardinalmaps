@@ -983,21 +983,11 @@ class GoController extends ChangeNotifier implements GoQuestions {
   TransitLeg? _legRidden(int ride) =>
       _legTaken(ride) ?? _standIn(_chain!.rides[ride]);
 
-  /// What [_progress] is for: [ride], and [leg]'s trip and line. The leg looked up
-  /// again, as every refresh does, is the same; another departure's, or a line
-  /// change's, isn't.
-  static Object _progressKeyOf(int ride, TransitLeg leg) {
-    final shape = leg.shape;
-    return (
-      ride,
-      leg.tripId,
-      shape.length,
-      shape.firstOrNull?.lat,
-      shape.firstOrNull?.lng,
-      shape.lastOrNull?.lat,
-      shape.lastOrNull?.lng,
-    );
-  }
+  /// What [_progress] is for: [ride], and [leg]'s run (its trip and service day) and
+  /// line ([TransitLeg.shapeIdentity]). The leg looked up again, as every refresh
+  /// does, is the same; another run's, or a line change's, isn't.
+  static Object _progressKeyOf(int ride, TransitLeg leg) =>
+      (ride, leg.tripId, leg.startDate, leg.shapeIdentity);
 
   /// [_progress] if it's for [ride] along [leg]; else null.
   RideProgress? _progressOf(int ride, TransitLeg leg) =>

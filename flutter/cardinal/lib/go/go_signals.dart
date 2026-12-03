@@ -172,8 +172,9 @@ LineProgress? progressAlong(
     final a = line[i], b = line[i + 1];
     final length = metersBetween(a.lat, a.lng, b.lat, b.lng);
     final end = start + length;
-    if (start > to) break;
-    if (end >= from) {
+    // Past [to], the line still counts toward its length, but nothing on it is a
+    // candidate.
+    if (end >= from && start <= to) {
       // Meters east and north of a.
       final cos = math.cos(a.lat * math.pi / 180);
       const perDegree = 6371008.8 * math.pi / 180;

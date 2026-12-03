@@ -1906,6 +1906,16 @@ void main() {
   });
 
   group('signals', () {
+    test("a leg's line is told apart by its shape, not its ends or length", () {
+      // Two copies of one leg, as each refresh brings, are the same line.
+      expect(onwardFromA().shapeIdentity, onwardFromA().shapeIdentity);
+      // The same trip turning another way past B is another.
+      expect(
+        onwardFromA(turnWest: true).shapeIdentity,
+        isNot(onwardFromA().shapeIdentity),
+      );
+    });
+
     test('a line out and back has its stops on the way back on the way back, '
         'and counts them left', () {
       final leg = outAndBack();
