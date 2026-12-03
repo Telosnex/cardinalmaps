@@ -1,5 +1,6 @@
 import 'package:sparkle/sparkle.dart';
 
+import '../place/kinds.dart' show kindKeys, kindTagOfValue;
 import '../store/store.dart';
 import 'iso_639.dart';
 
@@ -115,12 +116,28 @@ Place placeFromPoi(
             postcode: postcode,
           ),
     admins: admins,
-    tags: {
+    tags: _withKind(p, {
       for (final MapEntry(:key, :value) in p.entries)
         if (!_notTags.contains(key) &&
             !key.startsWith('name_') &&
             !key.startsWith('cardinal:'))
           key: value,
-    },
+    }),
   );
+}
+
+/// [tags] with the tag of the POI's kind put back from its tile's `subclass`
+/// ([kindTagOfValue]) when the tile doesn't carry the key it was mapped from, as tiles
+/// built before every kind's key was kept don't, so an unnamed one is still titled by
+/// its kind ("Playground"). Unchanged when a kind's key is there already, or the subclass
+/// isn't one kind's alone.
+Map<String, String> _withKind(
+  Map<String, String> properties,
+  Map<String, String> tags,
+) {
+  if (kindKeys.any((key) => tags[key]?.isNotEmpty ?? false)) return tags;
+  final subclass = properties['subclass'];
+  final tag = subclass == null ? null : kindTagOfValue(subclass);
+  if (tag == null) return tags;
+  return {...tags, tag.$1: tag.$2};
 }

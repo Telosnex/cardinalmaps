@@ -39,14 +39,16 @@ List<String> addressLines(Place place) {
 }
 
 /// The first line of a place's search result or card: its name; for a POI without
-/// one, its kind ("Public toilets", see `kindTitle`); for an address, its street
-/// address.
+/// one, its kind ("Public toilets", see `kindTitle`), or else its street address, or
+/// else "Unnamed place"; for an address, its street address.
 String placeTitle(Place place) {
   final name = place.name;
   if (name != null && name.isNotEmpty) return name;
   if (_kindTitle(place) case final kind?) return kind;
   final lines = addressLines(place);
-  return lines.isNotEmpty ? lines.first : place.id;
+  if (lines.isNotEmpty) return lines.first;
+  // A POI of no kind the app knows, unnamed and with no address: never its ID.
+  return place.kind == 'poi' ? 'Unnamed place' : place.id;
 }
 
 /// The kind an unnamed POI is titled by, or null if it has a name or no kind, or isn't

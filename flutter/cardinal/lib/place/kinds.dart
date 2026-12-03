@@ -100,7 +100,27 @@ const kindKeys = [
   'craft',
   'office',
   'man_made',
+  // Last: a gate on a farm is a gate, but a shop with a barrier tag is a shop.
+  'barrier',
 ];
+
+/// The tag of the one kind registered for [value], when only one key has a kind of that
+/// value: `leisure=playground` for `playground`. OpenMapTiles' `subclass` is the value of
+/// the tag a POI was mapped from, so this finds the tag of a map pin whose tile doesn't
+/// carry its key. Null when no key, or more than one, has it.
+(String, String)? kindTagOfValue(String value) {
+  final keys = _keysByValue[value];
+  return keys != null && keys.length == 1 ? (keys.single, value) : null;
+}
+
+final Map<String, List<String>> _keysByValue = () {
+  final keys = <String, List<String>>{};
+  for (final tag in _registry.keys) {
+    final at = tag.indexOf('=');
+    (keys[tag.substring(at + 1)] ??= []).add(tag.substring(0, at));
+  }
+  return keys;
+}();
 
 /// Values that say little on their own, so another key's kind wins over them:
 /// `tourism=attraction` on a pub is still a pub.
@@ -119,7 +139,7 @@ KindGroup kindGroupOfKey(String key) => switch (key) {
   'aeroway' ||
   'aerialway' => KindGroup.transit,
   'historic' => KindGroup.historic,
-  'craft' || 'office' || 'man_made' => KindGroup.work,
+  'craft' || 'office' || 'man_made' || 'barrier' => KindGroup.work,
   _ => KindGroup.other,
 };
 
@@ -441,6 +461,7 @@ const _keyIcons = {
   'craft': Icons.handyman,
   'office': Icons.business,
   'man_made': Icons.construction,
+  'barrier': Icons.fence,
 };
 
 /// `key=value` to label and icon.
