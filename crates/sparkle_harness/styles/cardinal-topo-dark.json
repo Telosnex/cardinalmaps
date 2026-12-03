@@ -3782,75 +3782,11 @@
             }
         },
         {
-            "id": "poi-trailhead",
-            "type": "symbol",
-            "source": "openmaptiles",
-            "source-layer": "poi",
-            "minzoom": 11,
-            "filter": [
-                "in",
-                [
-                    "get",
-                    "subclass"
-                ],
-                [
-                    "literal",
-                    [
-                        "trailhead"
-                    ]
-                ]
-            ],
-            "layout": {
-                "icon-image": [
-                    "match",
-                    [
-                        "get",
-                        "subclass"
-                    ],
-                    "trailhead",
-                    "entrance_15",
-                    "circle_11"
-                ],
-                "icon-size": 0.9,
-                "text-field": [
-                    "step",
-                    [
-                        "zoom"
-                    ],
-                    "",
-                    12,
-                    [
-                        "coalesce",
-                        [
-                            "get",
-                            "name"
-                        ],
-                        ""
-                    ]
-                ],
-                "text-font": [
-                    "Noto Sans Regular"
-                ],
-                "text-size": 10,
-                "text-offset": [
-                    0,
-                    1.1
-                ],
-                "text-anchor": "top",
-                "text-optional": true
-            },
-            "paint": {
-                "text-color": "#ece6da",
-                "text-halo-color": "#1d1f1c",
-                "text-halo-width": 1
-            }
-        },
-        {
             "id": "poi-safety",
             "type": "symbol",
             "source": "openmaptiles",
             "source-layer": "poi",
-            "minzoom": 12,
+            "minzoom": 14,
             "filter": [
                 "all",
                 [
@@ -3967,6 +3903,183 @@
                         ],
                         ""
                     ]
+                ],
+                "text-font": [
+                    "Noto Sans Regular"
+                ],
+                "text-size": 10,
+                "text-offset": [
+                    0,
+                    1.1
+                ],
+                "text-anchor": "top",
+                "text-optional": true
+            },
+            "paint": {
+                "text-color": "#ece6da",
+                "text-halo-color": "#1d1f1c",
+                "text-halo-width": 1
+            }
+        },
+        {
+            "id": "place-small",
+            "type": "symbol",
+            "source": "openmaptiles",
+            "source-layer": "place",
+            "layout": {
+                "text-field": [
+                    "get",
+                    "name"
+                ],
+                "text-font": [
+                    "Noto Sans Regular"
+                ],
+                "text-size": [
+                    "interpolate",
+                    [
+                        "exponential",
+                        1
+                    ],
+                    [
+                        "zoom"
+                    ],
+                    9,
+                    10,
+                    14,
+                    12
+                ]
+            },
+            "paint": {
+                "text-color": "#ece6da",
+                "text-halo-color": "#1d1f1c",
+                "text-halo-width": 1.2
+            },
+            "minzoom": 10,
+            "filter": [
+                "in",
+                [
+                    "get",
+                    "class"
+                ],
+                [
+                    "literal",
+                    [
+                        "village",
+                        "hamlet",
+                        "locality",
+                        "isolated_dwelling"
+                    ]
+                ]
+            ]
+        },
+        {
+            "id": "place-town",
+            "type": "symbol",
+            "source": "openmaptiles",
+            "source-layer": "place",
+            "layout": {
+                "text-field": [
+                    "get",
+                    "name"
+                ],
+                "text-font": [
+                    "Noto Sans Bold"
+                ],
+                "text-size": [
+                    "interpolate",
+                    [
+                        "exponential",
+                        1
+                    ],
+                    [
+                        "zoom"
+                    ],
+                    6,
+                    10,
+                    13,
+                    15
+                ]
+            },
+            "paint": {
+                "text-color": "#ece6da",
+                "text-halo-color": "#1d1f1c",
+                "text-halo-width": 1.2
+            },
+            "minzoom": 6,
+            "filter": [
+                "in",
+                [
+                    "get",
+                    "class"
+                ],
+                [
+                    "literal",
+                    [
+                        "city",
+                        "town"
+                    ]
+                ]
+            ]
+        },
+        {
+            "id": "place-state",
+            "type": "symbol",
+            "source": "openmaptiles",
+            "source-layer": "place",
+            "layout": {
+                "text-field": [
+                    "get",
+                    "name"
+                ],
+                "text-font": [
+                    "Noto Sans Bold"
+                ],
+                "text-size": 14
+            },
+            "paint": {
+                "text-color": "#bba9cc",
+                "text-halo-color": "#1d1f1c",
+                "text-halo-width": 1.2
+            },
+            "maxzoom": 8,
+            "filter": [
+                "==",
+                [
+                    "get",
+                    "class"
+                ],
+                "state"
+            ]
+        },
+        {
+            "id": "poi-trailhead",
+            "type": "symbol",
+            "source": "openmaptiles",
+            "source-layer": "poi",
+            "minzoom": 11,
+            "filter": [
+                "in",
+                [
+                    "get",
+                    "subclass"
+                ],
+                [
+                    "literal",
+                    [
+                        "trailhead"
+                    ]
+                ]
+            ],
+            "layout": {
+                "icon-image": "trailhead_15",
+                "icon-size": 0.9,
+                "text-field": [
+                    "coalesce",
+                    [
+                        "get",
+                        "name"
+                    ],
+                    ""
                 ],
                 "text-font": [
                     "Noto Sans Regular"
@@ -4215,136 +4328,6 @@
                 "text-halo-color": "#1d1f1c",
                 "text-halo-width": 1.2
             }
-        },
-        {
-            "id": "place-small",
-            "type": "symbol",
-            "source": "openmaptiles",
-            "source-layer": "place",
-            "layout": {
-                "text-field": [
-                    "get",
-                    "name"
-                ],
-                "text-font": [
-                    "Noto Sans Regular"
-                ],
-                "text-size": [
-                    "interpolate",
-                    [
-                        "exponential",
-                        1
-                    ],
-                    [
-                        "zoom"
-                    ],
-                    9,
-                    10,
-                    14,
-                    12
-                ]
-            },
-            "paint": {
-                "text-color": "#ece6da",
-                "text-halo-color": "#1d1f1c",
-                "text-halo-width": 1.2
-            },
-            "minzoom": 10,
-            "filter": [
-                "in",
-                [
-                    "get",
-                    "class"
-                ],
-                [
-                    "literal",
-                    [
-                        "village",
-                        "hamlet",
-                        "locality",
-                        "isolated_dwelling"
-                    ]
-                ]
-            ]
-        },
-        {
-            "id": "place-town",
-            "type": "symbol",
-            "source": "openmaptiles",
-            "source-layer": "place",
-            "layout": {
-                "text-field": [
-                    "get",
-                    "name"
-                ],
-                "text-font": [
-                    "Noto Sans Bold"
-                ],
-                "text-size": [
-                    "interpolate",
-                    [
-                        "exponential",
-                        1
-                    ],
-                    [
-                        "zoom"
-                    ],
-                    6,
-                    10,
-                    13,
-                    15
-                ]
-            },
-            "paint": {
-                "text-color": "#ece6da",
-                "text-halo-color": "#1d1f1c",
-                "text-halo-width": 1.2
-            },
-            "minzoom": 6,
-            "filter": [
-                "in",
-                [
-                    "get",
-                    "class"
-                ],
-                [
-                    "literal",
-                    [
-                        "city",
-                        "town"
-                    ]
-                ]
-            ]
-        },
-        {
-            "id": "place-state",
-            "type": "symbol",
-            "source": "openmaptiles",
-            "source-layer": "place",
-            "layout": {
-                "text-field": [
-                    "get",
-                    "name"
-                ],
-                "text-font": [
-                    "Noto Sans Bold"
-                ],
-                "text-size": 14
-            },
-            "paint": {
-                "text-color": "#bba9cc",
-                "text-halo-color": "#1d1f1c",
-                "text-halo-width": 1.2
-            },
-            "maxzoom": 8,
-            "filter": [
-                "==",
-                [
-                    "get",
-                    "class"
-                ],
-                "state"
-            ]
         }
     ],
     "metadata": {
