@@ -1147,6 +1147,10 @@ void main() {
           firstRideTrip: '44a',
           secondRide: false,
         );
+        final boarded = h.controller.boardedAt(0);
+        expect(boarded, isNotNull);
+        // A minute on, so the time of the plan isn't the time of boarding.
+        async.elapse(const Duration(minutes: 1));
         h.planner.answer = again.journey;
         unawaited(h.controller.correctLine(the44));
         async.flushMicrotasks();
@@ -1161,6 +1165,8 @@ void main() {
         expect(ride.to, h.trip.destination);
         expect(ride.access, TransitAccess.walking);
         expect(h.chain.journey, same(again.journey));
+        // Still on the vehicle boarded then: boarded when they boarded it.
+        expect(h.controller.boardedAt(0), boarded);
         // Planned from the ride: Change line offers nothing on its rest.
         expect(h.controller.boardedLines, isEmpty);
         expect(h.controller.lineChoices, isNull);

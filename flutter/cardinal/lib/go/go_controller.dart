@@ -2461,10 +2461,17 @@ class GoController extends ChangeNotifier implements GoQuestions {
     if (_movedOn(line, replanned.ride, replanned.journeys)) return;
     _replanError = null;
     final journey = replanned.journey;
+    final boarded = line == null || journey.rides.isEmpty ? null : 0;
+    // Planned from the ride, the rider is still on the vehicle they boarded: when
+    // they boarded it carries into the new journey, whose first ride it is.
+    final boardedAt = boarded == null || replanned.ride == null
+        ? null
+        : _boardedAt[replanned.ride!];
     // Untimed, as [start] has it: only go mode's rules miss a departure.
     _follow(
       ConnectionChain(journey).untimed,
-      boarded: line == null || journey.rides.isEmpty ? null : 0,
+      boarded: boarded,
+      boardedAt: boardedAt,
       lines: false,
     );
     // Not a change of state for the notices in the line under the bar: the one that
