@@ -142,7 +142,8 @@ class BackcountryTest extends AbstractLayerTest {
   void urbanThingsStayWhereTheyWere() {
     assertEquals(14, minZoom(Map.of("amenity", "cafe", "name", "Ritual")));
     assertEquals(14, minZoom(Map.of("amenity", "toilets")));
-    assertFalse(onePoi(Map.of("amenity", "cafe", "fee", "yes")).getAttrsAtZoom(14).containsKey("fee"));
+    // A backcountry detail stays off a POI that isn't backcountry (fee itself is now on every POI, for place cards).
+    assertFalse(onePoi(Map.of("amenity", "cafe", "tents", "yes")).getAttrsAtZoom(14).containsKey("tents"));
   }
 
   @Test
