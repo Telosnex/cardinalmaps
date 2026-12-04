@@ -59,6 +59,7 @@ use crate::window::{
 ///
 /// A window is the expensive thing to build, so rollovers and repeat on-demand dates reuse it.
 /// Building another releases all but the current one first; see [`TransitState::obtain_window`].
+/// A rollover releases the window it replaces; see [`TransitState::rebuild`].
 const WINDOW_CACHE_SIZE: usize = 3;
 
 /// On-demand snapshots kept, each tied to one state of the feeds.
@@ -987,6 +988,12 @@ impl TransitState {
             .any(|status| status.aged_to(snapshot.built_at, now).stale != status.stale)
     }
 
+    /// Publishes a new current snapshot.
+    ///
+    /// If its window replaces the previous snapshot's, the cache releases the previous one: the
+    /// clock only moves forward, so it is not current again. Without this it stayed cached
+    /// until the next window was built, and a server kept two planet windows on disk, about
+    /// 49 GB, most of the time. A query that pinned it keeps it until the query ends.
     fn rebuild(
         &self,
         writer: &mut Writer,
@@ -996,7 +1003,18 @@ impl TransitState {
     ) -> Result<Arc<TransitSnapshot>, StateError> {
         let generation = self.generation();
         let built = Arc::new(self.build_snapshot(writer, window, Some(center), generation, now)?);
-        *self.current.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&built));
+        let previous = self
+            .current
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(Arc::clone(&built));
+        if let Some(previous) = previous
+            && !Arc::ptr_eq(&previous.window, &built.window)
+        {
+            writer
+                .windows
+                .retain(|window| !Arc::ptr_eq(window, &previous.window));
+        }
         Ok(built)
     }
 

@@ -914,6 +914,33 @@ fn building_a_window_releases_those_the_current_snapshot_does_not_use() {
     ));
 }
 
+/// A rollover releases the window it replaces, so between rollovers a server keeps one
+/// window on disk, not two. A query that pinned the old window keeps it until it ends.
+#[test]
+fn a_rollover_releases_the_window_it_replaces() {
+    use std::sync::Arc;
+    let state = synthetic_state();
+    let today = crate::testing::june_15(12, 0);
+    let tomorrow = today + 86_400;
+    let current = state.refresh(today).expect("today");
+    let old = Arc::downgrade(&current.window);
+    assert!(state.prepare_window(tomorrow).expect("prepare"));
+    assert_eq!(state.writer.lock().expect("lock").windows.len(), 2);
+
+    let after = state.pin(tomorrow).expect("pin tomorrow");
+    let windows = state.writer.lock().expect("lock").windows.clone();
+    assert_eq!(windows.len(), 1, "only the new current window is cached");
+    assert!(Arc::ptr_eq(&windows[0], &after.window));
+    assert!(old.upgrade().is_some(), "the query that pinned it keeps it");
+    drop(current);
+    assert!(old.upgrade().is_none(), "released once the query ends");
+
+    // A rebuild for new feed bytes keeps the same window.
+    let again = state.refresh(tomorrow).expect("refresh");
+    assert!(Arc::ptr_eq(&again.window, &after.window));
+    assert_eq!(state.writer.lock().expect("lock").windows.len(), 1);
+}
+
 /// A window prepared ahead is the one the rollover uses, the current snapshot is untouched
 /// until then, and preparing what is cached builds nothing.
 #[test]
