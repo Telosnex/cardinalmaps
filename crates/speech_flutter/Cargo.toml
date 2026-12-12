@@ -1,0 +1,21 @@
+[package]
+name = "speech_flutter"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "On-device text to speech for the app: the speech crate's engine, voices and cloning, through flutter_rust_bridge."
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[dependencies]
+flutter_rust_bridge = "=2.13.0"
+speech = { version = "0.1.0", path = "../speech" }
+
+# The integration test reads a recording to clone from.
+[dev-dependencies]
+hound = "3.5"
+tempfile = "3.27.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

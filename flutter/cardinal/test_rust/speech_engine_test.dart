@@ -1,0 +1,183 @@
+// The app's speech engine on the real synthesizer: the host build of `speech_flutter`. Build
+// it first, from `crates/`:
+//
+//   cargo build --release -p speech_flutter
+//
+// then, from `flutter/cardinal`:
+//
+//   timeout 45 flutter test --timeout 10s test_rust/speech_engine_test.dart
+//
+// The tests that speak need an English speech release, which isn't in the repository: they
+// read its files from the directory CARDINAL_SPEECH_TEST_RELEASE names, a release's `eng/`
+// as the phone downloads it (`model.gguf`, `tokenizer.json`, `encoder.gguf` and
+// `voices/alba.safetensors`), and are skipped without it.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:cardinal/speech/speech_engine.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:flutter_test/flutter_test.dart';
+// The speech package's tests load the host build the same way; the app has no other reason
+// to load it from a path.
+// ignore: implementation_imports
+import 'package:speech/src/rust/frb_generated.dart';
+
+String library() {
+  final name = Platform.isMacOS
+      ? 'libspeech_flutter.dylib'
+      : Platform.isWindows
+      ? 'speech_flutter.dll'
+      : 'libspeech_flutter.so';
+  return '../../crates/target/release/$name';
+}
+
+final release = Platform.environment['CARDINAL_SPEECH_TEST_RELEASE'];
+final needsRelease = release == null
+    ? 'set CARDINAL_SPEECH_TEST_RELEASE to an English speech release'
+    : false;
+
+const short = 'In two hundred feet, turn left onto Pine Street.';
+const long =
+    'In two hundred feet, turn left onto Pine Street, then keep right at the fork '
+    'toward the ferry terminal. Continue for half a mile past the market and the '
+    'library. Your destination is on the left, after the second traffic light, '
+    'across from the park.';
+
+Future<SpeechEngine> open() => RustSpeechEngine.open(
+  model: englishSpeechModel,
+  weights: '$release/model.gguf',
+  tokenizer: '$release/tokenizer.json',
+);
+
+/// Every sample of [chunks].
+Future<Float32List> collect(Stream<Float32List> chunks) async {
+  final all = <double>[];
+  await for (final chunk in chunks) {
+    all.addAll(chunk);
+  }
+  return Float32List.fromList(all);
+}
+
+void main() {
+  setUpAll(() async {
+    await RustLib.init(externalLibrary: ExternalLibrary.open(library()));
+  });
+
+  test('a model that is not there fails as a SpeechError', () async {
+    await expectLater(
+      RustSpeechEngine.open(
+        model: englishSpeechModel,
+        weights: '/nonexistent/model.gguf',
+        tokenizer: '/nonexistent/tokenizer.json',
+      ),
+      throwsA(
+        isA<SpeechError>().having((e) => e.kind, 'kind', SpeechErrorKind.io),
+      ),
+    );
+  });
+
+  test('speaks utterances in turn, and a cancelled one stops before the next '
+      'starts', () async {
+    final engine = await open();
+    expect(engine.sampleRate, 24000);
+    final voice = await engine.loadVoice('$release/voices/alba.safetensors');
+
+    final clock = Stopwatch()..start();
+    final events = <String>[];
+    var firstSamples = 0;
+    Duration? cancelledAt;
+    late final StreamSubscription<Float32List> first;
+    first = engine.speak(voice, long).listen((chunk) {
+      firstSamples += chunk.length;
+      if (cancelledAt == null && firstSamples >= 24000) {
+        events.add('cancel first');
+        cancelledAt = clock.elapsed;
+        unawaited(first.cancel());
+      }
+    });
+    final second = Completer<Duration>();
+    final secondSamples = collect(
+      engine.speak(voice, short).map((chunk) {
+        if (!second.isCompleted) {
+          events.add('second speaks');
+          second.complete(clock.elapsed);
+        }
+        return chunk;
+      }),
+    );
+    final began = await second.future;
+    // ignore: avoid_print
+    print(
+      'the second utterance began ${(began - cancelledAt!).inMilliseconds} '
+      'ms after the first was cancelled',
+    );
+    expect(events, ['cancel first', 'second speaks']);
+    expect(began - cancelledAt!, lessThan(const Duration(seconds: 1)));
+    expect((await secondSamples).length, greaterThan(24000));
+
+    await expectLater(
+      engine.speak(voice, ' '),
+      emitsError(
+        isA<SpeechError>().having(
+          (e) => e.kind,
+          'kind',
+          SpeechErrorKind.emptyText,
+        ),
+      ),
+    );
+    voice.dispose();
+    await expectLater(
+      engine.speak(voice, short),
+      emitsError(isA<StateError>()),
+    );
+    engine.dispose();
+  }, skip: needsRelease);
+
+  test('clones a voice once the encoder is attached', () async {
+    final engine = await open();
+    final alba = await engine.loadVoice('$release/voices/alba.safetensors');
+    await expectLater(
+      engine.cloneVoice(Float32List(24000), 24000),
+      throwsA(
+        isA<SpeechError>().having(
+          (e) => e.kind,
+          'kind',
+          SpeechErrorKind.cloningUnsupported,
+        ),
+      ),
+    );
+    await engine.attachEncoder('$release/encoder.gguf');
+    expect(engine.canClone, isTrue);
+    final recording = await collect(engine.speak(alba, long));
+    final cloned = await engine.cloneVoice(recording, engine.sampleRate);
+    final dir = await Directory.systemTemp.createTemp('speech_engine_test');
+    addTearDown(() => dir.delete(recursive: true));
+    await cloned.save('${dir.path}/mine.safetensors');
+    final mine = await engine.loadVoice('${dir.path}/mine.safetensors');
+    expect((await collect(engine.speak(mine, short))).length, greaterThan(0));
+    for (final voice in [alba, cloned, mine]) {
+      voice.dispose();
+    }
+    engine.dispose();
+  }, skip: needsRelease);
+
+  test('disposing stops the utterance under way', () async {
+    final engine = await open();
+    final voice = await engine.loadVoice('$release/voices/alba.safetensors');
+    final ended = Completer<void>();
+    var disposed = false;
+    engine.speak(voice, long).listen((_) {
+      if (!disposed) {
+        disposed = true;
+        engine.dispose();
+      }
+    }, onDone: ended.complete);
+    final waiting = expectLater(
+      engine.speak(voice, short).toList(),
+      throwsA(isA<StateError>()),
+    );
+    await ended.future;
+    await waiting;
+    voice.dispose();
+  }, skip: needsRelease);
+}

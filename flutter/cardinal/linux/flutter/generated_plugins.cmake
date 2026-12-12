@@ -11,6 +11,7 @@ list(APPEND FLUTTER_FFI_PLUGIN_LIST
   jni
   routing
   sparkle
+  speech
 )
 
 set(PLUGIN_BUNDLED_LIBRARIES)
