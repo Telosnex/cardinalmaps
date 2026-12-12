@@ -129,7 +129,7 @@ class FakeRelease {
     }, gzipped: false);
   }
 
-  /// Publishes a speech release, English only, with two voices and, with [encoder], an
+  /// Publishes a speech release, English by default, with two voices and, with [encoder], an
   /// encoder, as `cardinal-publish speech` does: the files loose and as they are (the
   /// tokenizer's JSON too), and `release.json` listing them. With [latest],
   /// `latest.json` names it.
@@ -137,6 +137,7 @@ class FakeRelease {
     String date, {
     bool latest = true,
     bool encoder = true,
+    String language = 'eng',
   }) async {
     Future<Map<String, Object?>> file(String path, int size) async {
       final body = bytes(size);
@@ -148,13 +149,13 @@ class FakeRelease {
       'kind': 'speech',
       'date': date,
       'languages': {
-        'eng': {
-          'model': await file('eng/model.gguf', 4000),
-          'tokenizer': await file('eng/tokenizer.json', 500),
-          if (encoder) 'encoder': await file('eng/encoder.gguf', 1500),
+        language: {
+          'model': await file('$language/model.gguf', 4000),
+          'tokenizer': await file('$language/tokenizer.json', 500),
+          if (encoder) 'encoder': await file('$language/encoder.gguf', 1500),
           'voices': [
-            await file('eng/voices/alba.safetensors', 300),
-            await file('eng/voices/marius.safetensors', 200),
+            await file('$language/voices/alba.safetensors', 300),
+            await file('$language/voices/marius.safetensors', 200),
           ],
         },
       },

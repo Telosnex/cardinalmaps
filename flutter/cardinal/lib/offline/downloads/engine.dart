@@ -411,6 +411,29 @@ class OfflineDownloads {
   /// downloader no longer has ([active] lacks them) are checked if they arrived, or
   /// queued again; checks and installs that were cut short run again.
   Future<void> _recover(Set<String> active) async {
+    // A previous deletion or language change could leave an unusable encoder.
+    final encoder = await _region(RegionKind.speechEncoder);
+    if (encoder != null) {
+      final base = await _region(RegionKind.speech);
+      if (base == null ||
+          await _speechLanguage(base.id) != await _speechLanguage(encoder.id)) {
+        await _setRegion(encoder.id, RegionState.deleting);
+      }
+    }
+    // _startOnce commits all file references before starting transfers. Unlike map
+    // areas these regions need no further preparation if the app stopped there.
+    for (final region
+        in await (db.select(db.regions)..where(
+              (r) =>
+                  r.state.equalsValue(RegionState.planned) &
+                  r.kind.isInValues([
+                    RegionKind.geocoderModels,
+                    ..._speechKinds,
+                  ]),
+            ))
+            .get()) {
+      await _setRegion(region.id, RegionState.downloading);
+    }
     bool arrived(String id) => File(_incomingFile(id)).existsSync();
     for (final f
         in await (db.select(db.files)..where(
@@ -680,29 +703,28 @@ class OfflineDownloads {
   /// Downloads [files] of [release] as the one region of [kind] (one without a polygon,
   /// such as the geocoder's models), and returns its ID: the one there already, unless
   /// it failed (retry it instead) or is going. Pins [release] as [releaseKind]'s if none
-  /// is pinned; throws [StalePlan] if another one is, or if [after] is given and no
-  /// region of that kind is ready.
+  /// is pinned; throws [StalePlan] if another one is, or if [encoderLanguage] no
+  /// longer matches the ready speech region.
   Future<int> _startOnce(
     RegionKind kind,
     ReleaseKind releaseKind,
     String release,
     List<PlannedFile> files, {
-    RegionKind? after,
+    String? encoderLanguage,
   }) => _serially(() async {
     final now = _clock();
     final id = await db.transaction(() async {
-      final existing =
-          await (db.select(db.regions)..where(
-                (r) =>
-                    r.kind.equalsValue(kind) &
-                    r.state.equalsValue(RegionState.deleting).not(),
-              ))
-              .getSingleOrNull();
-      if (existing != null) return existing.id;
-      if (after != null && await _readyRegion(after) == null) {
-        throw StalePlan('no ${after.name} is ready; plan again');
-      }
       final pinned = (await this.pinned())[releaseKind];
+      if (encoderLanguage != null) {
+        final base = await _readyRegion(RegionKind.speech);
+        if (base == null ||
+            pinned?.date != release ||
+            await _speechLanguage(base.id) != encoderLanguage) {
+          throw const StalePlan('the speech download changed; plan again');
+        }
+      }
+      final existing = await _region(kind);
+      if (existing != null) return existing.id;
       if (pinned == null) {
         await db
             .into(db.releases)
@@ -823,9 +845,7 @@ class OfflineDownloads {
     if (base == null) return null;
     if (await _region(RegionKind.speechEncoder) != null) return null;
     final release = (await pinned())[ReleaseKind.speech]?.date;
-    final language = (await _regionFiles(base.id)).firstOrNull?.path
-        .split('/')
-        .first;
+    final language = await _speechLanguage(base.id);
     if (release == null || language == null) return null;
     return speechEncoderPlanOf(
       release,
@@ -834,16 +854,19 @@ class OfflineDownloads {
     );
   }
 
+  Future<String?> _speechLanguage(int region) async =>
+      (await _regionFiles(region)).firstOrNull?.path.split('/').first;
+
   /// Downloads [plan]'s encoder as a region of its own, and returns its ID: the one there
   /// already, unless it failed (retry it instead) or is going. Throws [StalePlan] if the
-  /// speech region is no longer ready, or its release is no longer [plan]'s (it was
+  /// speech region is no longer ready, or its language or release changed (it was
   /// deleted and downloaded again meanwhile).
   Future<int> startSpeechEncoder(SpeechEncoderPlan plan) => _startOnce(
     RegionKind.speechEncoder,
     ReleaseKind.speech,
     plan.release,
     plan.files,
-    after: RegionKind.speech,
+    encoderLanguage: plan.language,
   );
 
   /// The speech encoder's region and its progress, as it changes; null while there's
@@ -905,10 +928,19 @@ class OfflineDownloads {
   /// all under `speech/<date>/`; nothing else in the offline folder or beside it is
   /// touched, such as voices the user made.
   Future<void> deleteSpeech() => _serially(() async {
-    for (final row in await (db.select(
-      db.regions,
-    )..where((r) => r.kind.isInValues(_speechKinds))).get()) {
-      await _setRegion(row.id, RegionState.deleting);
+    // Commit the whole deletion before touching files so open() can finish both.
+    final rows =
+        await (db.update(
+          db.regions,
+        )..where((r) => r.kind.isInValues(_speechKinds))).writeReturning(
+          RegionsCompanion(
+            state: const Value(RegionState.deleting),
+            error: const Value(null),
+            updatedAt: Value(_clock()),
+          ),
+        );
+    for (final row in rows) {
+      onRegionState?.call(row.id, RegionState.deleting);
       await _delete(row);
     }
   });

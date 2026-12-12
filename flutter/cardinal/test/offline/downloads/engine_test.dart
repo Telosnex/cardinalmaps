@@ -1539,6 +1539,101 @@ void main() {
         expect((await engine.speechFiles())!.encoder, isNotNull);
       });
 
+      test(
+        'a restart resumes a committed plan before transfers started',
+        () async {
+          Future<void> restartBeforeTransfers(int id) async {
+            await engine.close();
+            transfers.jobs.clear();
+            transfers.hold = false;
+            await (db.update(db.regions)..where((r) => r.id.equals(id))).write(
+              const RegionsCompanion(state: Value(RegionState.planned)),
+            );
+            await (db.update(db.files)
+                  ..where((f) => f.state.equalsValue(FileState.queued)))
+                .write(const FilesCompanion(state: Value(FileState.pending)));
+            engine = newEngine();
+            await engine.open();
+            await settle();
+            expect((await region(id)).state, RegionState.ready);
+          }
+
+          transfers.hold = true;
+          await restartBeforeTransfers(
+            await engine.startSpeech((await engine.planSpeech('eng'))!),
+          );
+          transfers.hold = true;
+          await restartBeforeTransfers(
+            await engine.startSpeechEncoder(
+              (await engine.planSpeechEncoder())!,
+            ),
+          );
+          expect(
+            (await engine.speechFiles())!.encoder,
+            installed('eng/encoder.gguf'),
+          );
+        },
+      );
+
+      test(
+        'both regions are marked before deletion can be interrupted',
+        () async {
+          await downloadSpeech();
+          await downloadEncoder();
+          engine.onRegionState = (_, state) {
+            if (state == RegionState.deleting) throw StateError('interrupted');
+          };
+          await expectLater(engine.deleteSpeech(), throwsStateError);
+          expect((await engine.regions()).map((r) => r.state), [
+            RegionState.deleting,
+            RegionState.deleting,
+          ]);
+          await engine.close();
+          engine = newEngine();
+          await engine.open();
+          expect(await engine.regions(), isEmpty);
+          expect(await files(), isEmpty);
+          expect((await engine.pinned())[ReleaseKind.speech], isNull);
+        },
+      );
+
+      test(
+        'a restart removes an encoder left by an earlier deletion',
+        () async {
+          final base = await downloadSpeech();
+          await downloadEncoder();
+          await engine.delete(base);
+          await engine.close();
+          engine = newEngine();
+          await engine.open();
+          expect(await engine.watchSpeechEncoder().first, isNull);
+          expect(File(installed('eng/encoder.gguf')).existsSync(), isFalse);
+          expect((await engine.pinned())[ReleaseKind.speech], isNull);
+        },
+      );
+
+      test(
+        'an encoder plan expires when the language changes within a release',
+        () async {
+          await downloadSpeech();
+          final english = (await engine.planSpeechEncoder())!;
+          await engine.deleteSpeech();
+          await release.publishSpeech(speechDate, language: 'fra');
+          await engine.startSpeech((await engine.planSpeech('fra'))!);
+          await settle();
+          await expectLater(
+            engine.startSpeechEncoder(english),
+            throwsA(isA<StalePlan>()),
+          );
+          expect(await engine.watchSpeechEncoder().first, isNull);
+          await downloadEncoder();
+          expect(
+            (await engine.speechFiles())!.encoder,
+            installed('fra/encoder.gguf'),
+          );
+        },
+      );
+
       test('deleting speech deletes it too, downloading or ready, and unpins '
           'the release', () async {
         await downloadSpeech();
