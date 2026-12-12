@@ -83,6 +83,68 @@ class FakeOfflineDownloads implements OfflineDownloads {
         regions.where((r) => r.kind == RegionKind.geocoderModels).lastOrNull,
   );
 
+  /// What [planSpeech] answers with; by default [fakeSpeechPlan] of the language.
+  Future<SpeechPlan?> Function(String? language)? onPlanSpeech;
+
+  /// The languages speech was planned for, in order.
+  final plannedSpeech = <String?>[];
+
+  /// The speech plans started, in order.
+  final startedSpeech = <SpeechPlan>[];
+
+  /// How many times the speech download was deleted.
+  var deletedSpeech = 0;
+
+  @override
+  Future<SpeechPlan?> planSpeech(String? language) async {
+    plannedSpeech.add(language);
+    return (onPlanSpeech ??
+        (language) async => language == null
+            ? null
+            : fakeSpeechPlan(language: language))(language);
+  }
+
+  @override
+  Future<int> startSpeech(SpeechPlan plan) async {
+    startedSpeech.add(plan);
+    return 200;
+  }
+
+  @override
+  Stream<RegionProgress?> watchSpeech() => watch().map(
+    (regions) => regions.where((r) => r.kind == RegionKind.speech).lastOrNull,
+  );
+
+  @override
+  Future<void> deleteSpeech() async => deletedSpeech++;
+
+  /// What [planSpeechEncoder] answers with; by default [fakeSpeechEncoderPlan].
+  Future<SpeechEncoderPlan?> Function()? onPlanSpeechEncoder;
+
+  /// How many times the speech encoder was planned.
+  var plannedSpeechEncoder = 0;
+
+  /// The speech encoder plans started, in order.
+  final startedSpeechEncoder = <SpeechEncoderPlan>[];
+
+  @override
+  Future<SpeechEncoderPlan?> planSpeechEncoder() async {
+    plannedSpeechEncoder++;
+    return (onPlanSpeechEncoder ?? () async => fakeSpeechEncoderPlan())();
+  }
+
+  @override
+  Future<int> startSpeechEncoder(SpeechEncoderPlan plan) async {
+    startedSpeechEncoder.add(plan);
+    return 201;
+  }
+
+  @override
+  Stream<RegionProgress?> watchSpeechEncoder() => watch().map(
+    (regions) =>
+        regions.where((r) => r.kind == RegionKind.speechEncoder).lastOrNull,
+  );
+
   @override
   Future<void> retry(int region) async => retried.add(region);
 
@@ -212,6 +274,34 @@ GeocoderModelsPlan fakeModelsPlan({bool categories = true}) =>
               sha256: 'b',
             )
           : null,
+    );
+
+PlannedFile _fakeSpeechFile(String language, String path, int bytes) =>
+    PlannedFile(
+      kind: ReleaseKind.speech,
+      release: '2026-12-11',
+      path: '$language/$path',
+      installPath: 'speech/2026-12-11/$language/$path',
+      bytes: bytes,
+      sha256: 'c' * 64,
+    );
+
+/// Speech synthesis's files for [language]: a model of 59.4 MB, a tokenizer of 0.6 MB,
+/// and one voice of 2 MB, 62 MB in all.
+SpeechPlan fakeSpeechPlan({String language = 'eng'}) => SpeechPlan(
+  release: '2026-12-11',
+  language: language,
+  model: _fakeSpeechFile(language, 'model.gguf', 59400000),
+  tokenizer: _fakeSpeechFile(language, 'tokenizer.json', 600000),
+  voices: [_fakeSpeechFile(language, 'voices/alba.safetensors', 2000000)],
+);
+
+/// Speech synthesis's encoder for [language], of 39 MB.
+SpeechEncoderPlan fakeSpeechEncoderPlan({String language = 'eng'}) =>
+    SpeechEncoderPlan(
+      release: '2026-12-11',
+      language: language,
+      encoder: _fakeSpeechFile(language, 'encoder.gguf', 39000000),
     );
 
 /// A region as the Offline tab sees it.

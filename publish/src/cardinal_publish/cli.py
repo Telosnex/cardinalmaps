@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import geocoder, latest, mapfile, poi, priors, routing, server_image, transit, wof
+from . import geocoder, latest, mapfile, poi, priors, routing, server_image, speech, transit, wof
 from .common import PublishError, check_date
 from .target import DirTarget, Publisher, State, parse_target
 
@@ -70,6 +70,15 @@ def parser():
     step.add_argument("--source", help="what the index was built from, for release.json")
     step.add_argument("--build-commit", help="the Cardinal commit the index was built with, for release.json")
     step.add_argument("--part-size-mib", type=int, default=128, help="multipart part size (default: 128 MiB)")
+
+    step = steps.add_parser("speech", help="publish the files a phone's speech synthesis downloads, by language")
+    add_target_args(step)
+    step.add_argument("--languages", type=Path, required=True,
+                      help="a directory of LANG/ directories (ISO 639-3), each holding model.gguf, "
+                           "tokenizer.json, voices/NAME.safetensors and optionally encoder.gguf, uploaded loose")
+    step.add_argument("--date", required=True, help="the release date, YYYY-MM-DD[.N]")
+    step.add_argument("--source", help="what the files were made from, for release.json (e.g. the model's name)")
+    step.add_argument("--build-commit", help="the Cardinal commit the files were packed with, for release.json")
 
     step = steps.add_parser("image", help="publish a server image of a published routing or transit release, "
                                           "on its own, as KIND-image/DATE/")
@@ -163,7 +172,7 @@ def parser():
 
     step = steps.add_parser("latest", help="point latest.json at releases, checking they fit together")
     add_target_args(step)
-    for kind in ("map", "routing", "transit", "geocoder"):
+    for kind in ("map", "routing", "transit", "geocoder", "speech"):
         step.add_argument(f"--{kind}", help=f"the {kind} release (default: keep the current one)")
     step.add_argument("--poi", help="the POI identity checkpoint, a replication sequence (default: keep the current one)")
     return top
@@ -194,7 +203,7 @@ def run(args):
     state = State(state_path)
     try:
         jobs = args.jobs
-        if args.step in ("map", "geocoder", "wof", "image", "schedule-priors"):
+        if args.step in ("map", "geocoder", "speech", "wof", "image", "schedule-priors"):
             # Parts are large; a few in flight fill the uplink.
             jobs = min(jobs, 8)
         publisher = Publisher(target, args.prefix, state, jobs, args.dry_run)
@@ -210,6 +219,8 @@ def run(args):
             geocoder.run(publisher, resolved(args.image), resolved(args.metadata), check_date(args.date),
                          args.source, args.build_commit, args.part_size_mib << 20,
                          resolved(args.tagger), resolved(args.categories))
+        elif args.step == "speech":
+            speech.run(publisher, args.languages.resolve(), check_date(args.date), args.source, args.build_commit)
         elif args.step == "image":
             server_image.run(publisher, args.kind, args.image.resolve(), check_date(args.date), args.release,
                              args.build_commit, args.part_size_mib << 20)
@@ -234,7 +245,7 @@ def run(args):
         elif args.step == "latest":
             latest.run(publisher, {
                 "map": args.map, "routing": args.routing, "transit": args.transit, "geocoder": args.geocoder,
-                "poi": args.poi,
+                "speech": args.speech, "poi": args.poi,
             })
     finally:
         state.close()

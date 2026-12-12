@@ -7,6 +7,9 @@ release with routing tiles other than the ones its walks were computed on.
 have them (a tagger, at least); it pairs with any map release, since the phone indexes the
 map's own tiles.
 
+`speech` names the release whose files a phone's speech synthesis downloads, so it must list a
+language at least; it pairs with any other release.
+
 `poi` names a POI identity checkpoint by its replication sequence. Identifiers are stable, so
 it pairs with any map or geocoder release and isn't checked against them.
 """
@@ -48,6 +51,9 @@ def run(publisher, wanted):
             f"geocoder {latest['geocoder']} has no phone models (no tagger.model); "
             "publish it with --tagger and --categories, or name another release"
         )
+    speech = releases.get("speech")
+    if speech and not speech.get("languages"):
+        raise PublishError(f"speech {latest['speech']} lists no languages; name another release")
     transit, routing = releases.get("transit"), releases.get("routing")
     if transit and not routing:
         raise PublishError("latest.json can't name a transit release without a routing release")

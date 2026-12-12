@@ -62,8 +62,15 @@ class PlannedFile {
 
   /// Small JSON the engine fetches itself rather than through the background
   /// downloader: stored gzipped, so only its stored bytes match the bucket's SHA-256.
-  bool get foreground => path.endsWith('.json');
+  bool get foreground => fetchedInForeground(kind, path);
 }
+
+/// Whether a file of [kind] at [path] is small JSON the engine fetches itself and checks
+/// by reading it ([PlannedFile.foreground]): transit's. Other kinds' files, JSON or not,
+/// go through the background downloader and are checked against their SHA-256, such as
+/// speech synthesis's `tokenizer.json`.
+bool fetchedInForeground(ReleaseKind kind, String path) =>
+    kind == ReleaseKind.transit && path.endsWith('.json');
 
 /// A transit feed with stops in the polygon, for the user to choose.
 @immutable
@@ -290,6 +297,187 @@ String transitInstallPath(String release, String path) =>
     path.startsWith('snaps/')
     ? 'transit/$release/transfers/$path'
     : 'transit/$release/$path';
+
+/// One language's speech synthesis files in a speech release, with their sizes and
+/// SHA-256s: what downloading them takes ([OfflineDownloads.planSpeech]). The encoder,
+/// which only adding a voice needs, isn't one of them: [SpeechEncoderPlan].
+@immutable
+class SpeechPlan {
+  const SpeechPlan({
+    required this.release,
+    required this.language,
+    required this.model,
+    required this.tokenizer,
+    required this.voices,
+  });
+
+  /// The speech release, as in `speech/<date>/`.
+  final String release;
+
+  /// The language, as ISO 639-3 (such as `eng`).
+  final String language;
+
+  /// `<language>/model.<ext>`, the text-to-speech model.
+  final PlannedFile model;
+
+  /// `<language>/tokenizer.<ext>`, the model's tokenizer.
+  final PlannedFile tokenizer;
+
+  /// `<language>/voices/<name>`, one or more, as the manifest lists them.
+  final List<PlannedFile> voices;
+
+  List<PlannedFile> get files => [model, tokenizer, ...voices];
+
+  int get bytes => files.fold(0, (sum, f) => sum + (f.bytes ?? 0));
+}
+
+/// A language's speech encoder in a speech release, which makes a voice from a recording:
+/// what downloading it takes when a voice is first added
+/// ([OfflineDownloads.planSpeechEncoder]).
+@immutable
+class SpeechEncoderPlan {
+  const SpeechEncoderPlan({
+    required this.release,
+    required this.language,
+    required this.encoder,
+  });
+
+  /// The speech release, as in `speech/<date>/`: the one the rest was downloaded from.
+  final String release;
+
+  /// The language, as ISO 639-3 (such as `eng`).
+  final String language;
+
+  /// `<language>/encoder.<ext>`.
+  final PlannedFile encoder;
+
+  List<PlannedFile> get files => [encoder];
+
+  int get bytes => encoder.bytes ?? 0;
+}
+
+/// What a file of a language's speech files is.
+enum SpeechFileRole { model, tokenizer, encoder, voice }
+
+/// A language's code as speech releases name its folder: ISO 639-3.
+final _speechLanguage = RegExp(r'^[a-z]{3}$');
+
+/// A file or folder name the speech layout allows: no separators, nothing hidden.
+final _speechName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$');
+
+/// What [path], under a speech release, is of [language]'s files, by where it is:
+/// `<language>/model.<ext>`, `<language>/tokenizer.<ext>`, `<language>/encoder.<ext>`, or
+/// `<language>/voices/<name>`. Null for anything else: nothing is at the release's root,
+/// where its `release.json` is. Only the tokenizer may be JSON (`tokenizer.json`); the
+/// others are binary, and JSON there is a mistake.
+SpeechFileRole? speechFileRole(String language, String path) {
+  final parts = path.split('/');
+  if (!_speechLanguage.hasMatch(language) ||
+      parts.first != language ||
+      !parts.skip(1).every(_speechName.hasMatch)) {
+    return null;
+  }
+  final role = switch (parts) {
+    [_, final name] when name.startsWith('model.') => SpeechFileRole.model,
+    [_, final name] when name.startsWith('tokenizer.') =>
+      SpeechFileRole.tokenizer,
+    [_, final name] when name.startsWith('encoder.') => SpeechFileRole.encoder,
+    [_, 'voices', _] => SpeechFileRole.voice,
+    _ => null,
+  };
+  if (path.endsWith('.json') && role != SpeechFileRole.tokenizer) return null;
+  return role;
+}
+
+/// Where a speech release's file goes under the offline folder.
+String speechInstallPath(String release, String path) =>
+    'speech/$release/$path';
+
+/// [language]'s files in a speech release's manifest, its `release.json` ([json]), less
+/// the encoder ([speechEncoderPlanOf]): under `languages`, each language's `model`,
+/// `tokenizer`, `voices` (a list) and, optionally, `encoder`, each
+/// `{"file", "bytes", "sha256"}`. Null if it lists none for [language]. Throws
+/// [FormatException] if [json] isn't such a manifest, or a file isn't where
+/// [speechFileRole] puts it, the encoder's included.
+SpeechPlan? speechPlanOf(String release, String language, Object? json) =>
+    _speechFilesOf(release, language, json)?.base;
+
+/// [language]'s encoder in a speech release's manifest ([json]), as [speechPlanOf] reads
+/// it: null if the manifest lists no encoder for [language], or not [language] at all.
+SpeechEncoderPlan? speechEncoderPlanOf(
+  String release,
+  String language,
+  Object? json,
+) => switch (_speechFilesOf(release, language, json)?.encoder) {
+  final encoder? => SpeechEncoderPlan(
+    release: release,
+    language: language,
+    encoder: encoder,
+  ),
+  null => null,
+};
+
+({SpeechPlan base, PlannedFile? encoder})? _speechFilesOf(
+  String release,
+  String language,
+  Object? json,
+) {
+  final languages = switch (json) {
+    {'languages': final Map<String, Object?> languages} => languages,
+    _ => throw const FormatException('not a speech manifest: no languages'),
+  };
+  final entry = languages[language];
+  if (entry == null) return null;
+  final sha256 = RegExp(r'^[0-9a-fA-F]{64}$');
+  PlannedFile file(Object? json, SpeechFileRole role) {
+    if (json
+        case {
+          'file': final String path,
+          'bytes': final int bytes,
+          'sha256': final String sha,
+        }
+        when speechFileRole(language, path) == role &&
+            bytes > 0 &&
+            sha256.hasMatch(sha)) {
+      return PlannedFile(
+        kind: ReleaseKind.speech,
+        release: release,
+        path: path,
+        installPath: speechInstallPath(release, path),
+        bytes: bytes,
+        sha256: sha,
+      );
+    }
+    throw FormatException('not a $language ${role.name} file: $json');
+  }
+
+  if (entry
+      case final Map<String, Object?> fields &&
+          {
+            'model': final Object model,
+            'tokenizer': final Object tokenizer,
+            'voices': final List<Object?> voices,
+          }
+      when voices.isNotEmpty) {
+    final plan = SpeechPlan(
+      release: release,
+      language: language,
+      model: file(model, SpeechFileRole.model),
+      tokenizer: file(tokenizer, SpeechFileRole.tokenizer),
+      voices: [for (final voice in voices) file(voice, SpeechFileRole.voice)],
+    );
+    final encoder = switch (fields['encoder']) {
+      null => null,
+      final json => file(json, SpeechFileRole.encoder),
+    };
+    final paths = [...plan.files, ?encoder].map((f) => f.path);
+    if (paths.toSet().length != paths.length) {
+      throw FormatException('$language lists a file twice');
+    }
+    return (base: plan, encoder: encoder);
+  }
+  throw FormatException('not the files of $language: $entry');
+}
 
 /// The mode, zoom, and tile of a transfer tile's path under its release, or null.
 (String, int, int, int)? parseTransferPath(String path) {

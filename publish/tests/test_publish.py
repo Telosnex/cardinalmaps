@@ -1178,3 +1178,218 @@ def test_schedule_priors_on_s3(tmp_path, s3):
     head = s3.client.head_object(Bucket="bucket", Key="releases/schedule-priors/latest.json")
     assert (head["ContentType"], head["CacheControl"]) == ("application/json", "public, max-age=60")
     assert json.loads(s3.get("releases/schedule-priors/latest.json"))["file"] == "2026-12-11/priors.sqfs"
+
+
+from cardinal_publish import speech
+
+
+def write_speech(root: Path, voices=None, fill=b"s", encoders=("eng",)):
+    """A languages directory as the speech step takes it: each language's model, tokenizer,
+    voices and, for those in `encoders`, encoder, each with its own bytes. `voices` maps
+    languages to voice names."""
+    voices = voices or {"eng": ("alba", "marius"), "deu": ("anna",)}
+    root.mkdir(parents=True, exist_ok=True)
+    for i, (language, names) in enumerate(voices.items()):
+        directory = root / language
+        (directory / "voices").mkdir(parents=True, exist_ok=True)
+        (directory / "model.gguf").write_bytes(language.encode() + fill * (4000 + i))
+        (directory / "tokenizer.json").write_bytes(b'{"model": "' + language.encode() + b'"}' + fill * (500 + i))
+        if language in encoders:
+            (directory / "encoder.gguf").write_bytes(b"encoder" + language.encode() + fill * (3000 + i))
+        for j, name in enumerate(names):
+            (directory / "voices" / f"{name}.safetensors").write_bytes(name.encode() + fill * (300 + j))
+    return root
+
+
+def test_speech_publishes_each_languages_files_loose_with_a_manifest(tmp_path):
+    import hashlib
+
+    languages = write_speech(tmp_path / "speech")
+
+    def run(date="2026-12-11"):
+        return speech.run(dir_publisher(tmp_path), languages, date, "english_18m_2026-10", "abc")
+
+    release = run()
+    bucket = tmp_path / "bucket"
+    root = bucket / "releases/speech/2026-12-11"
+    keys = sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+    assert keys == [
+        "deu/model.gguf", "deu/tokenizer.json", "deu/voices/anna.safetensors",
+        "eng/encoder.gguf", "eng/model.gguf", "eng/tokenizer.json", "eng/voices/alba.safetensors",
+        "eng/voices/marius.safetensors", "release.json",
+    ]
+    for key in keys[:-1]:
+        data = (languages / key).read_bytes()
+        assert (root / key).read_bytes() == data
+        meta = json.loads((bucket / ".meta/releases/speech/2026-12-11" / (key + ".json")).read_text())
+        assert meta["sha256"] == hashlib.sha256(data).hexdigest()
+        assert meta["content_type"] == "application/octet-stream" and meta["content_encoding"] is None
+
+    def entry(key):
+        data = (languages / key).read_bytes()
+        return {"file": key, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+    # The encoder is listed only for the language that has one.
+    assert release["languages"] == {
+        "deu": {
+            "model": entry("deu/model.gguf"),
+            "tokenizer": entry("deu/tokenizer.json"),
+            "voices": [entry("deu/voices/anna.safetensors")],
+        },
+        "eng": {
+            "model": entry("eng/model.gguf"),
+            "tokenizer": entry("eng/tokenizer.json"),
+            "encoder": entry("eng/encoder.gguf"),
+            "voices": [entry("eng/voices/alba.safetensors"), entry("eng/voices/marius.safetensors")],
+        },
+    }
+    assert release["kind"] == "speech" and release["source"] == "english_18m_2026-10"
+    # The manifest a phone reads is release.json itself, plain, and briefly cached.
+    assert json.loads((root / "release.json").read_text()) == release
+    meta = json.loads((bucket / ".meta/releases/speech/2026-12-11/release.json.json").read_text())
+    assert (meta["content_encoding"], meta["cache_control"]) == (None, "public, max-age=300")
+
+    # A rerun only checks.
+    before = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+    run()
+    assert {p: p.stat().st_mtime_ns for p in root.rglob("*")} == before
+    # Other files under a published date are refused, and nothing is overwritten.
+    (languages / "eng/voices/alba.safetensors").write_bytes(b"re-recorded")
+    with pytest.raises(PublishError, match="next release of the day"):
+        run()
+    (languages / "eng/voices/alba.safetensors").write_bytes(b"alba" + b"s" * 300)
+    (languages / "eng/voices/cosette.safetensors").write_bytes(b"a new voice")
+    with pytest.raises(PublishError, match="next release of the day"):
+        run()
+    assert {p: p.stat().st_mtime_ns for p in root.rglob("*")} == before
+    assert run("2026-12-11.1")["languages"]["eng"]["voices"][1]["file"] == "eng/voices/cosette.safetensors"
+
+
+def test_speech_uploads_only_its_own_release(tmp_path):
+    tagger, categories = write_models(tmp_path)
+    publisher = dir_publisher(tmp_path)
+    geocoder.run(publisher, None, None, "2026-11-14", None, None, 1 << 16, tagger, categories)
+    fake_release(publisher, "map", "2026-11-11")
+    latest.run(publisher, {"map": "2026-11-11", "geocoder": "2026-11-14"})
+    releases = tmp_path / "bucket/releases"
+    before = {p: p.stat().st_mtime_ns for p in releases.rglob("*") if p.is_file()}
+    speech.run(publisher, write_speech(tmp_path / "speech", {"eng": ("alba",)}), "2026-12-11", None, None)
+    after = {p: p.stat().st_mtime_ns for p in releases.rglob("*") if p.is_file()}
+    # Nothing else was written, latest.json included; only the speech release is new.
+    assert {p: after[p] for p in before} == before
+    assert {str(p.relative_to(releases)) for p in set(after) - set(before)} == {
+        "speech/2026-12-11/eng/model.gguf", "speech/2026-12-11/eng/tokenizer.json",
+        "speech/2026-12-11/eng/encoder.gguf", "speech/2026-12-11/eng/voices/alba.safetensors",
+        "speech/2026-12-11/release.json",
+    }
+
+
+def test_speech_checks_its_input(tmp_path):
+    publisher = dir_publisher(tmp_path)
+
+    def refused(languages, match):
+        with pytest.raises(PublishError, match=match):
+            speech.run(publisher, languages, "2026-12-11", None, None)
+
+    refused(tmp_path / "nowhere", "no languages directory")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    refused(empty, "holds no languages")
+
+    def fresh(name, **voices):
+        return write_speech(tmp_path / name, voices or None)
+
+    bad = fresh("named")
+    (bad / "eng").rename(bad / "en")
+    refused(bad, "isn't a language")
+    bad = fresh("stray")
+    (bad / "README").write_text("not a language")
+    refused(bad, "isn't a language")
+    bad = fresh("lacking")
+    (bad / "eng/tokenizer.json").unlink()
+    refused(bad, "it lacks tokenizer.json")
+    bad = fresh("modelless")
+    (bad / "deu/model.gguf").unlink()
+    refused(bad, "it lacks model.gguf")
+    bad = fresh("extra")
+    (bad / "eng/model.bin").write_bytes(b"another model")
+    refused(bad, "it also has model.bin")
+    bad = fresh("misnamed")
+    (bad / "eng/encoder.gguf").rename(bad / "eng/encoder.bin")
+    refused(bad, "it also has encoder.bin")
+    bad = fresh("json")
+    (bad / "eng/voices/alba.json").write_text("{}")
+    refused(bad, "isn't a voice")
+    bad = fresh("voiceless")
+    for voice in (bad / "deu/voices").iterdir():
+        voice.unlink()
+    refused(bad, "holds no voices")
+    bad = fresh("hollow")
+    (bad / "eng/model.gguf").write_bytes(b"")
+    refused(bad, "is empty")
+    bad = fresh("hollow encoder")
+    (bad / "eng/encoder.gguf").write_bytes(b"")
+    refused(bad, "is empty")
+    assert not (tmp_path / "bucket/releases/speech").exists()
+
+
+def test_speech_dry_run_writes_nothing(tmp_path):
+    release = speech.run(dir_publisher(tmp_path, dry_run=True), write_speech(tmp_path / "speech"), "2026-12-11",
+                         None, None)
+    assert sorted(release["languages"]) == ["deu", "eng"]
+    assert not (tmp_path / "bucket").exists()
+
+
+def test_latest_names_a_speech_release_with_languages_and_keeps_the_other_keys(tmp_path):
+    publisher = dir_publisher(tmp_path)
+    fake_release(publisher, "map", "2026-11-11")
+    latest.run(publisher, {"map": "2026-11-11"})
+    fake_release(publisher, "speech", "2026-12-10", languages={})
+    with pytest.raises(PublishError, match="lists no languages"):
+        latest.run(publisher, {"speech": "2026-12-10"})
+    with pytest.raises(PublishError, match="isn't published"):
+        latest.run(publisher, {"speech": "2026-12-12"})
+    speech.run(publisher, write_speech(tmp_path / "speech"), "2026-12-11", None, None)
+    expected = {"map": "2026-11-11", "speech": "2026-12-11"}
+    assert latest.run(publisher, {"speech": "2026-12-11"}) == expected
+    assert json.loads((tmp_path / "bucket/releases/latest.json").read_text()) == expected
+    # Naming another kind later keeps speech.
+    fake_release(publisher, "map", "2026-11-12")
+    assert latest.run(publisher, {"map": "2026-11-12"})["speech"] == "2026-12-11"
+
+
+def test_speech_on_s3_carries_each_files_sha256(tmp_path, s3):
+    import hashlib
+
+    languages = write_speech(tmp_path / "speech", {"eng": ("alba", "marius")})
+    publisher = Publisher(s3, "releases", state_at(tmp_path / "state.sqlite"), 4, False)
+    # moto's buckets outlive each test's server, so this uses a date no other test does.
+    release = speech.run(publisher, languages, "2026-12-21", None, None)
+    for key in ("eng/model.gguf", "eng/tokenizer.json", "eng/encoder.gguf", "eng/voices/alba.safetensors",
+                "eng/voices/marius.safetensors"):
+        head = s3.client.head_object(Bucket="bucket", Key=f"releases/speech/2026-12-21/{key}")
+        data = (languages / key).read_bytes()
+        assert head["ContentLength"] == len(data)
+        assert head["Metadata"]["sha256"] == hashlib.sha256(data).hexdigest()
+        assert head["ContentType"] == "application/octet-stream"
+        # Stored as it is, the tokenizer's JSON included, so its bytes are those hashed.
+        assert head.get("ContentEncoding") is None
+    assert json.loads(s3.get("releases/speech/2026-12-21/release.json")) == release
+    latest.run(publisher, {"speech": "2026-12-21"})
+    assert json.loads(s3.get("releases/latest.json"))["speech"] == "2026-12-21"
+
+
+def test_speech_and_latest_from_the_command_line(tmp_path):
+    from cardinal_publish import cli
+
+    languages = write_speech(tmp_path / "speech", {"eng": ("alba",)})
+    target = ["--target", f"dir:{tmp_path / 'bucket'}", "--state", str(tmp_path / "cli-state.sqlite")]
+    assert cli.main(["speech", *target, "--languages", str(languages), "--date", "2026-12-11",
+                     "--source", "english_18m_2026-10"]) == 0
+    root = tmp_path / "bucket/releases/speech/2026-12-11"
+    assert json.loads((root / "release.json").read_text())["languages"]["eng"]["voices"][0]["file"] == (
+        "eng/voices/alba.safetensors"
+    )
+    assert cli.main(["latest", *target, "--speech", "2026-12-11"]) == 0
+    assert json.loads((tmp_path / "bucket/releases/latest.json").read_text()) == {"speech": "2026-12-11"}
+    assert cli.main(["speech", *target, "--languages", str(tmp_path / "nowhere"), "--date", "2026-12-12"]) == 1

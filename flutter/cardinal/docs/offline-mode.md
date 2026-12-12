@@ -89,6 +89,7 @@ Every combination of premium and network is the same:
 | Directions | The device's router, over the downloaded areas, driving by `auto`: no live traffic; outside them, "This trip is outside the offline area", and with none, "Download an offline area to get directions offline". |
 | Transit | On the device. With live transit off, timetables only: no GTFS-RT fetch, and messages already received are used until they expire, as when a fetch fails. With live transit on, the area's GTFS-RT is fetched from the public cache as it is without offline mode; with the network down, plans fall back to timetables as when a fetch fails. |
 | Satellite | Its row in the style picker is disabled, "Needs internet", in every entitlement state, and its gate (`unlockPremium`) answers false without the paywall. If Satellite is the map's style, the map shows Streets until offline mode is off, then Satellite again; the stored choice stays Satellite (`MapLayers.offline`, `shownStyle`). |
+| Speech synthesis's data | Not offered: the startup prompt (`lib/speech/speech_download.dart`) neither measures the download nor opens, and stays unasked, so it opens on the first launch with offline mode off. The encoder that adding a voice needs isn't measured either (`speechEncoderToDownload` answers null without asking the network). A download already started runs on, as downloads the user starts do. |
 
 ### Offline mode off
 
@@ -100,6 +101,7 @@ Every combination of premium and network is the same:
 | Directions | The hosted router, anywhere; driving with live traffic (`docs/directions-picker.md`, "Traffic") | Fails: "Couldn't get directions. Try again." (no automatic switch to the device) |
 | Transit | The hosted router, with its real-time data | Fails as directions do |
 | Satellite | As `docs/premium.md`: active allows, else the paywall. Imagery comes straight from the provider as the view needs it, cached only as long as its HTTP headers allow | Imagery in the tile cache and not yet expired shows; the rest is the dark ground, retried quietly (one log line, not one per tile); roads and labels, from the vector tiles, stay |
+| Speech synthesis's data | Offered once at startup, if the release has a model for the device's language: measured first, then the prompt opens with its size | Its size can't be read, so the prompt doesn't open; the next launch tries again |
 
 ## Satellite
 

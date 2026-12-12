@@ -30,6 +30,7 @@ import 'search/search_sheet.dart';
 import 'settings/settings_button.dart';
 import 'settings/settings_page.dart';
 import 'sheet/sheet.dart';
+import 'speech/speech_download.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_transit.dart' show NearbyRoute;
 import 'transit/route_detail_page.dart';
@@ -156,34 +157,36 @@ GoRouter appRouter(SparkleMapController map) => GoRouter(
     ShellRoute(
       restorationScopeId: 'sheet',
       observers: [sheetPages],
-      // The welcome and your location are offered over the map once it's up, one
-      // after the other.
+      // The welcome, your location and speech synthesis's data are offered over the
+      // map once it's up, one after the other.
       builder: (context, state, child) => StartupOffersHost(
         child: WelcomePrompt(
-          // Go mode's bubble, over the sheet and its pages.
-          child: GoBubbleLayer(
-            child: Scaffold(
-              resizeToAvoidBottomInset: false,
-              body: SheetScaffold(
-                body: CardinalMap(controller: map),
-                floating: const NavigationLayer(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      MapDrawingLayer(
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [MapButtons(), SettingsButton()],
+          child: SpeechDownloadPrompt(
+            // Go mode's bubble, over the sheet and its pages.
+            child: GoBubbleLayer(
+              child: Scaffold(
+                resizeToAvoidBottomInset: false,
+                body: SheetScaffold(
+                  body: CardinalMap(controller: map),
+                  floating: const NavigationLayer(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        MapDrawingLayer(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [MapButtons(), SettingsButton()],
+                          ),
                         ),
-                      ),
-                      MapAttribution(),
-                    ],
+                        MapAttribution(),
+                      ],
+                    ),
                   ),
+                  bottomBar: const AppNavigationBar(),
+                  bottomBarHeight: AppNavigationBar.heightOf(context),
+                  backdrop: sheetGlassOf(context),
+                  sheet: child,
                 ),
-                bottomBar: const AppNavigationBar(),
-                bottomBarHeight: AppNavigationBar.heightOf(context),
-                backdrop: sheetGlassOf(context),
-                sheet: child,
               ),
             ),
           ),

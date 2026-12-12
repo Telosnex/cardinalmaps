@@ -8,7 +8,12 @@ part 'database.g.dart';
 ///
 /// `geocoder` is the geocoder's models (`tagger.model`, `categorical/<lang>.amcats`),
 /// pinned on their own when they're first downloaded ([RegionKind.geocoderModels]).
-enum ReleaseKind { map, routing, transit, geocoder }
+/// `speech` is speech synthesis's model, tokenizer, voices and encoder, by language,
+/// pinned on their own when they're first downloaded ([RegionKind.speech]), the encoder
+/// from the same release ([RegionKind.speechEncoder]), and unpinned when they're deleted.
+///
+/// Kinds are stored by name, so a new one needs no change of schema.
+enum ReleaseKind { map, routing, transit, geocoder, speech }
 
 /// What a region is for.
 enum RegionKind {
@@ -22,6 +27,15 @@ enum RegionKind {
   /// The geocoder's models for offline search (no polygon), downloaded once. Never
   /// evicted.
   geocoderModels,
+
+  /// Speech synthesis's files for one language (no polygon): its model, tokenizer and
+  /// voices, downloaded once. Never evicted; deleted only when asked.
+  speech,
+
+  /// Speech synthesis's encoder for the language of [speech] (no polygon), which makes a
+  /// voice from a recording: downloaded once a voice is first added, from the release
+  /// [speech] is of. Never evicted; deleted with [speech].
+  speechEncoder,
 }
 
 /// Where a region is in its life:
@@ -34,7 +48,7 @@ enum RegionState { planned, downloading, installing, ready, failed, deleting }
 /// Where a file is:
 ///
 /// `pending` → `queued` (handed to the downloader; fetched in the foreground instead,
-/// small JSON skips this) → `downloaded` (whole, in `.incoming/`) → `verified` (checked)
+/// transit's small JSON skips this) → `downloaded` (whole, in `.incoming/`) → `verified` (checked)
 /// → `installed` (renamed to its place).
 /// A failed attempt counts in `attempts` and goes back to `pending`, or to `failed` after
 /// the last.
