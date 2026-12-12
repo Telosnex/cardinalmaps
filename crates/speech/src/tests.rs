@@ -207,10 +207,9 @@ fn cloning_needs_the_encoder_and_matches_the_runtimes_own() {
     let original_weights = dir.join("model.safetensors");
     let vb = crate::model_file::open(&original_weights, Model::English18m, Part::Encoder).unwrap();
     let encoder = ptts::tts_model::MimiEnc::<Q>::load(&vb, &engine.config).unwrap();
-    let mut audio =
+    let audio =
         crate::audio::resample(samples.clone(), rate as usize, SAMPLE_RATE as usize).unwrap();
-    crate::audio::level(&mut audio, SAMPLE_RATE as usize);
-    let audio = crate::audio::end_on_pause(&audio, SAMPLE_RATE as usize);
+    let audio = crate::audio::prepare_prompt(&audio, SAMPLE_RATE as usize);
     let audio = Tensor::from_vec(audio.clone(), (1, 1, audio.len()), &CpuDevice).unwrap();
     let conditioning = encoder.encode_audio(&audio).unwrap();
     let tts = &engine.tts;

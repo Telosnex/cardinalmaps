@@ -1,7 +1,6 @@
 //! Preparing a recording to clone a voice from: resampled to the model's rate as
-//! `ptts::audio::resample` does, levelled ([`level`], which Kyutai's tools don't do), and cut to
-//! end on a pause as Kyutai's `end_on_pause` does (`rust/src/audio.rs`, from
-//! `pocket_tts/data/audio_utils.py`).
+//! `ptts::audio::resample` does, cut to end on a pause as Kyutai's `end_on_pause` does
+//! (`rust/src/audio.rs`, from `pocket_tts/data/audio_utils.py`), then levelled for playback.
 
 use crate::{Error, Result};
 
@@ -37,6 +36,14 @@ pub(crate) fn resample(pcm: Vec<f32>, sr_in: usize, sr_out: usize) -> Result<Vec
     Ok(out)
 }
 
+/// Measure gain after trimming and fading so a discarded peak cannot limit the
+/// gain of the speech that reaches the encoder.
+pub(crate) fn prepare_prompt(wav: &[f32], sample_rate: usize) -> Vec<f32> {
+    let mut prompt = end_on_pause(wav, sample_rate);
+    level(&mut prompt, sample_rate);
+    prompt
+}
+
 /// The loudness of speech a recording is brought to before a voice is cloned from it, in dBFS:
 /// about that of the recordings of Kyutai's built-in voices, most of which measure −17 to −19.
 /// The model speaks about as loud as the recording it was given (12 dB quieter in, 14 dB quieter
@@ -53,7 +60,7 @@ const SPEECH_RANGE_DB: f32 = 30.0;
 /// [`MAX_GAIN_DB`] allow: quiet recordings are raised and loud ones lowered. Speech is measured
 /// over its loud frames only, so pauses don't count towards it. One gain for the whole
 /// recording, so its own rise and fall are kept.
-pub(crate) fn level(wav: &mut [f32], sample_rate: usize) {
+fn level(wav: &mut [f32], sample_rate: usize) {
     let peak = wav.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     if peak == 0.0 {
         return;
@@ -86,7 +93,7 @@ pub(crate) fn level(wav: &mut [f32], sample_rate: usize) {
 /// the model continue that utterance, and one that ends on a long silence delays the onset. The
 /// trailing silence (20 ms frames more than `floor_db` below the loudest one) is cut, the last
 /// `fade_sec` of what remains is faded out, and `pause_sec` of zeros is appended.
-pub(crate) fn end_on_pause(wav: &[f32], sample_rate: usize) -> Vec<f32> {
+fn end_on_pause(wav: &[f32], sample_rate: usize) -> Vec<f32> {
     let (pause_sec, fade_sec, floor_db) = (0.08, 0.02, 35.0f32);
     let frame = ((0.02 * sample_rate as f64) as usize).max(1);
     let n = wav.len() / frame;
@@ -196,6 +203,22 @@ mod tests {
         level(&mut short, sr);
         assert!(short.iter().all(|v| v.is_finite()));
         level(&mut [], sr);
+    }
+
+    #[test]
+    fn discarded_clicks_do_not_limit_the_gain_of_quiet_speech() {
+        let sr = 24_000;
+        let mut wav = take(0.01, sr);
+        wav.truncate(sr);
+        let clean = prepare_prompt(&wav, sr);
+
+        // The fade zeros the last sample. The following partial frame is dropped.
+        wav[sr - 1] = 0.9;
+        wav.extend([0.9; 120]);
+        let with_click = prepare_prompt(&wav, sr);
+        let (speech, _) = loudness(&with_click, sr);
+        assert!((speech - SPEECH_DBFS).abs() < 0.05, "{speech} dBFS");
+        assert!(with_click == clean);
     }
 
     #[test]

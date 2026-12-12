@@ -168,9 +168,8 @@ impl Engine {
             return Err(Error::InvalidAudio("it contains no signal".into()));
         }
         let rate = SAMPLE_RATE as usize;
-        let mut audio = audio::resample(samples[..keep].to_vec(), sample_rate as usize, rate)?;
-        audio::level(&mut audio, rate);
-        let audio = audio::end_on_pause(&audio, rate);
+        let audio = audio::resample(samples[..keep].to_vec(), sample_rate as usize, rate)?;
+        let audio = audio::prepare_prompt(&audio, rate);
         let latents = self.encode(encoder, audio)?;
         let state = self.prompt_voice(&latents)?;
         Ok(Voice {
