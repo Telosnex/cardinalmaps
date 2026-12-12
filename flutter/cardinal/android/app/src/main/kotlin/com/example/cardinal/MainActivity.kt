@@ -49,9 +49,9 @@ class MainActivity : FlutterActivity() {
 
     /**
      * The app's state is saved as ever, and restored into an engine that's new or was
-     * waiting for it. An engine that's already showing the app, as when a car kept it
-     * while the phone's screen was closed, is left as it is: restoring into it would
-     * rebuild its pages.
+     * waiting for it. An engine that's already showing the app, as when a car or a trip
+     * kept it while the phone's screen was closed, is left as it is: restoring into it
+     * would rebuild its pages.
      */
     override fun shouldRestoreAndSaveState(): Boolean =
         !(creating && alreadyRestored) && super.shouldRestoreAndSaveState()
