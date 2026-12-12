@@ -67,6 +67,9 @@ flutter:
     - assets/map/
     # The fonts the styles name, with their licenses; see lib/map/map_fonts.dart.
     - assets/map/fonts/
+    # The built-in voices' credits, for the licenses page: crates/speech/voices.json,
+    # linked; see lib/speech/speech_licenses.dart.
+    - assets/speech/voices.json
     # The settings button's picture.
     - assets/icon/icon_foreground.png
   fonts:

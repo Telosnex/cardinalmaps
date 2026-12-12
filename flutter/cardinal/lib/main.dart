@@ -64,6 +64,7 @@ import 'premium/sideload.dart';
 import 'routes.dart';
 import 'speech/navigation_voice_page.dart';
 import 'speech/pocket_speaker.dart';
+import 'speech/speech_licenses.dart';
 import 'speech/user_voices.dart';
 import 'speech/voice_recorder.dart';
 import 'store/store.dart';
@@ -90,6 +91,7 @@ void carMain() => runCarScreen();
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   registerMapFontLicenses();
+  registerSpeechLicenses();
   // Draw under the system bars; the sheet keeps its content clear of them. Asked again
   // each time the app comes to the screen: on Android this may have started for a car,
   // with no screen of the phone's to ask it of yet (see `AppEngine.kt`).
