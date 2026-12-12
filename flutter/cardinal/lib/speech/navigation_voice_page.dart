@@ -395,8 +395,8 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
 
   /// The speed and pitch the sliders are at: as stored, then as dragged, stored as
   /// they're let go.
-  double _speed = defaultVoiceSpeed;
-  double _pitch = defaultVoicePitch;
+  final _speed = _SliderValue(navigationVoiceSpeed);
+  final _pitch = _SliderValue(navigationVoicePitch);
 
   /// Whether the device's language has a model the app speaks: known without asking
   /// anything, so a language without one never shows a row that goes.
@@ -439,8 +439,8 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     try {
       final speed = await _settings.get(navigationVoiceSpeed);
       final pitch = await _settings.get(navigationVoicePitch);
-      _speed = speed;
-      _pitch = pitch;
+      _speed.saved = _speed.value = speed;
+      _pitch.saved = _pitch.value = pitch;
     } on Object catch (e) {
       debugPrint("speech: couldn't read the speed and pitch: $e");
     }
@@ -533,17 +533,25 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     );
   }
 
-  /// Stores [value] as [setting], then has the voice ticked say [navigationVoiceSample]:
-  /// the speaker reads the speed and pitch as it starts, so it's heard at [value]. Not in
-  /// the system voice, which doesn't speak at them.
-  Future<void> _store(Setting<double> setting, double value) async {
+  /// A newer drag takes precedence over an earlier save, even when the thumb
+  /// has come back to the same stop.
+  Future<void> _store(_SliderValue slider, double value) async {
+    setState(() => slider.change(value));
+    final revision = slider.revision;
     try {
-      await _settings.set(setting, value);
+      await _settings.set(slider.setting, value);
+      slider.saved = value;
     } on Object catch (e) {
-      debugPrint("speech: couldn't store ${setting.key}: $e");
+      debugPrint("speech: couldn't store ${slider.setting.key}: $e");
+      if (!mounted || revision != slider.revision) return;
+      setState(() => slider.value = slider.saved);
+      showToast(
+        context,
+        "Couldn't save voice ${slider == _speed ? 'speed' : 'pitch'}",
+      );
       return;
     }
-    if (!mounted) return;
+    if (!mounted || revision != slider.revision) return;
     final voice = _voices.spoken(canUseUserVoices: _userVoicesAllowed);
     if (voice != systemVoice) _sample(voice);
   }
@@ -826,29 +834,40 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
         _VoiceSlider(
           label: 'Speed',
           stops: _speeds,
-          value: _speed,
+          value: _speed.value,
           format: _speedLabel,
           roomFor: values,
-          onChanged: (value) => setState(() => _speed = value),
-          onChangeEnd: (value) {
-            setState(() => _speed = value);
-            unawaited(_store(navigationVoiceSpeed, value));
-          },
+          onChanged: (value) => setState(() => _speed.change(value)),
+          onChangeEnd: (value) => unawaited(_store(_speed, value)),
         ),
         _VoiceSlider(
           label: 'Pitch',
           stops: _pitches,
-          value: _pitch,
+          value: _pitch.value,
           format: _pitchLabel,
           roomFor: values,
-          onChanged: (value) => setState(() => _pitch = value),
-          onChangeEnd: (value) {
-            setState(() => _pitch = value);
-            unawaited(_store(navigationVoicePitch, value));
-          },
+          onChanged: (value) => setState(() => _pitch.change(value)),
+          onChangeEnd: (value) => unawaited(_store(_pitch, value)),
         ),
       ],
     );
+  }
+}
+
+/// The displayed stop and the last value confirmed by the settings store.
+class _SliderValue {
+  _SliderValue(this.setting)
+    : value = setting.defaultValue,
+      saved = setting.defaultValue;
+
+  final Setting<double> setting;
+  double value;
+  double saved;
+  int revision = 0;
+
+  void change(double next) {
+    value = next;
+    revision++;
   }
 }
 

@@ -54,6 +54,7 @@ import '../fakes/fake_transit.dart';
 import '../fakes/fake_user_voices.dart';
 import '../go/go_fakes.dart';
 import '../go/go_journey.dart';
+import '../fakes/voice_settings.dart';
 
 /// A [FakeSpeechEngine] writing into a log shared with the platform's voice.
 class _Engine extends FakeSpeechEngine {
@@ -91,7 +92,7 @@ class _Page {
 
   final Entitlements entitlements;
   final FakeUserVoices voices;
-  final settings = SettingsStore.inMemory();
+  final settings = VoiceSettings();
   final downloads = _Downloads();
 
   /// What synthesis and the platform's voice did, in order: see [said].
@@ -1002,6 +1003,49 @@ void main() {
           (e.widget as Text).data == text &&
           e.findAncestorWidgetOfExactType<Visibility>()?.visible != false,
     );
+
+    testWidgets('a failed save restores the last saved speed and warns', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.settings.set(navigationVoiceSpeed, 1.5);
+      await page.pump(tester);
+      page.settings.beforeWrite = (key) => key == navigationVoiceSpeed.key
+          ? Future.error(StateError('full'))
+          : null;
+      await tester.drag(speed, const Offset(-1000, 0));
+      await tester.pumpAndSettle();
+      expect(shown('1.5×'), findsOneWidget);
+      expect(find.text("Couldn't save voice speed"), findsOneWidget);
+      expect(page.said, isEmpty);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.drag(pitch, const Offset(1000, 0));
+      await tester.pumpAndSettle();
+      expect(page.said, [
+        'pocket alba: $navigationVoiceSample (speed 1.5, pitch 6.0)',
+      ]);
+    });
+
+    testWidgets('an older failed save leaves a newer pitch alone', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester);
+      final first = Completer<void>();
+      page.settings.beforeWrite = (key) =>
+          key == navigationVoicePitch.key ? first.future : null;
+      await tester.drag(pitch, const Offset(-1000, 0));
+      await tester.pumpAndSettle();
+      page.settings.beforeWrite = null;
+      await tester.drag(pitch, const Offset(1000, 0));
+      await tester.pumpAndSettle();
+      first.completeError(StateError('full'));
+      await tester.pumpAndSettle();
+      expect(shown('+6'), findsOneWidget);
+      expect(await page.settings.get(navigationVoicePitch), 6.0);
+      expect(find.text("Couldn't save voice pitch"), findsNothing);
+    });
 
     Future<double> stored(_Page page, Setting<double> setting) =>
         page.settings.get(setting);

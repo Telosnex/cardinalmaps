@@ -18,6 +18,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import '../fakes/fake_downloads.dart';
 import '../fakes/fake_speech_audio.dart';
 import '../fakes/fake_speech_engine.dart';
+import '../fakes/voice_settings.dart';
 
 /// A [FakeSpeechEngine] that writes into a log shared with the engines opened before it,
 /// and won't load the voices named in [refused].
@@ -76,7 +77,7 @@ class Harness {
   late final shared = SharedSpeechFocus(focus);
   late final platform = FakePlatformSpeaker(log, shared.share());
   final downloads = FakeOfflineDownloads();
-  final settings = SettingsStore.inMemory();
+  final settings = VoiceSettings();
   final userVoices = <String, String>{};
 
   /// Whether premium allows the user's voices: it does unless a test says otherwise.
@@ -1351,6 +1352,42 @@ void main() {
   });
 
   group('speed and pitch', () {
+    test('a stalled pitch read falls back to both defaults', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        unawaited(h.settings.set(navigationVoiceSpeed, 1.5));
+        h.settings.beforeRead = (key) =>
+            key == navigationVoicePitch.key ? Completer<void>().future : null;
+        h.say(async, 'Turn left');
+        expect(h.said, isEmpty);
+        async.elapse(speechStallTimeout);
+        expect(
+          h.log,
+          contains(
+            'speak $_dir/voices/alba.safetensors Turn left (speed $defaultVoiceSpeed, pitch 0.0)',
+          ),
+        );
+      });
+    });
+
+    test('a stopped announcement with a stuck read releases the queue', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.settings.beforeRead = (key) =>
+            key == navigationVoiceSpeed.key ? Completer<void>().future : null;
+        h.say(async, 'Turn left');
+        h.stop(async);
+        h.settings.beforeRead = null;
+        h.say(async, 'Rerouting');
+        async.elapse(speechStallTimeout);
+        expect(h.log.where((e) => e.startsWith('speak ')), [
+          'speak $_dir/voices/alba.safetensors Rerouting (speed $defaultVoiceSpeed, pitch 0.0)',
+        ]);
+      });
+    });
+
     Harness withEncoder() => Harness()
       ..downloads.readySpeechFiles = fakeSpeechFiles(encoder: true)
       ..ready();

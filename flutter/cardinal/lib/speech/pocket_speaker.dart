@@ -749,7 +749,10 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     final Object how;
     try {
       _batch.wait();
-      final delivery = await _delivery();
+      final delivery = await _guard<_Delivery>(_delivery(), (
+        speed: defaultVoiceSpeed,
+        pitch: defaultVoicePitch,
+      ));
       if (_stale(a)) return false;
       final started = await _guard(
         _player.start(ready.engine.sampleRate),
@@ -804,18 +807,14 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     return false;
   }
 
-  /// The speed and pitch to speak the next utterance at, as stored now; their defaults if
-  /// they can't be read.
+  /// Read both settings under one stall deadline so a slow store can't block
+  /// the announcement queue indefinitely.
   Future<_Delivery> _delivery() async {
-    try {
-      return (
-        speed: await _settings.get(navigationVoiceSpeed),
-        pitch: await _settings.get(navigationVoicePitch),
-      );
-    } on Object catch (e) {
-      debugPrint('speech: reading the speed and pitch: $e');
-      return (speed: defaultVoiceSpeed, pitch: defaultVoicePitch);
-    }
+    final (speed, pitch) = await (
+      _settings.get(navigationVoiceSpeed),
+      _settings.get(navigationVoicePitch),
+    ).wait;
+    return (speed: speed, pitch: pitch);
   }
 
   /// Plays what the engine makes of [a] at [delivery], until it ends: how it did
@@ -975,12 +974,12 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   }
 
   /// [call]'s answer, or [otherwise] if it fails or takes longer than [stallTimeout]:
-  /// for the player, which answers at once.
+  /// for settings and player calls that normally answer at once.
   Future<T> _guard<T>(Future<T> call, T otherwise) async {
     try {
       return await call.timeout(stallTimeout, onTimeout: () => otherwise);
     } on Object catch (e) {
-      debugPrint('speech: player: $e');
+      debugPrint('speech: $e');
       return otherwise;
     }
   }
