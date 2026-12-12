@@ -13,7 +13,10 @@
 
 use crate::engine::{MAX_CLONE_SECONDS, Q};
 use crate::model_file::Part;
-use crate::{Engine, Error, Model, SAMPLE_RATE, Voice};
+use crate::{
+    DEFAULT_SPEED, Engine, Error, MAX_PITCH, MAX_SPEED, MIN_PITCH, MIN_SPEED, Model, SAMPLE_RATE,
+    Voice,
+};
 use ptts::transformer::{LayerAttentionState, StreamingTransformerState};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -334,12 +337,12 @@ fn speed_and_pitch_change_the_length_and_still_stream() {
     let plain_time = start.elapsed();
 
     for (speed, pitch) in [
-        (0.8, 0.0),
-        (1.2, 0.0),
-        (2.0, 0.0),
-        (1.0, 6.0),
-        (2.0, -6.0),
-        (0.8, 6.0),
+        (MIN_SPEED, 0.0),
+        (DEFAULT_SPEED, 0.0),
+        (MAX_SPEED, 0.0),
+        (1.0, MAX_PITCH),
+        (MAX_SPEED, MIN_PITCH),
+        (MIN_SPEED, MAX_PITCH),
     ] {
         let start = Instant::now();
         let (mut first, mut samples) = (None, Vec::new());
@@ -379,7 +382,7 @@ fn speed_and_pitch_change_the_length_and_still_stream() {
     let start = Instant::now();
     let mut callbacks = 0;
     engine
-        .synthesize(&voice, LONG, 2.0, -6.0, |_| {
+        .synthesize(&voice, LONG, MAX_SPEED, MIN_PITCH, |_| {
             callbacks += 1;
             if callbacks == 10 {
                 ControlFlow::Break(())

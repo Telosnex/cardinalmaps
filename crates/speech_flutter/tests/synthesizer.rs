@@ -170,7 +170,7 @@ fn speaks_at_the_speed_and_pitch_asked() {
     let (default, max) = (default_speed() as f32, max_speed() as f32);
     for (speed, pitch, as_if) in [
         (default, 0.0, default),
-        (2.0, -6.0, 2.0),
+        (max, -6.0, max),
         (f32::NAN, f32::NAN, default),
         (9.0, 40.0, max),
     ] {
@@ -199,7 +199,7 @@ fn cancelling_stops_synthesis_within_a_frame() {
     let Some(dir) = models() else { return };
     let synthesizer = open(&dir);
     let voice = alba(&synthesizer, &dir);
-    for (speed, pitch) in [(1.0, 0.0), (2.0, -6.0)] {
+    for (speed, pitch) in [(1.0, 0.0), (max_speed() as f32, -6.0)] {
         cancel_after_a_second(&synthesizer, &voice, speed, pitch);
     }
 }

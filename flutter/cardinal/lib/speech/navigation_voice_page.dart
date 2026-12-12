@@ -32,7 +32,9 @@ import '../premium/premium_badge.dart';
 import '../premium/purchases.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
+import '../ui/name_dialog.dart';
 import '../ui/toast.dart';
+import 'add_voice_page.dart' show maxVoiceNameLength;
 import 'navigation_voice.dart';
 import 'pocket_speaker.dart';
 import 'speech_download.dart';
@@ -128,7 +130,9 @@ class VoiceChoices extends ChangeNotifier {
   SpeechFiles? get files => _files;
   SpeechFiles? _files;
 
-  /// The user's voices, as [UserVoices.list] gives them.
+  /// The user's voices, as [UserVoices.list] gives them the first time: by name. Those
+  /// listed keep their order after that, so a renamed voice keeps its place, and one
+  /// added goes in by its name among them.
   List<UserVoice> get userVoices => _userVoices;
   List<UserVoice> _userVoices = const [];
 
@@ -249,11 +253,31 @@ class VoiceChoices extends ChangeNotifier {
     try {
       final list = await voices.list();
       if (_disposed || listing != _listing) return;
-      _userVoices = list;
+      _userVoices = _inPlace(list);
       _changed();
     } on Object catch (e) {
       debugPrint('speech: listing your voices: $e');
     }
+  }
+
+  /// [list], by name, in the order of the voices listed before: those still there
+  /// where they were, and each new one before the first of them after it by name.
+  List<UserVoice> _inPlace(List<UserVoice> list) {
+    final now = {for (final voice in list) voice.id: voice};
+    final kept = [for (final voice in _userVoices) ?now[voice.id]];
+    final keptIds = {for (final voice in kept) voice.id};
+    for (final voice in list) {
+      if (keptIds.contains(voice.id)) continue;
+      final after = kept.indexWhere((other) => _byName(other, voice) > 0);
+      kept.insert(after < 0 ? kept.length : after, voice);
+    }
+    return kept;
+  }
+
+  /// As [UserVoices.list] sorts: by name, case ignored, then by ID.
+  static int _byName(UserVoice a, UserVoice b) {
+    final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    return byName != 0 ? byName : a.id.compareTo(b.id);
   }
 
   void _changed() {
@@ -263,6 +287,16 @@ class VoiceChoices extends ChangeNotifier {
   /// Shows [value] as the setting at once, before the store has it.
   void choose(String? value) {
     _choice = value;
+    _changed();
+  }
+
+  /// Shows the user's voice [id] as [name] at once, in its place, before its name is
+  /// stored.
+  void renamed(String id, String name) {
+    _userVoices = [
+      for (final voice in _userVoices)
+        voice.id == id ? UserVoice(id: id, name: name) : voice,
+    ];
     _changed();
   }
 
@@ -333,10 +367,12 @@ enum _Measure {
 
 /// The voice navigation speaks in, in three groups: the user's own (premium), the
 /// system's, and the built-in ones that come with speech synthesis's data, which are
-/// offered for download in their place until the data is there. Then, while the voice
-/// ticked is one of speech synthesis's, a fourth: Speed and Pitch, which it speaks at
-/// ([navigationVoiceSpeed], [navigationVoicePitch]). It's at the end of the page, so
-/// that its coming and going as voices are tapped moves nothing above it.
+/// offered for download in their place until the data is there. Between the user's
+/// voices and the system's, Speed and Pitch, which speech synthesis's voices speak at
+/// ([navigationVoiceSpeed], [navigationVoicePitch]). They're always there, at the same
+/// height, and only disabled (their values still shown) while the voice ticked is the
+/// system voice, which speaks at its own: as voices are tapped, nothing below them moves
+/// under the finger.
 ///
 /// The page shows once the settings, the data's state, the user's voices and offline mode
 /// have been read, which takes a moment, so nothing on it moves as they arrive. The
@@ -346,15 +382,16 @@ enum _Measure {
 /// | What | When | Then |
 /// |---|---|---|
 /// | a voice | tapped | it's ticked at once, chosen (unless it's ticked only as the default), and says [navigationVoiceSample], cutting off the sample before; silently during a trip |
-/// | Speed and Pitch | the system voice ticked (chosen, or no data) | not there |
-/// | Speed and Pitch | a built-in voice or one of the user's ticked | there, at the end, at their settings (1.2× and 0 unset) |
+/// | Speed and Pitch | the system voice ticked (chosen, no data, downloading, or no model for the language) | there, at their settings, disabled in the platform's style: nothing drags, taps or steps them, nothing is stored or said |
+/// | Speed and Pitch | a built-in voice or one of the user's ticked | there, enabled in place, at their settings (1.1× and 0 unset) |
 /// | Speed or Pitch | dragged | its value shows as it moves; nothing is stored or said |
 /// | Speed or Pitch | let go, tapped on its track (Android), or stepped by a screen reader or the keyboard | stored, then the voice ticked says [navigationVoiceSample] at both, cutting off the sample before; silently during a trip |
 /// | one of the user's voices | tapped without premium | the paywall; chosen as above if premium is then active |
 /// | Add a voice | tapped, with the data | the paywall without premium; then [NavigationVoicePage.addVoice] |
 /// | Add a voice | tapped during a trip ([tripUnderWay]), before or after the paywall | a toast says it isn't available during a trip; nothing opens |
 /// | Add a voice | without the data | disabled |
-/// | one of the user's voices | ⋮ → Delete (Android), swiped left (iOS) | asked first; deleted, and the setting unset if it was chosen |
+/// | one of the user's voices | ⋮ → Rename (Android), swiped left → Rename (iOS) | the platform's name dialog, the name in it selected; Save (disabled while the name, trimmed, is blank or unchanged; cut at [maxVoiceNameLength]) renames it in its row, which keeps its place: the voice ticked stays ticked, nothing is said, and premium isn't asked for |
+/// | one of the user's voices | ⋮ → Delete (Android), swiped left → Delete, or all the way (iOS) | asked first; deleted, and the setting unset if it was chosen |
 ///
 /// Without the data, the built-in voices' group holds one row, Download voices:
 ///
@@ -616,6 +653,29 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     if (await _confirmDelete(voice) && mounted) await _delete(voice);
   }
 
+  /// Asks for [voice]'s new name, and renames it in its place. The user's own data, as
+  /// deleting is, so with or without premium.
+  Future<void> _rename(UserVoice voice) async {
+    final voices = SpeechScope.maybeOf(context)?.voices;
+    final name = await showAdaptiveDialog<String>(
+      context: context,
+      builder: (context) => NameDialog(
+        title: 'Rename voice',
+        cupertinoTitle: 'Rename Voice',
+        action: 'Save',
+        initial: voice.name,
+        maxLength: maxVoiceNameLength,
+      ),
+    );
+    if (name == null || !mounted) return;
+    _voices.renamed(voice.id, name);
+    try {
+      await voices?.rename(voice.id, name);
+    } on Object catch (e) {
+      debugPrint('speech: renaming ${voice.id}: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cupertino = isCupertinoOf(context);
@@ -625,9 +685,9 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
             padding: const EdgeInsets.only(top: 4, bottom: 8),
             children: [
               _myVoices(context),
+              _delivery(context),
               _system(context),
               ?_builtins(context),
-              ?_delivery(context),
             ],
           );
     if (cupertino) {
@@ -697,6 +757,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
             tick: _tick(context, ticked == userVoice(voice.id)),
             selected: ticked == userVoice(voice.id),
             onTap: () => unawaited(_selectUserVoice(voice)),
+            onRename: () => unawaited(_rename(voice)),
             onDelete: () => unawaited(_askThenDelete(voice)),
             confirmDelete: () => _confirmDelete(voice),
             onSwipedAway: () {
@@ -823,16 +884,17 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     );
   }
 
-  /// Speed and Pitch, while the voice ticked is one of speech synthesis's; nothing while
-  /// it's the system voice, which speaks at its own.
-  Widget? _delivery(BuildContext context) {
-    if (_ticked(context) == systemVoice) return null;
+  /// Speed and Pitch, enabled while the voice ticked is one of speech synthesis's, and
+  /// disabled while it's the system voice, which speaks at its own.
+  Widget _delivery(BuildContext context) {
+    final enabled = _ticked(context) != systemVoice;
     // Each value in room for any of either's, so the two tracks are the same length.
     final values = [..._speeds.map(_speedLabel), ..._pitches.map(_pitchLabel)];
     return AppListSection(
       children: [
         _VoiceSlider(
           label: 'Speed',
+          enabled: enabled,
           stops: _speeds,
           value: _speed.value,
           format: _speedLabel,
@@ -842,6 +904,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
         ),
         _VoiceSlider(
           label: 'Pitch',
+          enabled: enabled,
           stops: _pitches,
           value: _pitch.value,
           format: _pitchLabel,
@@ -908,10 +971,12 @@ String _pitchLabel(double pitch) {
 /// after it, as [format] writes it, in room for the widest of [roomFor] so that nothing
 /// moves as it changes. It moves from stop to stop: [onChanged] is told of each as it's
 /// dragged to, and [onChangeEnd] of the one it's let go at, tapped to (Android), or
-/// stepped to by a screen reader or the keyboard.
+/// stepped to by a screen reader or the keyboard. Not [enabled], it's the platform's
+/// disabled slider, its label and value dimmed, and tells neither of anything.
 class _VoiceSlider extends StatelessWidget {
   const _VoiceSlider({
     required this.label,
+    required this.enabled,
     required this.stops,
     required this.value,
     required this.format,
@@ -921,6 +986,7 @@ class _VoiceSlider extends StatelessWidget {
   });
 
   final String label;
+  final bool enabled;
   final List<double> stops;
   final double value;
   final String Function(double value) format;
@@ -947,8 +1013,13 @@ class _VoiceSlider extends StatelessWidget {
     final at = _at;
     final last = stops.length - 1;
     // The slider runs over the stops' indices, so a stop is exactly what it gives.
-    void changed(double position) => onChanged(stops[position.round()]);
-    void ended(double position) => onChangeEnd(stops[position.round()]);
+    // Without callbacks it's disabled, in the platform's style, at the same size.
+    final changed = enabled
+        ? (double position) => onChanged(stops[position.round()])
+        : null;
+    final ended = enabled
+        ? (double position) => onChangeEnd(stops[position.round()])
+        : null;
     final slider = cupertino
         ? CupertinoSlider(
             value: at.toDouble(),
@@ -964,9 +1035,12 @@ class _VoiceSlider extends StatelessWidget {
             onChanged: changed,
             onChangeEnd: ended,
           );
-    final style = cupertino
+    final base = cupertino
         ? CupertinoTheme.of(context).textTheme.textStyle
         : Theme.of(context).textTheme.bodyLarge;
+    // Disabled text as Material's disabled controls have it.
+    final disabled = colors.onSurface.withValues(alpha: 0.38);
+    final style = enabled ? base : base?.copyWith(color: disabled);
     final shown = format(stops[at]);
     // As wide as the widest of the values, whichever is shown.
     final valueSlot = Stack(
@@ -983,19 +1057,24 @@ class _VoiceSlider extends StatelessWidget {
         Text(
           shown,
           maxLines: 1,
-          style: style?.copyWith(color: colors.onSurfaceVariant),
+          style: style?.copyWith(
+            color: enabled ? colors.onSurfaceVariant : disabled,
+          ),
         ),
       ],
     );
+    final up = enabled && at < last;
+    final down = enabled && at > 0;
     return Semantics(
       container: true,
       slider: true,
+      enabled: enabled,
       label: label,
       value: shown,
-      increasedValue: at < last ? format(stops[at + 1]) : null,
-      decreasedValue: at > 0 ? format(stops[at - 1]) : null,
-      onIncrease: at < last ? () => onChangeEnd(stops[at + 1]) : null,
-      onDecrease: at > 0 ? () => onChangeEnd(stops[at - 1]) : null,
+      increasedValue: up ? format(stops[at + 1]) : null,
+      decreasedValue: down ? format(stops[at - 1]) : null,
+      onIncrease: up ? () => onChangeEnd(stops[at + 1]) : null,
+      onDecrease: down ? () => onChangeEnd(stops[at - 1]) : null,
       child: ExcludeSemantics(
         child: Padding(
           padding: cupertino
@@ -1132,8 +1211,10 @@ class _DownloadRow extends StatelessWidget {
 }
 
 /// One of the user's voices: its name with the premium badge, ticked if navigation
-/// speaks in it, and deleted as Saved's rows are on each platform: from its ⋮ menu on
-/// Android, by swiping it left on iOS (Delete, or all the way), asked first either way.
+/// speaks in it, and renamed and deleted as Saved's rows offer their actions on each
+/// platform: from its ⋮ menu on Android, Rename above Delete; by swiping it left on
+/// iOS, Rename beside Delete, or all the way to delete. Deleting is asked first either
+/// way.
 class _UserVoiceRow extends StatelessWidget {
   const _UserVoiceRow({
     super.key,
@@ -1142,6 +1223,7 @@ class _UserVoiceRow extends StatelessWidget {
     required this.tick,
     required this.selected,
     required this.onTap,
+    required this.onRename,
     required this.onDelete,
     required this.confirmDelete,
     required this.onSwipedAway,
@@ -1152,6 +1234,9 @@ class _UserVoiceRow extends StatelessWidget {
   final Widget tick;
   final bool selected;
   final VoidCallback onTap;
+
+  /// Asks for the new name, then renames.
+  final VoidCallback onRename;
 
   /// Asks, then deletes.
   final VoidCallback onDelete;
@@ -1179,9 +1264,16 @@ class _UserVoiceRow extends StatelessWidget {
                   PopupMenuButton<_VoiceAction>(
                     tooltip: 'More options',
                     useRootNavigator: true,
-                    // Once the menu has closed, so the question opens over the page.
-                    onSelected: (_) => onDelete(),
+                    // Once the menu has closed, so the dialog opens over the page.
+                    onSelected: (action) => switch (action) {
+                      _VoiceAction.rename => onRename(),
+                      _VoiceAction.delete => onDelete(),
+                    },
                     itemBuilder: (context) => const [
+                      PopupMenuItem(
+                        value: _VoiceAction.rename,
+                        child: Text('Rename'),
+                      ),
                       PopupMenuItem(
                         value: _VoiceAction.delete,
                         child: Text('Delete'),
@@ -1199,13 +1291,26 @@ class _UserVoiceRow extends StatelessWidget {
       groupTag: 'voices',
       endActionPane: ActionPane(
         motion: const DrawerMotion(),
-        extentRatio: 0.25,
+        extentRatio: 0.5,
         dismissible: DismissiblePane(
           confirmDismiss: confirmDelete,
           closeOnCancel: true,
           onDismissed: onSwipedAway,
         ),
-        children: [_SwipeDelete(onPressed: onDelete)],
+        children: [
+          _SwipeAction(
+            label: 'Rename',
+            icon: CupertinoIcons.pencil,
+            color: CupertinoColors.systemGrey,
+            onPressed: onRename,
+          ),
+          _SwipeAction(
+            label: 'Delete',
+            icon: CupertinoIcons.trash,
+            color: CupertinoColors.systemRed,
+            onPressed: onDelete,
+          ),
+        ],
       ),
       child: row,
     );
@@ -1213,31 +1318,40 @@ class _UserVoiceRow extends StatelessWidget {
 }
 
 /// What a voice's ⋮ menu offers, on Android.
-enum _VoiceAction { delete }
+enum _VoiceAction { rename, delete }
 
-/// iOS's Delete behind a voice swiped left: a trash can over its label, on red.
-class _SwipeDelete extends StatelessWidget {
-  const _SwipeDelete({required this.onPressed});
+/// One of iOS's actions behind a voice swiped left, as Saved's: an icon over its
+/// label, on [color] (red to delete, grey otherwise).
+class _SwipeAction extends StatelessWidget {
+  const _SwipeAction({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.onPressed,
+  });
 
+  final String label;
+  final IconData icon;
+  final Color color;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) => CustomSlidableAction(
-    backgroundColor: CupertinoColors.systemRed,
+    backgroundColor: color,
     foregroundColor: const Color(0xFFFFFFFF),
     padding: EdgeInsets.zero,
     onPressed: (_) => onPressed(),
     child: Semantics(
       button: true,
-      label: 'Delete',
+      label: label,
       excludeSemantics: true,
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(CupertinoIcons.trash, color: Color(0xFFFFFFFF)),
+          Icon(icon, color: const Color(0xFFFFFFFF)),
           const SizedBox(height: 4),
           Text(
-            'Delete',
+            label,
             maxLines: 1,
             style: Theme.of(context).textTheme.labelMedium
                 ?.copyWith(color: const Color(0xFFFFFFFF)),

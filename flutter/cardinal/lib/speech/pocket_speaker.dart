@@ -35,8 +35,8 @@ const speechModels = {'eng': englishSpeechModel};
 /// on before any audio is said by the platform's voice no more than three seconds late,
 /// some 40 m at 50 km/h, still ahead of the turn it's about.
 ///
-/// It's the engine that's timed, not playback: at twice the speed a slow phone makes
-/// audio only about as fast as it plays, and the player running dry plays silence until
+/// It's the engine that's timed, not playback: at the fastest speed a slow phone makes
+/// audio not much faster than it plays, and the player running dry plays silence until
 /// more comes, which neither this nor anything else takes for the utterance's end.
 const speechStallTimeout = Duration(seconds: 3);
 

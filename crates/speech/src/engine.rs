@@ -233,7 +233,7 @@ impl Engine {
     /// call for each batch as before, and one more with the last of it at the end, unless
     /// `on_audio` broke. The first audio comes as soon, with the first batch (80 ms or more):
     /// the stretcher starts on 30 ms of the model's audio. It then holds back up to 40 ms, and
-    /// the resampler up to 40 ms more, so the first call brings less than the others.
+    /// the resampler up to 30 ms more, so the first call brings less than the others.
     ///
     /// A text always sounds the same in a voice: the sampling noise starts from a fixed seed.
     /// Only the rounding of the decoder varies, by a unit in the last place here and there,

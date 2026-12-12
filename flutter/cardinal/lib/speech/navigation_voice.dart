@@ -63,11 +63,12 @@ final navigationVoicePitch = Setting<double>(
 /// The slowest speed: 0.8 times the model's pace.
 const minVoiceSpeed = 0.8;
 
-/// The fastest speed: twice the model's pace.
-const maxVoiceSpeed = 2.0;
+/// The fastest speed: 1.6 times the model's pace. On the slowest phone tried, synthesis
+/// at 2 times only just keeps ahead of playback, so the top is lower, with room to spare.
+const maxVoiceSpeed = 1.6;
 
 /// The speed unless the user picks another.
-const defaultVoiceSpeed = 1.2;
+const defaultVoiceSpeed = 1.1;
 
 /// The lowest pitch, in semitones from the voice's own.
 const minVoicePitch = -6.0;

@@ -272,6 +272,16 @@ VoiceLevelMeter _meter(WidgetTester tester) =>
 String _name(WidgetTester tester) =>
     tester.widget<TextField>(find.byType(TextField)).controller!.text;
 
+/// The name field's hint, and whether it shows.
+String? _hint(WidgetTester tester) {
+  final hint = tester
+      .widget<TextField>(find.byType(TextField))
+      .decoration!
+      .hintText;
+  expect(find.text(hint!), findsOneWidget);
+  return hint;
+}
+
 /// Whether [label]'s row on the navigation voice page is ticked.
 bool _ticked(String label) => find
     .descendant(
@@ -792,18 +802,19 @@ void main() {
       cloning.complete();
       await tester.pumpAndSettle();
       expect(find.text('Making your voice…'), findsNothing);
-      expect(_name(tester), 'My voice');
+      expect(_name(tester), '');
+      expect(_hint(tester), 'My voice');
       // At the speed and pitch navigation speaks at, unset here.
       expect(flow.previews, [
-        'cloned 1 $navigationVoiceSample (speed 1.2, pitch 0.0)',
+        'cloned 1 $navigationVoiceSample (speed $defaultVoiceSpeed, pitch 0.0)',
       ]);
       expect(flow.player.log, contains('finish'));
 
       await tester.tap(find.text('Play again'));
       await tester.pumpAndSettle();
       expect(flow.previews, [
-        'cloned 1 $navigationVoiceSample (speed 1.2, pitch 0.0)',
-        'cloned 1 $navigationVoiceSample (speed 1.2, pitch 0.0)',
+        'cloned 1 $navigationVoiceSample (speed $defaultVoiceSpeed, pitch 0.0)',
+        'cloned 1 $navigationVoiceSample (speed $defaultVoiceSpeed, pitch 0.0)',
       ]);
     });
 
@@ -899,7 +910,7 @@ void main() {
       cloning.complete();
       await tester.pumpAndSettle();
       expect(find.text('Play again'), findsOneWidget);
-      expect(_name(tester), 'My voice');
+      expect(_name(tester), '');
       expect(flow.previews, isEmpty);
       await tester.tap(find.text('Play again'));
       await tester.pumpAndSettle();
@@ -912,9 +923,19 @@ void main() {
   });
 
   group('naming and saving', () {
-    testWidgets('the name offered is numbered past those taken', (
-      tester,
-    ) async {
+    testWidgets('the field starts empty, with the default name for its hint, '
+        'under the label Name', (tester) async {
+      final flow = _Flow(entitlements: await activeEntitlements());
+      await flow.pump(tester);
+      await flow.record(tester);
+      await tester.pumpAndSettle();
+      expect(_name(tester), '');
+      expect(_hint(tester), 'My voice');
+      expect(find.text('Name'), findsOneWidget);
+      expect(_enabled(tester, 'Save'), isTrue);
+    });
+
+    testWidgets('the default is numbered past the names taken', (tester) async {
       final flow = _Flow(
         entitlements: await activeEntitlements(),
         voices: {'a': 'My voice', 'b': 'my voice 2'},
@@ -922,7 +943,43 @@ void main() {
       await flow.pump(tester);
       await flow.record(tester);
       await tester.pumpAndSettle();
-      expect(_name(tester), 'My voice 3');
+      expect(_name(tester), '');
+      expect(_hint(tester), 'My voice 3');
+    });
+
+    testWidgets('saved with the field empty, the voice takes the default '
+        'name, numbered when "My voice" is taken', (tester) async {
+      final flow = _Flow(
+        entitlements: await activeEntitlements(),
+        voices: {'a': 'My voice'},
+      );
+      await flow.pump(tester);
+      await flow.record(tester);
+      await tester.pumpAndSettle();
+      expect(_hint(tester), 'My voice 2');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(await flow.voices.list(), [
+        const UserVoice(id: 'a', name: 'My voice'),
+        const UserVoice(id: 'added1', name: 'My voice 2'),
+      ]);
+      expect(await flow.choice, userVoice('added1'));
+    });
+
+    testWidgets('a name of spaces alone counts as empty: saved under the '
+        'default', (tester) async {
+      final flow = _Flow(entitlements: await activeEntitlements());
+      await flow.pump(tester);
+      await flow.record(tester);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+      expect(_enabled(tester, 'Save'), isTrue);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(await flow.voices.list(), [
+        const UserVoice(id: 'added1', name: 'My voice'),
+      ]);
     });
 
     testWidgets('Save adds the voice by its name, trimmed, chooses it, and '
@@ -948,20 +1005,13 @@ void main() {
       expect(flow.engine.cloned.single.disposed, isTrue);
     });
 
-    testWidgets("a blank name can't be saved, and a name is cut at "
-        '$maxVoiceNameLength characters', (tester) async {
+    testWidgets('a name is cut at $maxVoiceNameLength characters', (
+      tester,
+    ) async {
       final flow = _Flow(entitlements: await activeEntitlements());
       await flow.pump(tester);
       await flow.record(tester);
       await tester.pumpAndSettle();
-      expect(_enabled(tester, 'Save'), isTrue);
-      await tester.enterText(find.byType(TextField), '   ');
-      await tester.pump();
-      expect(_enabled(tester, 'Save'), isFalse);
-      await tester.tap(find.text('Save'));
-      await tester.pump();
-      expect(await flow.voices.list(), isEmpty);
-
       await tester.enterText(find.byType(TextField), 'x' * 50);
       await tester.pump();
       expect(_name(tester), 'x' * maxVoiceNameLength);
@@ -1054,13 +1104,14 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Stop'));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<CupertinoTextField>(find.byType(CupertinoTextField))
-          .controller!
-          .text,
-      'My voice',
+    final field = tester.widget<CupertinoTextField>(
+      find.byType(CupertinoTextField),
     );
+    expect(field.controller!.text, '');
+    expect(field.placeholder, 'My voice');
+    expect(find.text('My voice'), findsOneWidget);
+    // The placeholder alone, as iOS's fields have it.
+    expect(find.text('Name'), findsNothing);
   });
 
   test('defaultVoiceName', () {

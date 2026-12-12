@@ -19,11 +19,13 @@ use wsola::TimeStretch;
 
 /// The slowest speed, as a factor of the model's: slower is clamped to it.
 pub const MIN_SPEED: f32 = 0.8;
-/// The fastest speed: faster is clamped to it.
-pub const MAX_SPEED: f32 = 2.0;
+/// The fastest speed: faster is clamped to it. On the slowest phone tried, synthesis runs
+/// about 2.5 times faster than real time at speed 1, but at 2 it is only 1.14 times faster
+/// than playback, so any hitch would stall the audio. 1.6 leaves room for one.
+pub const MAX_SPEED: f32 = 1.6;
 /// The speed the app speaks at unless the user picks another. A speed that is not a number
 /// is taken as this one.
-pub const DEFAULT_SPEED: f32 = 1.2;
+pub const DEFAULT_SPEED: f32 = 1.1;
 
 /// The lowest pitch, in semitones from the voice's own: lower is clamped to it.
 pub const MIN_PITCH: f32 = -6.0;
@@ -57,7 +59,7 @@ fn pitch_factor(semitones: f32) -> f64 {
 }
 
 /// The tempo the stretcher runs at for `speed` and `pitch` (clamped): `speed / r`, from 0.57
-/// (slowest and highest) to 2.83 (fastest and lowest), within the stretcher's 0.25 to 4.
+/// (slowest and highest) to 2.26 (fastest and lowest), within the stretcher's 0.25 to 4.
 fn tempo(speed: f32, pitch: f32) -> f32 {
     (f64::from(speed) / pitch_factor(pitch)) as f32
 }
@@ -70,8 +72,8 @@ fn tempo(speed: f32, pitch: f32) -> f32 {
 /// Tried on both at tempos from 0.57 to 2.83 against 10/8, 20/15 and 15/6 ms (hop/search),
 /// measuring how periodic the voiced frames stay (rough joins lower it) and how closely the
 /// loudness follows the input's in time: shorter hops and searches follow the loudness more
-/// closely, longer ones keep the voice smoother. At 1.2, the default speed, 15/12 kept the
-/// input's periodicity where 10/8 and 15/6 lost 0.013 of it, and followed the loudness
+/// closely, longer ones keep the voice smoother. At 1.2, about the default speed, 15/12 kept
+/// the input's periodicity where 10/8 and 15/6 lost 0.013 of it, and followed the loudness
 /// nearly as closely (a correlation of 0.93 against 0.97). At 2 it lost 0.045 against 10/8's
 /// 0.056, and 20/15 smeared the loudness most (0.67 at 2.83 against 0.80). It costs 2 to
 /// 10 ms of a desktop core per second of the model's audio, 15/6 about half.
@@ -426,7 +428,7 @@ mod tests {
                 "{tempo} at {speed}x, {pitch} semitones"
             );
         }
-        assert!((tempo(MAX_SPEED, MIN_PITCH) - 2.0 * 2f32.sqrt()).abs() < 1e-5);
+        assert!((tempo(MAX_SPEED, MIN_PITCH) - 1.6 * 2f32.sqrt()).abs() < 1e-5);
         assert!((tempo(MIN_SPEED, MAX_PITCH) - 0.8 / 2f32.sqrt()).abs() < 1e-5);
     }
 
@@ -462,7 +464,7 @@ mod tests {
 
     /// The length is the input's over the speed, give or take what the stretcher's frames
     /// make of the ends: it starts on a whole frame, and its last frame starts up to an
-    /// analysis hop (up to 2.83 hops of 15 ms) before the input ends: 60 ms at most, and
+    /// analysis hop (up to 2.26 hops of 15 ms) before the input ends: 60 ms at most, and
     /// under 25 ms here. The pitch is kept, or moved by the factor, to within 0.3% (a
     /// twentieth of a semitone; under 0.06% here, the scan's resolution): the stretcher copies
     /// the input's waveform, joined where it matches best, and the resampler's ratio is exact.
@@ -604,7 +606,7 @@ mod tests {
     /// The stretcher starts once it has a frame (30 ms), and then looks a frame and a search
     /// ahead of where it reads, less the half frame it holds back to overlap: 40 ms. The
     /// resampler holds back up to a chunk and its filter's reach, of the stretched audio,
-    /// which at the fastest tempo (2x, -6 semitones) is up to 40 ms more of the model's.
+    /// which at the fastest tempo (1.6x, -6 semitones) is up to 30 ms more of the model's.
     /// Both are under the 80 ms of the decoder's first frame, which always brings audio.
     #[test]
     fn the_output_lags_its_input_by_the_windows() {

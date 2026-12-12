@@ -224,13 +224,13 @@ pub fn min_speed() -> f64 {
     decimal(speech::MIN_SPEED)
 }
 
-/// The fastest speed [`Synthesizer::speak`] speaks at: 2.
+/// The fastest speed [`Synthesizer::speak`] speaks at: 1.6.
 #[frb(sync)]
 pub fn max_speed() -> f64 {
     decimal(speech::MAX_SPEED)
 }
 
-/// The speed to speak at unless the user picks another: 1.2.
+/// The speed to speak at unless the user picks another: 1.1.
 #[frb(sync)]
 pub fn default_speed() -> f64 {
     decimal(speech::DEFAULT_SPEED)
@@ -536,7 +536,8 @@ mod tests {
             assert_eq!(bridged.to_string(), own.to_string());
         }
         assert_eq!(min_speed(), 0.8);
-        assert_eq!(default_speed(), 1.2);
+        assert_eq!(default_speed(), 1.1);
+        assert_eq!(max_speed(), 1.6);
         assert_eq!(decimal(f32::NAN).to_string(), "NaN");
     }
 

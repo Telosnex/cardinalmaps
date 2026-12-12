@@ -24,20 +24,28 @@ import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/paywall.dart';
 import 'package:cardinal/premium/premium_badge.dart';
 import 'package:cardinal/premium/purchases.dart';
+import 'package:cardinal/speech/add_voice_page.dart' show maxVoiceNameLength;
 import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/navigation_voice_page.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_download.dart';
+import 'package:cardinal/speech/user_voices.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/ui/theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show
+        CupertinoAlertDialog,
+        CupertinoColors,
+        CupertinoDialogAction,
         CupertinoIcons,
         CupertinoListTile,
         CupertinoNavigationBar,
-        CupertinoSlider;
+        CupertinoSlider,
+        CupertinoTextField;
 import 'package:flutter/rendering.dart' show SemanticsAction;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_slidable/flutter_slidable.dart'
+    show CustomSlidableAction;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -992,9 +1000,236 @@ void main() {
     });
   });
 
+  group('renaming a voice of mine', () {
+    Future<void> openMenu(WidgetTester tester, String name) async {
+      await tester.tap(
+        find.descendant(
+          of: _row(name),
+          matching: find.byTooltip('More options'),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> menuRename(WidgetTester tester, String name) async {
+      await openMenu(tester, name);
+      await tester.tap(find.text('Rename'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.text('Rename voice'), findsOneWidget);
+    }
+
+    TextEditingController field(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!;
+
+    bool canSave(WidgetTester tester) =>
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Save'))
+            .onPressed !=
+        null;
+
+    /// Where the voices' rows and what's below them are.
+    List<Rect> places(WidgetTester tester, List<String> voices) => [
+      for (final label in voices) tester.getRect(_row(label)),
+      tester.getRect(_row('Add a voice')),
+      tester.getRect(find.text('Speed')),
+      tester.getRect(_row('System voice')),
+    ];
+
+    testWidgets('its menu has Rename above Delete', (tester) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      await page.pump(tester);
+      await openMenu(tester, 'Mum');
+      expect(
+        tester.getTopLeft(find.text('Rename')).dy,
+        lessThan(tester.getTopLeft(find.text('Delete')).dy),
+      );
+    });
+
+    testWidgets('Rename asks with the name selected; Save renames it at once '
+        'in its row, which keeps its place, still ticked, and nothing is '
+        'said', (tester) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum', 'dad': 'Dad'},
+      )..ready();
+      await page.settings.set(navigationVoice, userVoice('me'));
+      await page.pump(tester);
+      expect(_tickedOf(_all), ['Mum']);
+      final before = places(tester, ['Dad', 'Mum']);
+
+      await menuRename(tester, 'Mum');
+      expect(field(tester).text, 'Mum');
+      expect(
+        field(tester).selection,
+        const TextSelection(baseOffset: 0, extentOffset: 3),
+      );
+      expect(canSave(tester), isFalse);
+      // Trimmed, and a name that would sort before Dad's.
+      await tester.enterText(find.byType(TextField), '  Aunt  ');
+      await tester.pump();
+      expect(canSave(tester), isTrue);
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      expect(find.text('Mum'), findsNothing);
+      expect(places(tester, ['Dad', 'Aunt']), before);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(places(tester, ['Dad', 'Aunt']), before);
+      expect(await page.voices.list(), [
+        const UserVoice(id: 'me', name: 'Aunt'),
+        const UserVoice(id: 'dad', name: 'Dad'),
+      ]);
+      expect(await page.choice, userVoice('me'));
+      expect(_tickedOf([..._all, 'Aunt']), ['Aunt']);
+      expect(page.said, isEmpty);
+      expect(page.player.log, isEmpty);
+    });
+
+    testWidgets('Save is disabled while the name, trimmed, is blank or '
+        "unchanged; it's cut at $maxVoiceNameLength characters; another "
+        "voice's name is allowed", (tester) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum', 'dad': 'Dad'},
+      )..ready();
+      await page.pump(tester);
+      await menuRename(tester, 'Mum');
+      for (final blank in ['', '   ', '  Mum ']) {
+        await tester.enterText(find.byType(TextField), blank);
+        await tester.pump();
+        expect(canSave(tester), isFalse, reason: '"$blank"');
+      }
+      await tester.enterText(find.byType(TextField), 'x' * 50);
+      await tester.pump();
+      expect(field(tester).text, 'x' * maxVoiceNameLength);
+      expect(canSave(tester), isTrue);
+      await tester.enterText(find.byType(TextField), 'Dad');
+      await tester.pump();
+      expect(canSave(tester), isTrue);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(await page.voices.list(), [
+        const UserVoice(id: 'dad', name: 'Dad'),
+        const UserVoice(id: 'me', name: 'Dad'),
+      ]);
+    });
+
+    testWidgets('Cancel renames nothing', (tester) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      await page.pump(tester);
+      await menuRename(tester, 'Mum');
+      await tester.enterText(find.byType(TextField), 'Aunt');
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mum'), findsOneWidget);
+      expect(await page.voices.list(), [
+        const UserVoice(id: 'me', name: 'Mum'),
+      ]);
+    });
+
+    testWidgets('without premium too: it is your data', (tester) async {
+      final page = _Page(
+        entitlements: await fakeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      await page.pump(tester);
+      await menuRename(tester, 'Mum');
+      expect(find.byType(PaywallSheet), findsNothing);
+      await tester.enterText(find.byType(TextField), 'Aunt');
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PaywallSheet), findsNothing);
+      expect(find.text('Aunt'), findsOneWidget);
+      expect(await page.voices.list(), [
+        const UserVoice(id: 'me', name: 'Aunt'),
+      ]);
+    });
+
+    testWidgets("on iOS, swiped left, Rename in grey beside Delete; iOS's "
+        'dialog, the name selected; Save renames it in its place', (
+      tester,
+    ) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum', 'dad': 'Dad'},
+      )..ready();
+      await page.pump(tester, platform: TargetPlatform.iOS);
+      final before = places(tester, ['Dad', 'Mum']);
+      await tester.drag(find.text('Mum'), const Offset(-120, 0));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(find.text('Rename')).dx,
+        lessThan(tester.getCenter(find.text('Delete')).dx),
+      );
+      CustomSlidableAction action(String label) =>
+          tester.widget<CustomSlidableAction>(
+            find.ancestor(
+              of: find.text(label),
+              matching: find.byType(CustomSlidableAction),
+            ),
+          );
+      expect(action('Rename').backgroundColor, CupertinoColors.systemGrey);
+      expect(action('Delete').backgroundColor, CupertinoColors.systemRed);
+
+      await tester.tap(find.text('Rename'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+      expect(find.text('Rename Voice'), findsOneWidget);
+      final controller = tester
+          .widget<CupertinoTextField>(find.byType(CupertinoTextField))
+          .controller!;
+      expect(controller.text, 'Mum');
+      expect(
+        controller.selection,
+        const TextSelection(baseOffset: 0, extentOffset: 3),
+      );
+      bool canSave() =>
+          tester
+              .widget<CupertinoDialogAction>(
+                find.widgetWithText(CupertinoDialogAction, 'Save'),
+              )
+              .onPressed !=
+          null;
+      expect(canSave(), isFalse);
+      await tester.enterText(find.byType(CupertinoTextField), 'Aunt');
+      await tester.pump();
+      expect(canSave(), isTrue);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CupertinoAlertDialog), findsNothing);
+      expect(places(tester, ['Dad', 'Aunt']), before);
+      expect(await page.voices.list(), [
+        const UserVoice(id: 'me', name: 'Aunt'),
+        const UserVoice(id: 'dad', name: 'Dad'),
+      ]);
+      expect(page.said, isEmpty);
+    });
+  });
+
   group('speed and pitch', () {
     final speed = find.byType(Slider).first;
     final pitch = find.byType(Slider).last;
+
+    /// [speed] as the page writes it.
+    String x(double speed) => '${speed.toStringAsFixed(1)}×';
+
+    /// The stop of the Speed slider at [value]: from [minVoiceSpeed], in tenths.
+    int speedStop(double value) => ((value - minVoiceSpeed) * 10).round();
+
+    /// The stop of the Pitch slider at [value]: from [minVoicePitch], in semitones.
+    int pitchStop(double value) => (value - minVoicePitch).round();
+
+    /// The speed [tenths] tenths from [value], as the slider's stops are written.
+    double tenthsFrom(double value, int tenths) =>
+        ((value * 10).round() + tenths) / 10;
 
     /// [text] where it's shown, not where room is kept for it beside a slider.
     Finder shown(String text) => find.byElementPredicate(
@@ -1050,64 +1285,105 @@ void main() {
     Future<double> stored(_Page page, Setting<double> setting) =>
         page.settings.get(setting);
 
-    /// The rows above the sliders, where they are.
-    List<Rect> rowsAbove(WidgetTester tester) => [
-      for (final label in [
-        'Mum',
-        'Add a voice',
+    /// Whether each slider can be moved: Speed's, then Pitch's.
+    List<bool> enabled(WidgetTester tester) => [
+      for (final slider in [speed, pitch])
+        tester.widget<Slider>(slider).onChanged != null,
+    ];
+
+    /// Where the sliders, their titles and the rows [labels] are.
+    List<Rect> places(WidgetTester tester, List<String> labels) => [
+      tester.getRect(find.text('Speed')),
+      tester.getRect(speed),
+      tester.getRect(find.text('Pitch')),
+      tester.getRect(pitch),
+      for (final label in labels) tester.getRect(_row(label)),
+    ];
+
+    testWidgets('always there, between my voices and the system voice, and '
+        'disabled at their settings while the system voice speaks: without '
+        'the data, downloading, or chosen; enabled in place, nothing moving, '
+        'once one of speech synthesis\'s speaks', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements());
+      await page.pump(tester);
+      expect(_tickedOf(_all), ['System voice']);
+      expect(find.byType(Slider), findsNWidgets(2));
+      final speedTop = tester.getTopLeft(find.text('Speed')).dy;
+      expect(tester.getBottomLeft(_row('Add a voice')).dy, lessThan(speedTop));
+      expect(speedTop, lessThan(tester.getTopLeft(find.text('Pitch')).dy));
+      expect(
+        tester.getBottomLeft(pitch).dy,
+        lessThan(tester.getTopLeft(_row('System voice')).dy),
+      );
+      expect(enabled(tester), [false, false]);
+      expect(shown(x(defaultVoiceSpeed)), findsOneWidget);
+      expect(shown('0'), findsOneWidget);
+      final before = places(tester, ['System voice', 'Download voices']);
+
+      page.region(RegionState.downloading, bytesDone: 12 * 1000 * 1000);
+      await tester.pump();
+      expect(enabled(tester), [false, false]);
+      expect(places(tester, ['System voice', 'Download voices']), before);
+
+      page.ready();
+      await tester.pumpAndSettle();
+      expect(_tickedOf(_all), ['Alba']);
+      expect(enabled(tester), [true, true]);
+      expect(places(tester, ['System voice']), before.sublist(0, 5));
+      final ready = places(tester, [
         'System voice',
         'Alba',
         'Bill Boerst',
         'Peter Yearsley',
-      ])
-        tester.getRect(_row(label)),
-    ];
+      ]);
 
-    testWidgets('not offered while the system voice speaks: without the '
-        'data, or chosen', (tester) async {
-      final page = _Page(entitlements: await activeEntitlements());
-      await page.pump(tester);
-      expect(_tickedOf(_all), ['System voice']);
-      expect(find.text('Speed'), findsNothing);
-      expect(find.text('Pitch'), findsNothing);
-      expect(find.byType(Slider), findsNothing);
-
-      page.ready();
-      await page.settings.set(navigationVoice, systemVoice);
+      await tester.tap(find.text('System voice'));
+      await tester.pump();
+      expect(enabled(tester), [false, false]);
+      expect(
+        places(tester, [
+          'System voice',
+          'Alba',
+          'Bill Boerst',
+          'Peter Yearsley',
+        ]),
+        ready,
+      );
       await tester.pumpAndSettle();
-      expect(find.text('Alba'), findsOneWidget);
-      expect(_tickedOf(_all), ['System voice']);
-      expect(find.byType(Slider), findsNothing);
+      expect(await page.choice, systemVoice);
+      expect(enabled(tester), [false, false]);
     });
 
-    testWidgets('not offered for a language the app has no model for', (
+    testWidgets('there and disabled for a language the app has no model for', (
       tester,
     ) async {
       tester.platformDispatcher.localeTestValue = const Locale('de');
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
       final page = _Page(entitlements: await activeEntitlements());
       await page.pump(tester);
-      expect(find.byType(Slider), findsNothing);
+      expect(find.text('Built-in voices'), findsNothing);
+      expect(find.byType(Slider), findsNWidgets(2));
+      expect(enabled(tester), [false, false]);
+      expect(
+        tester.getBottomLeft(pitch).dy,
+        lessThan(tester.getTopLeft(_row('System voice')).dy),
+      );
     });
 
-    testWidgets('with a built-in voice speaking, Speed then Pitch at the end, '
-        'at 1.2× and 0 unset', (tester) async {
+    testWidgets('with a built-in voice speaking, enabled at the default speed '
+        'and pitch unset, with a stop for each tenth and semitone', (
+      tester,
+    ) async {
       final page = _Page(entitlements: await activeEntitlements())..ready();
       await page.pump(tester);
       expect(_tickedOf(_all), ['Alba']);
-      final speedTop = tester.getTopLeft(find.text('Speed')).dy;
-      expect(
-        tester.getBottomLeft(_row('Peter Yearsley')).dy,
-        lessThan(speedTop),
-      );
-      expect(speedTop, lessThan(tester.getTopLeft(find.text('Pitch')).dy));
-      expect(shown('1.2×'), findsOneWidget);
+      expect(enabled(tester), [true, true]);
+      expect(shown(x(defaultVoiceSpeed)), findsOneWidget);
       expect(shown('0'), findsOneWidget);
-      // 0.8 to 2 in tenths, -6 to 6 in semitones: 1.2 and 0 are stops 4 and 6.
-      expect(tester.widget<Slider>(speed).divisions, 12);
-      expect(tester.widget<Slider>(speed).value, 4);
-      expect(tester.widget<Slider>(pitch).divisions, 12);
-      expect(tester.widget<Slider>(pitch).value, 6);
+      expect(tester.widget<Slider>(speed).divisions, speedStop(maxVoiceSpeed));
+      expect(tester.widget<Slider>(speed).value, speedStop(defaultVoiceSpeed));
+      expect(tester.widget<Slider>(pitch).divisions, pitchStop(maxVoicePitch));
+      expect(tester.widget<Slider>(pitch).value, pitchStop(defaultVoicePitch));
     });
 
     testWidgets('with a voice of mine speaking, at the speed and pitch '
@@ -1123,8 +1399,25 @@ void main() {
       expect(_tickedOf(_all), ['Mum']);
       expect(shown('1.5×'), findsOneWidget);
       expect(shown('−3'), findsOneWidget);
-      expect(tester.widget<Slider>(speed).value, 7);
-      expect(tester.widget<Slider>(pitch).value, 3);
+      expect(tester.widget<Slider>(speed).value, speedStop(1.5));
+      expect(tester.widget<Slider>(pitch).value, pitchStop(-3));
+    });
+
+    testWidgets('a speed of 2.0, stored by an earlier build whose top it '
+        'was, reads as the top', (tester) async {
+      expect(maxVoiceSpeed, lessThan(2.0));
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.settings.set(navigationVoiceSpeed, 2.0);
+      expect(await stored(page, navigationVoiceSpeed), maxVoiceSpeed);
+      await page.pump(tester);
+      expect(shown(x(maxVoiceSpeed)), findsOneWidget);
+      expect(tester.widget<Slider>(speed).value, speedStop(maxVoiceSpeed));
+      await tester.tap(find.text('Bill Boerst'));
+      await tester.pumpAndSettle();
+      expect(page.said, [
+        'pocket bill_boerst: $navigationVoiceSample '
+            '(speed $maxVoiceSpeed, pitch 0.0)',
+      ]);
     });
 
     testWidgets('dragged, the value shows as it moves and nothing is stored '
@@ -1135,32 +1428,33 @@ void main() {
       final gesture = await tester.startGesture(tester.getCenter(speed));
       await gesture.moveBy(const Offset(-1000, 0));
       await tester.pump();
-      expect(shown('0.8×'), findsOneWidget);
+      expect(shown(x(minVoiceSpeed)), findsOneWidget);
       await gesture.moveBy(const Offset(2000, 0));
       await tester.pump();
-      expect(shown('2.0×'), findsOneWidget);
-      expect(shown('1.2×'), findsNothing);
+      expect(shown(x(maxVoiceSpeed)), findsOneWidget);
+      expect(shown(x(defaultVoiceSpeed)), findsNothing);
       await tester.pump(const Duration(seconds: 1));
       expect(await stored(page, navigationVoiceSpeed), defaultVoiceSpeed);
       expect(page.said, isEmpty);
 
       await gesture.up();
       await tester.pumpAndSettle();
-      expect(await stored(page, navigationVoiceSpeed), 2.0);
-      expect(shown('2.0×'), findsOneWidget);
+      expect(await stored(page, navigationVoiceSpeed), maxVoiceSpeed);
+      expect(shown(x(maxVoiceSpeed)), findsOneWidget);
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed 2.0, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed $maxVoiceSpeed, pitch 0.0)',
       ]);
       // The choice of voice is left as it was.
       expect(await page.choice, isNull);
 
       await tester.drag(pitch, const Offset(-1000, 0));
       await tester.pumpAndSettle();
-      expect(await stored(page, navigationVoicePitch), -6.0);
+      expect(await stored(page, navigationVoicePitch), minVoicePitch);
       expect(shown('−6'), findsOneWidget);
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed 2.0, pitch 0.0)',
-        'pocket alba: $navigationVoiceSample (speed 2.0, pitch -6.0)',
+        'pocket alba: $navigationVoiceSample (speed $maxVoiceSpeed, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample '
+            '(speed $maxVoiceSpeed, pitch $minVoicePitch)',
       ]);
     });
 
@@ -1181,7 +1475,8 @@ void main() {
       expect(shown('+6'), findsOneWidget);
       expect(page.said, [
         'pocket bill_boerst: $navigationVoiceSample',
-        'pocket bill_boerst: $navigationVoiceSample (speed 1.2, pitch 6.0)',
+        'pocket bill_boerst: $navigationVoiceSample '
+            '(speed $defaultVoiceSpeed, pitch 6.0)',
       ]);
     });
 
@@ -1202,8 +1497,8 @@ void main() {
       expect(first.cancelled, isTrue);
       expect(page.player.log, contains('stop'));
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed 2.0, pitch 0.0)',
-        'pocket alba: $navigationVoiceSample (speed 0.8, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed $maxVoiceSpeed, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed $minVoiceSpeed, pitch 0.0)',
       ]);
     });
 
@@ -1222,36 +1517,102 @@ void main() {
       await page.pump(tester, navigation: trip);
       await tester.drag(speed, const Offset(1000, 0));
       await tester.pumpAndSettle();
-      expect(await stored(page, navigationVoiceSpeed), 2.0);
+      expect(await stored(page, navigationVoiceSpeed), maxVoiceSpeed);
       expect(page.said, isEmpty);
       expect(page.player.log, isEmpty);
       unawaited(trip.end());
       await tester.pumpAndSettle();
     });
 
-    testWidgets('coming and going as voices are tapped, they move nothing '
-        'above them', (tester) async {
+    testWidgets('enabled and disabled in place as voices are tapped: nothing '
+        'on the page moves', (tester) async {
       final page = _Page(
         entitlements: await activeEntitlements(),
         voices: {'me': 'Mum'},
       )..ready();
       await page.pump(tester);
-      expect(find.byType(Slider), findsNWidgets(2));
-      final rows = rowsAbove(tester);
+      const rows = [
+        'Mum',
+        'Add a voice',
+        'System voice',
+        'Alba',
+        'Bill Boerst',
+        'Peter Yearsley',
+      ];
+      expect(enabled(tester), [true, true]);
+      final before = places(tester, rows);
 
-      await tester.tap(find.text('System voice'));
-      await tester.pump();
-      expect(find.byType(Slider), findsNothing);
-      expect(rowsAbove(tester), rows);
-      await tester.pumpAndSettle();
-      expect(rowsAbove(tester), rows);
+      for (final (voice, on) in [
+        ('System voice', false),
+        ('Mum', true),
+        ('System voice', false),
+        ('Bill Boerst', true),
+      ]) {
+        await tester.tap(find.text(voice));
+        await tester.pump();
+        expect(enabled(tester), [on, on], reason: voice);
+        expect(places(tester, rows), before, reason: voice);
+        await tester.pumpAndSettle();
+        expect(places(tester, rows), before, reason: voice);
+      }
+    });
 
-      await tester.tap(find.text('Mum'));
-      await tester.pump();
-      expect(find.byType(Slider), findsNWidgets(2));
-      expect(rowsAbove(tester), rows);
-      await tester.pumpAndSettle();
-      expect(rowsAbove(tester), rows);
+    testWidgets('disabled, they ignore drags, taps and a screen reader\'s '
+        'steps: nothing is stored or said', (tester) async {
+      final handle = tester.ensureSemantics();
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.settings.set(navigationVoice, systemVoice);
+      await page.pump(tester);
+      expect(enabled(tester), [false, false]);
+      final before = places(tester, ['System voice', 'Alba']);
+
+      for (final slider in [speed, pitch]) {
+        await tester.drag(slider, const Offset(1000, 0));
+        await tester.pumpAndSettle();
+        await tester.drag(slider, const Offset(-1000, 0));
+        await tester.pumpAndSettle();
+        final track = tester.getRect(slider);
+        await tester.tapAt(track.centerRight - const Offset(1, 0));
+        await tester.pumpAndSettle();
+        await tester.tapAt(track.centerLeft + const Offset(1, 0));
+        await tester.pumpAndSettle();
+      }
+      for (final (label, value) in [
+        ('Speed', x(defaultVoiceSpeed)),
+        ('Pitch', '0'),
+      ]) {
+        final finder = find.bySemanticsLabel(label);
+        expect(
+          tester.getSemantics(finder),
+          isSemantics(
+            label: label,
+            isSlider: true,
+            hasEnabledState: true,
+            isEnabled: false,
+            value: value,
+            hasIncreaseAction: false,
+            hasDecreaseAction: false,
+          ),
+        );
+        // Asked to step anyway, they don't.
+        for (final action in [
+          SemanticsAction.increase,
+          SemanticsAction.decrease,
+        ]) {
+          final node = tester.getSemantics(finder);
+          node.owner!.performAction(node.id, action);
+          await tester.pumpAndSettle();
+        }
+      }
+
+      expect(shown(x(defaultVoiceSpeed)), findsOneWidget);
+      expect(shown('0'), findsOneWidget);
+      expect(await stored(page, navigationVoiceSpeed), defaultVoiceSpeed);
+      expect(await stored(page, navigationVoicePitch), defaultVoicePitch);
+      expect(page.said, isEmpty);
+      expect(page.player.log, isEmpty);
+      expect(places(tester, ['System voice', 'Alba']), before);
+      handle.dispose();
     });
 
     testWidgets('dragging moves nothing but the thumb and the value', (
@@ -1287,13 +1648,16 @@ void main() {
       await page.pump(tester);
       final speedNode = find.bySemanticsLabel('Speed');
       final pitchNode = find.bySemanticsLabel('Pitch');
+      final belowTop = tenthsFrom(maxVoiceSpeed, -1);
       expect(
         tester.getSemantics(speedNode),
         isSemantics(
           label: 'Speed',
           isSlider: true,
-          value: '2.0×',
-          decreasedValue: '1.9×',
+          hasEnabledState: true,
+          isEnabled: true,
+          value: x(maxVoiceSpeed),
+          decreasedValue: x(belowTop),
           hasIncreaseAction: false,
           hasDecreaseAction: true,
         ),
@@ -1303,6 +1667,8 @@ void main() {
         isSemantics(
           label: 'Pitch',
           isSlider: true,
+          hasEnabledState: true,
+          isEnabled: true,
           value: '0',
           increasedValue: '+1',
           decreasedValue: '−1',
@@ -1318,8 +1684,8 @@ void main() {
 
       act(speedNode, SemanticsAction.decrease);
       await tester.pumpAndSettle();
-      expect(await stored(page, navigationVoiceSpeed), 1.9);
-      expect(tester.getSemantics(speedNode).value, '1.9×');
+      expect(await stored(page, navigationVoiceSpeed), belowTop);
+      expect(tester.getSemantics(speedNode).value, x(belowTop));
       act(pitchNode, SemanticsAction.decrease);
       await tester.pumpAndSettle();
       expect(await stored(page, navigationVoicePitch), -1.0);
@@ -1330,10 +1696,10 @@ void main() {
       expect(await stored(page, navigationVoicePitch), 1.0);
       expect(tester.getSemantics(pitchNode).value, '+1');
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed 1.9, pitch 0.0)',
-        'pocket alba: $navigationVoiceSample (speed 1.9, pitch -1.0)',
-        'pocket alba: $navigationVoiceSample (speed 1.9, pitch 0.0)',
-        'pocket alba: $navigationVoiceSample (speed 1.9, pitch 1.0)',
+        'pocket alba: $navigationVoiceSample (speed $belowTop, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed $belowTop, pitch -1.0)',
+        'pocket alba: $navigationVoiceSample (speed $belowTop, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed $belowTop, pitch 1.0)',
       ]);
       handle.dispose();
     });
@@ -1355,17 +1721,42 @@ void main() {
           .focusNode!
           .requestFocus();
       await tester.pump();
+      final faster = tenthsFrom(defaultVoiceSpeed, 1);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
-      expect(await stored(page, navigationVoiceSpeed), 1.3);
-      expect(shown('1.3×'), findsOneWidget);
+      expect(await stored(page, navigationVoiceSpeed), faster);
+      expect(shown(x(faster)), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pumpAndSettle();
-      expect(await stored(page, navigationVoiceSpeed), 1.2);
+      expect(await stored(page, navigationVoiceSpeed), defaultVoiceSpeed);
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed 1.3, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed $faster, pitch 0.0)',
         'pocket alba: $navigationVoiceSample',
       ]);
+    });
+
+    testWidgets('on iOS, Cupertino sliders, disabled without the data and '
+        'enabled in place once it is there', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements());
+      await page.pump(tester, platform: TargetPlatform.iOS);
+      final sliders = find.byType(CupertinoSlider);
+      expect(sliders, findsNWidgets(2));
+      List<bool> on() => [
+        for (final slider in tester.widgetList<CupertinoSlider>(sliders))
+          slider.onChanged != null,
+      ];
+      expect(on(), [false, false]);
+      List<Rect> rects() => [
+        tester.getRect(sliders.first),
+        tester.getRect(sliders.last),
+        tester.getRect(_row('System voice')),
+      ];
+      final before = rects();
+
+      page.ready();
+      await tester.pumpAndSettle();
+      expect(on(), [true, true]);
+      expect(rects(), before);
     });
 
     testWidgets('on iOS, Cupertino sliders: the thumb dragged is stored as '
@@ -1375,12 +1766,13 @@ void main() {
       expect(find.byType(Slider), findsNothing);
       final sliders = find.byType(CupertinoSlider);
       expect(sliders, findsNWidgets(2));
-      expect(tester.widget<CupertinoSlider>(sliders.first).value, 4);
-      // The thumb is 14 in radius, 8 in from each end of the slider: at 1.2×, a
-      // third of the way.
+      final at = speedStop(defaultVoiceSpeed);
+      expect(tester.widget<CupertinoSlider>(sliders.first).value, at);
+      // The thumb is 14 in radius, 8 in from each end of the slider, and at the
+      // default speed's stop of them.
       final rect = tester.getRect(sliders.first);
       final thumb = Offset(
-        rect.left + 22 + (rect.width - 44) / 3,
+        rect.left + 22 + (rect.width - 44) * at / speedStop(maxVoiceSpeed),
         rect.center.dy,
       );
       final gesture = await tester.startGesture(thumb);
@@ -1389,13 +1781,13 @@ void main() {
       await tester.pump();
       await gesture.moveBy(const Offset(1000, 0));
       await tester.pump();
-      expect(shown('2.0×'), findsOneWidget);
+      expect(shown(x(maxVoiceSpeed)), findsOneWidget);
       expect(await stored(page, navigationVoiceSpeed), defaultVoiceSpeed);
       await gesture.up();
       await tester.pumpAndSettle();
-      expect(await stored(page, navigationVoiceSpeed), 2.0);
+      expect(await stored(page, navigationVoiceSpeed), maxVoiceSpeed);
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed 2.0, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed $maxVoiceSpeed, pitch 0.0)',
       ]);
     });
   });

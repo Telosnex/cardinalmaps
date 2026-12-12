@@ -210,6 +210,28 @@ void main() {
       expect(subtitle(tester), 'Mum');
     });
 
+    testWidgets('a voice of mine renamed: the row says its new name, nothing '
+        'moving', (tester) async {
+      final settings = SettingsStore.inMemory();
+      await settings.set(navigationVoice, userVoice('me'));
+      final voices = FakeUserVoices({'me': 'Mum'});
+      await pumpSettings(
+        tester,
+        await activeEntitlements(),
+        settings: settings,
+        downloads: Future.value(ready()),
+        voices: voices,
+      );
+      expect(subtitle(tester), 'Mum');
+      Rect at(String label) => tester.getRect(row(label));
+      final watched = ['Navigation voice', 'Cardinal Premium', 'Version'];
+      final before = [for (final label in watched) at(label)];
+      await voices.rename('me', 'Aunt');
+      await tester.pumpAndSettle();
+      expect(subtitle(tester), 'Aunt');
+      expect([for (final label in watched) at(label)], before);
+    });
+
     testWidgets('follows the setting', (tester) async {
       final settings = SettingsStore.inMemory();
       await pumpSettings(

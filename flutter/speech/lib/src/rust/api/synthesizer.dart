@@ -14,10 +14,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// The slowest speed [`Synthesizer::speak`] speaks at, as a factor of the model's: 0.8.
 double minSpeed() => RustLib.instance.api.crateApiSynthesizerMinSpeed();
 
-/// The fastest speed [`Synthesizer::speak`] speaks at: 2.
+/// The fastest speed [`Synthesizer::speak`] speaks at: 1.6.
 double maxSpeed() => RustLib.instance.api.crateApiSynthesizerMaxSpeed();
 
-/// The speed to speak at unless the user picks another: 1.2.
+/// The speed to speak at unless the user picks another: 1.1.
 double defaultSpeed() => RustLib.instance.api.crateApiSynthesizerDefaultSpeed();
 
 /// The lowest pitch [`Synthesizer::speak`] speaks at, in semitones from the voice's own: -6.

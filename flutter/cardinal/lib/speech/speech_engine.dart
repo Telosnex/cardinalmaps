@@ -50,12 +50,12 @@ abstract interface class SpeechEngine {
 
   /// Speaks [text] in [voice], one of this engine's: mono samples at [sampleRate], in chunks
   /// of one or a few 80 ms frames, made two or three times faster than they play on a phone
-  /// at speed 1 (at speed 2, only one to one and a half times: each frame plays half as
-  /// long).
+  /// at speed 1 (at speed 1.6, the fastest, only 1.25 to 1.9 times: each frame plays for
+  /// 1/1.6 as long).
   ///
   /// [speed] is how many times faster than the model to speak, and [pitch] how many
   /// semitones higher (lower if negative): the native library's `minSpeed` to `maxSpeed`
-  /// (0.8 to 2) and `minPitch` to `maxPitch` (-6 to 6), to which others are clamped. At
+  /// (0.8 to 1.6) and `minPitch` to `maxPitch` (-6 to 6), to which others are clamped. At
   /// speed 1 and pitch 0 the chunks are the model's frames as decoded; otherwise they're
   /// stretched and resampled as they come, with the last of the audio in one more chunk at
   /// the end.

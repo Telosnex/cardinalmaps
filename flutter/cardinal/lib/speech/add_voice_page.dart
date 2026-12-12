@@ -57,8 +57,9 @@ const minimumVoiceRecording = Duration(seconds: 3);
 /// the navigation voice page shows before it cuts the rest off.
 const maxVoiceNameLength = 40;
 
-/// The name a new voice is offered: "My voice", or "My voice 2", 3 and so on if the
-/// user has voices by those names already ([taken], case ignored).
+/// The name a new voice is saved under unless the user types one: "My voice", or
+/// "My voice 2", 3 and so on if the user has voices by those names already ([taken],
+/// case ignored).
 String defaultVoiceName(Iterable<String> taken) {
   final names = {for (final name in taken) name.trim().toLowerCase()};
   const base = 'My voice';
@@ -148,9 +149,8 @@ enum _Problem {
 /// | record | why | shorter than [minimumVoiceRecording], or interrupted (a call) | Record again |
 /// | processing | a spinner and one line | a recording long enough | the voice is cloned ([VoiceCloning.cloneVoice]); back discards it when it comes |
 /// | record | why | cloning failed (no voice in it, or an error) | Record again |
-/// | preview | Play again, the name ("My voice", numbered if taken), Save, Record again | cloned | the preview plays once ([navigationVoiceSample]), at the speed and pitch navigation speaks at ([navigationVoiceSpeed], [navigationVoicePitch]), unless a trip has started |
-/// | preview | Save disabled | the name is blank | — |
-/// | preview | Save busy | Save | the voice is added and chosen ([navigationVoice]); back to the navigation voice page |
+/// | preview | Play again, the name's field empty with the default name as its hint ("My voice", numbered if taken: [defaultVoiceName]), Save, Record again | cloned | the preview plays once ([navigationVoiceSample]), at the speed and pitch navigation speaks at ([navigationVoiceSpeed], [navigationVoicePitch]), unless a trip has started |
+/// | preview | Save busy | Save | the voice is added under the name typed, trimmed, or the default if that's blank (nothing, or spaces), and chosen ([navigationVoice]); back to the navigation voice page |
 /// | preview | why, under Save | saving failed | — |
 /// | record | the passage | Record again | the voice is discarded |
 /// | any | — | back | the recording, or the voice, is discarded |
@@ -217,6 +217,9 @@ class _AddVoicePageState extends State<AddVoicePage> {
   // The preview step.
   SpeechVoice? _voice;
   final _name = TextEditingController();
+
+  /// What the voice is saved as if no name is typed: its field's hint.
+  String _defaultName = defaultVoiceName(const []);
 
   /// While Save is under way: what completes once it's done.
   Future<void>? _saving;
@@ -589,13 +592,14 @@ class _AddVoicePageState extends State<AddVoicePage> {
       });
       return;
     }
-    // Read before the step shows, so the name doesn't change under the user.
+    // Read before the step shows, so the hint doesn't change under the user.
     final name = defaultVoiceName(await _takenNames());
     if (!mounted || _expired) {
       cloning!.discard(voice);
       return;
     }
-    _name.text = name;
+    _defaultName = name;
+    _name.clear();
     setState(() {
       _voice = voice;
       _saveFailed = false;
@@ -640,16 +644,16 @@ class _AddVoicePageState extends State<AddVoicePage> {
     });
   }
 
-  /// Adds the voice by its name, chooses it for navigation, and goes back to the
-  /// navigation voice page, where it's ticked under My voices.
+  /// Adds the voice by the name typed, or the default if none is, chooses it for
+  /// navigation, and goes back to the navigation voice page, where it's ticked under My
+  /// voices.
   Future<void> _save() async {
     if (_expired || !_allowed) return;
-    final name = _name.text.trim();
+    final typed = _name.text.trim();
+    final name = typed.isEmpty ? _defaultName : typed;
     final voice = _voice;
     final voices = _voices;
-    if (name.isEmpty || voice == null || voices == null || _saving != null) {
-      return;
-    }
+    if (voice == null || voices == null || _saving != null) return;
     final saving = Completer<void>();
     setState(() {
       _saving = saving.future;
@@ -899,10 +903,12 @@ class _AddVoicePageState extends State<AddVoicePage> {
     final theme = Theme.of(context);
     final saving = _saving != null;
     final formatters = [LengthLimitingTextInputFormatter(maxVoiceNameLength)];
+    // Empty, with the name it's saved as otherwise for its hint. Material's field keeps
+    // its label above, as Material fields have one; iOS's has the placeholder alone.
     final field = isCupertinoOf(context)
         ? CupertinoTextField(
             controller: _name,
-            placeholder: 'Name',
+            placeholder: _defaultName,
             enabled: !saving,
             textCapitalization: TextCapitalization.sentences,
             textInputAction: TextInputAction.done,
@@ -915,7 +921,11 @@ class _AddVoicePageState extends State<AddVoicePage> {
             textCapitalization: TextCapitalization.sentences,
             textInputAction: TextInputAction.done,
             inputFormatters: formatters,
-            decoration: const InputDecoration(labelText: 'Name'),
+            decoration: InputDecoration(
+              labelText: 'Name',
+              hintText: _defaultName,
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+            ),
             onSubmitted: (_) => unawaited(_save()),
           );
     return [
@@ -927,15 +937,10 @@ class _AddVoicePageState extends State<AddVoicePage> {
       const SizedBox(height: 16),
       field,
       const SizedBox(height: 16),
-      ListenableBuilder(
-        listenable: _name,
-        builder: (context, _) => AppButton(
-          label: 'Save',
-          busy: saving,
-          onPressed: saving || _name.text.trim().isEmpty
-              ? null
-              : () => unawaited(_save()),
-        ),
+      AppButton(
+        label: 'Save',
+        busy: saving,
+        onPressed: saving ? null : () => unawaited(_save()),
       ),
       const SizedBox(height: 4),
       AppButton(

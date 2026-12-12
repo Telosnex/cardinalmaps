@@ -122,7 +122,7 @@ void main() {
   });
 
   test('the speeds and pitches are the native library\'s, as written', () {
-    expect([minSpeed(), defaultSpeed(), maxSpeed()], [0.8, 1.2, 2.0]);
+    expect([minSpeed(), defaultSpeed(), maxSpeed()], [0.8, 1.1, 1.6]);
     expect([minPitch(), defaultPitch(), maxPitch()], [-6.0, 0.0, 6.0]);
   });
 

@@ -1268,7 +1268,9 @@ void main() {
         async.flushMicrotasks();
         expect(
           h.log,
-          contains('speak cloned 1 Preview (speed 1.2, pitch 0.0)'),
+          contains(
+            'speak cloned 1 Preview (speed $defaultVoiceSpeed, pitch 0.0)',
+          ),
         );
         expect(h.said.where((e) => e.startsWith('platform:')), isEmpty);
         expect(h.player.log, [
@@ -1294,7 +1296,9 @@ void main() {
         async.flushMicrotasks();
         expect(
           h.log,
-          contains('speak cloned 1 Preview (speed 1.2, pitch 0.0)'),
+          contains(
+            'speak cloned 1 Preview (speed $defaultVoiceSpeed, pitch 0.0)',
+          ),
         );
         expect(h.said.where((e) => e.startsWith('platform:')), isEmpty);
       });
@@ -1409,15 +1413,17 @@ void main() {
       async.flushMicrotasks();
     }
 
-    test('unset, announcements, samples and previews are spoken at 1.2 '
-        "times and the voice's own pitch", () {
+    test('unset, announcements, samples and previews are spoken at the '
+        "default speed and the voice's own pitch", () {
       fakeAsync((async) {
         final h = withEncoder();
         sayEachKind(async, h);
         expect(h.log.where((e) => e.startsWith('speak ')), [
-          'speak $_dir/voices/alba.safetensors Turn left (speed 1.2, pitch 0.0)',
-          'speak $_dir/voices/alba.safetensors Sample (speed 1.2, pitch 0.0)',
-          'speak cloned 1 Preview (speed 1.2, pitch 0.0)',
+          'speak $_dir/voices/alba.safetensors Turn left '
+              '(speed $defaultVoiceSpeed, pitch 0.0)',
+          'speak $_dir/voices/alba.safetensors Sample '
+              '(speed $defaultVoiceSpeed, pitch 0.0)',
+          'speak cloned 1 Preview (speed $defaultVoiceSpeed, pitch 0.0)',
         ]);
       });
     });
@@ -1446,7 +1452,7 @@ void main() {
         h.say(async, 'Turn left');
         h.say(async, 'Then turn right');
         // Stored while the first is said: the second, not yet started, is at it.
-        unawaited(h.settings.set(navigationVoiceSpeed, 2.0));
+        unawaited(h.settings.set(navigationVoiceSpeed, maxVoiceSpeed));
         unawaited(h.settings.set(navigationVoicePitch, 6.0));
         async.flushMicrotasks();
         h.player.played();
@@ -1455,7 +1461,7 @@ void main() {
         async.flushMicrotasks();
         expect(h.said, [
           'pocket alba: Turn left',
-          'pocket alba: Then turn right (speed 2.0, pitch 6.0)',
+          'pocket alba: Then turn right (speed $maxVoiceSpeed, pitch 6.0)',
         ]);
         expect(h.count('open '), 1);
         expect(h.count('loadVoice'), 1);
@@ -1473,8 +1479,8 @@ void main() {
         unawaited(h.settings.set(navigationVoicePitch, 99.0));
         h.say(async, 'Turn right');
         expect(h.said, [
-          'pocket alba: Turn left (speed 2.0, pitch -6.0)',
-          'pocket alba: Turn right (speed 0.8, pitch 6.0)',
+          'pocket alba: Turn left (speed $maxVoiceSpeed, pitch -6.0)',
+          'pocket alba: Turn right (speed $minVoiceSpeed, pitch 6.0)',
         ]);
       });
     });
@@ -1491,7 +1497,7 @@ void main() {
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         final settings = SettingsStore.inMemory();
-        unawaited(settings.set(navigationVoiceSpeed, 2.0));
+        unawaited(settings.set(navigationVoiceSpeed, maxVoiceSpeed));
         unawaited(settings.set(navigationVoicePitch, 6.0));
         unawaited(settings.set(navigationVoice, systemVoice));
         final downloads = FakeOfflineDownloads()
@@ -1539,7 +1545,7 @@ void main() {
       });
     });
 
-    test('at twice the speed, audio made no faster than it plays is played '
+    test('at the fastest speed, audio made no faster than it plays is played '
         'out, however long the player waits for the next of it', () {
       fakeAsync((async) {
         final h = Harness()..ready();
@@ -1565,7 +1571,9 @@ void main() {
         expect(h.player.log.last, 'finish');
         h.player.played();
         async.flushMicrotasks();
-        expect(h.said, ['pocket alba: Turn left (speed 2.0, pitch 0.0)']);
+        expect(h.said, [
+          'pocket alba: Turn left (speed $maxVoiceSpeed, pitch 0.0)',
+        ]);
         expect(h.player.utterances.single, hasLength(5 * 960));
       });
     });
