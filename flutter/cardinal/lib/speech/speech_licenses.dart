@@ -34,8 +34,8 @@ void registerSpeechLicenses() {
   });
 }
 
-/// Kyutai's model and the code adapted from Kyutai's pocket-tts (`crates/speech`, see
-/// its `NOTICE.md`).
+/// Kyutai's model and the code from pocket-tts and xn-ptts credited in
+/// `crates/speech/NOTICE.md`.
 const pocketTtsLicense = SpeechLicense(
   ['Pocket TTS'],
   [
@@ -57,7 +57,17 @@ const pocketTtsLicense = SpeechLicense(
     ),
     LicenseParagraph(
       'Parts of the app\'s speech code are adapted from Kyutai\'s pocket-tts, '
-      'https://github.com/kyutai-labs/pocket-tts, under the MIT License:',
+      'https://github.com/kyutai-labs/pocket-tts.',
+      0,
+    ),
+    LicenseParagraph(
+      'The audio resampling code comes from xn-ptts '
+      '(https://github.com/gabrieldemarmiesse/xn-ptts), a fork of '
+      'https://github.com/gradium-ai/xn-ptts.',
+      0,
+    ),
+    LicenseParagraph(
+      'The app uses code from both projects under the MIT License.',
       0,
     ),
     LicenseParagraph(

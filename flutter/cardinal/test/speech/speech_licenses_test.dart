@@ -47,9 +47,14 @@ void main() {
         contains('Model weights © Kyutai'),
         contains('CC BY 4.0: https://creativecommons.org/licenses/by/4.0/'),
         contains('quantized to int8'),
-        contains('https://github.com/kyutai-labs/pocket-tts'),
-        contains('MIT License'),
-        contains('The above copyright notice and this permission notice'),
+        stringContainsInOrder([
+          'https://github.com/kyutai-labs/pocket-tts',
+          'audio resampling code comes from xn-ptts',
+          'https://github.com/gabrieldemarmiesse/xn-ptts',
+          'https://github.com/gradium-ai/xn-ptts',
+          'MIT License',
+          'The above copyright notice and this permission notice',
+        ]),
       ),
     );
 
