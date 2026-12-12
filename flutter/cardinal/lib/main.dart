@@ -57,11 +57,14 @@ import 'offline/offline_scope.dart';
 import 'offline/realtime.dart';
 import 'place/wikimedia.dart';
 import 'premium/entitlements.dart';
+import 'premium/purchases.dart';
 import 'premium/redemption.dart';
 import 'premium/revenuecat.dart';
 import 'premium/sideload.dart';
 import 'routes.dart';
+import 'speech/navigation_voice_page.dart';
 import 'speech/pocket_speaker.dart';
+import 'speech/user_voices.dart';
 import 'store/store.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_source.dart';
@@ -183,22 +186,32 @@ void main() {
     onStateChange: (state) =>
         recorder.command(SessionCommand.lifecycle, detail: state.name),
   );
+  // Voices the user made, in the support folder's `voices`.
+  final userVoices = FileUserVoices(() => supportFolder('voices'));
+  // On a phone, speech synthesis speaks once its data is downloaded, and the platform's
+  // voice until then; the user's voices only while premium allows them. It says
+  // Settings' samples of voices too, with the same engine.
+  final pocketSpeaker = switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS => PocketSpeaker(
+      platform: PlatformSpeaker(),
+      downloads: offline.downloads,
+      settings: store.settings,
+      userVoicePath: userVoices.path,
+      canUseUserVoices: () => entitlements.allows(PremiumFeature.userVoices),
+      userVoicesAllowance: entitlements,
+    ),
+    _ => null,
+  };
   final navigation = NavigationController(
     routes: routes,
     location: fixes,
-    // flutter_tts has no Linux engine. On a phone, speech synthesis speaks once its data
-    // is downloaded, and the platform's voice until then.
-    speaker: switch (defaultTargetPlatform) {
-      TargetPlatform.linux => const LogSpeaker(),
-      TargetPlatform.android || TargetPlatform.iOS => PocketSpeaker(
-        platform: PlatformSpeaker(),
-        downloads: offline.downloads,
-        settings: store.settings,
-        userVoicePath: (id) async =>
-            userVoiceFile(await supportFolder('voices'), id),
-      ),
-      _ => PlatformSpeaker(),
-    },
+    // flutter_tts has no Linux engine.
+    speaker:
+        pocketSpeaker ??
+        switch (defaultTargetPlatform) {
+          TargetPlatform.linux => const LogSpeaker(),
+          _ => PlatformSpeaker(),
+        },
     screen: const PlatformScreenWake(),
     matcher: matcher,
     settings: store.settings,
@@ -372,12 +385,18 @@ void main() {
                       directions: goDirections,
                       child: NearbyTransitScope(
                         source: nearby,
-                        // Wikipedia and Wikidata for the place card, never offline.
-                        child: WikimediaScope(
-                          wikimedia: wikimedia,
-                          child: SessionLogsScope(
-                            logs: sessionLogs,
-                            child: MainApp(router: router),
+                        // The user's voices, and samples of voices for Settings.
+                        child: SpeechScope(
+                          voices: userVoices,
+                          samples: pocketSpeaker,
+                          // Wikipedia and Wikidata for the place card, never
+                          // offline.
+                          child: WikimediaScope(
+                            wikimedia: wikimedia,
+                            child: SessionLogsScope(
+                              logs: sessionLogs,
+                              child: MainApp(router: router),
+                            ),
                           ),
                         ),
                       ),

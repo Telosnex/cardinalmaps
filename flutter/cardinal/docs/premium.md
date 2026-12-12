@@ -88,6 +88,9 @@ nothing in the sheet moves when the offer, an error or a spinner arrives.
 | Map style at launch, stored Satellite, build without it | Streets, stored, without waiting for the store | same | same | same |
 | Map style mid-session | never changed by entitlement changes | — | — | — |
 | Nearby Transit from elsewhere (stub; GPS stays free) | `unlockPremium` opens paywall | same | same | allowed |
+| Navigation voice page: a voice of mine, and Add a voice | badge; tap opens paywall (unavailable) | badge slot reserved, badge hidden; tap opens paywall, which closes itself if the answer is `active` | badge; tap opens paywall; buying chooses the voice (or opens Add a voice) | no badge (slot kept); tap chooses the voice (or opens Add a voice) |
+| Navigation voice page: deleting a voice of mine | allowed | allowed | allowed | allowed |
+| Navigation speaking with a voice of mine chosen (`PocketSpeaker`) | Alba, the default; the setting and the voice's files are kept | Alba until the answer, then as the answer says | Alba, as `unavailable` | the voice; a change mid-trip takes effect at once |
 | Settings: status line (subtitle of "Cardinal Premium", always one line) | "Not available in this build" | "Checking…" | "Not subscribed" | "Subscribed" |
 | Settings: second row | none | Subscribe, disabled | Subscribe: opens the paywall | Manage subscription: CustomerInfo's management URL, else the store's subscriptions page |
 | Settings: third row | none | Restore purchases, disabled | Restore purchases | Restore purchases |

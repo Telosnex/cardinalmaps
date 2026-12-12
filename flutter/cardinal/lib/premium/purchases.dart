@@ -21,7 +21,12 @@ enum PremiumFeature {
 
   /// Nearby Transit from somewhere other than where you are (a stub for now). Nearby
   /// Transit from your location is free.
-  nearbyElsewhere('Unlock Nearby Transit anywhere, not just where you are.');
+  nearbyElsewhere('Unlock Nearby Transit anywhere, not just where you are.'),
+
+  /// Voices of the user's own for navigation, made from recordings: adding one, and
+  /// navigation speaking in one already made. The built-in voices and the system voice
+  /// are free.
+  userVoices('Unlock voices of your own for navigation.');
 
   const PremiumFeature(this.pitch);
 

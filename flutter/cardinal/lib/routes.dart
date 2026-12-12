@@ -30,6 +30,7 @@ import 'search/search_sheet.dart';
 import 'settings/settings_button.dart';
 import 'settings/settings_page.dart';
 import 'sheet/sheet.dart';
+import 'speech/navigation_voice_page.dart';
 import 'speech/speech_download.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_transit.dart' show NearbyRoute;
@@ -198,8 +199,7 @@ GoRouter appRouter(SparkleMapController map) => GoRouter(
   ],
 );
 
-/// Settings, full screen over the map and its sheet, and developer mode's session logs
-/// over it ([sessionLogsLocation]): iOS's pages on iOS, Material's elsewhere.
+/// Settings over the map, with pages for session logs and the navigation voice.
 GoRoute settingsRoute() => GoRoute(
   path: settingsLocation,
   pageBuilder: (context, state) =>
@@ -209,6 +209,15 @@ GoRoute settingsRoute() => GoRoute(
       path: 'session-logs',
       pageBuilder: (context, state) =>
           _fullScreenPage(context, state, const SessionLogsPage()),
+    ),
+    GoRoute(
+      path: 'voice',
+      pageBuilder: (context, state) => _fullScreenPage(
+        context,
+        state,
+        // Add a voice's flow is a stub until the next layer gives its own here.
+        const NavigationVoicePage(addVoice: addVoiceStub),
+      ),
     ),
   ],
 );

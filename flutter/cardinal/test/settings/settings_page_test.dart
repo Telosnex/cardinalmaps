@@ -1,12 +1,18 @@
 import 'dart:async';
 
+import 'package:cardinal/offline/downloads/database.dart';
+import 'package:cardinal/offline/downloads/engine.dart';
 import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/offline/offline_scope.dart';
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/paywall.dart';
 import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/settings/settings_button.dart';
 import 'package:cardinal/settings/settings_page.dart';
 import 'package:cardinal/sheet/sheet.dart';
+import 'package:cardinal/speech/navigation_voice.dart';
+import 'package:cardinal/speech/navigation_voice_page.dart';
+import 'package:cardinal/speech/user_voices.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/ui/theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoNavigationBar;
@@ -15,7 +21,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../fakes/fake_app.dart';
+import '../fakes/fake_downloads.dart';
+import '../fakes/fake_place_store.dart';
 import '../fakes/fake_purchases.dart';
+import '../fakes/fake_saved_store.dart';
+import '../fakes/fake_user_voices.dart';
 
 void main() {
   setUp(
@@ -33,29 +43,47 @@ void main() {
     Entitlements entitlements, {
     TargetPlatform? platform,
     OfflineMode? offlineMode,
+    SettingsStore? settings,
+    Future<OfflineDownloads?>? downloads,
+    UserVoices? voices,
+    bool settle = true,
   }) async {
     tester.view
       ..physicalSize = appScreen * 2
       ..devicePixelRatio = 2;
     addTearDown(tester.view.reset);
+    final places = FakePlaceStore();
     await tester.pumpWidget(
       PremiumScope(
         entitlements: entitlements,
         child: OfflineModeScope(
           mode: offlineMode ?? OfflineMode.fixed(false),
           child: StoreScope(
-            store: fakeStore(),
-            child: MaterialApp(
-              theme: platform == null
-                  ? null
-                  : appTheme(Brightness.light, platform: platform),
-              home: const SettingsPage(),
+            store: Store.withoutDatabase(
+              places: places,
+              saved: FakeSavedStore(places),
+              settings: settings,
+            ),
+            // A build without downloads, unless the test gives some.
+            child: OfflineScope(
+              downloads: downloads ?? Future.value(),
+              freeBytes: () async => 64 * 1000 * 1000 * 1000,
+              child: SpeechScope(
+                voices: voices,
+                samples: null,
+                child: MaterialApp(
+                  theme: platform == null
+                      ? null
+                      : appTheme(Brightness.light, platform: platform),
+                  home: const SettingsPage(),
+                ),
+              ),
             ),
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
   }
 
   Finder row(String label) =>
@@ -95,6 +123,135 @@ void main() {
         greaterThan(tester.getTopLeft(find.text('Offline mode')).dy),
       );
       expect(find.byType(Switch), findsNWidgets(2));
+    });
+  });
+
+  group('navigation voice', () {
+    /// Speech's data, ready, with Kyutai's voices.
+    FakeOfflineDownloads ready() => FakeOfflineDownloads()
+      ..readySpeechFiles = fakeSpeechFiles(
+        voices: ['alba', 'bill_boerst', 'peter_yearsley'],
+      )
+      ..emit([
+        fakeRegion(200, kind: RegionKind.speech, state: RegionState.ready),
+      ]);
+
+    /// The line under the row's name.
+    String subtitle(WidgetTester tester) => tester
+        .widgetList<Text>(
+          find.descendant(
+            of: row('Navigation voice'),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((text) => text.data)
+        .whereType<String>()
+        .where((text) => text != 'Navigation voice')
+        .single;
+
+    testWidgets('is under live transit, with the voice navigation speaks in', (
+      tester,
+    ) async {
+      await pumpSettings(tester, Entitlements(const NoPurchases()));
+      expect(
+        tester.getTopLeft(find.text('Navigation voice')).dy,
+        greaterThan(
+          tester.getTopLeft(find.text('Live transit in offline mode')).dy,
+        ),
+      );
+      expect(
+        tester.getTopLeft(find.text('Navigation voice')).dy,
+        lessThan(tester.getTopLeft(find.text('Cardinal Premium')).dy),
+      );
+      // Without speech's data, the system's voice speaks.
+      expect(find.text('System voice'), findsOneWidget);
+    });
+
+    for (final (chosen, shown) in [
+      (null, 'Alba'),
+      (systemVoice, 'System voice'),
+      (builtinVoice('bill_boerst'), 'Bill Boerst'),
+      (userVoice('me'), 'Mum'),
+      // Gone from the device: the default speaks.
+      (userVoice('gone'), 'Alba'),
+      (builtinVoice('gone'), 'Alba'),
+    ]) {
+      testWidgets('with $chosen chosen, says $shown', (tester) async {
+        final settings = SettingsStore.inMemory();
+        await settings.set(navigationVoice, chosen);
+        await pumpSettings(
+          tester,
+          await activeEntitlements(),
+          settings: settings,
+          downloads: Future.value(ready()),
+          voices: FakeUserVoices({'me': 'Mum'}),
+        );
+        expect(subtitle(tester), shown);
+      });
+    }
+
+    testWidgets('a voice of mine without premium says the default, and the '
+        'voice once premium is back', (tester) async {
+      final service = FakePurchases();
+      final settings = SettingsStore.inMemory();
+      await settings.set(navigationVoice, userVoice('me'));
+      await pumpSettings(
+        tester,
+        await fakeEntitlements(service),
+        settings: settings,
+        downloads: Future.value(ready()),
+        voices: FakeUserVoices({'me': 'Mum'}),
+      );
+      expect(subtitle(tester), 'Alba');
+      service.update(const PremiumInfo(active: true));
+      await tester.pumpAndSettle();
+      expect(subtitle(tester), 'Mum');
+    });
+
+    testWidgets('follows the setting', (tester) async {
+      final settings = SettingsStore.inMemory();
+      await pumpSettings(
+        tester,
+        Entitlements(const NoPurchases()),
+        settings: settings,
+        downloads: Future.value(ready()),
+      );
+      expect(subtitle(tester), 'Alba');
+      await settings.set(navigationVoice, builtinVoice('peter_yearsley'));
+      await tester.pumpAndSettle();
+      expect(subtitle(tester), 'Peter Yearsley');
+    });
+
+    testWidgets('nothing moves as the voice is read', (tester) async {
+      final opening = Completer<OfflineDownloads?>();
+      await pumpSettings(
+        tester,
+        Entitlements(const NoPurchases()),
+        downloads: opening.future,
+        settle: false,
+      );
+      await tester.pump();
+      expect(subtitle(tester), '');
+      Rect at(String label) => tester.getRect(row(label));
+      final watched = ['Navigation voice', 'Cardinal Premium', 'Version'];
+      final before = [for (final label in watched) at(label)];
+      opening.complete(ready());
+      await tester.pumpAndSettle();
+      expect(subtitle(tester), 'Alba');
+      expect([for (final label in watched) at(label)], before);
+    });
+
+    testWidgets('opens its page', (tester) async {
+      await pumpFakeApp(tester, settingsButton: true);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Navigation voice'));
+      await tester.pumpAndSettle();
+      expect(find.byType(NavigationVoicePage), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.byType(NavigationVoicePage), findsNothing);
+      expect(find.byType(SettingsPage), findsOneWidget);
     });
   });
 

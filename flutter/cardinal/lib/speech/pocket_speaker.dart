@@ -40,16 +40,36 @@ const speechStallTimeout = Duration(seconds: 3);
 /// before it gives up on a track that stopped moving.
 const speechFinishGrace = Duration(seconds: 5);
 
-/// [PocketSpeaker]'s `userVoicePath` as the app keeps voices the user made, for now:
-/// `<folder>/<id>.safetensors`, where [folder] is the `voices` folder in the app's support
-/// folder. Null if there's no such file, or [id] isn't a plain name.
+/// [PocketSpeaker]'s `userVoicePath` as the app keeps voices the user made
+/// (`FileUserVoices`): `<folder>/<id>.safetensors`, where [folder] is the `voices` folder
+/// in the app's support folder. Null if there's no such file, or [id] isn't a plain name
+/// ([isUserVoiceId]).
 Future<String?> userVoiceFile(String folder, String id) async {
-  if (!_plainName.hasMatch(id)) return null;
+  if (!isUserVoiceId(id)) return null;
   final path = '$folder/$id.safetensors';
   return await File(path).exists() ? path : null;
 }
 
+/// Whether [id] can be a user's voice's: a plain name, with no separators, nothing
+/// hidden.
+bool isUserVoiceId(String id) => _plainName.hasMatch(id);
+
 final _plainName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$');
+
+/// What plays the samples of Settings' navigation voice page: navigation's own speaker
+/// ([PocketSpeaker]), so that a sample is heard as an announcement would be, through the
+/// same engine, player and audio focus, and the engine is never opened twice.
+abstract interface class VoiceSamples {
+  /// Says [text] in [choice] (a value of [navigationVoice]) as an announcement in
+  /// [language] (a BCP-47 tag) would be said in it, at once, cutting off whatever is
+  /// being said: the sample before it. Not during a trip, whose announcements it would
+  /// cut off too.
+  Future<void> sample(
+    String text, {
+    required String? choice,
+    required String language,
+  });
+}
 
 /// [Speaker] that speaks navigation's announcements with speech synthesis on the device,
 /// in the voice [navigationVoice] chooses, once its data is downloaded and in the trip's
@@ -77,16 +97,25 @@ final _plainName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$');
 /// utterance under way is made, and the platform's voice speaks from then on, until the
 /// next [prepare] finds data again.
 ///
+/// A user's voice is spoken in only while premium allows it ([canUseUserVoices]);
+/// otherwise [defaultBuiltinVoice] speaks in its place, and the setting and the voice's
+/// file are left alone, so the voice comes back with premium. Premium coming or going
+/// after a [prepare] ([userVoicesAllowance]) gets ready again, as a changed setting does.
+///
 /// Audio focus is held around a batch of announcements as [PlatformSpeaker] holds it
 /// ([SpeechFocusBatch]), through a share of the device's focus ([defaultSpeechFocus]),
 /// as the platform's voice holds its own: so one the platform's voice says in the middle
 /// of a batch doesn't give focus back under the rest.
-class PocketSpeaker implements Speaker {
+///
+/// It also says Settings' samples of voices ([sample]), between trips, the same way.
+class PocketSpeaker implements Speaker, VoiceSamples {
   PocketSpeaker({
     required this._platform,
     required this._downloads,
     required this._settings,
     required this._userVoicePath,
+    required this._canUseUserVoices,
+    Listenable? userVoicesAllowance,
     PcmPlayer? player,
     OpenSpeechEngine? open,
     SpeechFocus? focus,
@@ -94,7 +123,10 @@ class PocketSpeaker implements Speaker {
     this.stallTimeout = speechStallTimeout,
   }) : _player = player ?? PlatformPcmPlayer(),
        _open = open ?? RustSpeechEngine.open,
-       _focus = focus ?? defaultSpeechFocus();
+       _focus = focus ?? defaultSpeechFocus() {
+    _allowed = _canUseUserVoices();
+    userVoicesAllowance?.addListener(_allowanceChanged);
+  }
 
   /// The platform's voice: for whatever synthesis doesn't say.
   final FallbackSpeaker _platform;
@@ -107,6 +139,13 @@ class PocketSpeaker implements Speaker {
 
   /// Where the user's voice of an ID is, or null if it's gone.
   final Future<String?> Function(String id) _userVoicePath;
+
+  /// Whether premium allows the user's voices to be spoken in now; the app's
+  /// entitlement, in `main.dart`.
+  final bool Function() _canUseUserVoices;
+
+  /// What [_canUseUserVoices] answered last, to tell when it changes.
+  late bool _allowed;
 
   final PcmPlayer _player;
   final OpenSpeechEngine _open;
@@ -189,45 +228,13 @@ class PocketSpeaker implements Speaker {
   Future<void> _getReady(String language) async {
     final generation = ++_generation;
     _ready = null;
-    final code = _languageCode(language);
-    final model = speechModels[code];
-    if (model == null) {
-      debugPrint('speech: no model for $language; the platform voice speaks');
-      return;
-    }
+    bool wanted() => generation == _generation;
     try {
-      final downloads = await _downloads;
-      if (generation != _generation || downloads == null) return;
       final choice = await _settings.get(navigationVoice);
-      if (generation != _generation) return;
-      if (choice == systemVoice) {
-        debugPrint('speech: the system voice is chosen');
-        return;
-      }
-      final files = await downloads.speechFiles();
-      if (generation != _generation) return;
-      if (files == null || files.language != code) {
-        debugPrint(
-          'speech: no data for $language (${files?.language ?? 'none ready'}); '
-          'the platform voice speaks',
-        );
-        return;
-      }
-      final paths = await _voicePaths(choice, files);
-      if (generation != _generation || paths == null) return;
-      final engine = await _engineFor(downloads, files, model);
-      final opened = await engine.opened;
-      if (generation != _generation) return;
-      final voice = await _loadChosen(
-        engine,
-        paths,
-        choice,
-        () => generation == _generation,
-      );
-      if (generation != _generation) return;
-      await _player.prepare();
-      if (generation != _generation) return;
-      _ready = (engine: opened, voice: voice);
+      if (!wanted()) return;
+      final ready = await _resolve(language, choice, wanted);
+      if (ready == null || !wanted()) return;
+      _ready = ready;
       debugPrint(
         'speech: ready to speak $language in ${choice ?? 'the default'}',
       );
@@ -236,6 +243,48 @@ class PocketSpeaker implements Speaker {
         "speech: couldn't get ready; the platform voice speaks: ${_describe(e)}",
       );
     }
+  }
+
+  /// What synthesis says [language] in when [choice] (a value of [navigationVoice]) is
+  /// chosen: its engine and the voice loaded in it, opening the one and loading the other
+  /// if they aren't; null for the platform's voice. Stops, with null, as soon as [wanted]
+  /// says it no longer is. Throws if the engine won't open, or no voice will load.
+  Future<_Ready?> _resolve(
+    String language,
+    String? choice,
+    bool Function() wanted,
+  ) async {
+    final code = _languageCode(language);
+    final model = speechModels[code];
+    if (model == null) {
+      debugPrint('speech: no model for $language; the platform voice speaks');
+      return null;
+    }
+    final downloads = await _downloads;
+    if (!wanted() || downloads == null) return null;
+    if (choice == systemVoice) {
+      debugPrint('speech: the system voice is chosen');
+      return null;
+    }
+    final files = await downloads.speechFiles();
+    if (!wanted()) return null;
+    if (files == null || files.language != code) {
+      debugPrint(
+        'speech: no data for $language (${files?.language ?? 'none ready'}); '
+        'the platform voice speaks',
+      );
+      return null;
+    }
+    final paths = await _voicePaths(choice, files);
+    if (!wanted() || paths == null) return null;
+    final engine = await _engineFor(downloads, files, model);
+    final opened = await engine.opened;
+    if (!wanted()) return null;
+    final voice = await _loadChosen(engine, paths, choice, wanted);
+    if (!wanted()) return null;
+    await _player.prepare();
+    if (!wanted()) return null;
+    return (engine: opened, voice: voice);
   }
 
   /// The engine for [files], opened if it isn't: the one open is let go of if it's for
@@ -276,26 +325,36 @@ class PocketSpeaker implements Speaker {
   }
 
   /// The file of the voice [choice] says (a value of [navigationVoice]), and the default
-  /// voice's: the default one in its place if it's unset or its file is missing. Null,
-  /// for the platform's voice, if the default one is missing too.
+  /// voice's: the default one in its place if it's unset, its file is missing, or it's a
+  /// user's voice premium doesn't allow now. Null, for the platform's voice, if the
+  /// default one is missing too.
   Future<({String path, String? fallback})?> _voicePaths(
     String? choice,
     SpeechFiles files,
   ) async {
-    final builtins = {for (final path in files.voices) _voiceName(path): path};
+    final builtins = {
+      for (final path in files.voices) builtinVoiceName(path): path,
+    };
     final fallback = builtins[defaultBuiltinVoice];
     String? path;
-    if (choice != null && choice.startsWith('builtin:')) {
-      path = builtins[choice.substring('builtin:'.length)];
-    } else if (choice != null && choice.startsWith('user:')) {
-      try {
-        path = await _userVoicePath(choice.substring('user:'.length));
-      } on Object catch (e) {
-        debugPrint('speech: finding $choice: $e');
+    var why = 'no voice $choice';
+    if (builtinVoiceOf(choice) case final name?) {
+      path = builtins[name];
+    } else if (userVoiceOf(choice) case final id?) {
+      _allowed = _canUseUserVoices();
+      if (_allowed) {
+        try {
+          path = await _userVoicePath(id);
+        } on Object catch (e) {
+          debugPrint('speech: finding $choice: $e');
+        }
+      } else {
+        // Kept, with its file, for when premium is back.
+        why = '$choice needs premium';
       }
     }
     if (path == null && choice != null) {
-      debugPrint('speech: no voice $choice; speaking in $defaultBuiltinVoice');
+      debugPrint('speech: $why; speaking in $defaultBuiltinVoice');
     }
     path ??= fallback;
     if (path == null) {
@@ -363,6 +422,29 @@ class PocketSpeaker implements Speaker {
 
   bool _watchingSetting = false;
 
+  /// Premium may have come or gone: with a user's voice chosen, gets ready again for the
+  /// trip's language, as a changed setting does, so the voice is spoken in (or the
+  /// default one is) from the next announcement.
+  void _allowanceChanged() {
+    final allowed = _canUseUserVoices();
+    if (allowed == _allowed) return;
+    _allowed = allowed;
+    final language = _language;
+    if (language == null) return;
+    unawaited(() async {
+      try {
+        final choice = await _settings.get(navigationVoice);
+        if (userVoiceOf(choice) == null || language != _language) return;
+        debugPrint(
+          'speech: premium ${allowed ? 'allows' : 'no longer allows'} $choice',
+        );
+        await _getReady(language);
+      } on Object catch (e) {
+        debugPrint('speech: setting: $e');
+      }
+    }());
+  }
+
   /// Follows speech's region, unless it's followed: the engine is closed if its data
   /// goes, or is replaced.
   void _watchData(OfflineDownloads downloads) {
@@ -426,6 +508,42 @@ class PocketSpeaker implements Speaker {
     unawaited(_work());
   }
 
+  /// Says [text] as an announcement in [choice] would be said, for [language]: with the
+  /// trip's engine, voice cache, player and focus, the engine opened (and kept) if it
+  /// isn't, the voice loaded if it isn't, or by the platform's voice where synthesis
+  /// wouldn't speak. Whatever is being said is stopped first, and a later sample, or
+  /// [stop], cuts this one off, even while its voice is still loading.
+  ///
+  /// The voice chosen for announcements ([_ready]) is left alone: a [prepare], or the
+  /// setting changing, decides that, as ever.
+  @override
+  Future<void> sample(
+    String text, {
+    required String? choice,
+    required String language,
+  }) async {
+    // Counted at once, so that a sample asked for meanwhile cuts this one off.
+    final stopping = stop();
+    final stops = _stops;
+    bool wanted() => stops == _stops;
+    await stopping;
+    await _platformPrepare(language);
+    if (!wanted()) return;
+    _Ready? ready;
+    try {
+      ready = await _resolve(language, choice, wanted);
+    } on Object catch (e) {
+      debugPrint(
+        "speech: couldn't get the sample's voice ready; the platform voice "
+        'says it: ${_describe(e)}',
+      );
+    }
+    if (!wanted()) return;
+    _queue.add(_Announcement(text, stops, sample: (voice: ready)));
+    _batch.add();
+    unawaited(_work());
+  }
+
   /// Says what's queued, one after another.
   Future<void> _work() async {
     if (_working) return;
@@ -454,7 +572,9 @@ class PocketSpeaker implements Speaker {
     // Never over the platform's voice, saying what came before.
     await _platformIdle();
     if (_stale(a)) return;
-    if (_ready case final ready?) {
+    // A sample is said in its own voice; an announcement in the trip's.
+    final voice = a.sample;
+    if ((voice == null ? _ready : voice.voice) case final ready?) {
       final fallBack = await _synthesize(a, ready);
       if (!fallBack || _stale(a)) return;
     }
@@ -690,14 +810,19 @@ class _Engine {
   Future<SpeechVoice>? voice;
 }
 
-/// An announcement queued.
+/// An announcement queued, or a sample of a voice.
 class _Announcement {
-  _Announcement(this.text, this.stop);
+  _Announcement(this.text, this.stop, {this.sample});
 
   final String text;
 
   /// [PocketSpeaker._stops] as it was queued: a stop since cuts it off.
   final int stop;
+
+  /// For a sample ([PocketSpeaker.sample]), what it's said in: synthesis's engine and
+  /// voice, or null for the platform's voice. Null for an announcement, which is said in
+  /// what's ready when its turn comes.
+  final ({_Ready? voice})? sample;
 
   /// Whether it's counted in the focus batch: until it's heard, a stop, or the batch's
   /// timeout.
@@ -728,13 +853,4 @@ String _filesKey(SpeechFiles files) =>
 String? _languageCode(String tag) {
   final primary = tag.split(RegExp('[-_]')).first.toLowerCase();
   return primary.length == 3 ? primary : iso639_3[primary];
-}
-
-/// A built-in voice's name: its file's, less `.safetensors`.
-String _voiceName(String path) {
-  final file = path.substring(path.lastIndexOf('/') + 1);
-  const suffix = '.safetensors';
-  return file.endsWith(suffix)
-      ? file.substring(0, file.length - suffix.length)
-      : file;
 }

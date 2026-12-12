@@ -1,6 +1,5 @@
-/// Settings: offline mode, the subscription and what the app is, and developer mode's
-/// own while it's on. A full-screen page over the map, opened from the settings button at
-/// its top start corner (`settings_button.dart`).
+/// Settings for offline mode, navigation's voice, the subscription, app information
+/// and developer mode. The settings button opens this page over the map.
 library;
 
 import 'dart:async';
@@ -21,9 +20,11 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config.dart';
 import '../developer/developer_mode.dart';
 import '../offline/offline_mode_tile.dart';
+import '../offline/offline_scope.dart';
 import '../premium/entitlements.dart';
 import '../premium/paywall.dart';
 import '../premium/purchases.dart';
+import '../speech/navigation_voice_page.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/toast.dart';
@@ -33,6 +34,9 @@ const settingsLocation = '/settings';
 
 /// Where developer mode's session logs are, over Settings (`session_logs_page.dart`).
 const sessionLogsLocation = '$settingsLocation/session-logs';
+
+/// Where the navigation voice page is, over Settings.
+const navigationVoiceLocation = '$settingsLocation/voice';
 
 /// The settings page: a Material list with an app bar on Android, an iOS grouped list
 /// under a navigation bar on iOS. The Developer section is last, while developer mode
@@ -94,15 +98,67 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
-/// What the app does: offline mode and live transit, which the Offline tab has too.
+/// What the app does: offline mode and live transit, which the Offline tab has too, and
+/// navigation's voice.
 class _GeneralSection extends StatelessWidget {
   const _GeneralSection();
 
   @override
   Widget build(BuildContext context) => const AppListSection(
     header: 'General',
-    children: [OfflineModeTile(), LiveTransitTile()],
+    children: [OfflineModeTile(), LiveTransitTile(), _NavigationVoiceTile()],
   );
+}
+
+/// Navigation voice's row: the voice navigation speaks in now under its name, and a
+/// chevron to its page. The line under the name is there, blank, until the voice has
+/// been read, so the row doesn't change height as it arrives.
+class _NavigationVoiceTile extends StatefulWidget {
+  const _NavigationVoiceTile();
+
+  @override
+  State<_NavigationVoiceTile> createState() => _NavigationVoiceTileState();
+}
+
+class _NavigationVoiceTileState extends State<_NavigationVoiceTile> {
+  VoiceChoices? _choices;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _choices ??= VoiceChoices(
+      settings: StoreScope.of(context).settings,
+      downloads:
+          context.getInheritedWidgetOfExactType<OfflineScope>()?.downloads ??
+          Future.value(),
+      voices: SpeechScope.maybeOf(context)?.voices,
+    )..addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _choices?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final choices = _choices!;
+    final allowed = PremiumScope.of(context).allows(PremiumFeature.userVoices);
+    final voice = choices.loaded
+        ? choices.label(choices.spoken(canUseUserVoices: allowed))
+        : '';
+    return AppListTile(
+      title: const Text('Navigation voice'),
+      subtitle: Text(voice, maxLines: 1, overflow: TextOverflow.ellipsis),
+      chevron: true,
+      onTap: () => unawaited(context.push(navigationVoiceLocation)),
+    );
+  }
 }
 
 /// Where a customer without a management URL from the store manages subscriptions, for

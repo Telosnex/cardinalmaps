@@ -1,0 +1,956 @@
+/// Settings' navigation voice page: which voice speaks navigation's announcements
+/// ([navigationVoice]), opened from its row in Settings' General section.
+library;
+
+import 'dart:async';
+
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show
+        CupertinoActivityIndicator,
+        CupertinoColors,
+        CupertinoIcons,
+        CupertinoNavigationBar,
+        CupertinoPageScaffold;
+import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../go/go_controller.dart';
+import '../go/go_scope.dart';
+import '../navigation/navigation_controller.dart';
+import '../navigation/navigation_scope.dart';
+import '../offline/downloads/database.dart' show RegionState;
+import '../offline/downloads/engine.dart';
+import '../offline/downloads/plan.dart';
+import '../offline/format.dart';
+import '../offline/offline_mode.dart';
+import '../offline/offline_scope.dart';
+import '../premium/entitlements.dart';
+import '../premium/paywall.dart';
+import '../premium/premium_badge.dart';
+import '../premium/purchases.dart';
+import '../store/store.dart';
+import '../ui/adaptive.dart';
+import 'navigation_voice.dart';
+import 'pocket_speaker.dart';
+import 'speech_download.dart';
+import 'user_voices.dart';
+
+/// What every voice says when it's tapped on the page: the same for each, so they can be
+/// compared; some three seconds of a navigation announcement.
+const navigationVoiceSample = 'Turn left ahead, then keep right at the fork.';
+
+/// What opens the flow that makes a voice from a recording, over the page: once premium
+/// allows it, as Add a voice is tapped.
+typedef AddVoice = Future<void> Function(BuildContext context);
+
+/// Stub for the flow that makes a voice from a recording, which the next layer brings:
+/// it replaces this as the page's [NavigationVoicePage.addVoice], given in `routes.dart`
+/// (`settingsRoute`). Until then Add a voice does nothing, once premium allows it.
+Future<void> addVoiceStub(BuildContext context) async {
+  debugPrint('speech: adding a voice is not built yet');
+}
+
+/// What the navigation voice page and its row in Settings need of speech synthesis: the
+/// user's voices, and what plays samples (navigation's own speaker, on a phone). Either
+/// may be null: no voices of the user's, and no samples, as on the Linux desktop.
+class SpeechScope extends InheritedWidget {
+  const SpeechScope({
+    super.key,
+    required this.voices,
+    required this.samples,
+    required super.child,
+  });
+
+  final UserVoices? voices;
+  final VoiceSamples? samples;
+
+  static SpeechScope? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<SpeechScope>();
+
+  @override
+  bool updateShouldNotify(SpeechScope oldWidget) =>
+      voices != oldWidget.voices || samples != oldWidget.samples;
+}
+
+/// What the navigation voice page and its row in Settings show, followed as it changes:
+/// the setting, speech synthesis's data (its region, and its files once ready) and the
+/// user's voices. Nothing is told until all three have been read once ([loaded]); the
+/// region is told with its files, once they're read, so a ready region never shows
+/// without them.
+class VoiceChoices extends ChangeNotifier {
+  VoiceChoices({
+    required this._settings,
+    required Future<OfflineDownloads?> downloads,
+    required this._voices,
+  }) {
+    unawaited(_start(downloads));
+  }
+
+  final SettingsStore _settings;
+  final UserVoices? _voices;
+
+  /// Offline downloads, once opened; null in a build without them.
+  OfflineDownloads? get downloads => _downloads;
+  OfflineDownloads? _downloads;
+
+  /// Whether everything has been read once.
+  bool get loaded => _loaded.isCompleted;
+  final _loaded = Completer<void>();
+
+  /// Completes once everything has been read once.
+  Future<void> get whenLoaded => _loaded.future;
+
+  /// The setting's value.
+  String? get choice => _choice;
+  String? _choice;
+
+  /// Speech synthesis's region, or null while there's none.
+  RegionProgress? get region => _region;
+  RegionProgress? _region;
+
+  /// Speech synthesis's files, once its region is ready.
+  SpeechFiles? get files => _files;
+  SpeechFiles? _files;
+
+  /// The user's voices, as [UserVoices.list] gives them.
+  List<UserVoice> get userVoices => _userVoices;
+  List<UserVoice> _userVoices = const [];
+
+  StreamSubscription<String?>? _choiceWatch;
+  StreamSubscription<RegionProgress?>? _regionWatch;
+  bool _disposed = false;
+
+  /// The ready region whose files are being read, and the one they were read for, by ID
+  /// and state: they're read once for each.
+  (int, RegionState)? _reading;
+  (int, RegionState)? _read;
+
+  /// Counts listings of the user's voices: only the last is kept.
+  int _listing = 0;
+
+  Future<void> _start(Future<OfflineDownloads?> opening) async {
+    final choiceRead = Completer<void>();
+    final regionRead = Completer<void>();
+    _choiceWatch = _settings
+        .watch(navigationVoice)
+        .listen(
+          (value) {
+            _choice = value;
+            if (!choiceRead.isCompleted) choiceRead.complete();
+            _changed();
+          },
+          onError: (Object e) {
+            debugPrint('speech: reading the voice: $e');
+            if (!choiceRead.isCompleted) choiceRead.complete();
+          },
+        );
+    _voices?.addListener(_voicesChanged);
+    final listed = _list();
+    try {
+      final downloads = _downloads = await opening;
+      if (_disposed) return;
+      if (downloads == null) {
+        regionRead.complete();
+      } else {
+        _regionWatch = downloads.watchSpeech().listen(
+          (region) => _regionChanged(downloads, region, regionRead),
+          onError: (Object e) {
+            debugPrint('speech: watching the data: $e');
+            if (!regionRead.isCompleted) regionRead.complete();
+          },
+        );
+      }
+    } on Object catch (e) {
+      debugPrint('speech: opening downloads: $e');
+      if (!regionRead.isCompleted) regionRead.complete();
+    }
+    await Future.wait([choiceRead.future, regionRead.future, listed]);
+    if (_disposed) return;
+    _loaded.complete();
+    notifyListeners();
+  }
+
+  void _regionChanged(
+    OfflineDownloads downloads,
+    RegionProgress? region,
+    Completer<void> first,
+  ) {
+    if (region != null && region.state == RegionState.ready) {
+      final key = (region.id, region.state);
+      if (_read == key || _reading == key) return;
+      _reading = key;
+      unawaited(() async {
+        SpeechFiles? files;
+        try {
+          files = await downloads.speechFiles();
+        } on Object catch (e) {
+          debugPrint('speech: reading the data: $e');
+        }
+        if (_disposed || _reading != key) return;
+        _reading = null;
+        _read = key;
+        _region = region;
+        _files = files;
+        if (!first.isCompleted) first.complete();
+        _changed();
+      }());
+      return;
+    }
+    _reading = null;
+    _read = null;
+    final current = _region;
+    final same =
+        current != null &&
+        region != null &&
+        current.id == region.id &&
+        current.state == region.state &&
+        current.bytesDone == region.bytesDone &&
+        current.bytesTotal == region.bytesTotal;
+    _region = region;
+    _files = null;
+    if (!first.isCompleted) first.complete();
+    if (!same) _changed();
+  }
+
+  void _voicesChanged() => unawaited(_list());
+
+  Future<void> _list() async {
+    final voices = _voices;
+    if (voices == null) return;
+    final listing = ++_listing;
+    try {
+      final list = await voices.list();
+      if (_disposed || listing != _listing) return;
+      _userVoices = list;
+      _changed();
+    } on Object catch (e) {
+      debugPrint('speech: listing your voices: $e');
+    }
+  }
+
+  void _changed() {
+    if (loaded && !_disposed) notifyListeners();
+  }
+
+  /// Shows [value] as the setting at once, before the store has it.
+  void choose(String? value) {
+    _choice = value;
+    _changed();
+  }
+
+  /// Leaves the user's voice [id] out at once, before its files are deleted.
+  void leaveOut(String id) {
+    _userVoices = [
+      for (final voice in _userVoices)
+        if (voice.id != id) voice,
+    ];
+    _changed();
+  }
+
+  /// The built-in voices' names, in the order their labels sort in; null without the
+  /// data.
+  List<String>? get builtins {
+    final files = _files;
+    if (files == null) return null;
+    final names = [for (final path in files.voices) builtinVoiceName(path)];
+    names.sort(
+      (a, b) =>
+          builtinVoiceLabel(a)
+              .toLowerCase()
+              .compareTo(builtinVoiceLabel(b).toLowerCase()),
+    );
+    return names;
+  }
+
+  /// The voice navigation speaks in now ([spokenVoice]).
+  String spoken({required bool canUseUserVoices}) => spokenVoice(
+    _choice,
+    builtins: builtins?.toSet(),
+    userVoices: {for (final voice in _userVoices) voice.id},
+    canUseUserVoices: canUseUserVoices,
+  );
+
+  /// [value] (a value of [navigationVoice]) as the page names it.
+  String label(String value) {
+    if (value == systemVoice) return 'System voice';
+    if (builtinVoiceOf(value) case final name?) return builtinVoiceLabel(name);
+    final id = userVoiceOf(value);
+    return _userVoices.where((voice) => voice.id == id).firstOrNull?.name ?? '';
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_choiceWatch?.cancel());
+    unawaited(_regionWatch?.cancel());
+    _voices?.removeListener(_voicesChanged);
+    super.dispose();
+  }
+}
+
+/// Where the speech data's download is, as its row shows it, without the data.
+enum _Measure {
+  /// Its size is being read.
+  measuring,
+
+  /// Its size is known: the row downloads it.
+  measured,
+
+  /// Its size couldn't be read (no connection, say).
+  unavailable,
+
+  /// The release has no model for the device's language: no row.
+  none,
+}
+
+/// The voice navigation speaks in, in three groups: the user's own (premium), the
+/// system's, and the built-in ones that come with speech synthesis's data, which are
+/// offered for download in their place until the data is there.
+///
+/// The page shows once the setting, the data's state, the user's voices and offline mode
+/// have been read, which takes a moment, so nothing on it moves as they arrive. The
+/// voice ticked is the one navigation speaks in ([spokenVoice]): with nothing chosen, the
+/// system voice until the data is there, and Alba once it is.
+///
+/// | What | When | Then |
+/// |---|---|---|
+/// | a voice | tapped | it's ticked at once, chosen (unless it's ticked only as the default), and says [navigationVoiceSample], cutting off the sample before; silently during a trip |
+/// | one of the user's voices | tapped without premium | the paywall; chosen as above if premium is then active |
+/// | Add a voice | tapped, with the data | the paywall without premium; then [NavigationVoicePage.addVoice] |
+/// | Add a voice | without the data | disabled |
+/// | one of the user's voices | ⋮ → Delete (Android), swiped left (iOS) | asked first; deleted, and the setting unset if it was chosen |
+///
+/// Without the data, the built-in voices' group holds one row, Download voices:
+///
+/// | State | Shows | Tap |
+/// |---|---|---|
+/// | measuring | its name alone | nothing |
+/// | measured | the size | downloads ([startSpeechDownload]) |
+/// | unavailable (the size couldn't be read) | "Unavailable right now" | nothing |
+/// | offline mode | "Needs internet", without asking the network | nothing |
+/// | no model for the device's language | no row, and no group | — |
+/// | downloading | "Downloading · x of y", with a spinner | nothing |
+/// | finishing | "Finishing…", with a spinner | nothing |
+/// | failed | "Download failed", and Retry | Retry retries it |
+/// | ready | the built-in voices, in its place | — |
+class NavigationVoicePage extends StatefulWidget {
+  const NavigationVoicePage({super.key, required this.addVoice});
+
+  /// Opens the flow that makes a voice; [addVoiceStub] for now.
+  final AddVoice addVoice;
+
+  @override
+  State<NavigationVoicePage> createState() => _NavigationVoicePageState();
+}
+
+class _NavigationVoicePageState extends State<NavigationVoicePage> {
+  VoiceChoices? _choices;
+  late SettingsStore _settings;
+
+  /// Whether everything the page shows has been read once.
+  bool _shown = false;
+
+  _Measure? _measure;
+  SpeechPlan? _plan;
+
+  /// Whether Download voices was tapped, and its region hasn't come yet.
+  bool _starting = false;
+
+  /// Whether the device's language has a model the app speaks: known without asking
+  /// anything, so a language without one never shows a row that goes.
+  final bool _hasModel = speechModels.containsKey(speechLanguage());
+
+  VoiceChoices get _voices => _choices!;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Offline mode turning off may let the download be measured.
+    final mode = OfflineModeScope.maybeOf(context);
+    if (_choices != null) {
+      _maybeMeasure();
+      return;
+    }
+    _settings = StoreScope.of(context).settings;
+    final choices = _choices = VoiceChoices(
+      settings: _settings,
+      downloads:
+          context.getInheritedWidgetOfExactType<OfflineScope>()?.downloads ??
+          Future.value(),
+      voices: SpeechScope.maybeOf(context)?.voices,
+    )..addListener(_changed);
+    unawaited(() async {
+      await Future.wait([choices.whenLoaded, ?mode?.current()]);
+      if (!mounted) return;
+      setState(() => _shown = true);
+      _maybeMeasure();
+    }());
+  }
+
+  @override
+  void dispose() {
+    _choices?.dispose();
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    setState(() {
+      if (_voices.region != null) _starting = false;
+    });
+    _maybeMeasure();
+  }
+
+  bool get _offline => OfflineModeScope.maybeRead(context)?.value ?? false;
+
+  /// Measures the download, if the row needs its size and hasn't got it: only without
+  /// the data, with a model for the device's language, and never in offline mode.
+  void _maybeMeasure() {
+    final choices = _voices;
+    final downloads = choices.downloads;
+    if (!_shown || _measure != null || downloads == null) return;
+    if (choices.files != null || choices.region != null || _starting) return;
+    if (!_hasModel || _offline) return;
+    _measure = _Measure.measuring;
+    unawaited(() async {
+      _Measure measure;
+      SpeechPlan? plan;
+      try {
+        plan = await downloads.planSpeech(speechLanguage());
+        measure = plan == null ? _Measure.none : _Measure.measured;
+      } on Object catch (e) {
+        debugPrint("speech: couldn't measure the download: $e");
+        measure = _Measure.unavailable;
+      }
+      if (!mounted) return;
+      setState(() {
+        _measure = measure;
+        _plan = plan;
+      });
+    }());
+  }
+
+  Future<void> _download(SpeechPlan plan) async {
+    final downloads = _voices.downloads;
+    if (downloads == null) return;
+    setState(() => _starting = true);
+    try {
+      await startSpeechDownload(_settings, downloads, plan);
+    } on Object catch (e) {
+      debugPrint("speech: couldn't start the download: $e");
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  bool get _userVoicesAllowed =>
+      PremiumScope.read(context).allows(PremiumFeature.userVoices);
+
+  /// Ticks [value] at once, chooses it, and says the sample in it.
+  void _select(String value) {
+    final choices = _voices;
+    final ticked = choices.spoken(canUseUserVoices: _userVoicesAllowed);
+    // A tap on the voice ticked only as the default keeps it the default, which follows
+    // the data: the system voice now, and Alba once the data is there.
+    final keepsDefault = value == ticked && choices.choice == null;
+    if (!keepsDefault && value != choices.choice) {
+      choices.choose(value);
+      unawaited(_settings.set(navigationVoice, value));
+    }
+    _sample(value);
+  }
+
+  /// Says [navigationVoiceSample] in [value], unless a trip is under way, whose speaker
+  /// and player it would take.
+  void _sample(String value) {
+    final samples = SpeechScope.maybeOf(context)?.samples;
+    if (samples == null || _onTrip) return;
+    unawaited(
+      samples.sample(
+        navigationVoiceSample,
+        choice: value,
+        language: WidgetsBinding.instance.platformDispatcher.locale
+            .toLanguageTag(),
+      ),
+    );
+  }
+
+  bool get _onTrip {
+    final navigation = NavigationScope.maybeOf(context)?.controller;
+    final go = GoScope.maybeOf(context)?.controller;
+    return (navigation?.state ?? NavigationState.idle) !=
+            NavigationState.idle ||
+        (go?.state ?? GoState.idle) != GoState.idle;
+  }
+
+  Future<void> _selectUserVoice(UserVoice voice) async {
+    if (!await unlockPremium(context, PremiumFeature.userVoices) || !mounted) {
+      return;
+    }
+    _select(userVoice(voice.id));
+  }
+
+  Future<void> _addVoice() async {
+    if (!await unlockPremium(context, PremiumFeature.userVoices) || !mounted) {
+      return;
+    }
+    await widget.addVoice(context);
+  }
+
+  /// Asks before [voice] is deleted; whether it's to be.
+  Future<bool> _confirmDelete(UserVoice voice) async {
+    final delete = await showAppDialog<bool>(
+      context: context,
+      title: 'Delete “${voice.name}”?',
+      message: 'This voice will be removed from this device.',
+      actions: const [
+        AppDialogAction(label: 'Cancel', value: false),
+        AppDialogAction(label: 'Delete', value: true, isDestructive: true),
+      ],
+    );
+    return delete == true;
+  }
+
+  /// Deletes [voice], with the setting unset first if it's chosen, so navigation
+  /// speaks in the default voice from then on.
+  Future<void> _delete(UserVoice voice) async {
+    final voices = SpeechScope.maybeOf(context)?.voices;
+    final choices = _voices;
+    try {
+      if (userVoiceOf(choices.choice) == voice.id) {
+        choices.choose(null);
+        await _settings.set(navigationVoice, null);
+      }
+      await voices?.delete(voice.id);
+    } on Object catch (e) {
+      debugPrint('speech: deleting ${voice.id}: $e');
+    }
+  }
+
+  Future<void> _askThenDelete(UserVoice voice) async {
+    if (await _confirmDelete(voice) && mounted) await _delete(voice);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cupertino = isCupertinoOf(context);
+    final body = !_shown
+        ? const SizedBox.shrink()
+        : ListView(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            children: [
+              _myVoices(context),
+              _system(context),
+              ?_builtins(context),
+            ],
+          );
+    if (cupertino) {
+      return CupertinoPageScaffold(
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+        navigationBar: const CupertinoNavigationBar(
+          middle: Text('Navigation voice'),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Material(
+            type: MaterialType.transparency,
+            child: SlidableAutoCloseBehavior(child: body),
+          ),
+        ),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Navigation voice')),
+      body: body,
+    );
+  }
+
+  /// The voice navigation speaks in now, as the page ticks it.
+  String _ticked(BuildContext context) => _voices.spoken(
+    canUseUserVoices: PremiumScope.of(context)
+        .allows(PremiumFeature.userVoices),
+  );
+
+  /// Where a voice's row is ticked: room kept whether it is or not.
+  Widget _tick(BuildContext context, bool on) => SizedBox.square(
+    dimension: 24,
+    child: on
+        ? Icon(
+            isCupertinoOf(context) ? CupertinoIcons.checkmark : Icons.check,
+            color: Theme.of(context).colorScheme.primary,
+          )
+        : null,
+  );
+
+  /// [label] with the premium badge after it, its room always kept.
+  Widget _premium(BuildContext context, Widget label) => Row(
+    children: [
+      Flexible(child: label),
+      const SizedBox(width: 8),
+      PremiumBadge(status: PremiumScope.of(context).status),
+    ],
+  );
+
+  Widget _myVoices(BuildContext context) {
+    final choices = _voices;
+    final ticked = _ticked(context);
+    final colors = Theme.of(context).colorScheme;
+    // Adding one needs the data, to make it with.
+    final canAdd = choices.files != null;
+    return AppListSection(
+      header: 'My voices',
+      children: [
+        for (final voice in choices.userVoices)
+          _UserVoiceRow(
+            key: ValueKey(voice.id),
+            voice: voice,
+            title: _premium(
+              context,
+              Text(voice.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            tick: _tick(context, ticked == userVoice(voice.id)),
+            selected: ticked == userVoice(voice.id),
+            onTap: () => unawaited(_selectUserVoice(voice)),
+            onDelete: () => unawaited(_askThenDelete(voice)),
+            confirmDelete: () => _confirmDelete(voice),
+            onSwipedAway: () {
+              _voices.leaveOut(voice.id);
+              unawaited(_delete(voice));
+            },
+          ),
+        Semantics(
+          enabled: canAdd,
+          button: true,
+          child: AppListTile(
+            title: _premium(
+              context,
+              Text(
+                'Add a voice',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: canAdd ? colors.primary : colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+            onTap: canAdd ? () => unawaited(_addVoice()) : null,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _system(BuildContext context) {
+    final ticked = _ticked(context) == systemVoice;
+    return AppListSection(
+      children: [
+        Semantics(
+          selected: ticked,
+          button: true,
+          child: AppListTile(
+            title: const Text('System voice'),
+            trailing: _tick(context, ticked),
+            onTap: () => _select(systemVoice),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The built-in voices once the data is there, the row that downloads it until then,
+  /// or nothing where it can't be had.
+  Widget? _builtins(BuildContext context) {
+    final choices = _voices;
+    final names = choices.builtins;
+    if (names != null) {
+      final ticked = _ticked(context);
+      return AppListSection(
+        header: 'Built-in voices',
+        children: [
+          for (final name in names)
+            Semantics(
+              key: ValueKey(name),
+              selected: ticked == builtinVoice(name),
+              button: true,
+              child: AppListTile(
+                title: Text(
+                  builtinVoiceLabel(name),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: _tick(context, ticked == builtinVoice(name)),
+                onTap: () => _select(builtinVoice(name)),
+              ),
+            ),
+        ],
+      );
+    }
+    final downloads = choices.downloads;
+    final region = choices.region;
+    if (downloads == null) return null;
+    final _DownloadState state;
+    if (region != null) {
+      state = switch (region.state) {
+        RegionState.planned ||
+        RegionState.downloading => _DownloadState.downloading,
+        // Ready without its files reads as finishing: they're being read.
+        RegionState.installing || RegionState.ready => _DownloadState.finishing,
+        RegionState.failed => _DownloadState.failed,
+        RegionState.deleting => _DownloadState.deleting,
+      };
+    } else if (_starting) {
+      state = _DownloadState.downloading;
+    } else if (!_hasModel) {
+      return null;
+    } else if (_offline) {
+      state = _DownloadState.offline;
+    } else {
+      switch (_measure) {
+        case _Measure.none:
+          return null;
+        case _Measure.measured:
+          state = _DownloadState.measured;
+        case _Measure.unavailable:
+          state = _DownloadState.unavailable;
+        case _Measure.measuring || null:
+          state = _DownloadState.measuring;
+      }
+    }
+    final plan = _plan;
+    return AppListSection(
+      header: 'Built-in voices',
+      children: [
+        _DownloadRow(
+          state: state,
+          region: region,
+          plan: plan,
+          onDownload: plan == null ? null : () => unawaited(_download(plan)),
+          onRetry: region == null
+              ? null
+              : () => unawaited(downloads.retry(region.id)),
+        ),
+      ],
+    );
+  }
+}
+
+/// What the row that downloads the data shows.
+enum _DownloadState {
+  measuring,
+  measured,
+  unavailable,
+  offline,
+  downloading,
+  finishing,
+  failed,
+  deleting,
+}
+
+/// Download voices: the data's size, or why it can't be had now, or its download's
+/// progress. Its title and its one line under it are there in every state, and the
+/// room at its end is a spinner's or Retry's, so the row keeps its height.
+class _DownloadRow extends StatelessWidget {
+  const _DownloadRow({
+    required this.state,
+    required this.region,
+    required this.plan,
+    required this.onDownload,
+    required this.onRetry,
+  });
+
+  final _DownloadState state;
+  final RegionProgress? region;
+  final SpeechPlan? plan;
+  final VoidCallback? onDownload;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final cupertino = isCupertinoOf(context);
+    final region = this.region;
+    final status = switch (state) {
+      // Nothing until the size is known: no stand-in to change width.
+      _DownloadState.measuring => '',
+      _DownloadState.measured => formatBytes(plan?.bytes ?? 0),
+      _DownloadState.unavailable => 'Unavailable right now',
+      _DownloadState.offline => 'Needs internet',
+      _DownloadState.downloading =>
+        region != null && region.bytesTotal > 0
+            ? 'Downloading · ${formatBytes(region.bytesDone)} of '
+                  '${formatBytes(region.bytesTotal)}'
+            : 'Downloading…',
+      _DownloadState.finishing => 'Finishing…',
+      _DownloadState.failed => 'Download failed',
+      _DownloadState.deleting => 'Deleting…',
+    };
+    final tap = state == _DownloadState.measured ? onDownload : null;
+    final busy = switch (state) {
+      _DownloadState.downloading ||
+      _DownloadState.finishing ||
+      _DownloadState.deleting => true,
+      _ => false,
+    };
+    final progress =
+        state == _DownloadState.downloading &&
+            region != null &&
+            region.bytesTotal > 0
+        ? region.bytesDone / region.bytesTotal
+        : null;
+    final Widget? trailing = state == _DownloadState.failed
+        ? AppButton(
+            kind: AppButtonKind.plain,
+            label: 'Retry',
+            onPressed: onRetry,
+          )
+        : busy
+        ? SizedBox.square(
+            dimension: 20,
+            child: cupertino
+                ? const CupertinoActivityIndicator()
+                : CircularProgressIndicator(strokeWidth: 2, value: progress),
+          )
+        : null;
+    return Semantics(
+      enabled: tap != null,
+      button: true,
+      child: AppListTile(
+        title: Text(
+          'Download voices',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: tap == null ? colors.onSurfaceVariant : colors.primary,
+          ),
+        ),
+        subtitle: Text(
+          status,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: state == _DownloadState.failed
+              ? TextStyle(color: colors.error)
+              : null,
+        ),
+        trailing: trailing,
+        onTap: tap,
+      ),
+    );
+  }
+}
+
+/// One of the user's voices: its name with the premium badge, ticked if navigation
+/// speaks in it, and deleted as Saved's rows are on each platform: from its ⋮ menu on
+/// Android, by swiping it left on iOS (Delete, or all the way), asked first either way.
+class _UserVoiceRow extends StatelessWidget {
+  const _UserVoiceRow({
+    super.key,
+    required this.voice,
+    required this.title,
+    required this.tick,
+    required this.selected,
+    required this.onTap,
+    required this.onDelete,
+    required this.confirmDelete,
+    required this.onSwipedAway,
+  });
+
+  final UserVoice voice;
+  final Widget title;
+  final Widget tick;
+  final bool selected;
+  final VoidCallback onTap;
+
+  /// Asks, then deletes.
+  final VoidCallback onDelete;
+
+  /// Asks; whether to delete.
+  final Future<bool> Function() confirmDelete;
+
+  /// Swiped all the way and confirmed: the row goes at once.
+  final VoidCallback onSwipedAway;
+
+  @override
+  Widget build(BuildContext context) {
+    final cupertino = isCupertinoOf(context);
+    final row = Semantics(
+      selected: selected,
+      button: true,
+      child: AppListTile(
+        title: title,
+        trailing: cupertino
+            ? tick
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  tick,
+                  PopupMenuButton<_VoiceAction>(
+                    tooltip: 'More options',
+                    useRootNavigator: true,
+                    // Once the menu has closed, so the question opens over the page.
+                    onSelected: (_) => onDelete(),
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(
+                        value: _VoiceAction.delete,
+                        child: Text('Delete'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+        onTap: onTap,
+      ),
+    );
+    if (!cupertino) return row;
+    return Slidable(
+      key: ValueKey(('slide', voice.id)),
+      groupTag: 'voices',
+      endActionPane: ActionPane(
+        motion: const DrawerMotion(),
+        extentRatio: 0.25,
+        dismissible: DismissiblePane(
+          confirmDismiss: confirmDelete,
+          closeOnCancel: true,
+          onDismissed: onSwipedAway,
+        ),
+        children: [_SwipeDelete(onPressed: onDelete)],
+      ),
+      child: row,
+    );
+  }
+}
+
+/// What a voice's ⋮ menu offers, on Android.
+enum _VoiceAction { delete }
+
+/// iOS's Delete behind a voice swiped left: a trash can over its label, on red.
+class _SwipeDelete extends StatelessWidget {
+  const _SwipeDelete({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => CustomSlidableAction(
+    backgroundColor: CupertinoColors.systemRed,
+    foregroundColor: const Color(0xFFFFFFFF),
+    padding: EdgeInsets.zero,
+    onPressed: (_) => onPressed(),
+    child: Semantics(
+      button: true,
+      label: 'Delete',
+      excludeSemantics: true,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(CupertinoIcons.trash, color: Color(0xFFFFFFFF)),
+          const SizedBox(height: 4),
+          Text(
+            'Delete',
+            maxLines: 1,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: const Color(0xFFFFFFFF)),
+          ),
+        ],
+      ),
+    ),
+  );
+}

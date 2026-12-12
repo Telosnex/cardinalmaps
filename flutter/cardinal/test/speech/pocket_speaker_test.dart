@@ -9,6 +9,7 @@ import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_engine.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -16,60 +17,6 @@ import 'package:flutter_tts/flutter_tts.dart';
 import '../fakes/fake_downloads.dart';
 import '../fakes/fake_speech_audio.dart';
 import '../fakes/fake_speech_engine.dart';
-
-/// The device's focus, faked: what's asked of it.
-class FakeFocus implements SpeechFocus {
-  final log = <String>[];
-
-  @override
-  Future<void> request() async => log.add('request');
-
-  @override
-  Future<void> abandon() async => log.add('abandon');
-}
-
-/// The platform's voice, faked: writes `platform: <text>` into [log] as it's told to
-/// speak, and holds its share of focus while it has anything to say, as
-/// [PlatformSpeaker] does. Says each announcement at once, unless it isn't [instant]:
-/// then each is said when a test calls [finish].
-class FakePlatformSpeaker implements FallbackSpeaker {
-  FakePlatformSpeaker(this.log, SpeechFocus focus)
-    : _batch = SpeechFocusBatch(focus, timeout: speechFocusTimeout);
-
-  final List<String> log;
-  final SpeechFocusBatch _batch;
-  final languages = <String>[];
-  bool instant = true;
-  Future<void>? speakReply;
-  int stops = 0;
-
-  /// Announcements it's been given and not yet said.
-  int get saying => _batch.queued;
-
-  @override
-  Future<void> prepare(String language) async => languages.add(language);
-
-  @override
-  Future<void> speak(String text) async {
-    log.add('platform: $text');
-    _batch.add();
-    if (speakReply case final reply?) await reply;
-    if (instant) _batch.done();
-  }
-
-  /// The announcement being said has been said.
-  void finish() => _batch.done();
-
-  @override
-  Future<void> stop() async {
-    stops++;
-    _batch.clear();
-    _batch.letGo();
-  }
-
-  @override
-  Future<void> get idle => _batch.idle;
-}
 
 /// A [FakeSpeechEngine] that writes into a log shared with the engines opened before it,
 /// and won't load the voices named in [refused].
@@ -111,6 +58,8 @@ class Harness {
       downloads: Future.value(downloads),
       settings: settings,
       userVoicePath: (id) async => userVoices[id],
+      canUseUserVoices: () => premium.value,
+      userVoicesAllowance: premium,
       player: player,
       open: _open,
       focus: shared.share(),
@@ -128,6 +77,9 @@ class Harness {
   final downloads = FakeOfflineDownloads();
   final settings = SettingsStore.inMemory();
   final userVoices = <String, String>{};
+
+  /// Whether premium allows the user's voices: it does unless a test says otherwise.
+  final premium = ValueNotifier(true);
   late final PocketSpeaker speaker;
 
   /// What engines opened from now on fail with.
@@ -170,6 +122,12 @@ class Harness {
 
   void stop(FakeAsync async) {
     unawaited(speaker.stop());
+    async.flushMicrotasks();
+  }
+
+  /// Settings' sample of [choice], as the page asks for it.
+  void sample(FakeAsync async, String? choice, [String text = 'Sample']) {
+    unawaited(speaker.sample(text, choice: choice, language: 'en-US'));
     async.flushMicrotasks();
   }
 
@@ -904,6 +862,175 @@ void main() {
         h.say(async, 'Turn left');
         expect(h.engines.single.disposed, isFalse);
         expect(h.said, ['pocket alba: Turn left']);
+      });
+    });
+  });
+
+  group("premium and the user's voices", () {
+    test("without premium, a user's voice chosen is the default one, and the "
+        'setting is kept', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.premium.value = false;
+        h.userVoices['me'] = '/support/voices/me.safetensors';
+        unawaited(h.settings.set(navigationVoice, userVoice('me')));
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket alba: Turn left']);
+        expect(h.count('loadVoice /support/voices/me.safetensors'), 0);
+        var kept = '';
+        unawaited(h.settings.get(navigationVoice).then((v) => kept = v!));
+        async.flushMicrotasks();
+        expect(kept, userVoice('me'));
+      });
+    });
+
+    test('premium coming during a trip speaks in the voice from the next '
+        'announcement, and its going speaks in the default one again', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.premium.value = false;
+        h.userVoices['me'] = '/support/voices/me.safetensors';
+        unawaited(h.settings.set(navigationVoice, userVoice('me')));
+        h.prepare(async);
+        h.say(async, 'Turn left');
+
+        h.premium.value = true;
+        async.flushMicrotasks();
+        h.say(async, 'Turn right');
+
+        h.premium.value = false;
+        async.flushMicrotasks();
+        h.say(async, 'Arrive');
+        expect(h.said, [
+          'pocket alba: Turn left',
+          'pocket me: Turn right',
+          'pocket alba: Arrive',
+        ]);
+        expect(h.engines, hasLength(1));
+      });
+    });
+
+    test("premium changing with a built-in voice chosen changes nothing", () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['alba', 'marius'])..ready();
+        unawaited(h.settings.set(navigationVoice, builtinVoice('marius')));
+        h.prepare(async);
+        h.premium.value = false;
+        async.flushMicrotasks();
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket marius: Turn left']);
+        expect(h.count('loadVoice'), 1);
+      });
+    });
+
+    test('before any trip, premium changing gets nothing ready', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.premium.value = false;
+        async.flushMicrotasks();
+        expect(h.engines, isEmpty);
+      });
+    });
+  });
+
+  group('samples', () {
+    test('a sample is said at once in the voice given, through the player and '
+        'with focus, opening the engine', () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['alba', 'marius'])..ready();
+        h.sample(async, builtinVoice('marius'));
+        expect(h.said, ['pocket marius: Sample']);
+        expect(h.player.log, [
+          'prepare',
+          'start 24000',
+          'write 1920',
+          'write 1920',
+          'write 1920',
+          'finish',
+        ]);
+        expect(h.focus.log, ['request', 'abandon']);
+        // The platform's voice is ready to say what synthesis can't.
+        expect(h.platform.languages, ['en-US']);
+      });
+    });
+
+    test('the engine a trip opened is the one samples use, and the one kept '
+        'for the next trip', () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['alba', 'marius'])..ready();
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        h.stop(async);
+        h.sample(async, builtinVoice('marius'));
+        h.sample(async, null);
+        h.prepare(async);
+        h.say(async, 'Arrive');
+        expect(h.engines, hasLength(1));
+        expect(h.said, [
+          'pocket alba: Turn left',
+          'pocket marius: Sample',
+          'pocket alba: Sample',
+          'pocket alba: Arrive',
+        ]);
+      });
+    });
+
+    test('the system voice, or no data, has the platform voice say it', () {
+      fakeAsync((async) {
+        final h = Harness();
+        h.sample(async, null);
+        h.ready();
+        h.sample(async, systemVoice);
+        expect(h.said, ['platform: Sample', 'platform: Sample']);
+        expect(h.engines, isEmpty);
+        expect(h.player.log, isEmpty);
+      });
+    });
+
+    test('the next sample cuts off the one being said', () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['alba', 'marius'])..ready();
+        h.sample(async, builtinVoice('marius'), 'First');
+        h.engine.stalls = true;
+        h.sample(async, builtinVoice('marius'), 'Second');
+        final first = h.engine.utterances.last;
+        first.say(Float32List(1920));
+        async.flushMicrotasks();
+
+        h.engine.stalls = false;
+        h.sample(async, null, 'Third');
+        expect(first.cancelled, isTrue);
+        expect(h.said, [
+          'pocket marius: First',
+          'pocket marius: Second',
+          'pocket alba: Third',
+        ]);
+        expect(h.player.log, contains('stop'));
+        expect(h.player.utterances.last, hasLength(3 * 1920));
+      });
+    });
+
+    test('a sample asked for while the one before is still getting its voice '
+        'ready is the only one said', () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['alba', 'marius'])..ready();
+        h.opening = Completer();
+        h.sample(async, builtinVoice('marius'), 'First');
+        h.sample(async, null, 'Second');
+        h.opening!.complete();
+        async.flushMicrotasks();
+        expect(h.said, ['pocket alba: Second']);
+      });
+    });
+
+    test("without premium, a sample of a user's voice is the default one", () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.premium.value = false;
+        h.userVoices['me'] = '/support/voices/me.safetensors';
+        h.sample(async, userVoice('me'));
+        expect(h.said, ['pocket alba: Sample']);
       });
     });
   });

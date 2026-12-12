@@ -1,8 +1,63 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cardinal/navigation/speech.dart';
 import 'package:cardinal/speech/pcm_player.dart';
 import 'package:cardinal/speech/voice_recorder.dart';
+
+/// The device's focus, faked: what's asked of it.
+class FakeFocus implements SpeechFocus {
+  final log = <String>[];
+
+  @override
+  Future<void> request() async => log.add('request');
+
+  @override
+  Future<void> abandon() async => log.add('abandon');
+}
+
+/// The platform's voice, faked: writes `platform: <text>` into [log] as it's told to
+/// speak, and holds its share of focus while it has anything to say, as
+/// [PlatformSpeaker] does. Says each announcement at once, unless it isn't [instant]:
+/// then each is said when a test calls [finish].
+class FakePlatformSpeaker implements FallbackSpeaker {
+  FakePlatformSpeaker(this.log, SpeechFocus focus)
+    : _batch = SpeechFocusBatch(focus, timeout: speechFocusTimeout);
+
+  final List<String> log;
+  final SpeechFocusBatch _batch;
+  final languages = <String>[];
+  bool instant = true;
+  Future<void>? speakReply;
+  int stops = 0;
+
+  /// Announcements it's been given and not yet said.
+  int get saying => _batch.queued;
+
+  @override
+  Future<void> prepare(String language) async => languages.add(language);
+
+  @override
+  Future<void> speak(String text) async {
+    log.add('platform: $text');
+    _batch.add();
+    if (speakReply case final reply?) await reply;
+    if (instant) _batch.done();
+  }
+
+  /// The announcement being said has been said.
+  void finish() => _batch.done();
+
+  @override
+  Future<void> stop() async {
+    stops++;
+    _batch.clear();
+    _batch.letGo();
+  }
+
+  @override
+  Future<void> get idle => _batch.idle;
+}
 
 /// A player that writes down what it's told, and plays each utterance instantly or when
 /// a test says ([played]).
