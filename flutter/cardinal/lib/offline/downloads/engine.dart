@@ -834,7 +834,7 @@ class OfflineDownloads {
     (regions) => regions.where((r) => r.kind == RegionKind.speech).lastOrNull,
   );
 
-  /// What downloading the speech encoder takes, which adding a voice needs: its file,
+  /// What downloading the speech encoder takes, which cloning a voice needs: its file,
   /// size and SHA-256, as the pinned speech release's `release.json` lists it for the
   /// language downloaded, so it's always of the release the rest is from. Null, asking
   /// nothing of the network, until the speech region is ready, and once there's an

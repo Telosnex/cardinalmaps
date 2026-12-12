@@ -1,5 +1,5 @@
-/// Add a voice: navigation's voice made from a recording of the user reading a short
-/// passage aloud, opened from the navigation voice page ([openAddVoice]).
+/// Clone a voice: navigation's voice made from a recording of the user reading a short
+/// passage aloud, opened from the navigation voice page ([openCloneVoice]).
 library;
 
 import 'dart:async';
@@ -40,7 +40,7 @@ import 'voice_recorder.dart';
 /// What the user reads aloud to make a voice: some 6 s of speech at an ordinary reading
 /// pace (17 words; 6.4 s at 160 words a minute, 7.8 s at a slow 130, still under the
 /// recorder's 8 s), with most of English's consonants and vowels in it.
-const addVoicePassage =
+const cloneVoicePassage =
     'Ruth packed warm bread, sharp cheese and fresh plums, then drove south '
     'with Joy along the coast.';
 
@@ -69,15 +69,15 @@ String defaultVoiceName(Iterable<String> taken) {
   }
 }
 
-/// Opens [AddVoicePage] over [context]'s page, full screen as Settings' pages are: iOS's
+/// Opens [CloneVoicePage] over [context]'s page, full screen as Settings' pages are: iOS's
 /// on iOS, Material's elsewhere. It isn't one of the router's locations, so a restored
-/// app never comes back to it: the flow starts only from Add a voice, once premium
+/// app never comes back to it: the flow starts only from Clone a voice, once premium
 /// allows it and no trip is under way, and its recording isn't kept to come back to.
-Future<void> openAddVoice(BuildContext context) =>
+Future<void> openCloneVoice(BuildContext context) =>
     Navigator.of(context).push<void>(
       isCupertinoOf(context)
-          ? CupertinoPageRoute(builder: (_) => const AddVoicePage())
-          : MaterialPageRoute(builder: (_) => const AddVoicePage()),
+          ? CupertinoPageRoute(builder: (_) => const CloneVoicePage())
+          : MaterialPageRoute(builder: (_) => const CloneVoicePage()),
     );
 
 /// The flow's steps.
@@ -132,7 +132,7 @@ enum _Problem {
 ///
 /// | Step | Shows | When | Then |
 /// |---|---|---|---|
-/// | encoder | that adding a voice needs one more download, and Download | the encoder isn't downloaded ([SpeechFiles.encoder] null) | — |
+/// | encoder | that cloning a voice needs one more download, and Download | the encoder isn't downloaded ([SpeechFiles.encoder] null) | — |
 /// | encoder | no size, Download disabled | it's being measured | — |
 /// | encoder | the size; Download | measured | Download starts it ([OfflineDownloads.startSpeechEncoder]) |
 /// | encoder | "Unavailable right now", Download disabled | it couldn't be measured, or the release has none | — |
@@ -158,14 +158,14 @@ enum _Problem {
 /// Play again, like the navigation voice page's samples, says nothing during a trip,
 /// whose announcements it would cut off. The recording is kept in memory only until
 /// it's cloned or found wanting; nothing is written but the voice saved.
-class AddVoicePage extends StatefulWidget {
-  const AddVoicePage({super.key});
+class CloneVoicePage extends StatefulWidget {
+  const CloneVoicePage({super.key});
 
   @override
-  State<AddVoicePage> createState() => _AddVoicePageState();
+  State<CloneVoicePage> createState() => _CloneVoicePageState();
 }
 
-class _AddVoicePageState extends State<AddVoicePage> {
+class _CloneVoicePageState extends State<CloneVoicePage> {
   _Step _step = _Step.loading;
   bool _opened = false;
   late final Listenable _access;
@@ -708,7 +708,7 @@ class _AddVoicePageState extends State<AddVoicePage> {
       return CupertinoPageScaffold(
         backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
         navigationBar: const CupertinoNavigationBar(
-          middle: Text('Add a voice'),
+          middle: Text('Clone a voice'),
         ),
         child: SafeArea(
           bottom: false,
@@ -717,7 +717,7 @@ class _AddVoicePageState extends State<AddVoicePage> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Add a voice')),
+      appBar: AppBar(title: const Text('Clone a voice')),
       body: body,
     );
   }
@@ -790,7 +790,7 @@ class _AddVoicePageState extends State<AddVoicePage> {
     };
     return [
       Text(
-        'Adding a voice needs one more download.',
+        'Cloning a voice needs one more download.',
         style: theme.textTheme.bodyLarge,
       ),
       const SizedBox(height: 4),
@@ -820,7 +820,7 @@ class _AddVoicePageState extends State<AddVoicePage> {
     return [
       Text('Read this aloud in your usual voice:', style: _muted(context)),
       const SizedBox(height: 8),
-      Text(addVoicePassage, style: theme.textTheme.titleLarge),
+      Text(cloneVoicePassage, style: theme.textTheme.titleLarge),
       const SizedBox(height: 16),
       _ConsentBox(
         value: _consented,

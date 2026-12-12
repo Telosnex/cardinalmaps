@@ -24,7 +24,7 @@ import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/paywall.dart';
 import 'package:cardinal/premium/premium_badge.dart';
 import 'package:cardinal/premium/purchases.dart';
-import 'package:cardinal/speech/add_voice_page.dart' show maxVoiceNameLength;
+import 'package:cardinal/speech/clone_voice_page.dart' show maxVoiceNameLength;
 import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/navigation_voice_page.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
@@ -122,7 +122,7 @@ class _Page {
     focus: shared.share(),
   );
 
-  /// How many times Add a voice's flow was opened.
+  /// How many times Clone a voice's flow was opened.
   int adds = 0;
 
   /// Speech's data, ready.
@@ -183,7 +183,7 @@ class _Page {
       theme: platform == null
           ? null
           : appTheme(Brightness.light, platform: platform),
-      home: NavigationVoicePage(addVoice: (context) async => adds++),
+      home: NavigationVoicePage(openCloneVoice: (context) async => adds++),
     );
     if (navigation != null) {
       app = NavigationScope(
@@ -304,9 +304,9 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Built-in voices')).dy),
       );
       expect(_tickedOf(_all), ['System voice']);
-      expect(find.text('Add a voice'), findsOneWidget);
+      expect(find.text('Clone a voice'), findsOneWidget);
       // Nothing to make a voice with yet.
-      expect(_tappable(tester, 'Add a voice'), isFalse);
+      expect(_tappable(tester, 'Clone a voice'), isFalse);
       expect(find.text('Download voices'), findsOneWidget);
       expect(find.text(_size), findsOneWidget);
       expect(_tappable(tester, 'Download voices'), isTrue);
@@ -439,8 +439,8 @@ void main() {
       expect(find.text('Download voices'), findsNothing);
       expect(_tickedOf(_all), ['Alba']);
       expect(await page.choice, isNull);
-      // Add a voice can be used now.
-      expect(_tappable(tester, 'Add a voice'), isTrue);
+      // Clone a voice can be used now.
+      expect(_tappable(tester, 'Clone a voice'), isTrue);
     });
 
     testWidgets('Retry reads the installed voices again without downloading', (
@@ -657,14 +657,14 @@ void main() {
         voices: {'me': 'Mum', 'dad': 'Dad'},
       )..ready();
       await page.pump(tester);
-      // By name, before Add a voice.
+      // By name, before Clone a voice.
       final tops = [
-        for (final label in ['Dad', 'Mum', 'Add a voice'])
+        for (final label in ['Dad', 'Mum', 'Clone a voice'])
           tester.getTopLeft(find.text(label)).dy,
       ];
       expect(tops, [...tops]..sort());
       expect(_badgeOpacity(tester, 'Mum'), 0);
-      expect(_badgeOpacity(tester, 'Add a voice'), 0);
+      expect(_badgeOpacity(tester, 'Clone a voice'), 0);
       await tester.tap(find.text('Mum'));
       await tester.pump();
       expect(_tickedOf(_all), ['Mum']);
@@ -674,25 +674,25 @@ void main() {
       expect(page.said, ['pocket me: $navigationVoiceSample']);
     });
 
-    testWidgets('Add a voice opens the flow that makes one', (tester) async {
+    testWidgets('Clone a voice opens the flow that makes one', (tester) async {
       final page = _Page(entitlements: await activeEntitlements())..ready();
       await page.pump(tester);
-      await tester.tap(find.text('Add a voice'));
+      await tester.tap(find.text('Clone a voice'));
       await tester.pumpAndSettle();
       expect(find.byType(PaywallSheet), findsNothing);
       expect(page.adds, 1);
     });
 
-    testWidgets('without the data, Add a voice does nothing', (tester) async {
+    testWidgets('without the data, Clone a voice does nothing', (tester) async {
       final page = _Page(entitlements: await fakeEntitlements());
       await page.pump(tester);
-      await tester.tap(find.text('Add a voice'));
+      await tester.tap(find.text('Clone a voice'));
       await tester.pumpAndSettle();
       expect(find.byType(PaywallSheet), findsNothing);
       expect(page.adds, 0);
     });
 
-    testWidgets("during turn-by-turn, Add a voice says it isn't available, "
+    testWidgets("during turn-by-turn, Clone a voice says it isn't available, "
         'and opens nothing', (tester) async {
       final page = _Page(entitlements: await activeEntitlements())..ready();
       final trip = fakeNavigationController()
@@ -705,10 +705,10 @@ void main() {
           wheelchair: false,
         );
       await page.pump(tester, navigation: trip);
-      await tester.tap(find.text('Add a voice'));
+      await tester.tap(find.text('Clone a voice'));
       await tester.pump();
       expect(
-        find.text("Adding a voice isn't available during a trip"),
+        find.text("Cloning a voice isn't available during a trip"),
         findsOneWidget,
       );
       expect(page.adds, 0);
@@ -719,7 +719,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets("while go mode follows a trip, Add a voice says it isn't "
+    testWidgets("while go mode follows a trip, Clone a voice says it isn't "
         'available, and opens nothing', (tester) async {
       final page = _Page(entitlements: await activeEntitlements())..ready();
       final go = GoController(
@@ -736,10 +736,10 @@ void main() {
         access: TransitAccess.walking,
       );
       await page.pump(tester, go: go);
-      await tester.tap(find.text('Add a voice'));
+      await tester.tap(find.text('Clone a voice'));
       await tester.pump();
       expect(
-        find.text("Adding a voice isn't available during a trip"),
+        find.text("Cloning a voice isn't available during a trip"),
         findsOneWidget,
       );
       expect(page.adds, 0);
@@ -761,7 +761,7 @@ void main() {
       await page.settings.set(navigationVoice, userVoice('me'));
       await page.pump(tester);
       expect(_badgeOpacity(tester, 'Mum'), 1);
-      expect(_badgeOpacity(tester, 'Add a voice'), 1);
+      expect(_badgeOpacity(tester, 'Clone a voice'), 1);
       expect(_tickedOf(_all), ['Alba']);
 
       // Premium back, from anywhere: the voice is ticked again.
@@ -810,14 +810,14 @@ void main() {
       expect(page.said, ['pocket me: $navigationVoiceSample']);
     });
 
-    testWidgets('Add a voice opens the paywall, and the flow once bought', (
+    testWidgets('Clone a voice opens the paywall, and the flow once bought', (
       tester,
     ) async {
       final service = FakePurchases();
       final page = _Page(entitlements: await fakeEntitlements(service))
         ..ready();
       await page.pump(tester);
-      await tester.tap(find.text('Add a voice'));
+      await tester.tap(find.text('Clone a voice'));
       await tester.pumpAndSettle();
       expect(find.byType(PaywallSheet), findsOneWidget);
       expect(page.adds, 0);
@@ -828,14 +828,14 @@ void main() {
       expect(page.adds, 1);
     });
 
-    testWidgets('a trip started while the paywall was open: Add a voice, '
+    testWidgets('a trip started while the paywall was open: Clone a voice, '
         "bought, says it isn't available, and opens nothing", (tester) async {
       final service = FakePurchases();
       final page = _Page(entitlements: await fakeEntitlements(service))
         ..ready();
       final trip = fakeNavigationController();
       await page.pump(tester, navigation: trip);
-      await tester.tap(find.text('Add a voice'));
+      await tester.tap(find.text('Clone a voice'));
       await tester.pumpAndSettle();
       expect(find.byType(PaywallSheet), findsOneWidget);
       trip.start(
@@ -851,7 +851,7 @@ void main() {
       service.purchaseSucceeds();
       await tester.pumpAndSettle();
       expect(
-        find.text("Adding a voice isn't available during a trip"),
+        find.text("Cloning a voice isn't available during a trip"),
         findsOneWidget,
       );
       expect(page.adds, 0);
@@ -861,12 +861,12 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('Add a voice, the paywall closed, opens nothing', (
+    testWidgets('Clone a voice, the paywall closed, opens nothing', (
       tester,
     ) async {
       final page = _Page(entitlements: await fakeEntitlements())..ready();
       await page.pump(tester);
-      await tester.tap(find.text('Add a voice'));
+      await tester.tap(find.text('Clone a voice'));
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
@@ -1031,7 +1031,7 @@ void main() {
     /// Where the voices' rows and what's below them are.
     List<Rect> places(WidgetTester tester, List<String> voices) => [
       for (final label in voices) tester.getRect(_row(label)),
-      tester.getRect(_row('Add a voice')),
+      tester.getRect(_row('Clone a voice')),
       tester.getRect(find.text('Speed')),
       tester.getRect(_row('System voice')),
     ];
@@ -1390,7 +1390,10 @@ void main() {
       expect(_tickedOf(_all), ['System voice']);
       expect(find.byType(Slider), findsNWidgets(2));
       final speedTop = tester.getTopLeft(find.text('Speed')).dy;
-      expect(tester.getBottomLeft(_row('Add a voice')).dy, lessThan(speedTop));
+      expect(
+        tester.getBottomLeft(_row('Clone a voice')).dy,
+        lessThan(speedTop),
+      );
       expect(speedTop, lessThan(tester.getTopLeft(find.text('Pitch')).dy));
       expect(
         tester.getBottomLeft(pitch).dy,
@@ -1614,7 +1617,7 @@ void main() {
       await page.pump(tester);
       const rows = [
         'Mum',
-        'Add a voice',
+        'Clone a voice',
         'System voice',
         'Alba',
         'Bill Boerst',

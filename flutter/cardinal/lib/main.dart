@@ -205,7 +205,7 @@ void main() {
     ),
     _ => null,
   };
-  // The microphone, for Add a voice, where voices can be made: on a phone.
+  // The microphone, for Clone a voice, where voices can be made: on a phone.
   final voiceRecorder = pocketSpeaker == null ? null : PlatformVoiceRecorder();
   final navigation = NavigationController(
     routes: routes,

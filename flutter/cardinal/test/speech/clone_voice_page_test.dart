@@ -1,4 +1,4 @@
-/// Add a voice, in each state and transition: see `AddVoicePage`. It's opened from the
+/// Clone a voice, in each state and transition: see `CloneVoicePage`. It's opened from the
 /// navigation voice page as the app opens it, and clones and previews through
 /// navigation's own speaker over fakes.
 library;
@@ -20,7 +20,7 @@ import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/offline/offline_scope.dart';
 import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/purchases.dart';
-import 'package:cardinal/speech/add_voice_page.dart';
+import 'package:cardinal/speech/clone_voice_page.dart';
 import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/navigation_voice_page.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
@@ -106,7 +106,7 @@ class _SlowSave extends FakeUserVoices {
   }
 }
 
-/// The navigation voice page over fakes, with speech's data ready, Add a voice opening
+/// The navigation voice page over fakes, with speech's data ready, Clone a voice opening
 /// the flow as the app opens it, and navigation's speaker over fakes cloning and
 /// previewing.
 class _Flow {
@@ -184,7 +184,7 @@ class _Flow {
       theme: platform == null
           ? null
           : appTheme(Brightness.light, platform: platform),
-      home: const NavigationVoicePage(addVoice: openAddVoice),
+      home: const NavigationVoicePage(openCloneVoice: openCloneVoice),
     );
     if (navigation != null) {
       app = NavigationScope(
@@ -228,10 +228,10 @@ class _Flow {
     await tester.pumpAndSettle();
   }
 
-  /// Taps Add a voice, and waits for the flow to open; [settle] unless something on it
+  /// Taps Clone a voice, and waits for the flow to open; [settle] unless something on it
   /// spins.
   Future<void> open(WidgetTester tester, {bool settle = true}) async {
-    await tester.tap(find.text('Add a voice'));
+    await tester.tap(find.text('Clone a voice'));
     if (settle) {
       await tester.pumpAndSettle();
     } else {
@@ -291,7 +291,7 @@ bool _ticked(String label) => find
     .evaluate()
     .isNotEmpty;
 
-const _intro = 'Adding a voice needs one more download.';
+const _intro = 'Cloning a voice needs one more download.';
 
 void _startTrip(NavigationController trip) {
   trip.start(
@@ -478,7 +478,7 @@ void main() {
       flow.encoder(RegionState.ready);
       await tester.pumpAndSettle();
       expect(find.text(_intro), findsNothing);
-      expect(find.text(addVoicePassage), findsOneWidget);
+      expect(find.text(cloneVoicePassage), findsOneWidget);
       expect(flow.downloads.plannedSpeechEncoder, 1);
     });
 
@@ -542,7 +542,7 @@ void main() {
       expect(flow.downloads.plannedSpeechEncoder, 0);
       flow.encoder(RegionState.ready);
       await tester.pumpAndSettle();
-      expect(find.text(addVoicePassage), findsOneWidget);
+      expect(find.text(cloneVoicePassage), findsOneWidget);
     });
 
     testWidgets('present: the step never shows, and nothing is measured', (
@@ -550,13 +550,13 @@ void main() {
     ) async {
       final flow = _Flow(entitlements: await activeEntitlements());
       await flow.pump(tester);
-      await tester.tap(find.text('Add a voice'));
+      await tester.tap(find.text('Clone a voice'));
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 50));
         expect(find.text(_intro), findsNothing);
       }
       await tester.pumpAndSettle();
-      expect(find.text(addVoicePassage), findsOneWidget);
+      expect(find.text(cloneVoicePassage), findsOneWidget);
       expect(flow.downloads.plannedSpeechEncoder, 0);
     });
   });
@@ -568,9 +568,9 @@ void main() {
       final flow = _Flow(entitlements: await activeEntitlements());
       await flow.pump(tester);
       await flow.open(tester);
-      expect(find.text('Add a voice'), findsOneWidget);
+      expect(find.text('Clone a voice'), findsOneWidget);
       expect(find.text('Read this aloud in your usual voice:'), findsOneWidget);
-      expect(find.text(addVoicePassage), findsOneWidget);
+      expect(find.text(cloneVoicePassage), findsOneWidget);
       expect(find.text(voiceConsent), findsOneWidget);
       expect(_enabled(tester, 'Record'), isFalse);
       await tester.tap(find.text('Record'));
@@ -746,7 +746,7 @@ void main() {
         findsOneWidget,
       );
       expect(flow.log.where((e) => e.startsWith('cloneVoice')), isEmpty);
-      expect(find.text(addVoicePassage), findsOneWidget);
+      expect(find.text(cloneVoicePassage), findsOneWidget);
       expect(_enabled(tester, 'Record'), isTrue);
 
       // Three seconds will do.
@@ -847,7 +847,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text(addVoicePassage), findsOneWidget);
+      expect(find.text(cloneVoicePassage), findsOneWidget);
       expect(_enabled(tester, 'Record'), isTrue);
 
       flow.engine.cloneFailure = const SpeechError(
@@ -1027,7 +1027,7 @@ void main() {
       await tester.tap(find.text('Record again'));
       await tester.pumpAndSettle();
       expect(flow.engine.cloned.single.disposed, isTrue);
-      expect(find.text(addVoicePassage), findsOneWidget);
+      expect(find.text(cloneVoicePassage), findsOneWidget);
       expect(find.text('Play again'), findsNothing);
       expect(_enabled(tester, 'Record'), isTrue);
       expect(await flow.voices.list(), isEmpty);

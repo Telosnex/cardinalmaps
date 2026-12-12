@@ -34,7 +34,7 @@ import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/name_dialog.dart';
 import '../ui/toast.dart';
-import 'add_voice_page.dart' show maxVoiceNameLength;
+import 'clone_voice_page.dart' show maxVoiceNameLength;
 import 'navigation_voice.dart';
 import 'pocket_speaker.dart';
 import 'speech_download.dart';
@@ -46,12 +46,12 @@ import 'voice_recorder.dart';
 const navigationVoiceSample = 'Turn left ahead, then keep right at the fork.';
 
 /// What opens the flow that makes a voice from a recording, over the page: once premium
-/// allows it, as Add a voice is tapped, and never during a trip. `openAddVoice` in
-/// `add_voice_page.dart`, given in `routes.dart` (`settingsRoute`).
-typedef AddVoice = Future<void> Function(BuildContext context);
+/// allows it, as Clone a voice is tapped, and never during a trip. `openCloneVoice` in
+/// `clone_voice_page.dart`, given in `routes.dart` (`settingsRoute`).
+typedef OpenCloneVoice = Future<void> Function(BuildContext context);
 
 /// Whether a trip is under way, turn by turn or in go mode: navigation's speaker and
-/// player are then its announcements', not Settings' samples' or Add a voice's.
+/// player are then its announcements', not Settings' samples' or Clone a voice's.
 bool tripUnderWay(BuildContext context) {
   final navigation = NavigationScope.maybeOf(context)?.controller;
   final go = GoScope.maybeOf(context)?.controller;
@@ -59,7 +59,7 @@ bool tripUnderWay(BuildContext context) {
       (go?.state ?? GoState.idle) != GoState.idle;
 }
 
-/// What the navigation voice page, its row in Settings and Add a voice need of speech
+/// What the navigation voice page, its row in Settings and Clone a voice need of speech
 /// synthesis: the user's voices, what plays samples, what makes voices from recordings
 /// (both navigation's own speaker, on a phone), and the microphone's recorder. Any may
 /// be null: no voices of the user's, no samples, no cloning and no recording, as on the
@@ -386,9 +386,9 @@ enum _Measure {
 /// | Speed or Pitch | dragged | its value shows as it moves; nothing is stored or said |
 /// | Speed or Pitch | let go, tapped on its track (Android), or stepped by a screen reader or the keyboard | stored, then the voice ticked says [navigationVoiceSample] at both, cutting off the sample before; silently during a trip |
 /// | one of the user's voices | tapped without premium | the paywall; chosen as above if premium is then active |
-/// | Add a voice | tapped, with the data | the paywall without premium; then [NavigationVoicePage.addVoice] |
-/// | Add a voice | tapped during a trip ([tripUnderWay]), before or after the paywall | a toast says it isn't available during a trip; nothing opens |
-/// | Add a voice | without the data | disabled |
+/// | Clone a voice | tapped, with the data | the paywall without premium; then [NavigationVoicePage.openCloneVoice] |
+/// | Clone a voice | tapped during a trip ([tripUnderWay]), before or after the paywall | a toast says it isn't available during a trip; nothing opens |
+/// | Clone a voice | without the data | disabled |
 /// | one of the user's voices | ⋮ → Rename (Android), swiped left → Rename (iOS) | the platform's name dialog, the name in it selected; Save (disabled while the name, trimmed, is blank or unchanged; cut at [maxVoiceNameLength]) renames it in its row, which keeps its place: the voice ticked stays ticked, nothing is said, and premium isn't asked for |
 /// | one of the user's voices | ⋮ → Delete (Android), swiped left → Delete, or all the way (iOS) | asked first; deleted, and the setting unset if it was chosen |
 ///
@@ -407,10 +407,10 @@ enum _Measure {
 /// | ready but unreadable | "Could not read voices" | Retry reads the local files again |
 /// | ready | the built-in voices, in its place | — |
 class NavigationVoicePage extends StatefulWidget {
-  const NavigationVoicePage({super.key, required this.addVoice});
+  const NavigationVoicePage({super.key, required this.openCloneVoice});
 
   /// Opens the flow that makes a voice.
-  final AddVoice addVoice;
+  final OpenCloneVoice openCloneVoice;
 
   @override
   State<NavigationVoicePage> createState() => _NavigationVoicePageState();
@@ -602,19 +602,19 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
   /// Opens the flow that makes a voice, once premium allows it; not during a trip,
   /// whose announcements would wait seconds behind the cloning, before the paywall or
   /// after it.
-  Future<void> _addVoice() async {
+  Future<void> _openCloneVoice() async {
     if (_noAddingOnTrip()) return;
     if (!await unlockPremium(context, PremiumFeature.userVoices) || !mounted) {
       return;
     }
     if (_noAddingOnTrip()) return;
-    await widget.addVoice(context);
+    await widget.openCloneVoice(context);
   }
 
   /// Whether a trip is under way, said if so.
   bool _noAddingOnTrip() {
     if (!tripUnderWay(context)) return false;
-    showToast(context, "Adding a voice isn't available during a trip");
+    showToast(context, "Cloning a voice isn't available during a trip");
     return true;
   }
 
@@ -794,7 +794,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
             title: _premium(
               context,
               Text(
-                'Add a voice',
+                'Clone a voice',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -802,7 +802,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
                 ),
               ),
             ),
-            onTap: canAdd ? () => unawaited(_addVoice()) : null,
+            onTap: canAdd ? () => unawaited(_openCloneVoice()) : null,
           ),
         ),
       ],

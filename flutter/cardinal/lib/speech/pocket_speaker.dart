@@ -80,7 +80,7 @@ abstract interface class VoiceSamples {
   });
 }
 
-/// What makes a voice from a recording, for Settings' Add a voice, and lets it be heard
+/// What makes a voice from a recording, for Settings' Clone a voice, and lets it be heard
 /// before it's kept: navigation's own speaker ([PocketSpeaker]) again, so that cloning
 /// and previews go through the same engine, player and audio focus, and the engine is
 /// never opened twice.
@@ -152,7 +152,7 @@ abstract interface class VoiceCloning {
 /// of a batch doesn't give focus back under the rest.
 ///
 /// It also says Settings' samples of voices ([sample]), between trips, the same way; and
-/// makes voices from recordings for Add a voice ([cloneVoice]) with the same engine,
+/// makes voices from recordings for Clone a voice ([cloneVoice]) with the same engine,
 /// and says their previews ([preview]) as it says samples.
 class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   PocketSpeaker({

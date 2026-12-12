@@ -4,7 +4,7 @@
 //! [`model`] splits Kyutai's `model.safetensors` in two. The model file has what speaking
 //! needs: the flow LM, the Mimi decoder, and the speaker projection that voices saved as
 //! latents are rebuilt with. The encoder file has Mimi's encoder, which only cloning needs, so
-//! the phone fetches it when someone first adds a voice ([`crate::Engine::attach_encoder`]).
+//! the phone fetches it when someone first clones a voice ([`crate::Engine::attach_encoder`]).
 //! Tensors neither reads are left out.
 //!
 //! The runtime's int8 mode keeps the flow LM's transformer linears (attention in and out

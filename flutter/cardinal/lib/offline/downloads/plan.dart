@@ -300,7 +300,7 @@ String transitInstallPath(String release, String path) =>
 
 /// One language's speech synthesis files in a speech release, with their sizes and
 /// SHA-256s: what downloading them takes ([OfflineDownloads.planSpeech]). The encoder,
-/// which only adding a voice needs, isn't one of them: [SpeechEncoderPlan].
+/// which only cloning a voice needs, isn't one of them: [SpeechEncoderPlan].
 @immutable
 class SpeechPlan {
   const SpeechPlan({

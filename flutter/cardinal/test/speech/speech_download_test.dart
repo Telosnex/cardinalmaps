@@ -433,7 +433,7 @@ void main() {
     expect(downloads.plannedSpeech, isEmpty);
   });
 
-  test("adding a voice: the encoder's plan, asking nothing while offline mode "
+  test("cloning a voice: the encoder's plan, asking nothing while offline mode "
       'is on', () async {
     final downloads = FakeOfflineDownloads();
     expect(

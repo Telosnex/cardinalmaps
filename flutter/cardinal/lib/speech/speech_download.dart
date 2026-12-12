@@ -85,7 +85,7 @@ Future<SpeechPlan?> speechDownloadToOffer(
   }
 }
 
-/// What adding a voice must download first, for the screen that adds one to show with
+/// What cloning a voice must download first, for the screen that clones one to show with
 /// its size: the encoder, from the release the rest of speech synthesis is from
 /// (`OfflineDownloads.planSpeechEncoder`), then started with
 /// `OfflineDownloads.startSpeechEncoder` and followed with

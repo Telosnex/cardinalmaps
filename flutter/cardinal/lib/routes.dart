@@ -30,7 +30,7 @@ import 'search/search_sheet.dart';
 import 'settings/settings_button.dart';
 import 'settings/settings_page.dart';
 import 'sheet/sheet.dart';
-import 'speech/add_voice_page.dart';
+import 'speech/clone_voice_page.dart';
 import 'speech/navigation_voice_page.dart';
 import 'speech/speech_download.dart';
 import 'transit/nearby_page.dart';
@@ -216,8 +216,8 @@ GoRoute settingsRoute() => GoRoute(
       pageBuilder: (context, state) => _fullScreenPage(
         context,
         state,
-        // Add a voice opens over it, outside the router: see `openAddVoice`.
-        const NavigationVoicePage(addVoice: openAddVoice),
+        // Clone a voice opens over it, outside the router: see `openCloneVoice`.
+        const NavigationVoicePage(openCloneVoice: openCloneVoice),
       ),
     ),
   ],
