@@ -935,6 +935,48 @@ void main() {
   });
 
   group('samples', () {
+    test('starting a trip cancels a sample still opening the engine', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.opening = Completer<void>();
+        h.sample(async, null);
+        h.prepare(async);
+        h.say(async, 'Turn right');
+        h.opening!.complete();
+        async.flushMicrotasks();
+        h.say(async, 'Arrive');
+        expect(h.said, ['platform: Turn right', 'pocket alba: Arrive']);
+      });
+    });
+
+    test('starting a trip cuts off a sample still playing', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.player.playsInstantly = false;
+        h.sample(async, null);
+        expect(h.player.active, isTrue);
+        h.prepare(async);
+        expect(h.player.active, isFalse);
+        h.say(async, 'Turn right');
+        expect(h.said.last, 'pocket alba: Turn right');
+      });
+    });
+
+    test('losing premium cancels a user sample still loading', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.userVoices['me'] = '/support/voices/me.safetensors';
+        h.opening = Completer<void>();
+        h.sample(async, userVoice('me'));
+        h.premium.value = false;
+        h.opening!.complete();
+        async.flushMicrotasks();
+        expect(h.said, isEmpty);
+        h.sample(async, null);
+        expect(h.said, ['pocket alba: Sample']);
+      });
+    });
+
     test('a sample is said at once in the voice given, through the player and '
         'with focus, opening the engine', () {
       fakeAsync((async) {

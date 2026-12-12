@@ -121,9 +121,21 @@ class VoiceChoices extends ChangeNotifier {
   bool _disposed = false;
 
   /// The ready region whose files are being read, and the one they were read for, by ID
-  /// and state: they're read once for each.
+  /// and state. Only successful reads are cached.
   (int, RegionState)? _reading;
   (int, RegionState)? _read;
+
+  /// Retry a failed local read even if the download never changes again.
+  void retryFiles() {
+    final region = _region;
+    final downloads = _downloads;
+    if (downloads == null ||
+        region?.state != RegionState.ready ||
+        _reading != null) {
+      return;
+    }
+    _regionChanged(downloads, region);
+  }
 
   /// Counts listings of the user's voices: only the last is kept.
   int _listing = 0;
@@ -172,9 +184,9 @@ class VoiceChoices extends ChangeNotifier {
 
   void _regionChanged(
     OfflineDownloads downloads,
-    RegionProgress? region,
-    Completer<void> first,
-  ) {
+    RegionProgress? region, [
+    Completer<void>? first,
+  ]) {
     if (region != null && region.state == RegionState.ready) {
       final key = (region.id, region.state);
       if (_read == key || _reading == key) return;
@@ -188,10 +200,10 @@ class VoiceChoices extends ChangeNotifier {
         }
         if (_disposed || _reading != key) return;
         _reading = null;
-        _read = key;
+        _read = files == null ? null : key;
         _region = region;
         _files = files;
-        if (!first.isCompleted) first.complete();
+        if (first != null && !first.isCompleted) first.complete();
         _changed();
       }());
       return;
@@ -208,7 +220,7 @@ class VoiceChoices extends ChangeNotifier {
         current.bytesTotal == region.bytesTotal;
     _region = region;
     _files = null;
-    if (!first.isCompleted) first.complete();
+    if (first != null && !first.isCompleted) first.complete();
     if (!same) _changed();
   }
 
@@ -332,6 +344,7 @@ enum _Measure {
 /// | downloading | "Downloading · x of y", with a spinner | nothing |
 /// | finishing | "Finishing…", with a spinner | nothing |
 /// | failed | "Download failed", and Retry | Retry retries it |
+/// | ready but unreadable | "Could not read voices" | Retry reads the local files again |
 /// | ready | the built-in voices, in its place | — |
 class NavigationVoicePage extends StatefulWidget {
   const NavigationVoicePage({super.key, required this.addVoice});
@@ -692,8 +705,8 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
       state = switch (region.state) {
         RegionState.planned ||
         RegionState.downloading => _DownloadState.downloading,
-        // Ready without its files reads as finishing: they're being read.
-        RegionState.installing || RegionState.ready => _DownloadState.finishing,
+        RegionState.installing => _DownloadState.finishing,
+        RegionState.ready => _DownloadState.readFailed,
         RegionState.failed => _DownloadState.failed,
         RegionState.deleting => _DownloadState.deleting,
       };
@@ -724,9 +737,13 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
           region: region,
           plan: plan,
           onDownload: plan == null ? null : () => unawaited(_download(plan)),
-          onRetry: region == null
-              ? null
-              : () => unawaited(downloads.retry(region.id)),
+          onRetry: switch (state) {
+            _DownloadState.readFailed => choices.retryFiles,
+            _DownloadState.failed => () => unawaited(
+              downloads.retry(region!.id),
+            ),
+            _ => null,
+          },
         ),
       ],
     );
@@ -741,6 +758,7 @@ enum _DownloadState {
   offline,
   downloading,
   finishing,
+  readFailed,
   failed,
   deleting,
 }
@@ -781,6 +799,7 @@ class _DownloadRow extends StatelessWidget {
                   '${formatBytes(region.bytesTotal)}'
             : 'Downloading…',
       _DownloadState.finishing => 'Finishing…',
+      _DownloadState.readFailed => 'Could not read voices',
       _DownloadState.failed => 'Download failed',
       _DownloadState.deleting => 'Deleting…',
     };
@@ -797,7 +816,8 @@ class _DownloadRow extends StatelessWidget {
             region.bytesTotal > 0
         ? region.bytesDone / region.bytesTotal
         : null;
-    final Widget? trailing = state == _DownloadState.failed
+    final Widget? trailing =
+        state == _DownloadState.failed || state == _DownloadState.readFailed
         ? AppButton(
             kind: AppButtonKind.plain,
             label: 'Retry',

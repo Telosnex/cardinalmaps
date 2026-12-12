@@ -109,16 +109,7 @@ class FileUserVoices extends ChangeNotifier implements UserVoices {
   Future<String> add(String name, SpeechVoice voice) async {
     final folder = await _folder();
     await Directory(folder).create(recursive: true);
-    var micros = _clock().microsecondsSinceEpoch;
-    String id;
-    while (true) {
-      id = micros.toRadixString(36);
-      if (!await File('$folder/$id$_voice').exists() &&
-          !await File('$folder/$id$_name').exists()) {
-        break;
-      }
-      micros++;
-    }
+    final id = await _reserve(folder);
     final file = '$folder/$id$_voice';
     try {
       await _writeName(folder, id, name);
@@ -131,6 +122,26 @@ class FileUserVoices extends ChangeNotifier implements UserVoices {
     }
     notifyListeners();
     return id;
+  }
+
+  /// Claim the staging file before checking the final names. Another save
+  /// with the same timestamp must either skip our claim or see our finished file.
+  Future<String> _reserve(String folder) async {
+    var micros = _clock().microsecondsSinceEpoch;
+    while (true) {
+      final id = (micros++).toRadixString(36);
+      final staging = File('$folder/$id$_voice$_partial');
+      try {
+        await staging.create(exclusive: true);
+      } on PathExistsException {
+        continue;
+      }
+      if (!await File('$folder/$id$_voice').exists() &&
+          !await File('$folder/$id$_name').exists()) {
+        return id;
+      }
+      await staging.delete();
+    }
   }
 
   Future<void> _writeName(String folder, String id, String name) async {

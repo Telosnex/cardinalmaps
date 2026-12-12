@@ -61,6 +61,18 @@ class _Engine extends FakeSpeechEngine {
 
 const _speechId = 200;
 
+class _Downloads extends FakeOfflineDownloads {
+  bool failRead = false;
+  bool missingFiles = false;
+
+  @override
+  Future<SpeechFiles?> speechFiles() async {
+    if (failRead) throw Exception('read failed');
+    if (missingFiles) return null;
+    return super.speechFiles();
+  }
+}
+
 /// The page over fakes, with navigation's speaker over fakes saying its samples.
 class _Page {
   _Page({
@@ -74,7 +86,7 @@ class _Page {
   final Entitlements entitlements;
   final FakeUserVoices voices;
   final settings = SettingsStore.inMemory();
-  final downloads = FakeOfflineDownloads();
+  final downloads = _Downloads();
 
   /// What synthesis and the platform's voice did, in order: see [said].
   final log = <String>[];
@@ -407,6 +419,33 @@ void main() {
       expect(await page.choice, isNull);
       // Add a voice can be used now.
       expect(_tappable(tester, 'Add a voice'), isTrue);
+    });
+
+    testWidgets('Retry reads the installed voices again without downloading', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      page.downloads.failRead = true;
+      await page.pump(tester);
+      expect(find.text('Could not read voices'), findsOneWidget);
+      page.downloads.failRead = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(page.downloads.retried, isEmpty);
+      expect(_tickedOf(_all), ['Alba']);
+    });
+
+    testWidgets('another ready notification retries missing files', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      page.downloads.missingFiles = true;
+      await page.pump(tester);
+      expect(find.text('Finishing…'), findsNothing);
+      page.downloads.missingFiles = false;
+      page.ready();
+      await tester.pumpAndSettle();
+      expect(_tickedOf(_all), ['Alba']);
     });
 
     testWidgets('a failed download says so, and Retry retries it', (

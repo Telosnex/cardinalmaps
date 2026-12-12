@@ -75,6 +75,19 @@ void main() {
     expect(await voices.list(), hasLength(2));
   });
 
+  test('concurrent saves keep each name with its own voice', () async {
+    final ids = await Future.wait([
+      for (var i = 0; i < 8; i++) voices.add('Voice $i', _Voice([i])),
+    ]);
+    expect(ids.toSet(), hasLength(8));
+    final saved = await voices.list();
+    for (var i = 0; i < ids.length; i++) {
+      expect(saved[i], UserVoice(id: ids[i], name: 'Voice $i'));
+      expect(await File((await voices.path(ids[i]))!).readAsBytes(), [i]);
+    }
+    expect(Directory(folder).listSync(), hasLength(16));
+  });
+
   test('IDs are plain names', () async {
     final id = await voices.add('Me', _Voice());
     expect(id, matches(RegExp(r'^[a-z0-9]+$')));

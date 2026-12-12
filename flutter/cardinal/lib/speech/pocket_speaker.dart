@@ -188,6 +188,9 @@ class PocketSpeaker implements Speaker, VoiceSamples {
   /// Counts [stop]s: an announcement from before the last is cut off.
   int _stops = 0;
 
+  /// From the tap through the end of playback, including while opening the model.
+  _Sample? _sample;
+
   /// Announcements queued and not yet heard, and the focus held for them.
   late final _batch = SpeechFocusBatch(
     _focus,
@@ -210,6 +213,8 @@ class PocketSpeaker implements Speaker, VoiceSamples {
 
   @override
   Future<void> prepare(String language) async {
+    // A trip can start while Settings is still loading or playing a sample.
+    if (_sample != null) unawaited(stop());
     _language = language;
     _watchSetting();
     await Future.wait([_platformPrepare(language), _getReady(language)]);
@@ -429,6 +434,7 @@ class PocketSpeaker implements Speaker, VoiceSamples {
     final allowed = _canUseUserVoices();
     if (allowed == _allowed) return;
     _allowed = allowed;
+    if (!allowed && _sample == _Sample.user) unawaited(stop());
     final language = _language;
     if (language == null) return;
     unawaited(() async {
@@ -524,9 +530,11 @@ class PocketSpeaker implements Speaker, VoiceSamples {
   }) async {
     // Counted at once, so that a sample asked for meanwhile cuts this one off.
     final stopping = stop();
+    _sample = userVoiceOf(choice) == null ? _Sample.standard : _Sample.user;
     final stops = _stops;
     bool wanted() => stops == _stops;
     await stopping;
+    if (!wanted()) return;
     await _platformPrepare(language);
     if (!wanted()) return;
     _Ready? ready;
@@ -558,6 +566,7 @@ class PocketSpeaker implements Speaker, VoiceSamples {
           debugPrint('speech: $e\n$s');
           if (a.written == 0 && !_stale(a)) await _platformSays(a);
         }
+        if (a.sample != null && a.stop == _stops) _sample = null;
         _current = null;
         if (a.counted) _batch.done();
       }
@@ -731,6 +740,7 @@ class PocketSpeaker implements Speaker, VoiceSamples {
   @override
   Future<void> stop() async {
     _stops++;
+    _sample = null;
     final current = _current;
     _queue.clear();
     current?.counted = false;
@@ -834,6 +844,8 @@ class _Announcement {
   /// Cuts its utterance off, while it's made.
   void Function()? cut;
 }
+
+enum _Sample { standard, user }
 
 /// How an utterance ended, but for an error.
 enum _Ended { spoken, stalled, cut }
