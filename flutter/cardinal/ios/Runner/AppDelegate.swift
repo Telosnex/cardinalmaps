@@ -38,6 +38,10 @@ import UIKit
   private let navigationFixHandler = NavigationFixes()
   /// The voice's audio session, let go off the main thread (see `SpeechSession`).
   private let speechSession = SpeechSession()
+  /// The voice from on-device synthesis, and recording a voice for it (see `PcmPlayer`
+  /// and `VoiceRecorder`).
+  private let pcmPlayer = PcmPlayer()
+  private lazy var voiceRecorder = VoiceRecorder(player: pcmPlayer)
 
   private func register(with engine: FlutterEngine) {
     GeneratedPluginRegistrant.register(with: engine)
@@ -59,6 +63,8 @@ import UIKit
       }
       navigationBackground = background
       speechSession.attach(messenger: registrar.messenger())
+      pcmPlayer.attach(messenger: registrar.messenger())
+      voiceRecorder.attach(messenger: registrar.messenger())
       // A car's screen is told of the trip from this engine (see `CarPlayBridge`).
       CarPlayBridge.shared.attachPhone(messenger: registrar.messenger())
     }

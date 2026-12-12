@@ -82,6 +82,43 @@ class GeocoderModelsPlan {
   int get bytes => files.fold(0, (sum, f) => sum + (f.bytes ?? 0));
 }
 
+/// Speech synthesis's files once they're downloaded and ready
+/// ([OfflineDownloads.speechFiles]), as paths.
+@immutable
+class SpeechFiles {
+  const SpeechFiles({
+    required this.release,
+    required this.language,
+    required this.model,
+    required this.tokenizer,
+    required this.voices,
+    this.encoder,
+  });
+
+  /// The speech release they're from, as in `speech/<date>/`.
+  final String release;
+
+  /// Their language, as ISO 639-3 (such as `eng`).
+  final String language;
+
+  /// The text-to-speech model.
+  final String model;
+
+  /// The model's tokenizer.
+  final String tokenizer;
+
+  /// One or more voices, by path.
+  final List<String> voices;
+
+  /// The encoder, which makes a voice from a recording, once it's downloaded too
+  /// ([OfflineDownloads.startSpeechEncoder]); null until then.
+  final String? encoder;
+
+  @override
+  String toString() =>
+      'SpeechFiles($release, $language, $model, $voices, $encoder)';
+}
+
 /// The offline area's releases once a region is ready, for opening the router.
 typedef ReadyReleases = ({
   String routing,
@@ -90,8 +127,10 @@ typedef ReadyReleases = ({
   int valhallaBuildId,
 });
 
-/// Something holding open what downloads change: the router and transit planner, told
-/// when files arrive or go.
+/// Something holding open what downloads change: the router and transit planner, and
+/// offline search, told when files arrive or go. Speech synthesis's files aren't theirs,
+/// so their arriving or going tells them nothing: follow those with
+/// [OfflineDownloads.watchSpeech] and [OfflineDownloads.watchSpeechEncoder].
 abstract interface class OfflineListener {
   /// Files were installed or deleted. [feedsChanged]: the transit feeds did too.
   /// [filesRemoved]: files were deleted, which an open router keeps mapped (and their
@@ -183,6 +222,8 @@ class StalePlan implements Exception {
 /// - `transit/<date>/`: `timetables/`, `transfers/` (with `snaps/` and the
 ///   `manifest.json` assembled from the installed feeds' entries), `realtime.json`;
 /// - `map/<date>/basemap.mbtiles`, one for every region;
+/// - `geocoder/<date>/` and `speech/<date>/<lang>/`, the geocoder's models and speech
+///   synthesis's files, each a region of its own (speech's encoder another);
 /// - `.incoming/`, where downloads land until they're checked and renamed into place
 ///   (the router maps tiles, so nothing is written in place).
 ///
@@ -370,6 +411,29 @@ class OfflineDownloads {
   /// downloader no longer has ([active] lacks them) are checked if they arrived, or
   /// queued again; checks and installs that were cut short run again.
   Future<void> _recover(Set<String> active) async {
+    // A previous deletion or language change could leave an unusable encoder.
+    final encoder = await _region(RegionKind.speechEncoder);
+    if (encoder != null) {
+      final base = await _region(RegionKind.speech);
+      if (base == null ||
+          await _speechLanguage(base.id) != await _speechLanguage(encoder.id)) {
+        await _setRegion(encoder.id, RegionState.deleting);
+      }
+    }
+    // _startOnce commits all file references before starting transfers. Unlike map
+    // areas these regions need no further preparation if the app stopped there.
+    for (final region
+        in await (db.select(db.regions)..where(
+              (r) =>
+                  r.state.equalsValue(RegionState.planned) &
+                  r.kind.isInValues([
+                    RegionKind.geocoderModels,
+                    ..._speechKinds,
+                  ]),
+            ))
+            .get()) {
+      await _setRegion(region.id, RegionState.downloading);
+    }
     bool arrived(String id) => File(_incomingFile(id)).existsSync();
     for (final f
         in await (db.select(db.files)..where(
@@ -456,7 +520,11 @@ class OfflineDownloads {
               ..where(
                 (r) =>
                     r.state.equalsValue(RegionState.ready) &
-                    r.kind.equalsValue(RegionKind.geocoderModels).not(),
+                    // Only areas make one for directions: models and speech don't.
+                    r.kind.isInValues([
+                      RegionKind.explicit,
+                      RegionKind.onDemand,
+                    ]),
               )
               ..limit(1))
             .getSingleOrNull();
@@ -625,82 +693,99 @@ class OfflineDownloads {
   /// Downloads [plan]'s models as the geocoder's region, and returns its ID: the one
   /// there already, unless it failed (retry it instead) or is going. Pins the plan's
   /// geocoder release if none is pinned; throws [StalePlan] if another one is.
-  Future<int> startGeocoderModels(GeocoderModelsPlan plan) =>
-      _serially(() async {
-        final now = _clock();
-        final id = await db.transaction(() async {
-          final existing =
-              await (db.select(db.regions)..where(
-                    (r) =>
-                        r.kind.equalsValue(RegionKind.geocoderModels) &
-                        r.state.equalsValue(RegionState.deleting).not(),
-                  ))
-                  .getSingleOrNull();
-          if (existing != null) return existing.id;
-          final pinned = (await this.pinned())[ReleaseKind.geocoder];
-          if (pinned == null) {
-            await db
-                .into(db.releases)
-                .insert(
-                  ReleasesCompanion.insert(
-                    kind: ReleaseKind.geocoder,
-                    date: plan.release,
-                    pinnedAt: now,
-                  ),
-                );
-          } else if (pinned.date != plan.release) {
-            throw const StalePlan('the pinned releases changed; plan again');
-          }
-          final id = await db
-              .into(db.regions)
-              .insert(
-                RegionsCompanion.insert(
-                  kind: RegionKind.geocoderModels,
-                  state: RegionState.planned,
-                  createdAt: now,
-                  updatedAt: now,
-                ),
-              );
-          for (final f in plan.files) {
-            await db
-                .into(db.files)
-                .insert(
-                  FilesCompanion.insert(
-                    kind: f.kind,
-                    release: f.release,
-                    path: f.path,
-                    installPath: f.installPath,
-                    bytes: Value(f.bytes),
-                    expectedSha256: Value(f.sha256),
-                    state: FileState.pending,
-                  ),
-                  mode: InsertMode.insertOrIgnore,
-                );
-            final row =
-                await (db.select(db.files)..where(
-                      (x) =>
-                          x.kind.equalsValue(f.kind) &
-                          x.release.equals(f.release) &
-                          x.path.equals(f.path),
-                    ))
-                    .getSingle();
-            await db
-                .into(db.regionFiles)
-                .insert(
-                  RegionFilesCompanion.insert(regionId: id, fileId: row.id),
-                );
-          }
-          return id;
-        });
-        final region = await (db.select(
-          db.regions,
-        )..where((r) => r.id.equals(id))).getSingle();
-        if (region.state == RegionState.planned) {
-          await _setRegion(id, RegionState.downloading);
-          await _pump();
+  Future<int> startGeocoderModels(GeocoderModelsPlan plan) => _startOnce(
+    RegionKind.geocoderModels,
+    ReleaseKind.geocoder,
+    plan.release,
+    plan.files,
+  );
+
+  /// Downloads [files] of [release] as the one region of [kind] (one without a polygon,
+  /// such as the geocoder's models), and returns its ID: the one there already, unless
+  /// it failed (retry it instead) or is going. Pins [release] as [releaseKind]'s if none
+  /// is pinned; throws [StalePlan] if another one is, or if [encoderLanguage] no
+  /// longer matches the ready speech region.
+  Future<int> _startOnce(
+    RegionKind kind,
+    ReleaseKind releaseKind,
+    String release,
+    List<PlannedFile> files, {
+    String? encoderLanguage,
+  }) => _serially(() async {
+    final now = _clock();
+    final id = await db.transaction(() async {
+      final pinned = (await this.pinned())[releaseKind];
+      if (encoderLanguage != null) {
+        final base = await _readyRegion(RegionKind.speech);
+        if (base == null ||
+            pinned?.date != release ||
+            await _speechLanguage(base.id) != encoderLanguage) {
+          throw const StalePlan('the speech download changed; plan again');
         }
-        return id;
-      });
+      }
+      final existing = await _region(kind);
+      if (existing != null) return existing.id;
+      if (pinned == null) {
+        await db
+            .into(db.releases)
+            .insert(
+              ReleasesCompanion.insert(
+                kind: releaseKind,
+                date: release,
+                pinnedAt: now,
+              ),
+            );
+      } else if (pinned.date != release) {
+        throw const StalePlan('the pinned releases changed; plan again');
+      }
+      final id = await db
+          .into(db.regions)
+          .insert(
+            RegionsCompanion.insert(
+              kind: kind,
+              state: RegionState.planned,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      for (final f in files) {
+        await db
+            .into(db.files)
+            .insert(
+              FilesCompanion.insert(
+                kind: f.kind,
+                release: f.release,
+                path: f.path,
+                installPath: f.installPath,
+                bytes: Value(f.bytes),
+                expectedSha256: Value(f.sha256),
+                state: FileState.pending,
+              ),
+              mode: InsertMode.insertOrIgnore,
+            );
+        final row =
+            await (db.select(db.files)..where(
+                  (x) =>
+                      x.kind.equalsValue(f.kind) &
+                      x.release.equals(f.release) &
+                      x.path.equals(f.path),
+                ))
+                .getSingle();
+        await db
+            .into(db.regionFiles)
+            .insert(RegionFilesCompanion.insert(regionId: id, fileId: row.id));
+      }
+      return id;
+    });
+    final region = await (db.select(
+      db.regions,
+    )..where((r) => r.id.equals(id))).getSingle();
+    if (region.state == RegionState.planned) {
+      await _setRegion(id, RegionState.downloading);
+      await _pump();
+    }
+    return id;
+  });
 
   /// The geocoder's models region and its progress, as it changes; null while there's
   /// none.
@@ -708,6 +793,180 @@ class OfflineDownloads {
     (regions) =>
         regions.where((r) => r.kind == RegionKind.geocoderModels).lastOrNull,
   );
+
+  // Speech synthesis.
+
+  /// What downloading speech synthesis for [language] (ISO 639-3, such as `eng`) takes:
+  /// its model, tokenizer and voices, with their sizes and SHA-256s, as the speech
+  /// release's `release.json` lists them ([speechPlanOf]). From the pinned speech
+  /// release, or else `latest.json`'s (pinned when the download starts). Null, asking
+  /// nothing of the network, for a null [language]; null too if there's no speech release
+  /// or it has no model for [language]. Reads the bucket (`latest.json` and
+  /// `release.json`) and downloads nothing; throws if they can't be read (offline, say)
+  /// or the manifest isn't one.
+  Future<SpeechPlan?> planSpeech(String? language) async {
+    if (language == null) return null;
+    var release = (await pinned())[ReleaseKind.speech]?.date;
+    if (release == null) {
+      final json = await bucket.json('latest.json') as Map<String, Object?>;
+      release = json['speech'] as String?;
+    }
+    if (release == null) return null;
+    return speechPlanOf(
+      release,
+      language,
+      await bucket.json('speech/$release/release.json'),
+    );
+  }
+
+  /// Downloads [plan]'s files as the speech region, and returns its ID: the one there
+  /// already, unless it failed (retry it instead) or is going. Pins the plan's speech
+  /// release if none is pinned; throws [StalePlan] if another one is.
+  Future<int> startSpeech(SpeechPlan plan) => _startOnce(
+    RegionKind.speech,
+    ReleaseKind.speech,
+    plan.release,
+    plan.files,
+  );
+
+  /// The speech region and its progress, as it changes; null while there's none.
+  Stream<RegionProgress?> watchSpeech() => watch().map(
+    (regions) => regions.where((r) => r.kind == RegionKind.speech).lastOrNull,
+  );
+
+  /// What downloading the speech encoder takes, which cloning a voice needs: its file,
+  /// size and SHA-256, as the pinned speech release's `release.json` lists it for the
+  /// language downloaded, so it's always of the release the rest is from. Null, asking
+  /// nothing of the network, until the speech region is ready, and once there's an
+  /// encoder region, whatever its state ([watchSpeechEncoder]); null too if the release
+  /// lists no encoder for the language. Throws as [planSpeech] does.
+  Future<SpeechEncoderPlan?> planSpeechEncoder() async {
+    final base = await _readyRegion(RegionKind.speech);
+    if (base == null) return null;
+    if (await _region(RegionKind.speechEncoder) != null) return null;
+    final release = (await pinned())[ReleaseKind.speech]?.date;
+    final language = await _speechLanguage(base.id);
+    if (release == null || language == null) return null;
+    return speechEncoderPlanOf(
+      release,
+      language,
+      await bucket.json('speech/$release/release.json'),
+    );
+  }
+
+  Future<String?> _speechLanguage(int region) async =>
+      (await _regionFiles(region)).firstOrNull?.path.split('/').first;
+
+  /// Downloads [plan]'s encoder as a region of its own, and returns its ID: the one there
+  /// already, unless it failed (retry it instead) or is going. Throws [StalePlan] if the
+  /// speech region is no longer ready, or its language or release changed (it was
+  /// deleted and downloaded again meanwhile).
+  Future<int> startSpeechEncoder(SpeechEncoderPlan plan) => _startOnce(
+    RegionKind.speechEncoder,
+    ReleaseKind.speech,
+    plan.release,
+    plan.files,
+    encoderLanguage: plan.language,
+  );
+
+  /// The speech encoder's region and its progress, as it changes; null while there's
+  /// none.
+  Stream<RegionProgress?> watchSpeechEncoder() => watch().map(
+    (regions) =>
+        regions.where((r) => r.kind == RegionKind.speechEncoder).lastOrNull,
+  );
+
+  /// Speech synthesis's files, once the speech region is ready; null otherwise (none,
+  /// still downloading, failed, or being deleted). Its [SpeechFiles.encoder] is there
+  /// once the encoder's region is ready too.
+  Future<SpeechFiles?> speechFiles() async {
+    final region = await _readyRegion(RegionKind.speech);
+    if (region == null) return null;
+    final files = await _regionFiles(region.id);
+    final release = files.firstOrNull?.release;
+    final language = files.firstOrNull?.path.split('/').first;
+    if (release == null || language == null) return null;
+    String? model, tokenizer, encoder;
+    final voices = <String>[];
+    for (final f in files) {
+      if (f.state != FileState.installed) return null;
+      final path = '$root/${f.installPath}';
+      switch (speechFileRole(language, f.path)) {
+        case SpeechFileRole.model:
+          model = path;
+        case SpeechFileRole.tokenizer:
+          tokenizer = path;
+        case SpeechFileRole.voice:
+          voices.add(path);
+        case SpeechFileRole.encoder || null:
+          break;
+      }
+    }
+    if (model == null || tokenizer == null || voices.isEmpty) return null;
+    if (await _readyRegion(RegionKind.speechEncoder) case final ready?) {
+      for (final f in await _regionFiles(ready.id)) {
+        if (f.state == FileState.installed &&
+            f.release == release &&
+            speechFileRole(language, f.path) == SpeechFileRole.encoder) {
+          encoder = '$root/${f.installPath}';
+        }
+      }
+    }
+    return SpeechFiles(
+      release: release,
+      language: language,
+      model: model,
+      tokenizer: tokenizer,
+      voices: voices..sort(),
+      encoder: encoder,
+    );
+  }
+
+  /// Deletes speech synthesis's regions, the encoder's included, and their files,
+  /// whatever their state, and unpins the speech release, so a later download is of the
+  /// latest one. Nothing if there are none. Only the files the regions downloaded go,
+  /// all under `speech/<date>/`; nothing else in the offline folder or beside it is
+  /// touched, such as voices the user made.
+  Future<void> deleteSpeech() => _serially(() async {
+    // Commit the whole deletion before touching files so open() can finish both.
+    final rows =
+        await (db.update(
+          db.regions,
+        )..where((r) => r.kind.isInValues(_speechKinds))).writeReturning(
+          RegionsCompanion(
+            state: const Value(RegionState.deleting),
+            error: const Value(null),
+            updatedAt: Value(_clock()),
+          ),
+        );
+    for (final row in rows) {
+      onRegionState?.call(row.id, RegionState.deleting);
+      await _delete(row);
+    }
+  });
+
+  /// Speech synthesis's regions: they share the speech release's pin, and neither the
+  /// router nor offline search has any use for them.
+  static const _speechKinds = [RegionKind.speech, RegionKind.speechEncoder];
+
+  /// The region of [kind] that isn't being deleted, if there is one: for kinds there's
+  /// one of at most.
+  Future<RegionRow?> _region(RegionKind kind) =>
+      (db.select(db.regions)..where(
+            (r) =>
+                r.kind.equalsValue(kind) &
+                r.state.equalsValue(RegionState.deleting).not(),
+          ))
+          .getSingleOrNull();
+
+  /// The ready region of [kind], if there is one: for kinds there's one of at most.
+  Future<RegionRow?> _readyRegion(RegionKind kind) =>
+      (db.select(db.regions)..where(
+            (r) =>
+                r.kind.equalsValue(kind) &
+                r.state.equalsValue(RegionState.ready),
+          ))
+          .getSingleOrNull();
 
   // Starting.
 
@@ -1062,7 +1321,7 @@ class OfflineDownloads {
             .get();
     final jobs = <TransferJob>[];
     for (final f in pending) {
-      if (f.path.endsWith('.json')) {
+      if (fetchedInForeground(f.kind, f.path)) {
         await _fetchForeground(f);
       } else if (room > 0) {
         room--;
@@ -1272,7 +1531,7 @@ class OfflineDownloads {
   /// - Files the index gives a SHA-256 for (routing tiles, timetables, snaps) must
   ///   hash to it.
   /// (Transfer tiles are checked as their range is unpacked: [_unpack].)
-  /// - JSON must read as the release's ([_checkJson]).
+  /// - Transit's JSON must read as the release's ([_checkJson]).
   Future<void> _verify(FileRow f) async {
     final path = _incomingFile('f${f.id}');
     String? found;
@@ -1282,7 +1541,7 @@ class OfflineDownloads {
         await _failFile(f, '$length bytes, not $bytes');
         return;
       }
-      if (f.path.endsWith('.json')) {
+      if (fetchedInForeground(f.kind, f.path)) {
         final problem = await _timed(
           'json check',
           () async =>
@@ -1532,7 +1791,10 @@ class OfflineDownloads {
       await _assembleTransit(release, including: region.id);
     }
     await _setRegion(region.id, RegionState.ready);
-    await _notify(feedsChanged: feeds.isNotEmpty);
+    // Speech's files are nothing the router or offline search opens.
+    if (!_speechKinds.contains(region.kind)) {
+      await _notify(feedsChanged: feeds.isNotEmpty);
+    }
     // Its tiles are in: offline search indexes them (and fetches its areas) next.
     if (region.kind == RegionKind.explicit) await _indexChanged();
   }
@@ -1693,8 +1955,24 @@ class OfflineDownloads {
         db.files,
       )..where((f) => f.id.isIn(orphans.map((f) => f.id)))).go();
       await (db.delete(db.regions)..where((r) => r.id.equals(region.id))).go();
+      // Speech's release is pinned only while the device holds its files: with none
+      // left, a later download takes the latest release.
+      if (_speechKinds.contains(region.kind)) {
+        final left = await (db.select(
+          db.regions,
+        )..where((r) => r.kind.isInValues(_speechKinds))).get();
+        if (left.isEmpty) {
+          await (db.delete(
+            db.releases,
+          )..where((r) => r.kind.equalsValue(ReleaseKind.speech))).go();
+        }
+      }
     });
-    await _notify(feedsChanged: hadFeeds.isNotEmpty, filesRemoved: true);
+    // Speech's files are nothing the router or offline search holds open, so deleting
+    // them doesn't make the router and transit planner open again.
+    if (!_speechKinds.contains(region.kind)) {
+      await _notify(feedsChanged: hadFeeds.isNotEmpty, filesRemoved: true);
+    }
     if (region.kind == RegionKind.explicit) await _indexChanged();
   }
 
@@ -1728,7 +2006,8 @@ class OfflineDownloads {
                         ),
                       ])..where(
                         explicitRefs.fileId.equalsExp(f.id) &
-                            // Areas and the geocoder's models keep theirs.
+                            // Areas, the geocoder's models and speech keep
+                            // theirs.
                             explicit.kind
                                 .equalsValue(RegionKind.onDemand)
                                 .not(),

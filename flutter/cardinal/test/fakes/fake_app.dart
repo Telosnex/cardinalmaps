@@ -33,6 +33,7 @@ import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/settings/settings_button.dart';
 import 'package:cardinal/sheet/sheet.dart';
+import 'package:cardinal/speech/speech_download.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/transit/nearby_page.dart';
 import 'package:cardinal/transit/nearby_source.dart';
@@ -133,6 +134,7 @@ Future<GoRouter> pumpFakeApp(
   Geocoder? online,
   Geocoder? offline,
   bool offerWelcome = false,
+  bool offerSpeech = false,
   bool locationButton = false,
   bool settingsButton = false,
   bool attribution = false,
@@ -198,10 +200,11 @@ Future<GoRouter> pumpFakeApp(
               ),
             ),
           );
-          // As the app offers them, if the test wants the offer.
-          final welcome = offerWelcome
-              ? WelcomePrompt(child: scaffold)
+          // As the app offers them, if the test wants the offers.
+          final speech = offerSpeech
+              ? SpeechDownloadPrompt(child: scaffold)
               : scaffold;
+          final welcome = offerWelcome ? WelcomePrompt(child: speech) : speech;
           // The app's startup offers, each waiting for the ones before it.
           return StartupOffersHost(child: welcome);
         },

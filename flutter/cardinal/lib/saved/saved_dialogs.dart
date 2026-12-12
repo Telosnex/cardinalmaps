@@ -1,93 +1,21 @@
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show
-        CupertinoAlertDialog,
-        CupertinoButton,
-        CupertinoDialogAction,
-        CupertinoTextField;
+    show CupertinoButton, CupertinoTextField;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/adaptive.dart';
+import '../ui/name_dialog.dart';
 
 import 'emoji.dart';
 
 /// Asks for a new list's name, returning it, or null if cancelled.
-class NewListDialog extends StatefulWidget {
+class NewListDialog extends StatelessWidget {
   const NewListDialog({super.key});
 
   @override
-  State<NewListDialog> createState() => _NewListDialogState();
-}
-
-class _NewListDialogState extends State<NewListDialog> {
-  final _name = TextEditingController();
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  void _create() {
-    final name = _name.text.trim();
-    if (name.isNotEmpty) Navigator.of(context).pop(name);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (isCupertinoOf(context)) {
-      return CupertinoAlertDialog(
-        title: const Text('New List'),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: CupertinoTextField(
-            controller: _name,
-            autofocus: true,
-            placeholder: 'Name',
-            textCapitalization: TextCapitalization.sentences,
-            onSubmitted: (_) => _create(),
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          ListenableBuilder(
-            listenable: _name,
-            builder: (context, _) => CupertinoDialogAction(
-              isDefaultAction: true,
-              onPressed: _name.text.trim().isEmpty ? null : _create,
-              child: const Text('Create'),
-            ),
-          ),
-        ],
-      );
-    }
-    return _materialDialog(context);
-  }
-
-  Widget _materialDialog(BuildContext context) => AlertDialog(
-    title: const Text('New list'),
-    content: TextField(
-      controller: _name,
-      autofocus: true,
-      textCapitalization: TextCapitalization.sentences,
-      decoration: const InputDecoration(labelText: 'Name'),
-      onSubmitted: (_) => _create(),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Cancel'),
-      ),
-      ListenableBuilder(
-        listenable: _name,
-        builder: (context, _) => TextButton(
-          onPressed: _name.text.trim().isEmpty ? null : _create,
-          child: const Text('Create'),
-        ),
-      ),
-    ],
+  Widget build(BuildContext context) => const NameDialog(
+    title: 'New list',
+    cupertinoTitle: 'New List',
+    action: 'Create',
   );
 }
 

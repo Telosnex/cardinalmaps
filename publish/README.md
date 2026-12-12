@@ -5,7 +5,8 @@ bucket that clients read over plain HTTPS: the map as one PMTiles archive, the
 Valhalla routing tiles loose for phones and as a SquashFS image for servers, the
 geocoder index as a SquashFS image for servers with its models loose for phones,
 the Who's On First database `wof_service` serves, the traffic priors image
-routing servers load, and a transit build with the indexes a phone uses to pick feeds. Each kind is released and versioned on its own, and
+routing servers load, a transit build with the indexes a phone uses to pick feeds, and the
+files a phone's speech synthesis downloads. Each kind is released and versioned on its own, and
 `latest.json` names the releases clients should use together.
 
 It runs on the machine that holds the data, not in Dagger: the inputs are
@@ -17,7 +18,7 @@ source, which Dagger loads on every call) so its virtualenv doesn't either.
 
 ```
 releases/
-  latest.json                       {"map": DATE, "routing": DATE, "transit": DATE, "geocoder": DATE, "poi": SEQ}
+  latest.json                       {"map": DATE, "routing": DATE, "transit": DATE, "geocoder": DATE, "speech": DATE, "poi": SEQ}
   map/DATE/
     planet.pmtiles
     release.json                    size, SHA-256, tile type, zooms, bounds
@@ -32,6 +33,12 @@ releases/
     tagger.model                    the query tagger, for phones
     categorical/LANG.amcats         each language's categorical model (LANG is ISO 639-3), for phones
     release.json                    image and models' sizes and SHA-256s, index schema version, source, commits
+  speech/DATE/
+    LANG/model.gguf                 each language's text-to-speech model (LANG is ISO 639-3), for phones
+    LANG/tokenizer.json             its tokenizer
+    LANG/voices/VOICE.safetensors   one or more voices for it
+    LANG/encoder.gguf               optional: the encoder that makes a voice from a recording
+    release.json                    the manifest phones read: each language's files, with sizes and SHA-256s
   wof/DATE/
     whosonfirst-data-admin.spatial.db   the WOF admin SpatiaLite database, uncompressed, for wof_service
     release.json                    its size and SHA-256, source
@@ -98,7 +105,7 @@ the feeds the phone doesn't have. See `feed-index` in
 | `release.json` | `application/json` | none | 5 minutes |
 | `latest.json`, `schedule-priors/latest.json` | `application/json` | none | 1 minute |
 | `*.pmtiles` | `application/vnd.pmtiles` | none | 1 week |
-| `*.gph`, `*.timetable`, `*.bin`, `*.model`, `*.amcats`, `*.sqfs`, `*.spatial.db`, `poi/**.zst` | `application/octet-stream` | none | 1 week |
+| `*.gph`, `*.timetable`, `*.bin`, `*.model`, `*.amcats`, `*.gguf`, `*.safetensors`, `speech/**/tokenizer.json`, `*.sqfs`, `*.spatial.db`, `poi/**.zst` | `application/octet-stream` | none | 1 week |
 | `poi/snapshots/*/checkpoints.json` | `application/json` | none | 1 week |
 
 JSON that a phone fetches is stored gzipped with `Content-Encoding: gzip`, so
@@ -111,7 +118,10 @@ itself, so they don't claim a `Content-Encoding`. Every object sent in a single
 sent as multipart uploads (PMTiles archives, SquashFS images, the WOF database, POI
 snapshot files of 256 MiB or more) don't, since they're hashed as they're sent, and their
 `release.json` records it instead. A phone reads the geocoder's models' sizes and
-SHA-256s from a `HEAD`, so those always go up in a single `PUT`.
+SHA-256s from a `HEAD`, so those always go up in a single `PUT`; so do the speech
+files, though a phone reads theirs from the release's `release.json`. A speech
+release's `tokenizer.json` is the one JSON that isn't gzipped: a phone downloads it
+with the rest in the background and checks its bytes against its SHA-256.
 
 ## Running
 
@@ -289,6 +299,46 @@ published with, to check them. Phones download the models of the release
 `latest.json`'s `geocoder` names (`latest --geocoder DATE`), which must have a
 tagger; servers are pointed at a release by hand and don't read `latest.json`.
 
+### Speech
+
+```sh
+uv run cardinal-publish speech --target s3://BUCKET --access-key-id ID --secret-access-key KEY \
+  --languages release/speech --date 2026-12-11 --source english_18m_2026-10 --build-commit COMMIT
+```
+
+uploads, loose, the files a phone's speech synthesis downloads. `--languages`
+is laid out as the release is: a directory per language, named by its ISO 639-3
+code (as the geocoder's categorical models are), holding exactly `model.gguf`
+(the model as `crates/speech` packs it), `tokenizer.json` (its tokenizer) and
+`voices/`, of one or more `NAME.safetensors`, and optionally `encoder.gguf`, the
+encoder that makes a voice from a recording. Anything else in it is refused
+before anything is uploaded, as are empty files. Each file goes up as it is
+(`application/octet-stream`, the tokenizer's JSON included, not gzipped) in one
+`PUT` with `x-amz-meta-sha256`, up to 8 at once.
+
+`release.json` is the manifest: under `languages`, each language's `model`,
+`tokenizer`, `voices` (a list, by file name) and, if it has one, `encoder`, each
+with its `file` under the release, `bytes` and `sha256`:
+
+```json
+{"kind": "speech", "date": "2026-12-11", "source": "english_18m_2026-10", "build_commit": "COMMIT",
+ "publisher_commit": "COMMIT",
+ "languages": {"eng": {
+   "model": {"file": "eng/model.gguf", "bytes": 1, "sha256": "…"},
+   "tokenizer": {"file": "eng/tokenizer.json", "bytes": 1, "sha256": "…"},
+   "encoder": {"file": "eng/encoder.gguf", "bytes": 1, "sha256": "…"},
+   "voices": [{"file": "eng/voices/alba.safetensors", "bytes": 1, "sha256": "…"}]}}}
+```
+
+A phone reads it after `latest.json`: a language it lists is one the app offers
+speech for, and the sizes and SHA-256s are what the download takes and is
+checked against. A phone downloads the model, tokenizer and voices first, and
+the encoder only when its user first adds a voice of their own, from the release
+it downloaded the rest from. So a new language, a new voice or a new encoder is
+a new release: publish every language's files again as the next release, and
+point `latest.json` at it. A phone stays on the release it started downloading
+until its speech data is deleted, so earlier releases stay in the bucket.
+
 ### Who's On First
 
 ```sh
@@ -392,11 +442,12 @@ same way instead of the bucket.
 
 ```sh
 uv run cardinal-publish latest --target s3://BUCKET --access-key-id ID --secret-access-key KEY \
-  --map 2026-11-11 --routing 2026-11-11 --transit 2026-11-11 --geocoder 2026-11-14
+  --map 2026-11-11 --routing 2026-11-11 --transit 2026-11-11 --geocoder 2026-11-14 --speech 2026-12-11
 ```
 
 points `latest.json` at those releases; a kind left out keeps its current one.
-A geocoder release must have phone models (a `tagger` in its `release.json`).
+A geocoder release must have phone models (a `tagger` in its `release.json`),
+and a speech release a language at least.
 `--poi SEQ` names a POI identity checkpoint.
 
 ## Testing

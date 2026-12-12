@@ -39,6 +39,8 @@ dependencies:
   share_plus: ^13.3.1
   sparkle:
     path: ../sparkle
+  speech:
+    path: ../speech
   # Below 1.8.1, which needs dbus 0.8, while every geolocator_linux needs dbus 0.7.
   url_launcher: ^6.3.3
   wakelock_plus: ">=1.8.0 <1.8.1"
@@ -65,6 +67,9 @@ flutter:
     - assets/map/
     # The fonts the styles name, with their licenses; see lib/map/map_fonts.dart.
     - assets/map/fonts/
+    # The built-in voices' credits, for the licenses page: crates/speech/voices.json,
+    # linked; see lib/speech/speech_licenses.dart.
+    - assets/speech/voices.json
     # The settings button's picture.
     - assets/icon/icon_foreground.png
   fonts:

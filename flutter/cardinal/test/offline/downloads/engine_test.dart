@@ -1229,4 +1229,490 @@ void main() {
       expect((await region(id)).state, RegionState.ready);
     });
   });
+
+  group('speech synthesis', () {
+    String installed(String path, {String date = speechDate}) =>
+        '$root/speech/$date/$path';
+
+    Future<int> downloadSpeech() async {
+      final id = await engine.startSpeech((await engine.planSpeech('eng'))!);
+      await settle();
+      return id;
+    }
+
+    Future<int> downloadEncoder() async {
+      final id = await engine.startSpeechEncoder(
+        (await engine.planSpeechEncoder())!,
+      );
+      await settle();
+      return id;
+    }
+
+    test(
+      "a plan has the language's model, tokenizer and voices, as the manifest "
+      'lists them, and not its encoder',
+      () async {
+        final plan = (await engine.planSpeech('eng'))!;
+        expect(plan.release, speechDate);
+        expect(plan.language, 'eng');
+        expect(plan.model.path, 'eng/model.gguf');
+        expect(plan.model.installPath, 'speech/$speechDate/eng/model.gguf');
+        expect(plan.model.kind, ReleaseKind.speech);
+        expect(plan.model.bytes, 4000);
+        expect(plan.model.sha256, hasLength(64));
+        expect(plan.tokenizer.path, 'eng/tokenizer.json');
+        expect(plan.voices.map((f) => f.path), [
+          'eng/voices/alba.safetensors',
+          'eng/voices/marius.safetensors',
+        ]);
+        expect(
+          plan.files.map((f) => f.path),
+          isNot(contains('eng/encoder.gguf')),
+        );
+        expect(plan.bytes, 5000);
+        // All through the background downloader, the tokenizer's JSON too.
+        expect(plan.files.where((f) => f.foreground), isEmpty);
+        // From latest.json and the release's manifest, and nothing's pinned by it.
+        expect(server.requests.keys, containsAll(['latest.json']));
+        expect(server.requests['speech/$speechDate/release.json'], 1);
+        expect(server.heads, isEmpty);
+        expect((await engine.pinned())[ReleaseKind.speech], isNull);
+      },
+    );
+
+    test('no plan for a language without a model, nor without a language, '
+        'which asks nothing of the network', () async {
+      expect(await engine.planSpeech('deu'), isNull);
+      server.requests.clear();
+      expect(await engine.planSpeech(null), isNull);
+      expect(server.requests, isEmpty);
+    });
+
+    test('no speech release, no plan', () async {
+      await release.publishOtherTransit('2026-11-12');
+      expect(await engine.planSpeech('eng'), isNull);
+    });
+
+    test(
+      "a manifest that isn't one, or can't be read, fails the plan",
+      () async {
+        await release.putJson('speech/$speechDate/release.json', {
+          'languages': {
+            'eng': {
+              'model': {
+                'file': 'eng/model.json',
+                'bytes': 1,
+                'sha256': 'a' * 64,
+              },
+              'tokenizer': {
+                'file': 'eng/tokenizer.json',
+                'bytes': 1,
+                'sha256': 'a' * 64,
+              },
+              'voices': <Object?>[],
+            },
+          },
+        }, gzipped: false);
+        await expectLater(engine.planSpeech('eng'), throwsFormatException);
+        server.failing.add('speech/$speechDate/release.json');
+        await expectLater(
+          engine.planSpeech('eng'),
+          throwsA(isA<BucketError>()),
+        );
+      },
+    );
+
+    test('download, check and install, pinning the release, once; found once ready', () async {
+      final plan = (await engine.planSpeech('eng'))!;
+      transfers.hold = true;
+      final id = await engine.startSpeech(plan);
+      expect((await region(id)).state, RegionState.downloading);
+      expect((await engine.watchSpeech().first)!.id, id);
+      // Not until they're ready.
+      expect(await engine.speechFiles(), isNull);
+      transfers.hold = false;
+      transfers.run();
+      await settle();
+      final progress = await region(id);
+      expect(progress.kind, RegionKind.speech);
+      expect(progress.state, RegionState.ready);
+      expect(progress.bytesDone, 5000);
+      expect(File(installed('eng/model.gguf')).lengthSync(), 4000);
+      expect((await engine.pinned())[ReleaseKind.speech]!.date, speechDate);
+      final found = (await engine.speechFiles())!;
+      expect(found.release, speechDate);
+      expect(found.language, 'eng');
+      expect(found.model, installed('eng/model.gguf'));
+      expect(found.tokenizer, installed('eng/tokenizer.json'));
+      expect(found.voices, [
+        installed('eng/voices/alba.safetensors'),
+        installed('eng/voices/marius.safetensors'),
+      ]);
+      expect(found.encoder, isNull);
+      // The tokenizer's JSON went through the downloader and was checked against its
+      // SHA-256, as it's stored: not read as transit's JSON.
+      expect(
+        transfers.history.map((j) => j.url.path),
+        contains(endsWith('speech/$speechDate/eng/tokenizer.json')),
+      );
+      final tokenizer = (await files()).singleWhere(
+        (f) => f.path == 'eng/tokenizer.json',
+      );
+      expect(tokenizer.verifiedSha256, tokenizer.expectedSha256);
+      expect(
+        File(installed('eng/tokenizer.json')).readAsBytesSync(),
+        File('${release.root}/releases/speech/$speechDate/eng/tokenizer.json')
+            .readAsBytesSync(),
+      );
+      // Starting again is the same region.
+      expect(await engine.startSpeech(plan), id);
+      // It makes no offline area for directions, and isn't an area to index.
+      expect(await engine.readyReleases(), isNull);
+      // On-demand eviction leaves it.
+      await engine.evictOnDemand(1 << 30);
+      expect(File(installed('eng/model.gguf')).existsSync(), isTrue);
+      // A later plan is of the pinned release, whatever latest.json says.
+      await release.publishSpeech('2026-12-12');
+      expect((await engine.planSpeech('eng'))!.release, speechDate);
+    });
+
+    test('a bad file, the tokenizer too, fails the region, and retry downloads '
+        'it again', () async {
+      final plan = (await engine.planSpeech('eng'))!;
+      server.corrupt.add('speech/$speechDate/eng/tokenizer.json');
+      final id = await engine.startSpeech(plan);
+      await settle();
+      expect((await region(id)).state, RegionState.failed);
+      expect(await engine.speechFiles(), isNull);
+
+      server.corrupt.clear();
+      await engine.retry(id);
+      await settle();
+      expect((await region(id)).state, RegionState.ready);
+      expect(await engine.speechFiles(), isNotNull);
+    });
+
+    test('deleting removes the files and the region, and unpins the release, '
+        'so a later download is of the latest', () async {
+      await downloadSpeech();
+      await engine.deleteSpeech();
+      expect(await engine.watchSpeech().first, isNull);
+      expect(await engine.speechFiles(), isNull);
+      expect(File(installed('eng/model.gguf')).existsSync(), isFalse);
+      expect(await files(), isEmpty);
+      expect((await engine.pinned())[ReleaseKind.speech], isNull);
+
+      await release.publishSpeech('2026-12-12');
+      final later = (await engine.planSpeech('eng'))!;
+      expect(later.release, '2026-12-12');
+      await engine.startSpeech(later);
+      await settle();
+      expect((await engine.speechFiles())!.release, '2026-12-12');
+      // Deleting with none there does nothing.
+      await engine.deleteSpeech();
+      await engine.deleteSpeech();
+      expect(await engine.watchSpeech().first, isNull);
+    });
+
+    test('deleting while downloading cancels it', () async {
+      final plan = (await engine.planSpeech('eng'))!;
+      transfers.hold = true;
+      await engine.startSpeech(plan);
+      expect(transfers.jobs, isNotEmpty);
+      await engine.deleteSpeech();
+      expect(transfers.jobs, isEmpty);
+      expect(await engine.watchSpeech().first, isNull);
+      expect(await files(), isEmpty);
+      expect((await engine.pinned())[ReleaseKind.speech], isNull);
+    });
+
+    test('alongside an area, each is its own', () async {
+      final area = await download(downtown);
+      await downloadSpeech();
+      expect((await engine.readyReleases())!.routing, routingDate);
+      await engine.deleteSpeech();
+      expect((await region(area)).state, RegionState.ready);
+      expect((await engine.readyReleases())!.routing, routingDate);
+      await engine.delete(area);
+      await downloadSpeech();
+      expect(await engine.readyReleases(), isNull);
+      expect(await engine.speechFiles(), isNotNull);
+    });
+
+    test('its files coming and going tell the router and offline search '
+        'nothing, while an area going does', () async {
+      final area = await download(downtown);
+      final changes = listener.changes.length;
+      await downloadSpeech();
+      await downloadEncoder();
+      expect((await engine.speechFiles())!.encoder, isNotNull);
+      await engine.deleteSpeech();
+      await downloadSpeech();
+      await engine.delete((await engine.watchSpeech().first)!.id);
+      expect(listener.changes.length, changes);
+      await engine.delete(area);
+      expect(listener.removals.sublist(changes), [true]);
+    });
+
+    group('encoder', () {
+      test('planned only once speech is ready, asking nothing of the network '
+          'before', () async {
+        server.requests.clear();
+        expect(await engine.planSpeechEncoder(), isNull);
+        transfers.hold = true;
+        await engine.startSpeech((await engine.planSpeech('eng'))!);
+        server.requests.clear();
+        expect(await engine.planSpeechEncoder(), isNull);
+        expect(server.requests, isEmpty);
+        transfers.hold = false;
+        transfers.run();
+        await settle();
+        expect(await engine.planSpeechEncoder(), isNotNull);
+      });
+
+      test("from speech's release and language, whatever latest.json says, "
+          'downloaded on its own, once; found once ready', () async {
+        final base = await downloadSpeech();
+        await release.publishSpeech('2026-12-12');
+        server.requests.clear();
+        final plan = (await engine.planSpeechEncoder())!;
+        expect(plan.release, speechDate);
+        expect(plan.language, 'eng');
+        expect(plan.encoder.path, 'eng/encoder.gguf');
+        expect(plan.encoder.installPath, 'speech/$speechDate/eng/encoder.gguf');
+        expect(plan.encoder.kind, ReleaseKind.speech);
+        expect(plan.bytes, 1500);
+        expect(plan.encoder.sha256, hasLength(64));
+        expect(server.requests.keys, ['speech/$speechDate/release.json']);
+
+        transfers.hold = true;
+        final id = await engine.startSpeechEncoder(plan);
+        final progress = (await engine.watchSpeechEncoder().first)!;
+        expect(
+          (progress.id, progress.kind, progress.state),
+          (id, RegionKind.speechEncoder, RegionState.downloading),
+        );
+        // Speech is ready meanwhile, without its encoder.
+        expect((await engine.speechFiles())!.encoder, isNull);
+        // There's one: nothing more to plan.
+        server.requests.clear();
+        expect(await engine.planSpeechEncoder(), isNull);
+        expect(server.requests, isEmpty);
+
+        transfers.hold = false;
+        transfers.run();
+        await settle();
+        expect((await region(id)).state, RegionState.ready);
+        expect((await region(id)).bytesDone, 1500);
+        expect(
+          (await engine.speechFiles())!.encoder,
+          installed('eng/encoder.gguf'),
+        );
+        expect(File(installed('eng/encoder.gguf')).lengthSync(), 1500);
+        expect(await engine.startSpeechEncoder(plan), id);
+        expect(await engine.planSpeechEncoder(), isNull);
+        // Speech's own region and pin are as they were.
+        expect((await engine.watchSpeech().first)!.id, base);
+        expect((await engine.pinned())[ReleaseKind.speech]!.date, speechDate);
+        expect(await engine.readyReleases(), isNull);
+        await engine.evictOnDemand(1 << 30);
+        expect(File(installed('eng/encoder.gguf')).existsSync(), isTrue);
+      });
+
+      test('none in the release, no plan', () async {
+        await release.publishSpeech(speechDate, latest: false, encoder: false);
+        await downloadSpeech();
+        expect(await engine.planSpeechEncoder(), isNull);
+      });
+
+      test('a bad encoder fails its region, not speech, and retry downloads it '
+          'again', () async {
+        await downloadSpeech();
+        server.corrupt.add('speech/$speechDate/eng/encoder.gguf');
+        final id = await downloadEncoder();
+        expect((await region(id)).state, RegionState.failed);
+        expect((await engine.speechFiles())!.encoder, isNull);
+        expect(await engine.planSpeechEncoder(), isNull);
+        server.corrupt.clear();
+        await engine.retry(id);
+        await settle();
+        expect((await engine.speechFiles())!.encoder, isNotNull);
+      });
+
+      test(
+        'a restart resumes a committed plan before transfers started',
+        () async {
+          Future<void> restartBeforeTransfers(int id) async {
+            await engine.close();
+            transfers.jobs.clear();
+            transfers.hold = false;
+            await (db.update(db.regions)..where((r) => r.id.equals(id))).write(
+              const RegionsCompanion(state: Value(RegionState.planned)),
+            );
+            await (db.update(db.files)
+                  ..where((f) => f.state.equalsValue(FileState.queued)))
+                .write(const FilesCompanion(state: Value(FileState.pending)));
+            engine = newEngine();
+            await engine.open();
+            await settle();
+            expect((await region(id)).state, RegionState.ready);
+          }
+
+          transfers.hold = true;
+          await restartBeforeTransfers(
+            await engine.startSpeech((await engine.planSpeech('eng'))!),
+          );
+          transfers.hold = true;
+          await restartBeforeTransfers(
+            await engine.startSpeechEncoder(
+              (await engine.planSpeechEncoder())!,
+            ),
+          );
+          expect(
+            (await engine.speechFiles())!.encoder,
+            installed('eng/encoder.gguf'),
+          );
+        },
+      );
+
+      test(
+        'both regions are marked before deletion can be interrupted',
+        () async {
+          await downloadSpeech();
+          await downloadEncoder();
+          engine.onRegionState = (_, state) {
+            if (state == RegionState.deleting) throw StateError('interrupted');
+          };
+          await expectLater(engine.deleteSpeech(), throwsStateError);
+          expect((await engine.regions()).map((r) => r.state), [
+            RegionState.deleting,
+            RegionState.deleting,
+          ]);
+          await engine.close();
+          engine = newEngine();
+          await engine.open();
+          expect(await engine.regions(), isEmpty);
+          expect(await files(), isEmpty);
+          expect((await engine.pinned())[ReleaseKind.speech], isNull);
+        },
+      );
+
+      test(
+        'a restart removes an encoder left by an earlier deletion',
+        () async {
+          final base = await downloadSpeech();
+          await downloadEncoder();
+          await engine.delete(base);
+          await engine.close();
+          engine = newEngine();
+          await engine.open();
+          expect(await engine.watchSpeechEncoder().first, isNull);
+          expect(File(installed('eng/encoder.gguf')).existsSync(), isFalse);
+          expect((await engine.pinned())[ReleaseKind.speech], isNull);
+        },
+      );
+
+      test(
+        'an encoder plan expires when the language changes within a release',
+        () async {
+          await downloadSpeech();
+          final english = (await engine.planSpeechEncoder())!;
+          await engine.deleteSpeech();
+          await release.publishSpeech(speechDate, language: 'fra');
+          await engine.startSpeech((await engine.planSpeech('fra'))!);
+          await settle();
+          await expectLater(
+            engine.startSpeechEncoder(english),
+            throwsA(isA<StalePlan>()),
+          );
+          expect(await engine.watchSpeechEncoder().first, isNull);
+          await downloadEncoder();
+          expect(
+            (await engine.speechFiles())!.encoder,
+            installed('fra/encoder.gguf'),
+          );
+        },
+      );
+
+      test('deleting speech deletes it too, downloading or ready, and unpins '
+          'the release', () async {
+        await downloadSpeech();
+        transfers.hold = true;
+        await engine.startSpeechEncoder((await engine.planSpeechEncoder())!);
+        expect(transfers.jobs, isNotEmpty);
+        await engine.deleteSpeech();
+        expect(transfers.jobs, isEmpty);
+        expect(await engine.watchSpeechEncoder().first, isNull);
+        expect(await files(), isEmpty);
+        expect((await engine.pinned())[ReleaseKind.speech], isNull);
+        transfers.hold = false;
+
+        await downloadSpeech();
+        await downloadEncoder();
+        await engine.deleteSpeech();
+        expect(await engine.watchSpeech().first, isNull);
+        expect(await engine.watchSpeechEncoder().first, isNull);
+        expect(File(installed('eng/encoder.gguf')).existsSync(), isFalse);
+        expect(await files(), isEmpty);
+        expect((await engine.pinned())[ReleaseKind.speech], isNull);
+      });
+
+      test(
+        "can't start once speech is gone, nor from another release",
+        () async {
+          await downloadSpeech();
+          final plan = (await engine.planSpeechEncoder())!;
+          await engine.deleteSpeech();
+          await expectLater(
+            engine.startSpeechEncoder(plan),
+            throwsA(isA<StalePlan>()),
+          );
+          expect(await engine.watchSpeechEncoder().first, isNull);
+          expect((await engine.pinned())[ReleaseKind.speech], isNull);
+
+          // Speech again, from the next release: the old plan is stale.
+          await release.publishSpeech('2026-12-12');
+          await downloadSpeech();
+          await expectLater(
+            engine.startSpeechEncoder(plan),
+            throwsA(isA<StalePlan>()),
+          );
+          expect(
+            (await engine.planSpeechEncoder())!.encoder.installPath,
+            'speech/2026-12-12/eng/encoder.gguf',
+          );
+        },
+      );
+    });
+
+    test("deleting leaves what isn't its own: voices the user made, beside "
+        'the offline folder or in it', () async {
+      await downloadSpeech();
+      await downloadEncoder();
+      final mine = [
+        File('${tmp.path}/voices/mine.safetensors'),
+        File('$root/voices/mine.safetensors'),
+        File(installed('eng/voices/mine.safetensors')),
+      ];
+      for (final f in mine) {
+        f
+          ..createSync(recursive: true)
+          ..writeAsStringSync('my voice');
+      }
+      await engine.deleteSpeech();
+      for (final f in mine) {
+        expect(f.readAsStringSync(), 'my voice', reason: f.path);
+      }
+      expect(File(installed('eng/model.gguf')).existsSync(), isFalse);
+      expect(File(installed('eng/encoder.gguf')).existsSync(), isFalse);
+
+      // Nor does a later release's download, or deleting it.
+      await release.publishSpeech('2026-12-12');
+      await downloadSpeech();
+      await engine.deleteSpeech();
+      for (final f in mine) {
+        expect(f.readAsStringSync(), 'my voice', reason: f.path);
+      }
+    });
+  });
 }

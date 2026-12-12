@@ -979,6 +979,13 @@ packages:
       relative: true
     source: path
     version: "0.0.1"
+  speech:
+    dependency: "direct main"
+    description:
+      path: "../speech"
+      relative: true
+    source: path
+    version: "0.0.1"
   sqlcipher_flutter_libs:
     dependency: transitive
     description:

@@ -13,6 +13,7 @@ const transitDate = '2026-11-11';
 const mapDate = '2026-11-11';
 const buildId = 57897;
 const geocoderDate = '2026-11-16';
+const speechDate = '2026-12-11';
 
 /// Downtown Seattle.
 final downtown = GeoPolygon(const [
@@ -128,17 +129,62 @@ class FakeRelease {
     }, gzipped: false);
   }
 
+  /// Publishes a speech release, English by default, with two voices and, with [encoder], an
+  /// encoder, as `cardinal-publish speech` does: the files loose and as they are (the
+  /// tokenizer's JSON too), and `release.json` listing them. With [latest],
+  /// `latest.json` names it.
+  Future<void> publishSpeech(
+    String date, {
+    bool latest = true,
+    bool encoder = true,
+    String language = 'eng',
+  }) async {
+    Future<Map<String, Object?>> file(String path, int size) async {
+      final body = bytes(size);
+      await put('speech/$date/$path', body);
+      return {'file': path, 'bytes': body.length, 'sha256': hex(body)};
+    }
+
+    await putJson('speech/$date/release.json', {
+      'kind': 'speech',
+      'date': date,
+      'languages': {
+        language: {
+          'model': await file('$language/model.gguf', 4000),
+          'tokenizer': await file('$language/tokenizer.json', 500),
+          if (encoder) 'encoder': await file('$language/encoder.gguf', 1500),
+          'voices': [
+            await file('$language/voices/alba.safetensors', 300),
+            await file('$language/voices/marius.safetensors', 200),
+          ],
+        },
+      },
+    }, gzipped: false);
+    if (latest) {
+      await putJson('latest.json', {
+        'map': mapDate,
+        'routing': routingDate,
+        'transit': transitDate,
+        'geocoder': geocoderDate,
+        'speech': date,
+      }, gzipped: false);
+    }
+  }
+
   Future<void> write() async {
     await putJson('latest.json', {
       'map': mapDate,
       'routing': routingDate,
       'transit': transitDate,
       'geocoder': geocoderDate,
+      'speech': speechDate,
     }, gzipped: false);
 
     // The geocoder's models: the tagger, and English categories only.
     await put('geocoder/$geocoderDate/tagger.model', bytes(3000));
     await put('geocoder/$geocoderDate/categorical/eng.amcats', bytes(2000));
+
+    await publishSpeech(speechDate, latest: false);
 
     // Routing: index shards by level 0 cell.
     final shards = <int, List<Map<String, Object?>>>{};

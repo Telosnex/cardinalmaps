@@ -57,10 +57,16 @@ import 'offline/offline_scope.dart';
 import 'offline/realtime.dart';
 import 'place/wikimedia.dart';
 import 'premium/entitlements.dart';
+import 'premium/purchases.dart';
 import 'premium/redemption.dart';
 import 'premium/revenuecat.dart';
 import 'premium/sideload.dart';
 import 'routes.dart';
+import 'speech/navigation_voice_page.dart';
+import 'speech/pocket_speaker.dart';
+import 'speech/speech_licenses.dart';
+import 'speech/user_voices.dart';
+import 'speech/voice_recorder.dart';
 import 'store/store.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_source.dart';
@@ -85,6 +91,7 @@ void carMain() => runCarScreen();
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   registerMapFontLicenses();
+  registerSpeechLicenses();
   // Draw under the system bars; the sheet keeps its content clear of them. Asked again
   // each time the app comes to the screen: on Android this may have started for a car,
   // with no screen of the phone's to ask it of yet (see `AppEngine.kt`).
@@ -182,13 +189,34 @@ void main() {
     onStateChange: (state) =>
         recorder.command(SessionCommand.lifecycle, detail: state.name),
   );
+  // Voices the user made, in the support folder's `voices`.
+  final userVoices = FileUserVoices(() => supportFolder('voices'));
+  // On a phone, speech synthesis speaks once its data is downloaded, and the platform's
+  // voice until then; the user's voices only while premium allows them. It says
+  // Settings' samples of voices too, with the same engine.
+  final pocketSpeaker = switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS => PocketSpeaker(
+      platform: PlatformSpeaker(),
+      downloads: offline.downloads,
+      settings: store.settings,
+      userVoicePath: userVoices.path,
+      canUseUserVoices: () => entitlements.allows(PremiumFeature.userVoices),
+      userVoicesAllowance: entitlements,
+    ),
+    _ => null,
+  };
+  // The microphone, for Clone a voice, where voices can be made: on a phone.
+  final voiceRecorder = pocketSpeaker == null ? null : PlatformVoiceRecorder();
   final navigation = NavigationController(
     routes: routes,
     location: fixes,
     // flutter_tts has no Linux engine.
-    speaker: defaultTargetPlatform == TargetPlatform.linux
-        ? const LogSpeaker()
-        : PlatformSpeaker(),
+    speaker:
+        pocketSpeaker ??
+        switch (defaultTargetPlatform) {
+          TargetPlatform.linux => const LogSpeaker(),
+          _ => PlatformSpeaker(),
+        },
     screen: const PlatformScreenWake(),
     matcher: matcher,
     settings: store.settings,
@@ -362,12 +390,21 @@ void main() {
                       directions: goDirections,
                       child: NearbyTransitScope(
                         source: nearby,
-                        // Wikipedia and Wikidata for the place card, never offline.
-                        child: WikimediaScope(
-                          wikimedia: wikimedia,
-                          child: SessionLogsScope(
-                            logs: sessionLogs,
-                            child: MainApp(router: router),
+                        // The user's voices, and samples of voices for Settings;
+                        // on a phone, making voices from recordings too.
+                        child: SpeechScope(
+                          voices: userVoices,
+                          samples: pocketSpeaker,
+                          cloning: pocketSpeaker,
+                          recorder: voiceRecorder,
+                          // Wikipedia and Wikidata for the place card, never
+                          // offline.
+                          child: WikimediaScope(
+                            wikimedia: wikimedia,
+                            child: SessionLogsScope(
+                              logs: sessionLogs,
+                              child: MainApp(router: router),
+                            ),
                           ),
                         ),
                       ),

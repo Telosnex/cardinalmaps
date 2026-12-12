@@ -69,5 +69,6 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         AppEngine.navigation?.onRequestPermissionsResult(requestCode, grantResults)
+        AppEngine.voiceRecorder?.onRequestPermissionsResult(requestCode, grantResults)
     }
 }
