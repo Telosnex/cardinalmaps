@@ -55,18 +55,22 @@ class Heard {
   }
 }
 
-/// Speaks [text] whole: what was heard, and the samples.
+/// Speaks [text] whole, at [speed] and [pitch]: what was heard, and the samples.
 Future<(Heard, Float32List)> speak(
   Synthesizer synthesizer,
   SynthesizerVoice voice,
-  String text,
-) async {
+  String text, {
+  double speed = 1.0,
+  double pitch = 0.0,
+}) async {
   final heard = Heard();
   final all = <double>[];
   final utterance = Utterance();
   await for (final chunk in synthesizer.speak(
     voice: voice,
     text: text,
+    speed: speed,
+    pitch: pitch,
     utterance: utterance,
   )) {
     heard.add(chunk);
@@ -117,6 +121,11 @@ void main() {
     utterance.dispose();
   });
 
+  test('the speeds and pitches are the native library\'s, as written', () {
+    expect([minSpeed(), defaultSpeed(), maxSpeed()], [0.8, 1.2, 2.0]);
+    expect([minPitch(), defaultPitch(), maxPitch()], [-6.0, 0.0, 6.0]);
+  });
+
   test('speaks a text in chunks, as they are made', () async {
     final synthesizer = await open();
     expect(synthesizer.sampleRate(), 24000);
@@ -140,6 +149,36 @@ void main() {
     synthesizer.dispose();
   }, skip: needsRelease);
 
+  test('speaks faster and lower, as it is made', () async {
+    final synthesizer = await open();
+    final voice = await synthesizer.loadVoice(
+      path: '$release/voices/alba.safetensors',
+    );
+    final (whole, _) = await speak(synthesizer, voice, long);
+    final (heard, samples) = await speak(
+      synthesizer,
+      voice,
+      long,
+      speed: maxSpeed(),
+      pitch: minPitch(),
+    );
+    // ignore: avoid_print
+    print(
+      'spoke ${heard.seconds.toStringAsFixed(2)} s of audio at '
+      '${maxSpeed()}x and ${minPitch()} semitones, of '
+      '${whole.seconds.toStringAsFixed(2)} s, first chunk after '
+      '${heard.chunks.first.$1.inMilliseconds} ms of '
+      '${heard.clock.elapsed.inMilliseconds} ms',
+    );
+    // As long over the speed, within the stretcher's frames at each end.
+    expect(heard.seconds, closeTo(whole.seconds / maxSpeed(), 0.06));
+    expect(heard.chunks.length, greaterThan(3));
+    expect(heard.chunks.first.$1 * 2, lessThan(heard.clock.elapsed));
+    expect(samples.every((s) => s.isFinite), isTrue);
+    voice.dispose();
+    synthesizer.dispose();
+  }, skip: needsRelease);
+
   test('cancelling an utterance stops synthesis at its next frame', () async {
     final synthesizer = await open();
     final voice = await synthesizer.loadVoice(
@@ -154,6 +193,8 @@ void main() {
     await for (final chunk in synthesizer.speak(
       voice: voice,
       text: long,
+      speed: 1.0,
+      pitch: 0.0,
       utterance: utterance,
     )) {
       heard.add(chunk);
@@ -194,7 +235,13 @@ void main() {
     final left = Completer<Duration>();
     late final StreamSubscription<Float32List> subscription;
     subscription = synthesizer
-        .speak(voice: voice, text: longer, utterance: first)
+        .speak(
+          voice: voice,
+          text: longer,
+          speed: 1.0,
+          pitch: 0.0,
+          utterance: first,
+        )
         .listen((_) {
           if (!left.isCompleted) {
             unawaited(subscription.cancel());
@@ -205,7 +252,13 @@ void main() {
     // The second waits for the engine, which the first has until it notices.
     final second = Utterance();
     final next = await synthesizer
-        .speak(voice: voice, text: short, utterance: second)
+        .speak(
+          voice: voice,
+          text: short,
+          speed: 1.0,
+          pitch: 0.0,
+          utterance: second,
+        )
         .first;
     final waited = clock.elapsed - leftAt;
     // ignore: avoid_print
@@ -229,7 +282,13 @@ void main() {
     final utterance = Utterance();
     expect(
       await synthesizer
-          .speak(voice: voice, text: ' \n ', utterance: utterance)
+          .speak(
+            voice: voice,
+            text: ' \n ',
+            speed: 1.0,
+            pitch: 0.0,
+            utterance: utterance,
+          )
           .toList(),
       isEmpty,
     );

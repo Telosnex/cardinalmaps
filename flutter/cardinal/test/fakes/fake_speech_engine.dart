@@ -10,7 +10,8 @@ import 'package:cardinal/speech/speech_engine.dart';
 /// Give [open] where an [OpenSpeechEngine] is wanted: it opens this engine.
 class FakeSpeechEngine implements SpeechEngine {
   /// What's asked, in order: `open <model> <weights> <tokenizer>`, `loadVoice <path>`,
-  /// `speak <voice> <text>` (as its turn comes), `cancel <text>`, `attachEncoder <path>`,
+  /// `speak <voice> <text>` (as its turn comes, and then `(speed <speed>, pitch <pitch>)`
+  /// unless at speed 1 and pitch 0), `cancel <text>`, `attachEncoder <path>`,
   /// `cloneVoice <samples> <rate>`, `save <voice> <path>`, `dispose`.
   final log = <String>[];
 
@@ -65,12 +66,20 @@ class FakeSpeechEngine implements SpeechEngine {
   }
 
   @override
-  Stream<Float32List> speak(SpeechVoice voice, String text) {
+  Stream<Float32List> speak(
+    SpeechVoice voice,
+    String text, {
+    double speed = 1.0,
+    double pitch = 0.0,
+  }) {
     final speaking = voice as FakeSpeechVoice;
     return _queue.speak(() {
       if (speaking.disposed) throw StateError('the voice was disposed');
-      log.add('speak ${speaking.name} $text');
-      final utterance = FakeUtterance._(this, speaking, text);
+      log.add(
+        'speak ${speaking.name} $text'
+        '${speed == 1 && pitch == 0 ? '' : ' (speed $speed, pitch $pitch)'}',
+      );
+      final utterance = FakeUtterance._(this, speaking, text, speed, pitch);
       utterances.add(utterance);
       if (text.trim().isEmpty) {
         utterance.fail(
@@ -138,11 +147,15 @@ class FakeSpeechVoice implements SpeechVoice {
 /// An utterance a [FakeSpeechEngine] started: it says its chunks by itself, or, when the
 /// engine [FakeSpeechEngine.stalls], as a test says.
 class FakeUtterance {
-  FakeUtterance._(this._engine, this.voice, this.text);
+  FakeUtterance._(this._engine, this.voice, this.text, this.speed, this.pitch);
 
   final FakeSpeechEngine _engine;
   final FakeSpeechVoice voice;
   final String text;
+
+  /// The speed and pitch it was asked to speak at.
+  final double speed;
+  final double pitch;
   final _chunks = StreamController<Float32List>();
 
   /// Whether it was cancelled: its listener left, or the engine was disposed.

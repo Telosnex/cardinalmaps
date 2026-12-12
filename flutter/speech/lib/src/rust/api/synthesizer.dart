@@ -7,9 +7,27 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `engine`, `failed`, `guard`, `sending`
+// These functions are ignored because they are not marked as `pub`: `decimal`, `engine`, `failed`, `guard`, `sending`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`, `fmt`, `from`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `speak_with`
+
+/// The slowest speed [`Synthesizer::speak`] speaks at, as a factor of the model's: 0.8.
+double minSpeed() => RustLib.instance.api.crateApiSynthesizerMinSpeed();
+
+/// The fastest speed [`Synthesizer::speak`] speaks at: 2.
+double maxSpeed() => RustLib.instance.api.crateApiSynthesizerMaxSpeed();
+
+/// The speed to speak at unless the user picks another: 1.2.
+double defaultSpeed() => RustLib.instance.api.crateApiSynthesizerDefaultSpeed();
+
+/// The lowest pitch [`Synthesizer::speak`] speaks at, in semitones from the voice's own: -6.
+double minPitch() => RustLib.instance.api.crateApiSynthesizerMinPitch();
+
+/// The highest pitch [`Synthesizer::speak`] speaks at: 6.
+double maxPitch() => RustLib.instance.api.crateApiSynthesizerMaxPitch();
+
+/// The pitch to speak at unless the user picks another: the voice's own, 0.
+double defaultPitch() => RustLib.instance.api.crateApiSynthesizerDefaultPitch();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Synthesizer>>
 abstract class Synthesizer implements RustOpaqueInterface {
@@ -51,12 +69,21 @@ abstract class Synthesizer implements RustOpaqueInterface {
   /// cancelled ([`Utterance::cancel`]), or has failed, and once synthesis has stopped: then
   /// [`Utterance::take_error`] says why it failed, if it did.
   ///
+  /// `speed` is how many times faster than the model to speak, from [`min_speed`] to
+  /// [`max_speed`], and `pitch` how many semitones higher (lower if negative), from
+  /// [`min_pitch`] to [`max_pitch`]: others are clamped, and one that isn't a number is taken
+  /// as the default. At speed 1 and pitch 0 the model's audio is as it decodes it; otherwise
+  /// it is stretched and resampled as it comes, and the last of it comes as one more chunk
+  /// once the text is spoken.
+  ///
   /// It waits for the engine first (see [`Synthesizer`]), and doesn't start if `utterance`
   /// was cancelled meanwhile. Synthesis stops at the next frame once `utterance` is
   /// cancelled, or once Dart no longer listens. An `utterance` is for one call.
   Stream<Float32List> speak({
     required SynthesizerVoice voice,
     required String text,
+    required double speed,
+    required double pitch,
     required Utterance utterance,
   });
 

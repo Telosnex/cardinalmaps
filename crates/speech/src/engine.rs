@@ -9,6 +9,7 @@
 
 use crate::audio;
 use crate::config::{self, FRAME_RATE, MAX_TOKENS_PER_CHUNK, Model, SAMPLE_RATE, SEED};
+use crate::delivery;
 use crate::model_file::{self, Part};
 use crate::text;
 use crate::tokenizer::{SharedTokenizer, Tokenizer};
@@ -223,6 +224,17 @@ impl Engine {
     /// done. Returns once the text is spoken, or as soon as `on_audio` breaks: generation stops
     /// within a frame.
     ///
+    /// `speed` is how many times faster than the model to speak, and `pitch` how many
+    /// semitones higher (lower if negative), clamped to [`MIN_SPEED`](crate::MIN_SPEED) to
+    /// [`MAX_SPEED`](crate::MAX_SPEED) and [`MIN_PITCH`](crate::MIN_PITCH) to
+    /// [`MAX_PITCH`](crate::MAX_PITCH); one that is not a number is taken as the default. At
+    /// speed 1 and pitch 0 the model's audio is handed over as it is decoded. Otherwise it is
+    /// stretched to the speed at the same pitch, then resampled to the pitch, as it comes: a
+    /// call for each batch as before, and one more with the last of it at the end, unless
+    /// `on_audio` broke. The first audio comes as soon, with the first batch (80 ms or more):
+    /// the stretcher starts on 30 ms of the model's audio. It then holds back up to 40 ms, and
+    /// the resampler up to 40 ms more, so the first call brings less than the others.
+    ///
     /// A text always sounds the same in a voice: the sampling noise starts from a fixed seed.
     /// Only the rounding of the decoder varies, by a unit in the last place here and there,
     /// with how many frames it decodes at once.
@@ -230,6 +242,8 @@ impl Engine {
         &self,
         voice: &Voice,
         text: &str,
+        speed: f32,
+        pitch: f32,
         mut on_audio: impl FnMut(&[f32]) -> ControlFlow<()>,
     ) -> Result<()> {
         if voice.model != self.model {
@@ -246,15 +260,18 @@ impl Engine {
             &spec.text,
         )?;
         let mut rng = NormalRng::new(spec.temperature, SEED)?;
-        for chunk in chunks {
-            let (prompt, frames_after_eos_guess) = text::prepare_text_prompt(&chunk, &spec.text)?;
-            let frames_after_eos = spec.frames_after_eos.unwrap_or(frames_after_eos_guess + 2);
-            let flow = self.speak(voice, &prompt, frames_after_eos, &mut rng, &mut on_audio)?;
-            if flow.is_break() {
-                break;
+        delivery::deliver(speed, pitch, &mut on_audio, |on_audio| {
+            for chunk in chunks {
+                let (prompt, frames_after_eos_guess) =
+                    text::prepare_text_prompt(&chunk, &spec.text)?;
+                let frames_after_eos = spec.frames_after_eos.unwrap_or(frames_after_eos_guess + 2);
+                let flow = self.speak(voice, &prompt, frames_after_eos, &mut rng, on_audio)?;
+                if flow.is_break() {
+                    return Ok(flow);
+                }
             }
-        }
-        Ok(())
+            Ok(ControlFlow::Continue(()))
+        })
     }
 
     /// Speaks one chunk: generation on a thread of its own, decoding here.

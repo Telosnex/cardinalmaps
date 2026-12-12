@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 927276879;
+  int get rustContentHash => -1988539396;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -112,6 +112,8 @@ abstract class RustLibApi extends BaseApi {
     required Synthesizer that,
     required SynthesizerVoice voice,
     required String text,
+    required double speed,
+    required double pitch,
     required Utterance utterance,
   });
 
@@ -128,6 +130,18 @@ abstract class RustLibApi extends BaseApi {
   Utterance crateApiSynthesizerUtteranceNew();
 
   SpeechError? crateApiSynthesizerUtteranceTakeError({required Utterance that});
+
+  double crateApiSynthesizerDefaultPitch();
+
+  double crateApiSynthesizerDefaultSpeed();
+
+  double crateApiSynthesizerMaxPitch();
+
+  double crateApiSynthesizerMaxSpeed();
+
+  double crateApiSynthesizerMinPitch();
+
+  double crateApiSynthesizerMinSpeed();
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_Synthesizer;
@@ -391,6 +405,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required Synthesizer that,
     required SynthesizerVoice voice,
     required String text,
+    required double speed,
+    required double pitch,
     required Utterance utterance,
   }) {
     final sink = RustStreamSink<Float32List>();
@@ -408,6 +424,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
               serializer,
             );
             sse_encode_String(text, serializer);
+            sse_encode_f_32(speed, serializer);
+            sse_encode_f_32(pitch, serializer);
             sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUtterance(
               utterance,
               serializer,
@@ -425,7 +443,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             decodeErrorData: null,
           ),
           constMeta: kCrateApiSynthesizerSynthesizerSpeakConstMeta,
-          argValues: [that, voice, text, utterance, sink],
+          argValues: [that, voice, text, speed, pitch, utterance, sink],
           apiImpl: this,
         ),
       ),
@@ -436,7 +454,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiSynthesizerSynthesizerSpeakConstMeta =>
       const TaskConstMeta(
         debugName: "Synthesizer_speak",
-        argNames: ["that", "voice", "text", "utterance", "sink"],
+        argNames: [
+          "that",
+          "voice",
+          "text",
+          "speed",
+          "pitch",
+          "utterance",
+          "sink",
+        ],
       );
 
   @override
@@ -607,6 +633,138 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         argNames: ["that"],
       );
 
+  @override
+  double crateApiSynthesizerDefaultPitch() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_f_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSynthesizerDefaultPitchConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynthesizerDefaultPitchConstMeta =>
+      const TaskConstMeta(debugName: "default_pitch", argNames: []);
+
+  @override
+  double crateApiSynthesizerDefaultSpeed() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_f_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSynthesizerDefaultSpeedConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynthesizerDefaultSpeedConstMeta =>
+      const TaskConstMeta(debugName: "default_speed", argNames: []);
+
+  @override
+  double crateApiSynthesizerMaxPitch() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_f_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSynthesizerMaxPitchConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynthesizerMaxPitchConstMeta =>
+      const TaskConstMeta(debugName: "max_pitch", argNames: []);
+
+  @override
+  double crateApiSynthesizerMaxSpeed() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_f_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSynthesizerMaxSpeedConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynthesizerMaxSpeedConstMeta =>
+      const TaskConstMeta(debugName: "max_speed", argNames: []);
+
+  @override
+  double crateApiSynthesizerMinPitch() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_f_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSynthesizerMinPitchConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynthesizerMinPitchConstMeta =>
+      const TaskConstMeta(debugName: "min_pitch", argNames: []);
+
+  @override
+  double crateApiSynthesizerMinSpeed() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_f_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSynthesizerMinSpeedConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynthesizerMinSpeedConstMeta =>
+      const TaskConstMeta(debugName: "min_speed", argNames: []);
+
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_Synthesizer => wire
       .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynthesizer;
@@ -754,6 +912,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   double dco_decode_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
+  double dco_decode_f_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as double;
   }
@@ -991,6 +1155,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   double sse_decode_f_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getFloat32();
+  }
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getFloat64();
   }
 
   @protected
@@ -1254,6 +1424,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_f_64(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putFloat64(self);
+  }
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putInt32(self);
@@ -1403,17 +1579,28 @@ class SynthesizerImpl extends RustOpaque implements Synthesizer {
   /// cancelled ([`Utterance::cancel`]), or has failed, and once synthesis has stopped: then
   /// [`Utterance::take_error`] says why it failed, if it did.
   ///
+  /// `speed` is how many times faster than the model to speak, from [`min_speed`] to
+  /// [`max_speed`], and `pitch` how many semitones higher (lower if negative), from
+  /// [`min_pitch`] to [`max_pitch`]: others are clamped, and one that isn't a number is taken
+  /// as the default. At speed 1 and pitch 0 the model's audio is as it decodes it; otherwise
+  /// it is stretched and resampled as it comes, and the last of it comes as one more chunk
+  /// once the text is spoken.
+  ///
   /// It waits for the engine first (see [`Synthesizer`]), and doesn't start if `utterance`
   /// was cancelled meanwhile. Synthesis stops at the next frame once `utterance` is
   /// cancelled, or once Dart no longer listens. An `utterance` is for one call.
   Stream<Float32List> speak({
     required SynthesizerVoice voice,
     required String text,
+    required double speed,
+    required double pitch,
     required Utterance utterance,
   }) => RustLib.instance.api.crateApiSynthesizerSynthesizerSpeak(
     that: this,
     voice: voice,
     text: text,
+    speed: speed,
+    pitch: pitch,
     utterance: utterance,
   );
 

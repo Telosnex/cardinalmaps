@@ -2,8 +2,9 @@
 //! CPU by Kyutai's Rust runtime (xn-ptts), with the flow LM's transformer in int8.
 //!
 //! [`Engine::load`] reads the model file and the tokenizer. [`Engine::synthesize`] speaks a
-//! text in a [`Voice`], handing 24 kHz mono samples to a callback as each frame is decoded,
-//! and stops when the callback says so. [`Engine::load_voice`] reads a voice, and once the
+//! text in a [`Voice`], at a speed and pitch of the user's ([`MIN_SPEED`] to [`MAX_SPEED`],
+//! [`MIN_PITCH`] to [`MAX_PITCH`]), handing 24 kHz mono samples to a callback as each frame
+//! is decoded, and stops when the callback says so. [`Engine::load_voice`] reads a voice, and once the
 //! speaker encoder is attached ([`Engine::attach_encoder`]), [`Engine::clone_voice`] makes one
 //! from a recording, which [`Voice::save`] keeps. Everything is synchronous: the caller picks
 //! the thread.
@@ -20,6 +21,7 @@
 
 mod audio;
 mod config;
+mod delivery;
 mod engine;
 mod model_file;
 pub mod pack;
@@ -31,6 +33,7 @@ mod tokenizer;
 mod voice;
 
 pub use config::{Model, SAMPLE_RATE};
+pub use delivery::{DEFAULT_PITCH, DEFAULT_SPEED, MAX_PITCH, MAX_SPEED, MIN_PITCH, MIN_SPEED};
 pub use engine::Engine;
 pub use voice::Voice;
 

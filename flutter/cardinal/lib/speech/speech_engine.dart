@@ -49,7 +49,16 @@ abstract interface class SpeechEngine {
   Future<SpeechVoice> loadVoice(String path);
 
   /// Speaks [text] in [voice], one of this engine's: mono samples at [sampleRate], in chunks
-  /// of one or a few 80 ms frames, made two or three times faster than they play on a phone.
+  /// of one or a few 80 ms frames, made two or three times faster than they play on a phone
+  /// at speed 1 (at speed 2, only one to one and a half times: each frame plays half as
+  /// long).
+  ///
+  /// [speed] is how many times faster than the model to speak, and [pitch] how many
+  /// semitones higher (lower if negative): the native library's `minSpeed` to `maxSpeed`
+  /// (0.8 to 2) and `minPitch` to `maxPitch` (-6 to 6), to which others are clamped. At
+  /// speed 1 and pitch 0 the chunks are the model's frames as decoded; otherwise they're
+  /// stretched and resampled as they come, with the last of the audio in one more chunk at
+  /// the end.
   ///
   /// Listen once. Synthesis starts when the stream is listened to, once the utterances
   /// listened to before it have ended, and the stream is done when the text has been
@@ -57,7 +66,12 @@ abstract interface class SpeechEngine {
   /// [SpeechErrorKind.emptyText]). Cancelling the subscription stops synthesis at its next
   /// frame, or keeps it from starting; the next utterance starts once it has stopped.
   /// Pausing the subscription doesn't pause synthesis: the chunks wait.
-  Stream<Float32List> speak(SpeechVoice voice, String text);
+  Stream<Float32List> speak(
+    SpeechVoice voice,
+    String text, {
+    double speed = 1.0,
+    double pitch = 0.0,
+  });
 
   /// Lets voices be cloned with the encoder at [path], a speech release's encoder file,
   /// which must stay there. Checks the file, which takes a moment.
@@ -188,7 +202,12 @@ class RustSpeechEngine implements SpeechEngine {
       _RustVoice(await _synthesizer.loadVoice(path: path));
 
   @override
-  Stream<Float32List> speak(SpeechVoice voice, String text) {
+  Stream<Float32List> speak(
+    SpeechVoice voice,
+    String text, {
+    double speed = 1.0,
+    double pitch = 0.0,
+  }) {
     final speaking = (voice as _RustVoice).voice;
     return _utterances.speak(() {
       // Checked here: a disposed handle given to the bridge fails apart from the stream.
@@ -196,7 +215,13 @@ class RustSpeechEngine implements SpeechEngine {
       final utterance = native.Utterance();
       return (
         chunks: _spoken(
-          _synthesizer.speak(voice: speaking, text: text, utterance: utterance),
+          _synthesizer.speak(
+            voice: speaking,
+            text: text,
+            speed: speed,
+            pitch: pitch,
+            utterance: utterance,
+          ),
           utterance,
         ),
         cancel: () {

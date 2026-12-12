@@ -88,7 +88,7 @@ fn english_original(dir: &Path) -> Engine {
 fn speak(engine: &Engine, voice: &Voice, text: &str) -> Vec<f32> {
     let mut samples = Vec::new();
     engine
-        .synthesize(voice, text, |pcm| {
+        .synthesize(voice, text, 1.0, 0.0, |pcm| {
             samples.extend_from_slice(pcm);
             ControlFlow::Continue(())
         })
@@ -272,7 +272,7 @@ fn audio_streams_and_stops_when_asked() {
     let start = Instant::now();
     let (mut first, mut callbacks, mut samples) = (None, 0, 0);
     engine
-        .synthesize(&voice, LONG, |pcm| {
+        .synthesize(&voice, LONG, 1.0, 0.0, |pcm| {
             first.get_or_insert_with(|| start.elapsed());
             callbacks += 1;
             samples += pcm.len();
@@ -299,7 +299,7 @@ fn audio_streams_and_stops_when_asked() {
     let start = Instant::now();
     let mut callbacks = 0;
     engine
-        .synthesize(&voice, LONG, |_| {
+        .synthesize(&voice, LONG, 1.0, 0.0, |_| {
             callbacks += 1;
             ControlFlow::Break(())
         })
@@ -312,9 +312,88 @@ fn audio_streams_and_stops_when_asked() {
     );
 
     assert!(matches!(
-        engine.synthesize(&voice, " \n ", |_| ControlFlow::Continue(())),
+        engine.synthesize(&voice, " \n ", 1.0, 0.0, |_| ControlFlow::Continue(())),
         Err(Error::EmptyText)
     ));
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |a, s| a.max(s.abs()))
+}
+
+/// Faster, slower, higher and lower, the audio lasts as long as the model's over the speed,
+/// to within 60 ms (the stretcher's frames at each end: see `delivery`), still streams, keeps
+/// its level, and stops when asked.
+#[test]
+fn speed_and_pitch_change_the_length_and_still_stream() {
+    let Some(dir) = models() else { return };
+    let engine = english(&dir);
+    let voice = engine.load_voice(&dir.join("alba.safetensors")).unwrap();
+    let start = Instant::now();
+    let plain = speak(&engine, &voice, LONG);
+    let plain_time = start.elapsed();
+
+    for (speed, pitch) in [
+        (0.8, 0.0),
+        (1.2, 0.0),
+        (2.0, 0.0),
+        (1.0, 6.0),
+        (2.0, -6.0),
+        (0.8, 6.0),
+    ] {
+        let start = Instant::now();
+        let (mut first, mut samples) = (None, Vec::new());
+        engine
+            .synthesize(&voice, LONG, speed, pitch, |pcm| {
+                first.get_or_insert_with(|| start.elapsed());
+                samples.extend_from_slice(pcm);
+                ControlFlow::Continue(())
+            })
+            .unwrap();
+        let (whole, first) = (start.elapsed(), first.unwrap());
+        let expected = plain.len() as f64 / speed as f64;
+        let off = (samples.len() as f64 - expected) / SAMPLE_RATE as f64;
+        eprintln!(
+            "{speed}x {pitch:+}: {:.2} s, {:+.3} s from the model's over the speed, the first \
+             audio after {first:?} of {whole:?}, peak {:.3} against {:.3}",
+            samples.len() as f64 / SAMPLE_RATE as f64,
+            off,
+            peak(&samples),
+            peak(&plain)
+        );
+        assert!(off.abs() < 0.06, "{speed}x {pitch}: {off} s off");
+        assert!(
+            first * 4 < whole,
+            "{speed}x {pitch}: {first:?} of {whole:?}"
+        );
+        assert!(samples.iter().all(|s| s.is_finite()), "{speed}x {pitch}");
+        assert!(
+            peak(&samples) < peak(&plain) * 1.05,
+            "{speed}x {pitch}: {} against {}",
+            peak(&samples),
+            peak(&plain)
+        );
+    }
+
+    // Broken off a few frames in, it stops there, with both the stretcher and the resampler.
+    let start = Instant::now();
+    let mut callbacks = 0;
+    engine
+        .synthesize(&voice, LONG, 2.0, -6.0, |_| {
+            callbacks += 1;
+            if callbacks == 10 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+    let stopped = start.elapsed();
+    assert_eq!(callbacks, 10);
+    assert!(
+        stopped * 2 < plain_time,
+        "stopped after {stopped:?} of {plain_time:?}"
+    );
 }
 
 #[test]
@@ -390,7 +469,7 @@ fn french_loads_and_speaks() {
     let alba = english.load_voice(&dir.join("alba.safetensors")).unwrap();
     assert!(
         engine
-            .synthesize(&alba, "Bonjour.", |_| ControlFlow::Continue(()))
+            .synthesize(&alba, "Bonjour.", 1.0, 0.0, |_| ControlFlow::Continue(()))
             .is_err()
     );
 }

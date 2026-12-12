@@ -198,6 +198,25 @@ void main() {
       expect(engine.utterances.single.ended, isTrue);
     });
 
+    test('writes down the speed and pitch it is asked to speak at', () async {
+      final voice = await engine.loadVoice('alba');
+      await heard(engine.speak(voice, 'Turn left.'));
+      await heard(engine.speak(voice, 'Then right.', speed: 1.2));
+      await heard(engine.speak(voice, 'Arrive.', speed: 2, pitch: -3));
+      expect(engine.log.skip(1), [
+        'speak alba Turn left.',
+        'speak alba Then right. (speed 1.2, pitch 0.0)',
+        'speak alba Arrive. (speed 2.0, pitch -3.0)',
+      ]);
+      expect(
+        [
+          for (final utterance in engine.utterances)
+            (utterance.speed, utterance.pitch),
+        ],
+        [(1.0, 0.0), (1.2, 0.0), (2.0, -3.0)],
+      );
+    });
+
     test('fails as it is told', () async {
       final voice = await engine.loadVoice('alba');
       engine.failure = const SpeechError(

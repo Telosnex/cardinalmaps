@@ -11,7 +11,8 @@
 
 use speech::Model;
 use speech_flutter::api::synthesizer::{
-    SpeechError, SpeechErrorKind, Synthesizer, SynthesizerVoice, Utterance,
+    SpeechError, SpeechErrorKind, Synthesizer, SynthesizerVoice, Utterance, default_speed,
+    max_speed,
 };
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -99,10 +100,21 @@ impl Heard {
 
 /// Speaks `text` whole, as Dart would, and what was sent.
 fn speak(synthesizer: &Synthesizer, voice: &SynthesizerVoice, text: &str) -> Heard {
+    speak_at(synthesizer, voice, text, 1.0, 0.0)
+}
+
+/// [`speak`] at `speed` and `pitch`.
+fn speak_at(
+    synthesizer: &Synthesizer,
+    voice: &SynthesizerVoice,
+    text: &str,
+    speed: f32,
+    pitch: f32,
+) -> Heard {
     let utterance = Utterance::new();
     let mut heard = Heard::default();
     synthesizer
-        .speak_with(voice, text, &utterance, |pcm| {
+        .speak_with(voice, text, speed, pitch, &utterance, |pcm| {
             heard.chunks.push((Instant::now(), pcm.len()));
             heard.samples += pcm.len();
             true
@@ -145,12 +157,60 @@ fn speaks_in_chunks_as_they_are_decoded() {
     }
 }
 
+/// At another speed and pitch, the audio is as long as at speed 1 over the speed, within
+/// 60 ms (the stretcher's frames at each end), and still comes in chunks as it's decoded.
+/// Speeds and pitches out of range are clamped, and ones that aren't numbers are the default.
+#[test]
+fn speaks_at_the_speed_and_pitch_asked() {
+    let Some(dir) = models() else { return };
+    let synthesizer = open(&dir);
+    let voice = alba(&synthesizer, &dir);
+    let plain = speak(&synthesizer, &voice, LONG).seconds();
+    // As Dart gives them: the bridge's range is in f64.
+    let (default, max) = (default_speed() as f32, max_speed() as f32);
+    for (speed, pitch, as_if) in [
+        (default, 0.0, default),
+        (2.0, -6.0, 2.0),
+        (f32::NAN, f32::NAN, default),
+        (9.0, 40.0, max),
+    ] {
+        let start = Instant::now();
+        let heard = speak_at(&synthesizer, &voice, LONG, speed, pitch);
+        let elapsed = start.elapsed();
+        let first = heard.chunks[0].0 - start;
+        let off = heard.seconds() - plain / as_if as f64;
+        println!(
+            "{speed}x {pitch:+}: {:.2} s of audio ({off:+.3} s from {plain:.2} s over \
+             {as_if}) in {} ms, first chunk after {} ms, in {} chunks",
+            heard.seconds(),
+            elapsed.as_millis(),
+            first.as_millis(),
+            heard.chunks.len(),
+        );
+        assert!(off.abs() < 0.06, "{speed}x {pitch}: {off} s off");
+        assert!(heard.chunks.len() > 3, "{} chunks", heard.chunks.len());
+        assert!(first * 2 < elapsed, "first after {first:?} of {elapsed:?}");
+    }
+}
+
+/// Also when the audio is stretched and resampled on its way.
 #[test]
 fn cancelling_stops_synthesis_within_a_frame() {
     let Some(dir) = models() else { return };
     let synthesizer = open(&dir);
     let voice = alba(&synthesizer, &dir);
-    let whole = speak(&synthesizer, &voice, LONG).seconds();
+    for (speed, pitch) in [(1.0, 0.0), (2.0, -6.0)] {
+        cancel_after_a_second(&synthesizer, &voice, speed, pitch);
+    }
+}
+
+fn cancel_after_a_second(
+    synthesizer: &Synthesizer,
+    voice: &SynthesizerVoice,
+    speed: f32,
+    pitch: f32,
+) {
+    let whole = speak_at(synthesizer, voice, LONG, speed, pitch).seconds();
 
     let utterance = Utterance::new();
     let heard = Mutex::new(Heard::default());
@@ -158,7 +218,7 @@ fn cancelling_stops_synthesis_within_a_frame() {
     let (cancelled, stopped) = std::thread::scope(|scope| {
         let speaking = scope.spawn(|| {
             synthesizer
-                .speak_with(&voice, LONG, &utterance, |pcm| {
+                .speak_with(voice, LONG, speed, pitch, &utterance, |pcm| {
                     let mut heard = heard.lock().unwrap();
                     heard.chunks.push((Instant::now(), pcm.len()));
                     heard.samples += pcm.len();
@@ -180,8 +240,8 @@ fn cancelling_stops_synthesis_within_a_frame() {
     let late = heard.chunks.iter().filter(|(t, _)| *t > cancelled).count();
     let last = heard.chunks.last().unwrap().0;
     println!(
-        "cancelled after {:.2} s of {whole:.2} s of audio: synthesis stopped {} ms after \
-         cancelling ({} ms after the last chunk), {late} chunks after",
+        "{speed}x {pitch:+}: cancelled after {:.2} s of {whole:.2} s of audio: synthesis \
+         stopped {} ms after cancelling ({} ms after the last chunk), {late} chunks after",
         heard.seconds(),
         (stopped - cancelled).as_millis(),
         (stopped - last).as_millis(),
@@ -212,7 +272,7 @@ fn an_utterance_waits_for_the_one_being_spoken() {
     let (first_stopped, second_heard) = std::thread::scope(|scope| {
         let speaking = scope.spawn(|| {
             synthesizer
-                .speak_with(&voice, LONG, &first, |_| {
+                .speak_with(&voice, LONG, 1.0, 0.0, &first, |_| {
                     let _ = started.send(());
                     true
                 })
@@ -241,7 +301,7 @@ fn an_utterance_cancelled_before_its_turn_never_starts() {
     utterance.cancel();
     let mut sent = 0;
     synthesizer
-        .speak_with(&voice, LONG, &utterance, |_| {
+        .speak_with(&voice, LONG, 1.0, 0.0, &utterance, |_| {
             sent += 1;
             true
         })
@@ -285,7 +345,7 @@ fn failures_say_what_failed() {
     );
     let utterance = Utterance::new();
     assert_eq!(
-        kind(synthesizer.speak_with(&voice, " \n ", &utterance, |_| true)),
+        kind(synthesizer.speak_with(&voice, " \n ", 1.0, 0.0, &utterance, |_| true)),
         SpeechErrorKind::EmptyText
     );
     assert_eq!(

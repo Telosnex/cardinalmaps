@@ -132,6 +132,13 @@ impl Synthesizer {
     /// cancelled ([`Utterance::cancel`]), or has failed, and once synthesis has stopped: then
     /// [`Utterance::take_error`] says why it failed, if it did.
     ///
+    /// `speed` is how many times faster than the model to speak, from [`min_speed`] to
+    /// [`max_speed`], and `pitch` how many semitones higher (lower if negative), from
+    /// [`min_pitch`] to [`max_pitch`]: others are clamped, and one that isn't a number is taken
+    /// as the default. At speed 1 and pitch 0 the model's audio is as it decodes it; otherwise
+    /// it is stretched and resampled as it comes, and the last of it comes as one more chunk
+    /// once the text is spoken.
+    ///
     /// It waits for the engine first (see [`Synthesizer`]), and doesn't start if `utterance`
     /// was cancelled meanwhile. Synthesis stops at the next frame once `utterance` is
     /// cancelled, or once Dart no longer listens. An `utterance` is for one call.
@@ -139,10 +146,12 @@ impl Synthesizer {
         &self,
         voice: &SynthesizerVoice,
         text: String,
+        speed: f32,
+        pitch: f32,
         utterance: &Utterance,
         sink: StreamSink<Vec<f32>>,
     ) {
-        let spoken = self.speak_with(voice, &text, utterance, |pcm| {
+        let spoken = self.speak_with(voice, &text, speed, pitch, utterance, |pcm| {
             sink.add(pcm.to_vec()).is_ok()
         });
         if let Err(e) = spoken {
@@ -159,6 +168,8 @@ impl Synthesizer {
         &self,
         voice: &SynthesizerVoice,
         text: &str,
+        speed: f32,
+        pitch: f32,
         utterance: &Utterance,
         send: impl FnMut(&[f32]) -> bool,
     ) -> Result<(), SpeechError> {
@@ -167,7 +178,7 @@ impl Synthesizer {
             return Ok(());
         }
         let mut on_audio = sending(utterance, send);
-        guard(|| engine.synthesize(&voice.voice, text, &mut on_audio))
+        guard(|| engine.synthesize(&voice.voice, text, speed, pitch, &mut on_audio))
     }
 
     /// Lets voices be cloned with the speaker encoder at `path`, the release's encoder file,
@@ -205,6 +216,48 @@ impl Synthesizer {
         let voice = guard(|| self.engine().clone_voice(&samples, sample_rate as u32))?;
         Ok(SynthesizerVoice { voice })
     }
+}
+
+/// The slowest speed [`Synthesizer::speak`] speaks at, as a factor of the model's: 0.8.
+#[frb(sync)]
+pub fn min_speed() -> f64 {
+    decimal(speech::MIN_SPEED)
+}
+
+/// The fastest speed [`Synthesizer::speak`] speaks at: 2.
+#[frb(sync)]
+pub fn max_speed() -> f64 {
+    decimal(speech::MAX_SPEED)
+}
+
+/// The speed to speak at unless the user picks another: 1.2.
+#[frb(sync)]
+pub fn default_speed() -> f64 {
+    decimal(speech::DEFAULT_SPEED)
+}
+
+/// The lowest pitch [`Synthesizer::speak`] speaks at, in semitones from the voice's own: -6.
+#[frb(sync)]
+pub fn min_pitch() -> f64 {
+    decimal(speech::MIN_PITCH)
+}
+
+/// The highest pitch [`Synthesizer::speak`] speaks at: 6.
+#[frb(sync)]
+pub fn max_pitch() -> f64 {
+    decimal(speech::MAX_PITCH)
+}
+
+/// The pitch to speak at unless the user picks another: the voice's own, 0.
+#[frb(sync)]
+pub fn default_pitch() -> f64 {
+    decimal(speech::DEFAULT_PITCH)
+}
+
+/// `x` as Dart should see it: the decimal it was written as (the shortest that reads back as
+/// it), not its binary value widened, which for 0.8 is 0.800000011920929.
+fn decimal(x: f32) -> f64 {
+    x.to_string().parse().unwrap_or(f64::from(x))
 }
 
 /// The callback [`Synthesizer::speak_with`] gives the engine: it hands each chunk to `send`
@@ -458,6 +511,33 @@ mod tests {
             error.message
         );
         assert_eq!(guard(|| Ok(3)).unwrap(), 3);
+    }
+
+    #[test]
+    fn the_range_is_the_crates_as_written() {
+        let range = [
+            min_speed(),
+            default_speed(),
+            max_speed(),
+            min_pitch(),
+            default_pitch(),
+            max_pitch(),
+        ];
+        let crates = [
+            speech::MIN_SPEED,
+            speech::DEFAULT_SPEED,
+            speech::MAX_SPEED,
+            speech::MIN_PITCH,
+            speech::DEFAULT_PITCH,
+            speech::MAX_PITCH,
+        ];
+        for (bridged, own) in range.into_iter().zip(crates) {
+            assert_eq!(bridged as f32, own);
+            assert_eq!(bridged.to_string(), own.to_string());
+        }
+        assert_eq!(min_speed(), 0.8);
+        assert_eq!(default_speed(), 1.2);
+        assert_eq!(decimal(f32::NAN).to_string(), "NaN");
     }
 
     #[test]
