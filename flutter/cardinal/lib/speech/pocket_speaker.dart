@@ -91,6 +91,9 @@ abstract interface class VoiceCloning {
   /// trip, whose announcements it would cut off too.
   Future<void> preview(String text, SpeechVoice voice);
 
+  /// Cuts off a pending or playing preview without disposing of the voice.
+  void stopPreview(SpeechVoice voice);
+
   /// Lets go of [voice], one [cloneVoice] made: its preview is cut off, whether it's
   /// being said or waiting, and nothing else is; and it's disposed of once no
   /// utterance is being made.
@@ -242,11 +245,13 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   /// The engine each voice [cloneVoice] made was made in, for its previews, until it's
   /// [discard]ed.
   final _clonedIn = Expando<SpeechEngine>('cloned in');
+  SpeechVoice? _previewing;
 
   @override
   Future<void> prepare(String language) async {
     // A trip can start while Settings is still loading or playing a sample.
     if (_sample != null) unawaited(stop());
+    if (_previewing case final voice?) stopPreview(voice);
     _language = language;
     _watchSetting();
     await Future.wait([_platformPrepare(language), _getReady(language)]);
@@ -466,7 +471,10 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     final allowed = _canUseUserVoices();
     if (allowed == _allowed) return;
     _allowed = allowed;
-    if (!allowed && _sample == _Sample.user) unawaited(stop());
+    if (!allowed) {
+      if (_sample == _Sample.user) unawaited(stop());
+      if (_previewing case final voice?) stopPreview(voice);
+    }
     final language = _language;
     if (language == null) return;
     unawaited(() async {
@@ -621,16 +629,20 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
 
   @override
   Future<void> preview(String text, SpeechVoice voice) async {
+    final engine = _clonedIn[voice];
+    if (engine == null || !_canUseUserVoices()) return;
     // Counted at once, as a sample is.
     final stopping = stop();
     final stops = _stops;
+    _previewing = voice;
+    bool wanted() => stops == _stops && identical(_previewing, voice);
     await stopping;
+    if (!wanted()) return;
     // As for a sample: a preview may be the first utterance since launch, which the
     // player is set up for first.
     await _player.prepare();
     // Discarded meanwhile, or cut off by a later sample, preview or stop.
-    final engine = _clonedIn[voice];
-    if (engine == null || stops != _stops) return;
+    if (!wanted()) return;
     _queue.add(
       _Announcement(
         text,
@@ -644,8 +656,9 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   }
 
   @override
-  void discard(SpeechVoice voice) {
-    _clonedIn[voice] = null;
+  void stopPreview(SpeechVoice voice) {
+    if (!identical(_previewing, voice)) return;
+    _previewing = null;
     for (final a in [..._queue]) {
       if (!identical(a.preview, voice)) continue;
       _queue.remove(a);
@@ -660,6 +673,12 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
       current.cut?.call();
       unawaited(_guard(_player.stop(), null));
     }
+  }
+
+  @override
+  void discard(SpeechVoice voice) {
+    _clonedIn[voice] = null;
+    stopPreview(voice);
     _later(() async => voice.dispose());
   }
 
@@ -679,7 +698,10 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
             await _platformSays(a);
           }
         }
-        if (a.sample != null && a.stop == _stops) _sample = null;
+        if (a.sample != null && a.stop == _stops) {
+          _sample = null;
+          _previewing = null;
+        }
         _current = null;
         if (a.counted) _batch.done();
       }
@@ -856,6 +878,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   Future<void> stop() async {
     _stops++;
     _sample = null;
+    _previewing = null;
     final current = _current;
     _queue.clear();
     current?.counted = false;

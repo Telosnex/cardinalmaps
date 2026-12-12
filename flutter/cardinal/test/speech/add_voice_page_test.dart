@@ -13,6 +13,7 @@ import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_scope.dart';
 import 'package:cardinal/navigation/speech.dart';
 import 'package:cardinal/offline/downloads/database.dart';
+import 'package:cardinal/offline/downloads/engine.dart';
 import 'package:cardinal/offline/downloads/plan.dart';
 import 'package:cardinal/offline/format.dart';
 import 'package:cardinal/offline/offline_mode.dart';
@@ -87,6 +88,24 @@ class _FullVoices extends FakeUserVoices {
       throw const FileSystemException('No space left on device');
 }
 
+class _Downloads extends FakeOfflineDownloads {
+  bool fail = false;
+  @override
+  Future<SpeechFiles?> speechFiles() async {
+    if (fail) throw const FileSystemException('read failed');
+    return super.speechFiles();
+  }
+}
+
+class _SlowSave extends FakeUserVoices {
+  final delay = Completer<void>();
+  @override
+  Future<String> add(String name, SpeechVoice voice) async {
+    await delay.future;
+    return super.add(name, voice);
+  }
+}
+
 /// The navigation voice page over fakes, with speech's data ready, Add a voice opening
 /// the flow as the app opens it, and navigation's speaker over fakes cloning and
 /// previewing.
@@ -103,7 +122,7 @@ class _Flow {
   final Entitlements entitlements;
   final FakeUserVoices voices;
   final settings = SettingsStore.inMemory();
-  final downloads = FakeOfflineDownloads();
+  final downloads = _Downloads();
   final log = <String>[];
   late final engine = _Engine(log);
   final player = FakePcmPlayer();
@@ -264,7 +283,136 @@ bool _ticked(String label) => find
 
 const _intro = 'Adding a voice needs one more download.';
 
+void _startTrip(NavigationController trip) {
+  trip.start(
+    route: fakeRoute([
+      [1.52, 42.50],
+      [1.53, 42.51],
+    ]),
+    mode: TravelMode.driving,
+    wheelchair: false,
+  );
+}
+
 void main() {
+  testWidgets('a trip disables recording on the open page', (tester) async {
+    final flow = _Flow(entitlements: await activeEntitlements());
+    final trip = fakeNavigationController();
+    await flow.pump(tester, navigation: trip);
+    await flow.open(tester);
+    await tester.tap(find.text(voiceConsent));
+    await tester.pump();
+    expect(_enabled(tester, 'Record'), isTrue);
+    _startTrip(trip);
+    await tester.pump();
+    expect(_enabled(tester, 'Record'), isFalse);
+    expect(flow.recorder.log, isEmpty);
+    unawaited(trip.end());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a trip cancels a recording without cloning it', (tester) async {
+    final flow = _Flow(entitlements: await activeEntitlements());
+    final trip = fakeNavigationController();
+    await flow.pump(tester, navigation: trip);
+    await flow.open(tester);
+    await tester.tap(find.text(voiceConsent));
+    await tester.pump();
+    await tester.tap(find.text('Record'));
+    await tester.pump();
+    expect(flow.recorder.isRecording, isTrue);
+    _startTrip(trip);
+    await tester.pump();
+    expect(flow.recorder.log.last, 'cancel');
+    expect(flow.recorder.isRecording, isFalse);
+    expect(flow.engine.cloned, isEmpty);
+    unawaited(trip.end());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('expiry while cloning discards the result without a preview', (
+    tester,
+  ) async {
+    final store = FakePurchases(current: const PremiumInfo(active: true));
+    final flow = _Flow(entitlements: await fakeEntitlements(store));
+    final cloning = Completer<void>();
+    flow.engine.cloneWaitsFor = cloning.future;
+    await flow.pump(tester);
+    await flow.record(tester);
+    await _frames(tester);
+    store.update(const PremiumInfo(active: false));
+    await tester.pump();
+    cloning.complete();
+    await tester.pumpAndSettle();
+    expect(flow.engine.cloned.single.disposed, isTrue);
+    expect(flow.previews, isEmpty);
+    expect(find.text('Save'), findsNothing);
+    expect(await flow.choice, isNull);
+  });
+
+  testWidgets('expiry while saving leaves no new voice or setting', (
+    tester,
+  ) async {
+    final store = FakePurchases(current: const PremiumInfo(active: true));
+    final slow = _SlowSave();
+    final flow = _Flow(
+      entitlements: await fakeEntitlements(store),
+      userVoices: slow,
+    );
+    await flow.pump(tester);
+    await flow.record(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    store.update(const PremiumInfo(active: false));
+    await tester.pump();
+    slow.delay.complete();
+    await tester.pumpAndSettle();
+    expect(await flow.voices.list(), isEmpty);
+    expect(await flow.choice, isNull);
+  });
+
+  testWidgets('save finishing during Back leaves the voice picker open', (
+    tester,
+  ) async {
+    final slow = _SlowSave();
+    final flow = _Flow(
+      entitlements: await activeEntitlements(),
+      userVoices: slow,
+    );
+    await flow.pump(tester);
+    await flow.record(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pump(const Duration(milliseconds: 50));
+    slow.delay.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('System voice'), findsOneWidget);
+    expect(await flow.voices.list(), hasLength(1));
+  });
+
+  testWidgets('retry reads the installed encoder without downloading again', (
+    tester,
+  ) async {
+    final flow = _Flow(
+      entitlements: await activeEntitlements(),
+      encoder: RegionState.downloading,
+    );
+    await flow.pump(tester);
+    await flow.open(tester, settle: false);
+    flow.downloads.fail = true;
+    flow.encoder(RegionState.ready);
+    await _frames(tester);
+    flow.downloads.fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Record'), findsOneWidget);
+    expect(flow.downloads.retried, isEmpty);
+    expect(flow.downloads.startedSpeechEncoder, isEmpty);
+  });
+
   group('the encoder', () {
     testWidgets('absent: one more download, its size once measured, then '
         'Download, its progress, a failure and Retry, and the passage once '

@@ -17,12 +17,16 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../directions/route_source.dart' show DirectionsScope;
+import '../go/go_scope.dart';
+import '../navigation/navigation_scope.dart';
 import '../offline/downloads/database.dart' show RegionState;
 import '../offline/downloads/engine.dart';
 import '../offline/downloads/plan.dart';
 import '../offline/format.dart';
 import '../offline/offline_mode.dart';
 import '../offline/offline_scope.dart';
+import '../premium/entitlements.dart';
+import '../premium/purchases.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import 'navigation_voice.dart';
@@ -104,6 +108,7 @@ enum _EncoderState {
   offline,
   downloading,
   finishing,
+  readFailed,
   failed,
   deleting,
 }
@@ -133,6 +138,7 @@ enum _Problem {
 /// | encoder | "Needs internet", Download disabled | offline mode (nothing is asked of the network) | measured once it's off |
 /// | encoder | "Downloading · x of y", "Finishing…", "Deleting…", Download busy | its region's state | — |
 /// | encoder | "Download failed"; Retry | its region failed | Retry retries it |
+/// | encoder | files could not be read | Retry | read the local encoder again |
 /// | encoder | — | its region is ready, with the file | record, by itself |
 /// | record | the passage, the consent box, Record disabled until it's ticked | the encoder is there | — |
 /// | record | Record busy | tapped: the microphone is asked for, if need be | — |
@@ -162,6 +168,13 @@ class AddVoicePage extends StatefulWidget {
 class _AddVoicePageState extends State<AddVoicePage> {
   _Step _step = _Step.loading;
   bool _opened = false;
+  late final Listenable _access;
+  late final Entitlements _premium;
+  late bool _onTrip;
+  bool _expired = false;
+
+  bool get _allowed => _premium.allows(PremiumFeature.userVoices);
+  bool get _canRecord => !_expired && !_onTrip && _allowed;
 
   late SettingsStore _settings;
   UserVoices? _voices;
@@ -179,8 +192,9 @@ class _AddVoicePageState extends State<AddVoicePage> {
   /// Whether Download was tapped, and its region hasn't come yet.
   bool _encoderStarting = false;
 
-  /// Whether the files are being read for the encoder, its region ready.
-  bool _readingEncoder = false;
+  /// Identifies the pending encoder read so a replaced region cannot advance the page.
+  Object? _encoderRead;
+  bool _readFailed = false;
 
   // The record step.
   bool _consented = false;
@@ -188,6 +202,9 @@ class _AddVoicePageState extends State<AddVoicePage> {
   /// Whether the recorder is being started: asking for the microphone, maybe.
   bool _starting = false;
   bool _recording = false;
+
+  /// A trip can start and end before the microphone or stop request returns.
+  bool _cancelled = false;
 
   /// Whether the recording is being taken from the recorder, once it's stopped.
   bool _stopping = false;
@@ -215,6 +232,14 @@ class _AddVoicePageState extends State<AddVoicePage> {
       return;
     }
     _opened = true;
+    _premium = PremiumScope.read(context);
+    _expired = !_allowed;
+    _onTrip = tripUnderWay(context);
+    _access = Listenable.merge([
+      _premium,
+      NavigationScope.maybeOf(context)?.controller,
+      GoScope.maybeOf(context)?.controller,
+    ])..addListener(_accessChanged);
     _mode = mode;
     _settings = StoreScope.of(context).settings;
     final speech = SpeechScope.maybeOf(context);
@@ -229,8 +254,34 @@ class _AddVoicePageState extends State<AddVoicePage> {
     );
   }
 
+  void _accessChanged() {
+    final trip = tripUnderWay(context);
+    if (_expired || (trip == _onTrip && _allowed)) return;
+    setState(() {
+      _onTrip = trip;
+      _expired = !_allowed;
+    });
+    if (_canRecord) return;
+    if (_voice case final voice?) {
+      _cloning?.stopPreview(voice);
+      if (_expired && _saving == null) {
+        _cloning?.discard(voice);
+        _voice = null;
+      }
+    }
+    _cancelled = true;
+    if (_starting || _recording) {
+      _ticker?.cancel();
+      unawaited(_levels?.cancel());
+      _levels = null;
+      _recording = false;
+      unawaited(_recorder?.cancel());
+    }
+  }
+
   @override
   void dispose() {
+    _access.removeListener(_accessChanged);
     unawaited(_encoderWatch?.cancel());
     _ticker?.cancel();
     unawaited(_levels?.cancel());
@@ -294,8 +345,17 @@ class _AddVoicePageState extends State<AddVoicePage> {
   }
 
   void _encoderChanged(RegionProgress? region) {
-    if (!mounted || (_step != _Step.loading && _step != _Step.encoder)) return;
+    if (!mounted ||
+        _expired ||
+        (_step != _Step.loading && _step != _Step.encoder)) {
+      return;
+    }
     setState(() {
+      if (region?.id != _encoderRegion?.id ||
+          region?.state != RegionState.ready) {
+        _encoderRead = null;
+        _readFailed = false;
+      }
       _encoderRegion = region;
       if (region != null) _encoderStarting = false;
       _step = _Step.encoder;
@@ -307,19 +367,24 @@ class _AddVoicePageState extends State<AddVoicePage> {
   /// Goes on to recording once the files have the encoder.
   Future<void> _readEncoder() async {
     final downloads = _downloads;
-    if (_readingEncoder || downloads == null) return;
-    _readingEncoder = true;
+    if (_encoderRead != null || downloads == null) return;
+    final read = _encoderRead = Object();
+    if (_readFailed) setState(() => _readFailed = false);
+    SpeechFiles? files;
     try {
-      final files = await downloads.speechFiles();
-      if (!mounted || _step != _Step.encoder || files?.encoder == null) return;
-      unawaited(_encoderWatch?.cancel());
-      _encoderWatch = null;
-      setState(() => _step = _Step.record);
+      files = await downloads.speechFiles();
     } on Object catch (e) {
       debugPrint('speech: reading the data: $e');
-    } finally {
-      _readingEncoder = false;
     }
+    if (!mounted || _encoderRead != read) return;
+    _encoderRead = null;
+    if (files?.encoder == null) {
+      setState(() => _readFailed = true);
+      return;
+    }
+    unawaited(_encoderWatch?.cancel());
+    _encoderWatch = null;
+    setState(() => _step = _Step.record);
   }
 
   /// Measures the encoder's download, if its step needs the size and hasn't got it:
@@ -372,6 +437,7 @@ class _AddVoicePageState extends State<AddVoicePage> {
   }
 
   _EncoderState get _encoderState {
+    if (_readFailed) return _EncoderState.readFailed;
     if (_encoderRegion case final region?) {
       return switch (region.state) {
         RegionState.planned ||
@@ -393,12 +459,14 @@ class _AddVoicePageState extends State<AddVoicePage> {
 
   /// Starts recording, asking for the microphone if need be.
   Future<void> _record() async {
+    if (!_canRecord || _starting || _recording || _stopping) return;
     final recorder = _recorder;
     if (recorder == null) {
       setState(() => _problem = _Problem.unavailable);
       return;
     }
     setState(() {
+      _cancelled = false;
       _starting = true;
       _problem = null;
     });
@@ -410,6 +478,10 @@ class _AddVoicePageState extends State<AddVoicePage> {
       outcome = RecordStart.unavailable;
     }
     if (!mounted) return;
+    if (_cancelled || !_canRecord) {
+      setState(() => _starting = false);
+      return;
+    }
     if (outcome != RecordStart.started) {
       setState(() {
         _starting = false;
@@ -462,6 +534,10 @@ class _AddVoicePageState extends State<AddVoicePage> {
       debugPrint('speech: recorder: $e');
     }
     if (!mounted) return;
+    if (_cancelled || !_canRecord) {
+      setState(() => _stopping = false);
+      return;
+    }
     final problem = switch (recording) {
       null => _Problem.unavailable,
       VoiceRecording(interrupted: true) => _Problem.interrupted,
@@ -499,7 +575,7 @@ class _AddVoicePageState extends State<AddVoicePage> {
       error = e;
     }
     // Backed out of meanwhile: the voice is discarded.
-    if (!mounted) {
+    if (!mounted || _expired) {
       if (voice != null) cloning?.discard(voice);
       return;
     }
@@ -515,7 +591,7 @@ class _AddVoicePageState extends State<AddVoicePage> {
     }
     // Read before the step shows, so the name doesn't change under the user.
     final name = defaultVoiceName(await _takenNames());
-    if (!mounted) {
+    if (!mounted || _expired) {
       cloning!.discard(voice);
       return;
     }
@@ -543,7 +619,12 @@ class _AddVoicePageState extends State<AddVoicePage> {
   void _play() {
     final voice = _voice;
     final cloning = _cloning;
-    if (voice == null || cloning == null || tripUnderWay(context)) return;
+    if (voice == null ||
+        cloning == null ||
+        !_canRecord ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     unawaited(cloning.preview(navigationVoiceSample, voice));
   }
 
@@ -561,6 +642,7 @@ class _AddVoicePageState extends State<AddVoicePage> {
   /// Adds the voice by its name, chooses it for navigation, and goes back to the
   /// navigation voice page, where it's ticked under My voices.
   Future<void> _save() async {
+    if (_expired || !_allowed) return;
     final name = _name.text.trim();
     final voice = _voice;
     final voices = _voices;
@@ -575,16 +657,27 @@ class _AddVoicePageState extends State<AddVoicePage> {
     String? id;
     try {
       id = await voices.add(name, voice);
+      if (_expired || !_allowed) {
+        await voices.delete(id);
+        return;
+      }
       await _settings.set(navigationVoice, userVoice(id));
     } on Object catch (e) {
       debugPrint("speech: couldn't save the voice: $e");
     } finally {
+      if (mounted && _expired) {
+        _cloning?.discard(voice);
+        _voice = null;
+      }
       saving.complete();
     }
     if (!mounted) return;
     // Saved, even if it couldn't be chosen: saving again would make another.
     if (id != null) {
-      Navigator.of(context).pop();
+      // A route stays mounted while its Back animation runs.
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop();
+      }
       return;
     }
     setState(() {
@@ -595,15 +688,17 @@ class _AddVoicePageState extends State<AddVoicePage> {
 
   @override
   Widget build(BuildContext context) {
-    final body = AnimatedSwitcher(
-      duration: const Duration(milliseconds: 200),
-      layoutBuilder: (current, previous) => Stack(
-        fit: StackFit.expand,
-        alignment: Alignment.topCenter,
-        children: [...previous, ?current],
-      ),
-      child: KeyedSubtree(key: ValueKey(_step), child: _content(context)),
-    );
+    final body = _expired
+        ? const Center(child: Text('Premium is required to make a voice.'))
+        : AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            layoutBuilder: (current, previous) => Stack(
+              fit: StackFit.expand,
+              alignment: Alignment.topCenter,
+              children: [...previous, ?current],
+            ),
+            child: KeyedSubtree(key: ValueKey(_step), child: _content(context)),
+          );
     if (isCupertinoOf(context)) {
       return CupertinoPageScaffold(
         backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
@@ -666,10 +761,12 @@ class _AddVoicePageState extends State<AddVoicePage> {
                   '${formatBytes(region.bytesTotal)}'
             : 'Downloading…',
       _EncoderState.finishing => 'Finishing…',
+      _EncoderState.readFailed => 'Could not read the downloaded files',
       _EncoderState.failed => 'Download failed',
       _EncoderState.deleting => 'Deleting…',
     };
-    final failed = state == _EncoderState.failed;
+    final failed =
+        state == _EncoderState.failed || state == _EncoderState.readFailed;
     final busy = switch (state) {
       _EncoderState.downloading ||
       _EncoderState.finishing ||
@@ -681,6 +778,7 @@ class _AddVoicePageState extends State<AddVoicePage> {
       _EncoderState.measured when plan != null => () => unawaited(
         _downloadEncoder(plan),
       ),
+      _EncoderState.readFailed => () => unawaited(_readEncoder()),
       _EncoderState.failed when region != null && downloads != null =>
         () => unawaited(downloads.retry(region.id)),
       _ => null,
@@ -735,11 +833,14 @@ class _AddVoicePageState extends State<AddVoicePage> {
         busy: _starting || _stopping,
         onPressed: _recording
             ? () => unawaited(_finish())
-            : _consented && !busy
+            : _consented && !busy && _canRecord
             ? () => unawaited(_record())
             : null,
       ),
-      if (problem != null) ...[
+      if (_onTrip) ...[
+        const SizedBox(height: 12),
+        const Text('Recording is unavailable during a trip.'),
+      ] else if (problem != null) ...[
         const SizedBox(height: 12),
         _ProblemNote(
           message: _message(problem),

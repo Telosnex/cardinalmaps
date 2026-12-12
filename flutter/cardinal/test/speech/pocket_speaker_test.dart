@@ -1142,6 +1142,31 @@ void main() {
       });
     });
 
+    test('a trip cuts off a playing preview before the first turn', () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        final voice = clone(async, h);
+        h.player.playsInstantly = false;
+        unawaited(h.speaker.preview('Preview', voice));
+        async.flushMicrotasks();
+        expect(h.player.active, isTrue);
+        h.prepare(async);
+        expect(h.player.active, isFalse);
+        h.say(async, 'Turn right');
+        expect(h.said.last, 'pocket alba: Turn right');
+      });
+    });
+
+    test('a trip cancels a preview before playback starts', () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        final voice = clone(async, h);
+        unawaited(h.speaker.preview('Preview', voice));
+        h.prepare(async);
+        expect(h.said, isEmpty);
+      });
+    });
+
     test('a preview is said at once in the voice made, through the player and '
         'with focus', () {
       fakeAsync((async) {
