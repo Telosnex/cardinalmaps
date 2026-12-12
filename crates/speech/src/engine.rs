@@ -129,7 +129,8 @@ impl Engine {
     }
 
     /// A voice cloned from a recording: mono samples at `sample_rate` Hz, of which the first
-    /// 8 seconds are used. A few seconds of clear speech are enough.
+    /// 8 seconds are used. A few seconds of clear speech are enough. The recording is levelled
+    /// first, so a voice speaks about as loud as the built-in ones however loud it was recorded.
     ///
     /// Without an encoder ([`Engine::supports_cloning`]), [`Error::CloningUnsupported`]. The
     /// encoder is read for each cloning and dropped after; cloning 6 s takes about 250 MB more
@@ -167,7 +168,8 @@ impl Engine {
             return Err(Error::InvalidAudio("it contains no signal".into()));
         }
         let rate = SAMPLE_RATE as usize;
-        let audio = audio::resample(samples[..keep].to_vec(), sample_rate as usize, rate)?;
+        let mut audio = audio::resample(samples[..keep].to_vec(), sample_rate as usize, rate)?;
+        audio::level(&mut audio, rate);
         let audio = audio::end_on_pause(&audio, rate);
         let latents = self.encode(encoder, audio)?;
         let state = self.prompt_voice(&latents)?;

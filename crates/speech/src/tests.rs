@@ -207,8 +207,10 @@ fn cloning_needs_the_encoder_and_matches_the_runtimes_own() {
     let original_weights = dir.join("model.safetensors");
     let vb = crate::model_file::open(&original_weights, Model::English18m, Part::Encoder).unwrap();
     let encoder = ptts::tts_model::MimiEnc::<Q>::load(&vb, &engine.config).unwrap();
-    let audio = crate::audio::resample(samples.clone(), rate as usize, SAMPLE_RATE as usize);
-    let audio = crate::audio::end_on_pause(&audio.unwrap(), SAMPLE_RATE as usize);
+    let mut audio =
+        crate::audio::resample(samples.clone(), rate as usize, SAMPLE_RATE as usize).unwrap();
+    crate::audio::level(&mut audio, SAMPLE_RATE as usize);
+    let audio = crate::audio::end_on_pause(&audio, SAMPLE_RATE as usize);
     let audio = Tensor::from_vec(audio.clone(), (1, 1, audio.len()), &CpuDevice).unwrap();
     let conditioning = encoder.encode_audio(&audio).unwrap();
     let tts = &engine.tts;
@@ -397,6 +399,27 @@ fn speed_and_pitch_change_the_length_and_still_stream() {
         stopped * 2 < plain_time,
         "stopped after {stopped:?} of {plain_time:?}"
     );
+}
+
+#[test]
+fn a_quiet_recording_makes_a_voice_as_loud_as_a_loud_one() {
+    let Some(dir) = models() else { return };
+    let engine = english_with_encoder(&dir);
+    let (sample, rate) = read_wav(&dir.join("sample.wav"));
+    // 24 dB down: without levelling, the voice spoke about 29 dB quieter.
+    let quiet: Vec<f32> = sample.iter().map(|v| v * 0.063).collect();
+    let loud = rms(&speak(
+        &engine,
+        &engine.clone_voice(&sample, rate).unwrap(),
+        SHORT,
+    ));
+    let soft = rms(&speak(
+        &engine,
+        &engine.clone_voice(&quiet, rate).unwrap(),
+        SHORT,
+    ));
+    let apart = 20.0 * (loud / soft).log10();
+    assert!(apart.abs() < 1.0, "{apart} dB apart");
 }
 
 #[test]

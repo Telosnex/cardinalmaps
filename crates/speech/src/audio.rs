@@ -1,6 +1,7 @@
 //! Preparing a recording to clone a voice from: resampled to the model's rate as
-//! `ptts::audio::resample` does, and cut to end on a pause as Kyutai's `end_on_pause` does
-//! (`rust/src/audio.rs`, from `pocket_tts/data/audio_utils.py`).
+//! `ptts::audio::resample` does, levelled ([`level`], which Kyutai's tools don't do), and cut to
+//! end on a pause as Kyutai's `end_on_pause` does (`rust/src/audio.rs`, from
+//! `pocket_tts/data/audio_utils.py`).
 
 use crate::{Error, Result};
 
@@ -34,6 +35,49 @@ pub(crate) fn resample(pcm: Vec<f32>, sr_in: usize, sr_out: usize) -> Result<Vec
         out.extend_from_slice(&buf[0][..made]);
     }
     Ok(out)
+}
+
+/// The loudness of speech a recording is brought to before a voice is cloned from it, in dBFS:
+/// about that of the recordings of Kyutai's built-in voices, most of which measure −17 to −19.
+/// The model speaks about as loud as the recording it was given (12 dB quieter in, 14 dB quieter
+/// out), so a recording made quietly would make a voice too quiet to hear over the road.
+const SPEECH_DBFS: f32 = -18.5;
+/// The loudest a sample may be once levelled, in dBFS, so that nothing clips.
+const PEAK_DBFS: f32 = -1.0;
+/// The most a recording is raised, in dB, so that one of near silence isn't made loud noise.
+const MAX_GAIN_DB: f32 = 30.0;
+/// Speech, for measuring it: the 20 ms frames within this many dB of the loudest.
+const SPEECH_RANGE_DB: f32 = 30.0;
+
+/// `wav` scaled so that its speech is [`SPEECH_DBFS`] loud, as far as [`PEAK_DBFS`] and
+/// [`MAX_GAIN_DB`] allow: quiet recordings are raised and loud ones lowered. Speech is measured
+/// over its loud frames only, so pauses don't count towards it. One gain for the whole
+/// recording, so its own rise and fall are kept.
+pub(crate) fn level(wav: &mut [f32], sample_rate: usize) {
+    let peak = wav.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    if peak == 0.0 {
+        return;
+    }
+    let frame = ((0.02 * sample_rate as f64) as usize).max(1);
+    let mut energies: Vec<f32> = wav
+        .chunks_exact(frame)
+        .map(|chunk| chunk.iter().map(|v| v * v).sum::<f32>() / frame as f32)
+        .collect();
+    if energies.is_empty() {
+        energies.push(wav.iter().map(|v| v * v).sum::<f32>() / wav.len() as f32);
+    }
+    let loudest = energies.iter().copied().fold(0.0f32, f32::max);
+    let floor = loudest * 10f32.powf(-SPEECH_RANGE_DB / 10.0);
+    let speech: Vec<f32> = energies.into_iter().filter(|&e| e >= floor).collect();
+    let speech_db = 10.0 * (speech.iter().sum::<f32>() / speech.len() as f32).log10();
+    let peak_db = 20.0 * peak.log10();
+    let gain_db = (SPEECH_DBFS - speech_db)
+        .min(PEAK_DBFS - peak_db)
+        .min(MAX_GAIN_DB);
+    let gain = 10f32.powf(gain_db / 20.0);
+    for v in wav.iter_mut() {
+        *v *= gain;
+    }
 }
 
 /// End a voice prompt on exactly `pause_sec` of silence.
@@ -79,6 +123,80 @@ pub(crate) fn end_on_pause(wav: &[f32], sample_rate: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The loudness of the speech in `wav` as [`level`] measures it, and its peak, in dBFS.
+    fn loudness(wav: &[f32], sample_rate: usize) -> (f32, f32) {
+        let frame = sample_rate / 50;
+        let energies: Vec<f32> = wav
+            .chunks_exact(frame)
+            .map(|c| c.iter().map(|v| v * v).sum::<f32>() / frame as f32)
+            .collect();
+        let loudest = energies.iter().copied().fold(0.0f32, f32::max);
+        let speech: Vec<f32> = energies
+            .into_iter()
+            .filter(|&e| e >= loudest / 1000.0)
+            .collect();
+        let peak = wav.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        (
+            10.0 * (speech.iter().sum::<f32>() / speech.len() as f32).log10(),
+            20.0 * peak.log10(),
+        )
+    }
+
+    /// One second of a tone at `amplitude`, then one second of silence: speech and a pause.
+    fn take(amplitude: f32, sample_rate: usize) -> Vec<f32> {
+        let mut wav: Vec<f32> = (0..sample_rate)
+            .map(|i| amplitude * (i as f32 * 0.07).sin())
+            .collect();
+        wav.extend(vec![0.0; sample_rate]);
+        wav
+    }
+
+    #[test]
+    fn quiet_and_loud_recordings_are_levelled_alike_and_pauses_dont_count() {
+        let sr = 24_000;
+        for amplitude in [0.01, 0.05, 0.9] {
+            let mut wav = take(amplitude, sr);
+            level(&mut wav, sr);
+            let (speech, peak) = loudness(&wav, sr);
+            assert!(
+                (speech - SPEECH_DBFS).abs() < 0.05,
+                "{amplitude}: {speech} dBFS"
+            );
+            assert!(peak <= PEAK_DBFS + 1e-3, "{amplitude}: peak {peak}");
+            assert!(wav[sr..].iter().all(|&v| v == 0.0));
+        }
+    }
+
+    #[test]
+    fn levelling_never_clips() {
+        let sr = 24_000;
+        // Quiet speech with one click near full scale: raised only as far as the click allows.
+        let mut wav = take(0.01, sr);
+        wav[100] = 0.8;
+        level(&mut wav, sr);
+        let (speech, peak) = loudness(&wav, sr);
+        assert!((peak - PEAK_DBFS).abs() < 1e-3, "peak {peak}");
+        assert!(speech < SPEECH_DBFS, "{speech}");
+    }
+
+    #[test]
+    fn near_silence_is_raised_at_most_30_db_and_silence_not_at_all() {
+        let sr = 24_000;
+        let quiet = take(0.0001, sr);
+        let mut wav = quiet.clone();
+        level(&mut wav, sr);
+        let raised = 20.0 * (wav[sr / 4] / quiet[sr / 4]).log10();
+        assert!((raised - MAX_GAIN_DB).abs() < 1e-3, "{raised} dB");
+
+        let mut silence = vec![0.0f32; sr];
+        level(&mut silence, sr);
+        assert!(silence.iter().all(|&v| v == 0.0));
+        let mut short = vec![0.01f32; 10];
+        level(&mut short, sr);
+        assert!(short.iter().all(|v| v.is_finite()));
+        level(&mut [], sr);
+    }
 
     #[test]
     fn end_on_pause_trims_silence_and_appends_a_pause() {
