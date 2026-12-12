@@ -126,7 +126,7 @@ enum SpeechErrorKind {
   /// The voice file isn't a voice of the model.
   invalidVoice,
 
-  /// The recording can't be cloned from: it's empty, its sample rate is 0, or it has samples
+  /// The recording can't be cloned from: it's empty, its sample rate is outside 8–192 kHz, or it has samples
   /// that aren't numbers.
   invalidAudio,
 

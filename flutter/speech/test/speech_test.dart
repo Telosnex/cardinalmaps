@@ -30,16 +30,6 @@ const long =
     'library. Your destination is on the left, after the second traffic light, '
     'across from the park.';
 
-String library() {
-  if (Platform.environment['SPEECH_LIBRARY'] case final path?) return path;
-  final name = Platform.isMacOS
-      ? 'libspeech_flutter.dylib'
-      : Platform.isWindows
-      ? 'speech_flutter.dll'
-      : 'libspeech_flutter.so';
-  return '../../crates/target/release/$name';
-}
-
 final release = Platform.environment['CARDINAL_SPEECH_TEST_RELEASE'];
 final needsRelease = release == null
     ? 'set CARDINAL_SPEECH_TEST_RELEASE to an English speech release'
@@ -92,7 +82,10 @@ TypeMatcher<SpeechError> isSpeechError(SpeechErrorKind kind) =>
 
 void main() {
   setUpAll(() async {
-    await RustLib.init(externalLibrary: ExternalLibrary.open(library()));
+    if (Platform.environment['SPEECH_LIBRARY'] case final path?) {
+      await RustLib.init(externalLibrary: ExternalLibrary.open(path));
+    }
+    await initSpeech();
   });
 
   test('a model that is not there says which file', () async {
@@ -269,6 +262,12 @@ void main() {
 
     // A recording: alba speaking, as if into the microphone.
     final (_, recording) = await speak(synthesizer, alba, long);
+    for (final rate in [7999, 192001, 24000 + (1 << 32), 24000 - (1 << 32)]) {
+      await expectLater(
+        synthesizer.cloneVoice(samples: recording, sampleRate: rate),
+        throwsA(isSpeechError(SpeechErrorKind.invalidAudio)),
+      );
+    }
     final clock = Stopwatch()..start();
     final cloned = await synthesizer.cloneVoice(
       samples: recording,
@@ -281,7 +280,11 @@ void main() {
     );
     final dir = await Directory.systemTemp.createTemp('speech_test');
     addTearDown(() => dir.delete(recursive: true));
-    await cloned.save(path: '${dir.path}/mine.safetensors');
+    await Future.wait([
+      for (var i = 0; i < 8; i++)
+        cloned.save(path: '${dir.path}/mine.safetensors'),
+    ]);
+    expect(dir.listSync(), hasLength(1));
     expect(File('${dir.path}/mine.safetensors').lengthSync(), lessThan(1e5));
     final loaded = await synthesizer.loadVoice(
       path: '${dir.path}/mine.safetensors',

@@ -10,6 +10,9 @@
 /// it did. Failures are [SpeechError]s.
 library;
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibraryLoaderConfig, loadExternalLibrary;
+
 import 'src/rust/frb_generated.dart';
 
 export 'src/rust/api/synthesizer.dart'
@@ -18,6 +21,20 @@ export 'src/rust/api/synthesizer.dart'
 /// Loads the native library. Call once (it is safe to call again) before using it, in each
 /// isolate that does. A host test that loaded its own build of the library first keeps
 /// that one.
-Future<void> initSpeech() =>
-    _init ??= RustLib.instance.initialized ? Future.value() : RustLib.init();
+Future<void> initSpeech() => _init ??= _initialize();
 Future<void>? _init;
+
+Future<void> _initialize() async {
+  if (RustLib.instance.initialized) return;
+  // Cargo puts host builds in the workspace target directory. The generated
+  // loader assumes the crate has its own target directory.
+  const defaults = RustLib.kDefaultExternalLibraryLoaderConfig;
+  final library = await loadExternalLibrary(
+    ExternalLibraryLoaderConfig(
+      stem: defaults.stem,
+      ioDirectory: '../../crates/target/release/',
+      webPrefix: defaults.webPrefix,
+    ),
+  );
+  await RustLib.init(externalLibrary: library);
+}

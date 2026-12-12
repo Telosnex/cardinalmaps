@@ -20,6 +20,7 @@ tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-
 # Resampling a recording to 24 kHz for cloning, as `ptts::audio::resample` does.
 rubato = "0.15"
 safetensors = "0.7"
+tempfile = "3.27.0"
 # Verify token IDs at load and recording digests during release packing.
 sha2 = "0.11"
 serde_json = "1.0.154"
@@ -27,7 +28,6 @@ thiserror = "2.0.21"
 
 [dev-dependencies]
 hound = "3.5"
-tempfile = "3.27.0"
 
 # SentencePiece itself (C++), only to test on a desktop that the converted tokenizer encodes
 # as the original does; never built for the phones.

@@ -12,6 +12,7 @@ use crate::{Error, Result};
 use ptts::transformer::{LayerAttentionState, StreamingMHAState, StreamingTransformerState};
 use safetensors::{Dtype, SafeTensors};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::Path;
 use xn::{CpuDevice, Tensor};
 
@@ -103,9 +104,15 @@ impl Voice {
         let metadata = HashMap::from([(MODEL_KEY.to_string(), self.model.name().to_string())]);
         let bytes = safetensors::tensor::serialize(views, Some(metadata))
             .map_err(|e| Error::Runtime(format!("cannot lay out the voice: {e}")))?;
-        let partial = path.with_extension("partial");
-        std::fs::write(&partial, bytes).map_err(|e| Error::io(&partial, e))?;
-        std::fs::rename(&partial, path).map_err(|e| Error::io(path, e))
+        // Concurrent saves must never write through the same temporary file.
+        let parent = path.parent().unwrap_or(Path::new("."));
+        let mut partial =
+            tempfile::NamedTempFile::new_in(parent).map_err(|e| Error::io(path, e))?;
+        partial.write_all(&bytes).map_err(|e| Error::io(path, e))?;
+        partial
+            .persist(path)
+            .map_err(|e| Error::io(path, e.error))?;
+        Ok(())
     }
 }
 

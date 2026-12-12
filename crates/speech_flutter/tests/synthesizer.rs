@@ -316,7 +316,9 @@ fn clones_a_voice_that_saves_and_speaks() {
 
     let (samples, rate) = read_wav(&dir.join("sample.wav"));
     let start = Instant::now();
-    let cloned = synthesizer.clone_voice(samples.clone(), rate).unwrap();
+    let cloned = synthesizer
+        .clone_voice(samples.clone(), rate.into())
+        .unwrap();
     println!(
         "cloned {:.1} s of recording in {} ms",
         samples.len() as f64 / rate as f64,

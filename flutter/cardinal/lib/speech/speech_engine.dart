@@ -227,10 +227,17 @@ class RustSpeechEngine implements SpeechEngine {
   bool get canClone => _synthesizer.supportsCloning();
 
   @override
-  Future<SpeechVoice> cloneVoice(Float32List samples, int sampleRate) async =>
-      _RustVoice(
-        await _synthesizer.cloneVoice(samples: samples, sampleRate: sampleRate),
+  Future<SpeechVoice> cloneVoice(Float32List samples, int sampleRate) async {
+    if (sampleRate < 8000 || sampleRate > 192000) {
+      throw native.SpeechError(
+        kind: native.SpeechErrorKind.invalidAudio,
+        message: 'Unsupported sample rate: $sampleRate Hz',
       );
+    }
+    return _RustVoice(
+      await _synthesizer.cloneVoice(samples: samples, sampleRate: sampleRate),
+    );
+  }
 
   @override
   void dispose() {

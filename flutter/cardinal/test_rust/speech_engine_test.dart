@@ -13,23 +13,10 @@
 // `voices/alba.safetensors`), and are skipped without it.
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cardinal/speech/speech_engine.dart';
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
-// The speech package's tests load the host build the same way; the app has no other reason
-// to load it from a path.
-// ignore: implementation_imports
-import 'package:speech/src/rust/frb_generated.dart';
-
-String library() {
-  final name = Platform.isMacOS
-      ? 'libspeech_flutter.dylib'
-      : Platform.isWindows
-      ? 'speech_flutter.dll'
-      : 'libspeech_flutter.so';
-  return '../../crates/target/release/$name';
-}
 
 final release = Platform.environment['CARDINAL_SPEECH_TEST_RELEASE'];
 final needsRelease = release == null
@@ -59,10 +46,6 @@ Future<Float32List> collect(Stream<Float32List> chunks) async {
 }
 
 void main() {
-  setUpAll(() async {
-    await RustLib.init(externalLibrary: ExternalLibrary.open(library()));
-  });
-
   test('a model that is not there fails as a SpeechError', () async {
     await expectLater(
       RustSpeechEngine.open(
@@ -148,6 +131,16 @@ void main() {
     );
     await engine.attachEncoder('$release/encoder.gguf');
     expect(engine.canClone, isTrue);
+    await expectLater(
+      engine.cloneVoice(Float32List(24000), -1),
+      throwsA(
+        isA<SpeechError>().having(
+          (e) => e.kind,
+          'kind',
+          SpeechErrorKind.invalidAudio,
+        ),
+      ),
+    );
     final recording = await collect(engine.speak(alba, long));
     final cloned = await engine.cloneVoice(recording, engine.sampleRate);
     final dir = await Directory.systemTemp.createTemp('speech_engine_test');

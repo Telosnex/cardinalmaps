@@ -27,7 +27,7 @@ pub enum SpeechErrorKind {
     InvalidTokenizer,
     /// The voice file isn't a voice of the model.
     InvalidVoice,
-    /// The recording can't be cloned from: it's empty, its sample rate is 0, or it has samples
+    /// The recording can't be cloned from: it's empty, its sample rate is outside 8–192 kHz, or it has samples
     /// that aren't numbers.
     InvalidAudio,
     /// The text has nothing to speak.
@@ -192,9 +192,17 @@ impl Synthesizer {
     pub fn clone_voice(
         &self,
         samples: Vec<f32>,
-        sample_rate: u32,
+        sample_rate: i64,
     ) -> Result<SynthesizerVoice, SpeechError> {
-        let voice = guard(|| self.engine().clone_voice(&samples, sample_rate))?;
+        // Keep Dart's signed integer intact until it has been checked. The resampler
+        // sizes its FFT buffers from the input rate.
+        if !(8_000..=192_000).contains(&sample_rate) {
+            return Err(speech::Error::InvalidAudio(format!(
+                "unsupported sample rate: {sample_rate} Hz"
+            ))
+            .into());
+        }
+        let voice = guard(|| self.engine().clone_voice(&samples, sample_rate as u32))?;
         Ok(SynthesizerVoice { voice })
     }
 }
