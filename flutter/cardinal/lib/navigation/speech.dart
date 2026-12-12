@@ -241,6 +241,7 @@ class SpeechFocusBatch {
 /// says when it has said all it was given ([idle]), so that the other doesn't talk over
 /// it: [PlatformSpeaker], for `PocketSpeaker`.
 abstract class FallbackSpeaker implements Speaker {
+  /// [speak] must count an announcement before its first await.
   /// Completes once nothing given to [speak] is left to say: the last announcement has
   /// finished or failed, or [stop] has cut them off, or it gave up waiting for word of
   /// them. At once if it has nothing to say, or can't tell.

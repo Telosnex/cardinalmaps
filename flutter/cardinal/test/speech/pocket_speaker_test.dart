@@ -40,6 +40,7 @@ class FakePlatformSpeaker implements FallbackSpeaker {
   final SpeechFocusBatch _batch;
   final languages = <String>[];
   bool instant = true;
+  Future<void>? speakReply;
   int stops = 0;
 
   /// Announcements it's been given and not yet said.
@@ -52,6 +53,7 @@ class FakePlatformSpeaker implements FallbackSpeaker {
   Future<void> speak(String text) async {
     log.add('platform: $text');
     _batch.add();
+    if (speakReply case final reply?) await reply;
     if (instant) _batch.done();
   }
 
@@ -80,10 +82,12 @@ class TestEngine extends FakeSpeechEngine {
   List<String> get log => _log;
 
   final Set<String> refused;
+  Future<void>? refusalDelay;
 
   @override
   Future<SpeechVoice> loadVoice(String path) async {
     if (refused.any((name) => path.endsWith('/$name.safetensors'))) {
+      if (refusalDelay case final delay?) await delay;
       log.add('loadVoice $path');
       throw const SpeechError(
         kind: SpeechErrorKind.invalidVoice,
@@ -402,6 +406,25 @@ void main() {
       });
     });
 
+    test('a late load failure leaves the newer selection alone', () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['alba', 'broken', 'marius'])..ready();
+        h.prepare(async);
+        final delay = Completer<void>();
+        h.engine.refusalDelay = delay.future;
+        h.refusedVoices.add('broken');
+        unawaited(h.settings.set(navigationVoice, builtinVoice('broken')));
+        async.flushMicrotasks();
+        unawaited(h.settings.set(navigationVoice, builtinVoice('marius')));
+        async.flushMicrotasks();
+
+        delay.complete();
+        async.flushMicrotasks();
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket marius: Turn left']);
+      });
+    });
+
     test('a changed setting is spoken in from the next announcement', () {
       fakeAsync((async) {
         final h = Harness(voices: ['alba', 'marius'])..ready();
@@ -652,6 +675,35 @@ void main() {
         expect(h.focus.log, ['request', 'abandon']);
         async.elapse(const Duration(minutes: 1));
         expect(h.said, ['platform: Turn left']);
+      });
+    });
+
+    test('stop releases a fallback still waiting for a platform reply', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.platform.speakReply = Completer<void>().future;
+        h.player.starts = false;
+        h.say(async, 'Turn left');
+        h.stop(async);
+        h.player.starts = true;
+        h.say(async, 'Rerouting');
+        expect(h.said, ['platform: Turn left', 'pocket alba: Rerouting']);
+      });
+    });
+
+    test('a missing platform reply times out and the queue continues', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.platform.speakReply = Completer<void>().future;
+        h.player.starts = false;
+        h.say(async, 'Turn left');
+        h.player.starts = true;
+        h.say(async, 'Turn right');
+        expect(h.said, ['platform: Turn left']);
+        async.elapse(speechFocusTimeout);
+        expect(h.said, ['platform: Turn left', 'pocket alba: Turn right']);
       });
     });
 

@@ -218,7 +218,12 @@ class PocketSpeaker implements Speaker {
       final engine = await _engineFor(downloads, files, model);
       final opened = await engine.opened;
       if (generation != _generation) return;
-      final voice = await _loadChosen(engine, paths, choice);
+      final voice = await _loadChosen(
+        engine,
+        paths,
+        choice,
+        () => generation == _generation,
+      );
       if (generation != _generation) return;
       await _player.prepare();
       if (generation != _generation) return;
@@ -308,12 +313,14 @@ class PocketSpeaker implements Speaker {
     _Engine engine,
     ({String path, String? fallback}) paths,
     String? choice,
+    bool Function() wanted,
   ) async {
     try {
       return await _loadVoice(engine, paths.path);
     } on Object catch (e) {
       final fallback = paths.fallback;
-      if (fallback == null || paths.path == fallback) rethrow;
+      // Loading the default would retire the newer selection's voice.
+      if (!wanted() || fallback == null || paths.path == fallback) rethrow;
       debugPrint(
         "speech: couldn't load $choice (${_describe(e)}); speaking in "
         '$defaultBuiltinVoice',
@@ -412,12 +419,7 @@ class PocketSpeaker implements Speaker {
   Future<void> speak(String text) async {
     // Nothing ready and nothing waiting: said as the platform's voice alone would say it.
     if (_ready == null && !_working) {
-      try {
-        await _platform.speak(text);
-      } on Object catch (e) {
-        debugPrint('speech: platform voice: $e');
-      }
-      return;
+      return _speakOnPlatform(text);
     }
     _queue.add(_Announcement(text, _stops));
     _batch.add();
@@ -581,13 +583,19 @@ class PocketSpeaker implements Speaker {
   }
 
   /// [a] in the platform's voice, once it has been said.
-  Future<void> _platformSays(_Announcement a) async {
+  Future<void> _platformSays(_Announcement a) {
+    // The platform counts this synchronously. Its method call can hang even
+    // after stop or a timeout has released the batch.
+    unawaited(_speakOnPlatform(a.text));
+    return _platformIdle();
+  }
+
+  Future<void> _speakOnPlatform(String text) async {
     try {
-      await _platform.speak(a.text);
+      await _platform.speak(text);
     } on Object catch (e) {
       debugPrint('speech: platform voice: $e');
     }
-    await _platformIdle();
   }
 
   /// Once the platform's voice has said all it was given; no longer than
