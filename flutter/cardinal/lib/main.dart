@@ -65,6 +65,7 @@ import 'routes.dart';
 import 'speech/navigation_voice_page.dart';
 import 'speech/pocket_speaker.dart';
 import 'speech/user_voices.dart';
+import 'speech/voice_recorder.dart';
 import 'store/store.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_source.dart';
@@ -202,6 +203,8 @@ void main() {
     ),
     _ => null,
   };
+  // The microphone, for Add a voice, where voices can be made: on a phone.
+  final voiceRecorder = pocketSpeaker == null ? null : PlatformVoiceRecorder();
   final navigation = NavigationController(
     routes: routes,
     location: fixes,
@@ -385,10 +388,13 @@ void main() {
                       directions: goDirections,
                       child: NearbyTransitScope(
                         source: nearby,
-                        // The user's voices, and samples of voices for Settings.
+                        // The user's voices, and samples of voices for Settings;
+                        // on a phone, making voices from recordings too.
                         child: SpeechScope(
                           voices: userVoices,
                           samples: pocketSpeaker,
+                          cloning: pocketSpeaker,
+                          recorder: voiceRecorder,
                           // Wikipedia and Wikidata for the place card, never
                           // offline.
                           child: WikimediaScope(

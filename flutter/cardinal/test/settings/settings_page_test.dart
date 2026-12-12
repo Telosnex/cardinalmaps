@@ -71,6 +71,8 @@ void main() {
               child: SpeechScope(
                 voices: voices,
                 samples: null,
+                cloning: null,
+                recorder: null,
                 child: MaterialApp(
                   theme: platform == null
                       ? null

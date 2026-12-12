@@ -30,46 +30,60 @@ import '../premium/premium_badge.dart';
 import '../premium/purchases.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
+import '../ui/toast.dart';
 import 'navigation_voice.dart';
 import 'pocket_speaker.dart';
 import 'speech_download.dart';
 import 'user_voices.dart';
+import 'voice_recorder.dart';
 
 /// What every voice says when it's tapped on the page: the same for each, so they can be
 /// compared; some three seconds of a navigation announcement.
 const navigationVoiceSample = 'Turn left ahead, then keep right at the fork.';
 
 /// What opens the flow that makes a voice from a recording, over the page: once premium
-/// allows it, as Add a voice is tapped.
+/// allows it, as Add a voice is tapped, and never during a trip. `openAddVoice` in
+/// `add_voice_page.dart`, given in `routes.dart` (`settingsRoute`).
 typedef AddVoice = Future<void> Function(BuildContext context);
 
-/// Stub for the flow that makes a voice from a recording, which the next layer brings:
-/// it replaces this as the page's [NavigationVoicePage.addVoice], given in `routes.dart`
-/// (`settingsRoute`). Until then Add a voice does nothing, once premium allows it.
-Future<void> addVoiceStub(BuildContext context) async {
-  debugPrint('speech: adding a voice is not built yet');
+/// Whether a trip is under way, turn by turn or in go mode: navigation's speaker and
+/// player are then its announcements', not Settings' samples' or Add a voice's.
+bool tripUnderWay(BuildContext context) {
+  final navigation = NavigationScope.maybeOf(context)?.controller;
+  final go = GoScope.maybeOf(context)?.controller;
+  return (navigation?.state ?? NavigationState.idle) != NavigationState.idle ||
+      (go?.state ?? GoState.idle) != GoState.idle;
 }
 
-/// What the navigation voice page and its row in Settings need of speech synthesis: the
-/// user's voices, and what plays samples (navigation's own speaker, on a phone). Either
-/// may be null: no voices of the user's, and no samples, as on the Linux desktop.
+/// What the navigation voice page, its row in Settings and Add a voice need of speech
+/// synthesis: the user's voices, what plays samples, what makes voices from recordings
+/// (both navigation's own speaker, on a phone), and the microphone's recorder. Any may
+/// be null: no voices of the user's, no samples, no cloning and no recording, as on the
+/// Linux desktop.
 class SpeechScope extends InheritedWidget {
   const SpeechScope({
     super.key,
     required this.voices,
     required this.samples,
+    required this.cloning,
+    required this.recorder,
     required super.child,
   });
 
   final UserVoices? voices;
   final VoiceSamples? samples;
+  final VoiceCloning? cloning;
+  final VoiceRecorder? recorder;
 
   static SpeechScope? maybeOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<SpeechScope>();
 
   @override
   bool updateShouldNotify(SpeechScope oldWidget) =>
-      voices != oldWidget.voices || samples != oldWidget.samples;
+      voices != oldWidget.voices ||
+      samples != oldWidget.samples ||
+      cloning != oldWidget.cloning ||
+      recorder != oldWidget.recorder;
 }
 
 /// What the navigation voice page and its row in Settings show, followed as it changes:
@@ -329,6 +343,7 @@ enum _Measure {
 /// | a voice | tapped | it's ticked at once, chosen (unless it's ticked only as the default), and says [navigationVoiceSample], cutting off the sample before; silently during a trip |
 /// | one of the user's voices | tapped without premium | the paywall; chosen as above if premium is then active |
 /// | Add a voice | tapped, with the data | the paywall without premium; then [NavigationVoicePage.addVoice] |
+/// | Add a voice | tapped during a trip ([tripUnderWay]), before or after the paywall | a toast says it isn't available during a trip; nothing opens |
 /// | Add a voice | without the data | disabled |
 /// | one of the user's voices | ⋮ → Delete (Android), swiped left (iOS) | asked first; deleted, and the setting unset if it was chosen |
 ///
@@ -349,7 +364,7 @@ enum _Measure {
 class NavigationVoicePage extends StatefulWidget {
   const NavigationVoicePage({super.key, required this.addVoice});
 
-  /// Opens the flow that makes a voice; [addVoiceStub] for now.
+  /// Opens the flow that makes a voice.
   final AddVoice addVoice;
 
   @override
@@ -476,7 +491,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
   /// and player it would take.
   void _sample(String value) {
     final samples = SpeechScope.maybeOf(context)?.samples;
-    if (samples == null || _onTrip) return;
+    if (samples == null || tripUnderWay(context)) return;
     unawaited(
       samples.sample(
         navigationVoiceSample,
@@ -487,14 +502,6 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     );
   }
 
-  bool get _onTrip {
-    final navigation = NavigationScope.maybeOf(context)?.controller;
-    final go = GoScope.maybeOf(context)?.controller;
-    return (navigation?.state ?? NavigationState.idle) !=
-            NavigationState.idle ||
-        (go?.state ?? GoState.idle) != GoState.idle;
-  }
-
   Future<void> _selectUserVoice(UserVoice voice) async {
     if (!await unlockPremium(context, PremiumFeature.userVoices) || !mounted) {
       return;
@@ -502,11 +509,23 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     _select(userVoice(voice.id));
   }
 
+  /// Opens the flow that makes a voice, once premium allows it; not during a trip,
+  /// whose announcements would wait seconds behind the cloning, before the paywall or
+  /// after it.
   Future<void> _addVoice() async {
+    if (_noAddingOnTrip()) return;
     if (!await unlockPremium(context, PremiumFeature.userVoices) || !mounted) {
       return;
     }
+    if (_noAddingOnTrip()) return;
     await widget.addVoice(context);
+  }
+
+  /// Whether a trip is under way, said if so.
+  bool _noAddingOnTrip() {
+    if (!tripUnderWay(context)) return false;
+    showToast(context, "Adding a voice isn't available during a trip");
+    return true;
   }
 
   /// Asks before [voice] is deleted; whether it's to be.

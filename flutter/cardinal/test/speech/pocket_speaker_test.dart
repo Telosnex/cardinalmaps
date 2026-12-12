@@ -1077,6 +1077,157 @@ void main() {
     });
   });
 
+  group('making voices', () {
+    /// Six seconds at 24 kHz.
+    final recording = Float32List(6 * 24000);
+    const encoder = '$_dir/encoder.gguf';
+
+    Harness withEncoder() => Harness()
+      ..downloads.readySpeechFiles = fakeSpeechFiles(encoder: true)
+      ..ready();
+
+    SpeechVoice clone(FakeAsync async, Harness h) {
+      SpeechVoice? voice;
+      unawaited(h.speaker.cloneVoice(recording, 24000).then((v) => voice = v));
+      async.flushMicrotasks();
+      return voice!;
+    }
+
+    test('a voice is cloned with the engine announcements use, its encoder '
+        'attached once', () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        clone(async, h);
+        clone(async, h);
+        expect(h.engines, hasLength(1));
+        expect(h.count('attachEncoder $encoder'), 1);
+        expect(h.count('cloneVoice ${6 * 24000} 24000'), 2);
+      });
+    });
+
+    test('without the encoder, cloning fails and opens nothing', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        Object? error;
+        unawaited(
+          h.speaker
+              .cloneVoice(recording, 24000)
+              .then<void>((_) {}, onError: (Object e) => error = e),
+        );
+        async.flushMicrotasks();
+        expect(error, isA<StateError>());
+        expect(h.engines, isEmpty);
+      });
+    });
+
+    test("an encoder that won't attach is tried again next time", () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        h.prepare(async);
+        h.engine.attachFailure = _failure;
+        Object? error;
+        unawaited(
+          h.speaker
+              .cloneVoice(recording, 24000)
+              .then<void>((_) {}, onError: (Object e) => error = e),
+        );
+        async.flushMicrotasks();
+        expect(error, _failure);
+        h.engine.attachFailure = null;
+        clone(async, h);
+        expect(h.count('attachEncoder $encoder'), 2);
+        expect(h.count('cloneVoice'), 1);
+      });
+    });
+
+    test('a preview is said at once in the voice made, through the player and '
+        'with focus', () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        final voice = clone(async, h);
+        unawaited(h.speaker.preview('Preview', voice));
+        async.flushMicrotasks();
+        expect(h.log, contains('speak cloned 1 Preview'));
+        expect(h.said.where((e) => e.startsWith('platform:')), isEmpty);
+        expect(h.player.log, [
+          'prepare',
+          'start 24000',
+          'write 1920',
+          'write 1920',
+          'write 1920',
+          'finish',
+        ]);
+        expect(h.focus.log, ['request', 'abandon']);
+      });
+    });
+
+    test('a preview synthesis fails on is not said by the platform voice', () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        final voice = clone(async, h);
+        h.engine
+          ..chunks = []
+          ..failure = _failure;
+        unawaited(h.speaker.preview('Preview', voice));
+        async.flushMicrotasks();
+        expect(h.log, contains('speak cloned 1 Preview'));
+        expect(h.said.where((e) => e.startsWith('platform:')), isEmpty);
+      });
+    });
+
+    test('discarding a voice cuts off its preview, and nothing else, and '
+        'disposes of it once its utterance has stopped', () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        final voice = clone(async, h) as FakeSpeechVoice;
+        h.engine.stalls = true;
+        unawaited(h.speaker.preview('Preview', voice));
+        async.flushMicrotasks();
+        h.engine.utterances.last.say(Float32List(1920));
+        async.flushMicrotasks();
+        // An announcement waits behind it.
+        h.say(async, 'Turn left');
+
+        h.speaker.discard(voice);
+        async.flushMicrotasks();
+        expect(h.log, contains('cancel Preview'));
+        expect(h.player.log, contains('stop'));
+        expect(voice.disposed, isTrue);
+        expect(h.said, contains('platform: Turn left'));
+
+        // It's no longer previewed.
+        unawaited(h.speaker.preview('Again', voice));
+        async.flushMicrotasks();
+        expect(h.count('speak cloned 1 Again'), 0);
+      });
+    });
+
+    test('the engine closing as a voice is cloned waits for the cloning', () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        h.prepare(async);
+        final cloning = Completer<void>();
+        h.engine.cloneWaitsFor = cloning.future;
+        SpeechVoice? voice;
+        unawaited(
+          h.speaker.cloneVoice(recording, 24000).then((v) => voice = v),
+        );
+        async.flushMicrotasks();
+
+        h.downloads.emit([]);
+        async.flushMicrotasks();
+        expect(h.engine.disposed, isFalse);
+
+        cloning.complete();
+        async.flushMicrotasks();
+        expect(voice, isNotNull);
+        expect(h.engine.disposed, isTrue);
+      });
+    });
+  });
+
   group('PlatformSpeaker.idle', () {
     const channel = MethodChannel('flutter_tts');
     late TestDefaultBinaryMessenger messenger;

@@ -119,15 +119,30 @@ class FakeOfflineDownloads implements OfflineDownloads {
   Future<void> deleteSpeech() async => deletedSpeech++;
 
   /// What [speechFiles] gives while the speech region is ready; by default
-  /// [fakeSpeechFiles].
+  /// [fakeSpeechFiles]. With the encoder once the encoder's region is ready too, as
+  /// the real one has it.
   SpeechFiles readySpeechFiles = fakeSpeechFiles();
 
   @override
   Future<SpeechFiles?> speechFiles() async {
-    final region = _current
-        .where((r) => r.kind == RegionKind.speech)
-        .lastOrNull;
-    return region?.state == RegionState.ready ? readySpeechFiles : null;
+    RegionState? state(RegionKind kind) =>
+        _current.where((r) => r.kind == kind).lastOrNull?.state;
+    if (state(RegionKind.speech) != RegionState.ready) return null;
+    final files = readySpeechFiles;
+    if (files.encoder != null ||
+        state(RegionKind.speechEncoder) != RegionState.ready) {
+      return files;
+    }
+    // Beside the model, as [fakeSpeechFiles] puts it.
+    final dir = files.model.substring(0, files.model.lastIndexOf('/'));
+    return SpeechFiles(
+      release: files.release,
+      language: files.language,
+      model: files.model,
+      tokenizer: files.tokenizer,
+      voices: files.voices,
+      encoder: '$dir/encoder.gguf',
+    );
   }
 
   /// What [planSpeechEncoder] answers with; by default [fakeSpeechEncoderPlan].
@@ -309,11 +324,13 @@ SpeechPlan fakeSpeechPlan({String language = 'eng'}) => SpeechPlan(
 );
 
 /// Speech synthesis's files for [language] once they're ready, under `/offline` (none of
-/// them is there): [fakeSpeechPlan]'s, with the built-in [voices] by name.
+/// them is there): [fakeSpeechPlan]'s, with the built-in [voices] by name, and the
+/// [encoder] if it's downloaded too ([fakeSpeechEncoderPlan]'s).
 SpeechFiles fakeSpeechFiles({
   String language = 'eng',
   String release = '2026-12-11',
   List<String> voices = const ['alba'],
+  bool encoder = false,
 }) {
   final dir = '/offline/speech/$release/$language';
   return SpeechFiles(
@@ -322,6 +339,7 @@ SpeechFiles fakeSpeechFiles({
     model: '$dir/model.gguf',
     tokenizer: '$dir/tokenizer.json',
     voices: [for (final name in voices) '$dir/voices/$name.safetensors'],
+    encoder: encoder ? '$dir/encoder.gguf' : null,
   );
 }
 

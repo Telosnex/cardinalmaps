@@ -195,7 +195,13 @@ class _Page {
             child: OfflineScope(
               downloads: opening ?? Future.value(downloads),
               freeBytes: () async => 64 * 1000 * 1000 * 1000,
-              child: SpeechScope(voices: voices, samples: speaker, child: app),
+              child: SpeechScope(
+                voices: voices,
+                samples: speaker,
+                cloning: speaker,
+                recorder: null,
+                child: app,
+              ),
             ),
           ),
         ),
@@ -669,6 +675,63 @@ void main() {
       expect(find.byType(PaywallSheet), findsNothing);
       expect(page.adds, 0);
     });
+
+    testWidgets("during turn-by-turn, Add a voice says it isn't available, "
+        'and opens nothing', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      final trip = fakeNavigationController()
+        ..start(
+          route: fakeRoute([
+            [1.52, 42.50],
+            [1.53, 42.51],
+          ]),
+          mode: TravelMode.driving,
+          wheelchair: false,
+        );
+      await page.pump(tester, navigation: trip);
+      await tester.tap(find.text('Add a voice'));
+      await tester.pump();
+      expect(
+        find.text("Adding a voice isn't available during a trip"),
+        findsOneWidget,
+      );
+      expect(page.adds, 0);
+      // The toast fades by itself.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      unawaited(trip.end());
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets("while go mode follows a trip, Add a voice says it isn't "
+        'available, and opens nothing', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      final go = GoController(
+        location: SharedFixes(FakeNavigationLocation()),
+        planner: FakePlanner(),
+        source: FakeTransit(),
+        clock: () => at(0),
+      );
+      addTearDown(go.dispose);
+      final trip = goTrip();
+      go.start(
+        ConnectionChain(trip.journey),
+        destination: trip.destination,
+        access: TransitAccess.walking,
+      );
+      await page.pump(tester, go: go);
+      await tester.tap(find.text('Add a voice'));
+      await tester.pump();
+      expect(
+        find.text("Adding a voice isn't available during a trip"),
+        findsOneWidget,
+      );
+      expect(page.adds, 0);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      unawaited(go.end());
+      await tester.pumpAndSettle();
+    });
   });
 
   group('my voices without premium', () {
@@ -747,6 +810,39 @@ void main() {
       service.purchaseSucceeds();
       await tester.pumpAndSettle();
       expect(page.adds, 1);
+    });
+
+    testWidgets('a trip started while the paywall was open: Add a voice, '
+        "bought, says it isn't available, and opens nothing", (tester) async {
+      final service = FakePurchases();
+      final page = _Page(entitlements: await fakeEntitlements(service))
+        ..ready();
+      final trip = fakeNavigationController();
+      await page.pump(tester, navigation: trip);
+      await tester.tap(find.text('Add a voice'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PaywallSheet), findsOneWidget);
+      trip.start(
+        route: fakeRoute([
+          [1.52, 42.50],
+          [1.53, 42.51],
+        ]),
+        mode: TravelMode.driving,
+        wheelchair: false,
+      );
+      await tester.tap(find.text('Start free trial'));
+      await tester.pump();
+      service.purchaseSucceeds();
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Adding a voice isn't available during a trip"),
+        findsOneWidget,
+      );
+      expect(page.adds, 0);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      unawaited(trip.end());
+      await tester.pumpAndSettle();
     });
 
     testWidgets('Add a voice, the paywall closed, opens nothing', (

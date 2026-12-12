@@ -71,6 +71,32 @@ abstract interface class VoiceSamples {
   });
 }
 
+/// What makes a voice from a recording, for Settings' Add a voice, and lets it be heard
+/// before it's kept: navigation's own speaker ([PocketSpeaker]) again, so that cloning
+/// and previews go through the same engine, player and audio focus, and the engine is
+/// never opened twice.
+abstract interface class VoiceCloning {
+  /// A voice made from a recording, mono [samples] at [sampleRate] Hz, as
+  /// `SpeechEngine.cloneVoice` makes it, in the engine announcements are spoken with:
+  /// opened if it isn't, with the data's encoder attached if it isn't. Takes seconds,
+  /// which an announcement due meanwhile waits for. Fails with a [SpeechError] (such as
+  /// [SpeechErrorKind.invalidAudio] for a recording that can't be cloned), or a
+  /// [StateError] without speech synthesis's data and its encoder. Give the voice to
+  /// [discard] once it's no longer wanted, whether it was saved or not.
+  Future<SpeechVoice> cloneVoice(Float32List samples, int sampleRate);
+
+  /// Says [text] in [voice], one [cloneVoice] made, as [VoiceSamples.sample] says a
+  /// sample: at once, cutting off whatever is being said. Only ever in [voice]: if
+  /// synthesis fails, nothing is said, as another voice would mislead. Not during a
+  /// trip, whose announcements it would cut off too.
+  Future<void> preview(String text, SpeechVoice voice);
+
+  /// Lets go of [voice], one [cloneVoice] made: its preview is cut off, whether it's
+  /// being said or waiting, and nothing else is; and it's disposed of once no
+  /// utterance is being made.
+  void discard(SpeechVoice voice);
+}
+
 /// [Speaker] that speaks navigation's announcements with speech synthesis on the device,
 /// in the voice [navigationVoice] chooses, once its data is downloaded and in the trip's
 /// language; and with the platform's voice (`platform`, a [PlatformSpeaker] on the
@@ -107,8 +133,10 @@ abstract interface class VoiceSamples {
 /// as the platform's voice holds its own: so one the platform's voice says in the middle
 /// of a batch doesn't give focus back under the rest.
 ///
-/// It also says Settings' samples of voices ([sample]), between trips, the same way.
-class PocketSpeaker implements Speaker, VoiceSamples {
+/// It also says Settings' samples of voices ([sample]), between trips, the same way; and
+/// makes voices from recordings for Add a voice ([cloneVoice]) with the same engine,
+/// and says their previews ([preview]) as it says samples.
+class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   PocketSpeaker({
     required this._platform,
     required this._downloads,
@@ -206,10 +234,14 @@ class PocketSpeaker implements Speaker, VoiceSamples {
     },
   );
 
-  /// Whether an utterance is being made: an engine or voice let go of meanwhile is
-  /// disposed of once it's done ([_retired]).
-  bool _synthesizing = false;
+  /// How many utterances are being made and voices cloned: an engine or voice let go of
+  /// meanwhile is disposed of once none is ([_retired]).
+  int _busy = 0;
   final _retired = <Future<void> Function()>[];
+
+  /// The engine each voice [cloneVoice] made was made in, for its previews, until it's
+  /// [discard]ed.
+  final _clonedIn = Expando<SpeechEngine>('cloned in');
 
   @override
   Future<void> prepare(String language) async {
@@ -552,6 +584,85 @@ class PocketSpeaker implements Speaker, VoiceSamples {
     unawaited(_work());
   }
 
+  /// Clones with the engine samples and announcements use, from the data ready now.
+  @override
+  Future<SpeechVoice> cloneVoice(Float32List samples, int sampleRate) async {
+    final downloads = await _downloads;
+    final files = await downloads?.speechFiles();
+    final encoder = files?.encoder;
+    final model = speechModels[files?.language];
+    if (downloads == null ||
+        files == null ||
+        encoder == null ||
+        model == null) {
+      throw StateError('no speech data with an encoder to clone voices with');
+    }
+    final engine = await _engineFor(downloads, files, model);
+    final opened = await engine.opened;
+    // Kept from being disposed of while it clones, as while it speaks.
+    _busy++;
+    try {
+      // Attached once for the engine; one that failed is tried again next time.
+      final attaching = engine.encoder ??= opened.attachEncoder(encoder);
+      try {
+        await attaching;
+      } on Object {
+        if (identical(engine.encoder, attaching)) engine.encoder = null;
+        rethrow;
+      }
+      final voice = await opened.cloneVoice(samples, sampleRate);
+      _clonedIn[voice] = opened;
+      return voice;
+    } finally {
+      _busy--;
+      if (_busy == 0) _disposeRetired();
+    }
+  }
+
+  @override
+  Future<void> preview(String text, SpeechVoice voice) async {
+    // Counted at once, as a sample is.
+    final stopping = stop();
+    final stops = _stops;
+    await stopping;
+    // As for a sample: a preview may be the first utterance since launch, which the
+    // player is set up for first.
+    await _player.prepare();
+    // Discarded meanwhile, or cut off by a later sample, preview or stop.
+    final engine = _clonedIn[voice];
+    if (engine == null || stops != _stops) return;
+    _queue.add(
+      _Announcement(
+        text,
+        stops,
+        sample: (voice: (engine: engine, voice: voice)),
+        preview: voice,
+      ),
+    );
+    _batch.add();
+    unawaited(_work());
+  }
+
+  @override
+  void discard(SpeechVoice voice) {
+    _clonedIn[voice] = null;
+    for (final a in [..._queue]) {
+      if (!identical(a.preview, voice)) continue;
+      _queue.remove(a);
+      if (a.counted) {
+        a.counted = false;
+        _batch.done();
+      }
+    }
+    final current = _current;
+    if (current != null && identical(current.preview, voice)) {
+      current.dropped = true;
+      current.cut?.call();
+      unawaited(_guard(_player.stop(), null));
+    }
+    _later(() async => voice.dispose());
+  }
+
   /// Says what's queued, one after another.
   Future<void> _work() async {
     if (_working) return;
@@ -564,7 +675,9 @@ class PocketSpeaker implements Speaker, VoiceSamples {
         } on Object catch (e, s) {
           // A mistake here; the announcement is still said, unless some of it was.
           debugPrint('speech: $e\n$s');
-          if (a.written == 0 && !_stale(a)) await _platformSays(a);
+          if (a.written == 0 && !_stale(a) && a.preview == null) {
+            await _platformSays(a);
+          }
         }
         if (a.sample != null && a.stop == _stops) _sample = null;
         _current = null;
@@ -575,7 +688,7 @@ class PocketSpeaker implements Speaker, VoiceSamples {
     }
   }
 
-  bool _stale(_Announcement a) => a.stop != _stops;
+  bool _stale(_Announcement a) => a.stop != _stops || a.dropped;
 
   Future<void> _say(_Announcement a) async {
     // Never over the platform's voice, saying what came before.
@@ -587,13 +700,15 @@ class PocketSpeaker implements Speaker, VoiceSamples {
       final fallBack = await _synthesize(a, ready);
       if (!fallBack || _stale(a)) return;
     }
+    // A preview is of the voice just made: in the platform's, it would mislead.
+    if (a.preview != null) return;
     await _platformSays(a);
   }
 
   /// Says [a] with synthesis; whether the platform's voice should say it instead, as
   /// none of it was played.
   Future<bool> _synthesize(_Announcement a, _Ready ready) async {
-    _synthesizing = true;
+    _busy++;
     final Object how;
     try {
       _batch.wait();
@@ -611,8 +726,8 @@ class PocketSpeaker implements Speaker, VoiceSamples {
       }
       how = await _utterance(a, ready);
     } finally {
-      _synthesizing = false;
-      _disposeRetired();
+      _busy--;
+      if (_busy == 0) _disposeRetired();
     }
     // A stop has stopped the player.
     if (how == _Ended.cut || _stale(a)) return false;
@@ -789,7 +904,7 @@ class PocketSpeaker implements Speaker, VoiceSamples {
 
   void _later(Future<void> Function() dispose) {
     _retired.add(dispose);
-    if (!_synthesizing) _disposeRetired();
+    if (_busy == 0) _disposeRetired();
   }
 
   void _disposeRetired() {
@@ -809,8 +924,8 @@ class PocketSpeaker implements Speaker, VoiceSamples {
 /// What announcements are said in, once ready.
 typedef _Ready = ({SpeechEngine engine, SpeechVoice voice});
 
-/// An engine opened from speech's data ([files], their release and paths), and the voice
-/// loaded in it last.
+/// An engine opened from speech's data ([files], their release and paths), the voice
+/// loaded in it last, and its encoder once it's being attached, for cloning.
 class _Engine {
   _Engine(this.files, this.opened);
 
@@ -818,11 +933,12 @@ class _Engine {
   final Future<SpeechEngine> opened;
   String? voicePath;
   Future<SpeechVoice>? voice;
+  Future<void>? encoder;
 }
 
-/// An announcement queued, or a sample of a voice.
+/// An announcement queued, or a sample of a voice, or a preview of one just made.
 class _Announcement {
-  _Announcement(this.text, this.stop, {this.sample});
+  _Announcement(this.text, this.stop, {this.sample, this.preview});
 
   final String text;
 
@@ -833,6 +949,14 @@ class _Announcement {
   /// voice, or null for the platform's voice. Null for an announcement, which is said in
   /// what's ready when its turn comes.
   final ({_Ready? voice})? sample;
+
+  /// For a preview ([PocketSpeaker.preview]), the voice just made that it's said in;
+  /// it's never said by the platform's voice instead.
+  final SpeechVoice? preview;
+
+  /// Whether it was cut off on its own, its voice discarded
+  /// ([PocketSpeaker.discard]).
+  bool dropped = false;
 
   /// Whether it's counted in the focus batch: until it's heard, a stop, or the batch's
   /// timeout.
