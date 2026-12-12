@@ -24,6 +24,60 @@ final navigationVoice = Setting<String?>(
   decode: (json) => json is String && json.isNotEmpty ? json : null,
 );
 
+/// How fast speech synthesis speaks navigation's announcements, as a factor of the
+/// model's own pace: [minVoiceSpeed] to [maxVoiceSpeed], [defaultVoiceSpeed] unset. A
+/// stored value outside the range reads as the end it's past.
+///
+/// Only speech synthesis's voices (built-in and the user's) speak at it: the platform's
+/// voice speaks at its own rate.
+final navigationVoiceSpeed = Setting<double>(
+  'navigation.voiceSpeed',
+  defaultVoiceSpeed,
+  encode: (value) => value,
+  decode: (json) => json is num
+      ? json.toDouble().clamp(minVoiceSpeed, maxVoiceSpeed)
+      : defaultVoiceSpeed,
+);
+
+/// How many semitones higher (lower if negative) than its own each of speech synthesis's
+/// voices speaks navigation's announcements: whole semitones, [minVoicePitch] to
+/// [maxVoicePitch], [defaultVoicePitch] unset. A stored value outside the range reads as
+/// the end it's past.
+///
+/// As [navigationVoiceSpeed], not for the platform's voice.
+final navigationVoicePitch = Setting<double>(
+  'navigation.voicePitch',
+  defaultVoicePitch,
+  encode: (value) => value,
+  decode: (json) => json is num
+      ? json.toDouble().clamp(minVoicePitch, maxVoicePitch)
+      : defaultVoicePitch,
+);
+
+// The ranges and defaults of [navigationVoiceSpeed] and [navigationVoicePitch]: the
+// native library's own, which it clamps to, as `crates/speech/src/delivery.rs` has them
+// (MIN_SPEED, MAX_SPEED, DEFAULT_SPEED, MIN_PITCH, MAX_PITCH, DEFAULT_PITCH). Constants
+// here rather than read from the library, which isn't loaded in widget tests;
+// `test_rust/speech_engine_test.dart` checks they're the library's.
+
+/// The slowest speed: 0.8 times the model's pace.
+const minVoiceSpeed = 0.8;
+
+/// The fastest speed: twice the model's pace.
+const maxVoiceSpeed = 2.0;
+
+/// The speed unless the user picks another.
+const defaultVoiceSpeed = 1.2;
+
+/// The lowest pitch, in semitones from the voice's own.
+const minVoicePitch = -6.0;
+
+/// The highest pitch.
+const maxVoicePitch = 6.0;
+
+/// The pitch unless the user picks another: the voice's own.
+const defaultVoicePitch = 0.0;
+
 /// [navigationVoice]'s value for the platform's voice.
 const systemVoice = 'system';
 

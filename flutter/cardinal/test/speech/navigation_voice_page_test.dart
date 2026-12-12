@@ -31,7 +31,13 @@ import 'package:cardinal/speech/speech_download.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/ui/theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoIcons, CupertinoListTile, CupertinoNavigationBar;
+    show
+        CupertinoIcons,
+        CupertinoListTile,
+        CupertinoNavigationBar,
+        CupertinoSlider;
+import 'package:flutter/rendering.dart' show SemanticsAction;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -132,7 +138,8 @@ class _Page {
   Future<String?> get choice => settings.get(navigationVoice);
 
   /// What was said, in order: `pocket <voice>: <text>` as synthesis started each, and
-  /// `platform: <text>` as the platform's voice was told each.
+  /// `platform: <text>` as the platform's voice was told each. Synthesis's at other than
+  /// the app's default speed and pitch have them after the text ([spokenAtAppDefaults]).
   List<String> get said => [
     for (final e in log)
       if (e.startsWith('speak '))
@@ -147,7 +154,7 @@ class _Page {
     final path = rest.substring(0, space);
     final file = path.substring(path.lastIndexOf('/') + 1);
     return 'pocket ${file.replaceAll('.safetensors', '')}: '
-        '${rest.substring(space + 1)}';
+        '${spokenAtAppDefaults(rest.substring(space + 1))}';
   }
 
   Future<void> pump(
@@ -981,6 +988,371 @@ void main() {
       await tester.pumpAndSettle();
       expect(page.voices.deleted, ['me']);
       expect(find.text('Mum'), findsNothing);
+    });
+  });
+
+  group('speed and pitch', () {
+    final speed = find.byType(Slider).first;
+    final pitch = find.byType(Slider).last;
+
+    /// [text] where it's shown, not where room is kept for it beside a slider.
+    Finder shown(String text) => find.byElementPredicate(
+      (e) =>
+          e.widget is Text &&
+          (e.widget as Text).data == text &&
+          e.findAncestorWidgetOfExactType<Visibility>()?.visible != false,
+    );
+
+    Future<double> stored(_Page page, Setting<double> setting) =>
+        page.settings.get(setting);
+
+    /// The rows above the sliders, where they are.
+    List<Rect> rowsAbove(WidgetTester tester) => [
+      for (final label in [
+        'Mum',
+        'Add a voice',
+        'System voice',
+        'Alba',
+        'Bill Boerst',
+        'Peter Yearsley',
+      ])
+        tester.getRect(_row(label)),
+    ];
+
+    testWidgets('not offered while the system voice speaks: without the '
+        'data, or chosen', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements());
+      await page.pump(tester);
+      expect(_tickedOf(_all), ['System voice']);
+      expect(find.text('Speed'), findsNothing);
+      expect(find.text('Pitch'), findsNothing);
+      expect(find.byType(Slider), findsNothing);
+
+      page.ready();
+      await page.settings.set(navigationVoice, systemVoice);
+      await tester.pumpAndSettle();
+      expect(find.text('Alba'), findsOneWidget);
+      expect(_tickedOf(_all), ['System voice']);
+      expect(find.byType(Slider), findsNothing);
+    });
+
+    testWidgets('not offered for a language the app has no model for', (
+      tester,
+    ) async {
+      tester.platformDispatcher.localeTestValue = const Locale('de');
+      addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+      final page = _Page(entitlements: await activeEntitlements());
+      await page.pump(tester);
+      expect(find.byType(Slider), findsNothing);
+    });
+
+    testWidgets('with a built-in voice speaking, Speed then Pitch at the end, '
+        'at 1.2× and 0 unset', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester);
+      expect(_tickedOf(_all), ['Alba']);
+      final speedTop = tester.getTopLeft(find.text('Speed')).dy;
+      expect(
+        tester.getBottomLeft(_row('Peter Yearsley')).dy,
+        lessThan(speedTop),
+      );
+      expect(speedTop, lessThan(tester.getTopLeft(find.text('Pitch')).dy));
+      expect(shown('1.2×'), findsOneWidget);
+      expect(shown('0'), findsOneWidget);
+      // 0.8 to 2 in tenths, -6 to 6 in semitones: 1.2 and 0 are stops 4 and 6.
+      expect(tester.widget<Slider>(speed).divisions, 12);
+      expect(tester.widget<Slider>(speed).value, 4);
+      expect(tester.widget<Slider>(pitch).divisions, 12);
+      expect(tester.widget<Slider>(pitch).value, 6);
+    });
+
+    testWidgets('with a voice of mine speaking, at the speed and pitch '
+        'stored', (tester) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      await page.settings.set(navigationVoice, userVoice('me'));
+      await page.settings.set(navigationVoiceSpeed, 1.5);
+      await page.settings.set(navigationVoicePitch, -3.0);
+      await page.pump(tester);
+      expect(_tickedOf(_all), ['Mum']);
+      expect(shown('1.5×'), findsOneWidget);
+      expect(shown('−3'), findsOneWidget);
+      expect(tester.widget<Slider>(speed).value, 7);
+      expect(tester.widget<Slider>(pitch).value, 3);
+    });
+
+    testWidgets('dragged, the value shows as it moves and nothing is stored '
+        'or said; let go, it is stored, and the voice speaking says the '
+        'sample once at it', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester);
+      final gesture = await tester.startGesture(tester.getCenter(speed));
+      await gesture.moveBy(const Offset(-1000, 0));
+      await tester.pump();
+      expect(shown('0.8×'), findsOneWidget);
+      await gesture.moveBy(const Offset(2000, 0));
+      await tester.pump();
+      expect(shown('2.0×'), findsOneWidget);
+      expect(shown('1.2×'), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      expect(await stored(page, navigationVoiceSpeed), defaultVoiceSpeed);
+      expect(page.said, isEmpty);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoiceSpeed), 2.0);
+      expect(shown('2.0×'), findsOneWidget);
+      expect(page.said, [
+        'pocket alba: $navigationVoiceSample (speed 2.0, pitch 0.0)',
+      ]);
+      // The choice of voice is left as it was.
+      expect(await page.choice, isNull);
+
+      await tester.drag(pitch, const Offset(-1000, 0));
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoicePitch), -6.0);
+      expect(shown('−6'), findsOneWidget);
+      expect(page.said, [
+        'pocket alba: $navigationVoiceSample (speed 2.0, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed 2.0, pitch -6.0)',
+      ]);
+    });
+
+    testWidgets('a tap on the track is stored and says the sample, in the '
+        'voice chosen', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.settings.set(navigationVoice, builtinVoice('bill_boerst'));
+      await page.pump(tester);
+      await tester.tapAt(tester.getCenter(pitch));
+      await tester.pumpAndSettle();
+      // The middle of the pitch's track is its own.
+      expect(await stored(page, navigationVoicePitch), 0.0);
+      await tester.tapAt(
+        tester.getRect(pitch).centerRight - const Offset(1, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoicePitch), 6.0);
+      expect(shown('+6'), findsOneWidget);
+      expect(page.said, [
+        'pocket bill_boerst: $navigationVoiceSample',
+        'pocket bill_boerst: $navigationVoiceSample (speed 1.2, pitch 6.0)',
+      ]);
+    });
+
+    testWidgets('a second let go cuts off the sample still being said', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester);
+      page.engine.stalls = true;
+      await tester.drag(speed, const Offset(1000, 0));
+      await tester.pumpAndSettle();
+      final first = page.engine.utterances.single;
+      expect(first.ended, isFalse);
+
+      page.engine.stalls = false;
+      await tester.drag(speed, const Offset(-1000, 0));
+      await tester.pumpAndSettle();
+      expect(first.cancelled, isTrue);
+      expect(page.player.log, contains('stop'));
+      expect(page.said, [
+        'pocket alba: $navigationVoiceSample (speed 2.0, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed 0.8, pitch 0.0)',
+      ]);
+    });
+
+    testWidgets('during a trip, let go, the value is stored and nothing is '
+        'said', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      final trip = fakeNavigationController()
+        ..start(
+          route: fakeRoute([
+            [1.52, 42.50],
+            [1.53, 42.51],
+          ]),
+          mode: TravelMode.driving,
+          wheelchair: false,
+        );
+      await page.pump(tester, navigation: trip);
+      await tester.drag(speed, const Offset(1000, 0));
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoiceSpeed), 2.0);
+      expect(page.said, isEmpty);
+      expect(page.player.log, isEmpty);
+      unawaited(trip.end());
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('coming and going as voices are tapped, they move nothing '
+        'above them', (tester) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      await page.pump(tester);
+      expect(find.byType(Slider), findsNWidgets(2));
+      final rows = rowsAbove(tester);
+
+      await tester.tap(find.text('System voice'));
+      await tester.pump();
+      expect(find.byType(Slider), findsNothing);
+      expect(rowsAbove(tester), rows);
+      await tester.pumpAndSettle();
+      expect(rowsAbove(tester), rows);
+
+      await tester.tap(find.text('Mum'));
+      await tester.pump();
+      expect(find.byType(Slider), findsNWidgets(2));
+      expect(rowsAbove(tester), rows);
+      await tester.pumpAndSettle();
+      expect(rowsAbove(tester), rows);
+    });
+
+    testWidgets('dragging moves nothing but the thumb and the value', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester);
+      final sliders = [tester.getRect(speed), tester.getRect(pitch)];
+      final titles = [
+        tester.getRect(find.text('Speed')),
+        tester.getRect(find.text('Pitch')),
+      ];
+      final gesture = await tester.startGesture(tester.getCenter(pitch));
+      for (final dx in [-1000.0, 30.0, 30.0, 30.0, 2000.0]) {
+        await gesture.moveBy(Offset(dx, 0));
+        await tester.pump();
+        expect([tester.getRect(speed), tester.getRect(pitch)], sliders);
+        expect([
+          tester.getRect(find.text('Speed')),
+          tester.getRect(find.text('Pitch')),
+        ], titles);
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect([tester.getRect(speed), tester.getRect(pitch)], sliders);
+    });
+
+    testWidgets('to a screen reader, each is a slider that steps from stop to '
+        'stop, stored and said at each', (tester) async {
+      final handle = tester.ensureSemantics();
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.settings.set(navigationVoiceSpeed, maxVoiceSpeed);
+      await page.pump(tester);
+      final speedNode = find.bySemanticsLabel('Speed');
+      final pitchNode = find.bySemanticsLabel('Pitch');
+      expect(
+        tester.getSemantics(speedNode),
+        isSemantics(
+          label: 'Speed',
+          isSlider: true,
+          value: '2.0×',
+          decreasedValue: '1.9×',
+          hasIncreaseAction: false,
+          hasDecreaseAction: true,
+        ),
+      );
+      expect(
+        tester.getSemantics(pitchNode),
+        isSemantics(
+          label: 'Pitch',
+          isSlider: true,
+          value: '0',
+          increasedValue: '+1',
+          decreasedValue: '−1',
+          hasIncreaseAction: true,
+          hasDecreaseAction: true,
+        ),
+      );
+
+      void act(Finder finder, SemanticsAction action) {
+        final node = tester.getSemantics(finder);
+        node.owner!.performAction(node.id, action);
+      }
+
+      act(speedNode, SemanticsAction.decrease);
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoiceSpeed), 1.9);
+      expect(tester.getSemantics(speedNode).value, '1.9×');
+      act(pitchNode, SemanticsAction.decrease);
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoicePitch), -1.0);
+      act(pitchNode, SemanticsAction.increase);
+      await tester.pumpAndSettle();
+      act(pitchNode, SemanticsAction.increase);
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoicePitch), 1.0);
+      expect(tester.getSemantics(pitchNode).value, '+1');
+      expect(page.said, [
+        'pocket alba: $navigationVoiceSample (speed 1.9, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed 1.9, pitch -1.0)',
+        'pocket alba: $navigationVoiceSample (speed 1.9, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample (speed 1.9, pitch 1.0)',
+      ]);
+      handle.dispose();
+    });
+
+    testWidgets('from the keyboard, an arrow steps it, stored and said at '
+        'each', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester);
+      // The slider's own focus, as Tab would give it.
+      tester
+          .widget<Focus>(
+            find.descendant(
+              of: speed,
+              matching: find.byWidgetPredicate(
+                (w) => w is Focus && w.focusNode != null,
+              ),
+            ),
+          )
+          .focusNode!
+          .requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoiceSpeed), 1.3);
+      expect(shown('1.3×'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoiceSpeed), 1.2);
+      expect(page.said, [
+        'pocket alba: $navigationVoiceSample (speed 1.3, pitch 0.0)',
+        'pocket alba: $navigationVoiceSample',
+      ]);
+    });
+
+    testWidgets('on iOS, Cupertino sliders: the thumb dragged is stored as '
+        "it's let go, and says the sample", (tester) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester, platform: TargetPlatform.iOS);
+      expect(find.byType(Slider), findsNothing);
+      final sliders = find.byType(CupertinoSlider);
+      expect(sliders, findsNWidgets(2));
+      expect(tester.widget<CupertinoSlider>(sliders.first).value, 4);
+      // The thumb is 14 in radius, 8 in from each end of the slider: at 1.2×, a
+      // third of the way.
+      final rect = tester.getRect(sliders.first);
+      final thumb = Offset(
+        rect.left + 22 + (rect.width - 44) / 3,
+        rect.center.dy,
+      );
+      final gesture = await tester.startGesture(thumb);
+      // Past the slop first: the drag starts there, and moves from then on.
+      await gesture.moveBy(const Offset(20, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(1000, 0));
+      await tester.pump();
+      expect(shown('2.0×'), findsOneWidget);
+      expect(await stored(page, navigationVoiceSpeed), defaultVoiceSpeed);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(await stored(page, navigationVoiceSpeed), 2.0);
+      expect(page.said, [
+        'pocket alba: $navigationVoiceSample (speed 2.0, pitch 0.0)',
+      ]);
     });
   });
 }

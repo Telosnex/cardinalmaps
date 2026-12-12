@@ -10,7 +10,9 @@ import 'package:cupertino_ui/cupertino_ui.dart'
         CupertinoColors,
         CupertinoIcons,
         CupertinoNavigationBar,
-        CupertinoPageScaffold;
+        CupertinoPageScaffold,
+        CupertinoSlider,
+        CupertinoTheme;
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -331,9 +333,12 @@ enum _Measure {
 
 /// The voice navigation speaks in, in three groups: the user's own (premium), the
 /// system's, and the built-in ones that come with speech synthesis's data, which are
-/// offered for download in their place until the data is there.
+/// offered for download in their place until the data is there. Then, while the voice
+/// ticked is one of speech synthesis's, a fourth: Speed and Pitch, which it speaks at
+/// ([navigationVoiceSpeed], [navigationVoicePitch]). It's at the end of the page, so
+/// that its coming and going as voices are tapped moves nothing above it.
 ///
-/// The page shows once the setting, the data's state, the user's voices and offline mode
+/// The page shows once the settings, the data's state, the user's voices and offline mode
 /// have been read, which takes a moment, so nothing on it moves as they arrive. The
 /// voice ticked is the one navigation speaks in ([spokenVoice]): with nothing chosen, the
 /// system voice until the data is there, and Alba once it is.
@@ -341,6 +346,10 @@ enum _Measure {
 /// | What | When | Then |
 /// |---|---|---|
 /// | a voice | tapped | it's ticked at once, chosen (unless it's ticked only as the default), and says [navigationVoiceSample], cutting off the sample before; silently during a trip |
+/// | Speed and Pitch | the system voice ticked (chosen, or no data) | not there |
+/// | Speed and Pitch | a built-in voice or one of the user's ticked | there, at the end, at their settings (1.2× and 0 unset) |
+/// | Speed or Pitch | dragged | its value shows as it moves; nothing is stored or said |
+/// | Speed or Pitch | let go, tapped on its track (Android), or stepped by a screen reader or the keyboard | stored, then the voice ticked says [navigationVoiceSample] at both, cutting off the sample before; silently during a trip |
 /// | one of the user's voices | tapped without premium | the paywall; chosen as above if premium is then active |
 /// | Add a voice | tapped, with the data | the paywall without premium; then [NavigationVoicePage.addVoice] |
 /// | Add a voice | tapped during a trip ([tripUnderWay]), before or after the paywall | a toast says it isn't available during a trip; nothing opens |
@@ -384,6 +393,11 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
   /// Whether Download voices was tapped, and its region hasn't come yet.
   bool _starting = false;
 
+  /// The speed and pitch the sliders are at: as stored, then as dragged, stored as
+  /// they're let go.
+  double _speed = defaultVoiceSpeed;
+  double _pitch = defaultVoicePitch;
+
   /// Whether the device's language has a model the app speaks: known without asking
   /// anything, so a language without one never shows a row that goes.
   final bool _hasModel = speechModels.containsKey(speechLanguage());
@@ -408,11 +422,28 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
       voices: SpeechScope.maybeOf(context)?.voices,
     )..addListener(_changed);
     unawaited(() async {
-      await Future.wait([choices.whenLoaded, ?mode?.current()]);
+      await Future.wait([
+        choices.whenLoaded,
+        ?mode?.current(),
+        _readDelivery(),
+      ]);
       if (!mounted) return;
       setState(() => _shown = true);
       _maybeMeasure();
     }());
+  }
+
+  /// Reads the speed and pitch the sliders start at; they're at the defaults if they
+  /// can't be read.
+  Future<void> _readDelivery() async {
+    try {
+      final speed = await _settings.get(navigationVoiceSpeed);
+      final pitch = await _settings.get(navigationVoicePitch);
+      _speed = speed;
+      _pitch = pitch;
+    } on Object catch (e) {
+      debugPrint("speech: couldn't read the speed and pitch: $e");
+    }
   }
 
   @override
@@ -502,6 +533,21 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     );
   }
 
+  /// Stores [value] as [setting], then has the voice ticked say [navigationVoiceSample]:
+  /// the speaker reads the speed and pitch as it starts, so it's heard at [value]. Not in
+  /// the system voice, which doesn't speak at them.
+  Future<void> _store(Setting<double> setting, double value) async {
+    try {
+      await _settings.set(setting, value);
+    } on Object catch (e) {
+      debugPrint("speech: couldn't store ${setting.key}: $e");
+      return;
+    }
+    if (!mounted) return;
+    final voice = _voices.spoken(canUseUserVoices: _userVoicesAllowed);
+    if (voice != systemVoice) _sample(voice);
+  }
+
   Future<void> _selectUserVoice(UserVoice voice) async {
     if (!await unlockPremium(context, PremiumFeature.userVoices) || !mounted) {
       return;
@@ -573,6 +619,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
               _myVoices(context),
               _system(context),
               ?_builtins(context),
+              ?_delivery(context),
             ],
           );
     if (cupertino) {
@@ -765,6 +812,194 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
           },
         ),
       ],
+    );
+  }
+
+  /// Speed and Pitch, while the voice ticked is one of speech synthesis's; nothing while
+  /// it's the system voice, which speaks at its own.
+  Widget? _delivery(BuildContext context) {
+    if (_ticked(context) == systemVoice) return null;
+    // Each value in room for any of either's, so the two tracks are the same length.
+    final values = [..._speeds.map(_speedLabel), ..._pitches.map(_pitchLabel)];
+    return AppListSection(
+      children: [
+        _VoiceSlider(
+          label: 'Speed',
+          stops: _speeds,
+          value: _speed,
+          format: _speedLabel,
+          roomFor: values,
+          onChanged: (value) => setState(() => _speed = value),
+          onChangeEnd: (value) {
+            setState(() => _speed = value);
+            unawaited(_store(navigationVoiceSpeed, value));
+          },
+        ),
+        _VoiceSlider(
+          label: 'Pitch',
+          stops: _pitches,
+          value: _pitch,
+          format: _pitchLabel,
+          roomFor: values,
+          onChanged: (value) => setState(() => _pitch = value),
+          onChangeEnd: (value) {
+            setState(() => _pitch = value);
+            unawaited(_store(navigationVoicePitch, value));
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// The speeds the Speed slider stops at: [minVoiceSpeed] to [maxVoiceSpeed] in tenths.
+final _speeds = [
+  for (
+    var tenths = (minVoiceSpeed * 10).round();
+    tenths <= (maxVoiceSpeed * 10).round();
+    tenths++
+  )
+    tenths / 10,
+];
+
+/// The pitches the Pitch slider stops at: [minVoicePitch] to [maxVoicePitch] in whole
+/// semitones.
+final _pitches = [
+  for (
+    var semitones = minVoicePitch.round();
+    semitones <= maxVoicePitch.round();
+    semitones++
+  )
+    semitones.toDouble(),
+];
+
+/// A speed as the page writes it: "1.2×".
+String _speedLabel(double speed) => '${speed.toStringAsFixed(1)}×';
+
+/// A pitch as the page writes it, in semitones: "+3", "0", "−2".
+String _pitchLabel(double pitch) {
+  final semitones = pitch.round();
+  if (semitones > 0) return '+$semitones';
+  // The minus sign, not a hyphen.
+  if (semitones < 0) return '\u2212${-semitones}';
+  return '0';
+}
+
+/// A slider of the Speed and Pitch group: its [label] over it, and the value it's at
+/// after it, as [format] writes it, in room for the widest of [roomFor] so that nothing
+/// moves as it changes. It moves from stop to stop: [onChanged] is told of each as it's
+/// dragged to, and [onChangeEnd] of the one it's let go at, tapped to (Android), or
+/// stepped to by a screen reader or the keyboard.
+class _VoiceSlider extends StatelessWidget {
+  const _VoiceSlider({
+    required this.label,
+    required this.stops,
+    required this.value,
+    required this.format,
+    required this.roomFor,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  final String label;
+  final List<double> stops;
+  final double value;
+  final String Function(double value) format;
+
+  /// Every value the slot after the slider may show, its own and any it's aligned with.
+  final List<String> roomFor;
+
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+
+  /// The stop [value] is at, or nearest.
+  int get _at {
+    var at = 0;
+    for (var i = 1; i < stops.length; i++) {
+      if ((stops[i] - value).abs() < (stops[at] - value).abs()) at = i;
+    }
+    return at;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cupertino = isCupertinoOf(context);
+    final colors = Theme.of(context).colorScheme;
+    final at = _at;
+    final last = stops.length - 1;
+    // The slider runs over the stops' indices, so a stop is exactly what it gives.
+    void changed(double position) => onChanged(stops[position.round()]);
+    void ended(double position) => onChangeEnd(stops[position.round()]);
+    final slider = cupertino
+        ? CupertinoSlider(
+            value: at.toDouble(),
+            max: last.toDouble(),
+            divisions: last,
+            onChanged: changed,
+            onChangeEnd: ended,
+          )
+        : Slider(
+            value: at.toDouble(),
+            max: last.toDouble(),
+            divisions: last,
+            onChanged: changed,
+            onChangeEnd: ended,
+          );
+    final style = cupertino
+        ? CupertinoTheme.of(context).textTheme.textStyle
+        : Theme.of(context).textTheme.bodyLarge;
+    final shown = format(stops[at]);
+    // As wide as the widest of the values, whichever is shown.
+    final valueSlot = Stack(
+      alignment: AlignmentDirectional.centerEnd,
+      children: [
+        for (final room in roomFor)
+          Visibility(
+            visible: false,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Text(room, maxLines: 1, style: style),
+          ),
+        Text(
+          shown,
+          maxLines: 1,
+          style: style?.copyWith(color: colors.onSurfaceVariant),
+        ),
+      ],
+    );
+    return Semantics(
+      container: true,
+      slider: true,
+      label: label,
+      value: shown,
+      increasedValue: at < last ? format(stops[at + 1]) : null,
+      decreasedValue: at > 0 ? format(stops[at - 1]) : null,
+      onIncrease: at < last ? () => onChangeEnd(stops[at + 1]) : null,
+      onDecrease: at > 0 ? () => onChangeEnd(stops[at - 1]) : null,
+      child: ExcludeSemantics(
+        child: Padding(
+          padding: cupertino
+              ? const EdgeInsetsDirectional.only(start: 20, end: 14, top: 10)
+              : const EdgeInsetsDirectional.only(end: 16, top: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: EdgeInsetsDirectional.only(start: cupertino ? 0 : 16),
+                child: Text(label, maxLines: 1, style: style),
+              ),
+              Row(
+                children: [
+                  Expanded(child: slider),
+                  const SizedBox(width: 8),
+                  valueSlot,
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

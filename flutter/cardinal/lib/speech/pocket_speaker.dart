@@ -26,18 +26,27 @@ const speechModels = {'eng': englishSpeechModel};
 /// before giving up on it, and how long it waits for the player to start or stop.
 ///
 /// On the dev phone the first audio comes 0.2 to 0.5 s after an utterance starts, and
-/// the rest is made at least twice as fast as it plays, a chunk of one or a few 80 ms
-/// frames at a time, so the gap between chunks is a fraction of a second. Three seconds
-/// is six times the slowest first audio, room for a slower phone busy drawing the map,
-/// so it's never reached by a working engine; and an announcement it gives up on before
-/// any audio is said by the platform's voice no more than three seconds late, some 40 m
-/// at 50 km/h, still ahead of the turn it's about.
+/// the rest is made at least twice as fast as it plays at speed 1, a chunk of one or a
+/// few 80 ms frames of the model's at a time, so the gap between chunks is a fraction of
+/// a second. The speed and pitch don't change that gap: a frame takes as long to make
+/// whatever length it's stretched to, and each still brings a chunk of its own. Three
+/// seconds is six times the slowest first audio, room for a slower phone busy drawing
+/// the map, so it's never reached by a working engine; and an announcement it gives up
+/// on before any audio is said by the platform's voice no more than three seconds late,
+/// some 40 m at 50 km/h, still ahead of the turn it's about.
+///
+/// It's the engine that's timed, not playback: at twice the speed a slow phone makes
+/// audio only about as fast as it plays, and the player running dry plays silence until
+/// more comes, which neither this nor anything else takes for the utterance's end.
 const speechStallTimeout = Duration(seconds: 3);
 
 /// How much longer than its audio an utterance's end may take to be heard, past which
 /// [PocketSpeaker] stops the player and goes on: the output's latency (a Bluetooth
 /// speaker's is a few tenths of a second), and the native player's own three seconds
-/// before it gives up on a track that stopped moving.
+/// before it gives up on a track that stopped moving. Its audio is what was written to
+/// the player, at the speed it was spoken at, and it's timed from when the last of it was
+/// written, so no more than all of it is left to play then, however often the player ran
+/// dry before.
 const speechFinishGrace = Duration(seconds: 5);
 
 /// [PocketSpeaker]'s `userVoicePath` as the app keeps voices the user made
@@ -61,9 +70,9 @@ final _plainName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$');
 /// same engine, player and audio focus, and the engine is never opened twice.
 abstract interface class VoiceSamples {
   /// Says [text] in [choice] (a value of [navigationVoice]) as an announcement in
-  /// [language] (a BCP-47 tag) would be said in it, at once, cutting off whatever is
-  /// being said: the sample before it. Not during a trip, whose announcements it would
-  /// cut off too.
+  /// [language] (a BCP-47 tag) would be said in it, at the speed and pitch stored as it
+  /// starts, at once, cutting off whatever is being said: the sample before it. Not
+  /// during a trip, whose announcements it would cut off too.
   Future<void> sample(
     String text, {
     required String? choice,
@@ -86,9 +95,9 @@ abstract interface class VoiceCloning {
   Future<SpeechVoice> cloneVoice(Float32List samples, int sampleRate);
 
   /// Says [text] in [voice], one [cloneVoice] made, as [VoiceSamples.sample] says a
-  /// sample: at once, cutting off whatever is being said. Only ever in [voice]: if
-  /// synthesis fails, nothing is said, as another voice would mislead. Not during a
-  /// trip, whose announcements it would cut off too.
+  /// sample: at the speed and pitch stored as it starts, at once, cutting off whatever is
+  /// being said. Only ever in [voice]: if synthesis fails, nothing is said, as another
+  /// voice would mislead. Not during a trip, whose announcements it would cut off too.
   Future<void> preview(String text, SpeechVoice voice);
 
   /// Cuts off a pending or playing preview without disposing of the voice.
@@ -125,6 +134,12 @@ abstract interface class VoiceCloning {
 /// data going (deleted, or replaced by another download) closes the engine, once the
 /// utterance under way is made, and the platform's voice speaks from then on, until the
 /// next [prepare] finds data again.
+///
+/// Every utterance synthesis makes, an announcement, a sample or a preview, is spoken at
+/// the speed and pitch stored as it starts ([navigationVoiceSpeed],
+/// [navigationVoicePitch]): a change is heard from the next one without getting ready
+/// again, as they're the utterance's and not the voice's. The platform's voice speaks at
+/// its own rate and pitch, whatever they are.
 ///
 /// A user's voice is spoken in only while premium allows it ([canUseUserVoices]);
 /// otherwise [defaultBuiltinVoice] speaks in its place, and the setting and the voice's
@@ -734,6 +749,8 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     final Object how;
     try {
       _batch.wait();
+      final delivery = await _delivery();
+      if (_stale(a)) return false;
       final started = await _guard(
         _player.start(ready.engine.sampleRate),
         false,
@@ -746,7 +763,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
         await _guard(_player.stop(), null);
         return true;
       }
-      how = await _utterance(a, ready);
+      how = await _utterance(a, ready, delivery);
     } finally {
       _busy--;
       if (_busy == 0) _disposeRetired();
@@ -787,9 +804,27 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     return false;
   }
 
-  /// Plays what the engine makes of [a], until it ends: how it did ([_Ended], or the
-  /// error it failed with).
-  Future<Object> _utterance(_Announcement a, _Ready ready) async {
+  /// The speed and pitch to speak the next utterance at, as stored now; their defaults if
+  /// they can't be read.
+  Future<_Delivery> _delivery() async {
+    try {
+      return (
+        speed: await _settings.get(navigationVoiceSpeed),
+        pitch: await _settings.get(navigationVoicePitch),
+      );
+    } on Object catch (e) {
+      debugPrint('speech: reading the speed and pitch: $e');
+      return (speed: defaultVoiceSpeed, pitch: defaultVoicePitch);
+    }
+  }
+
+  /// Plays what the engine makes of [a] at [delivery], until it ends: how it did
+  /// ([_Ended], or the error it failed with).
+  Future<Object> _utterance(
+    _Announcement a,
+    _Ready ready,
+    _Delivery delivery,
+  ) async {
     final ended = Completer<Object>();
     void end(Object how) {
       if (!ended.isCompleted) ended.complete(how);
@@ -824,7 +859,12 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     StreamSubscription<Float32List>? chunks;
     try {
       chunks = ready.engine
-          .speak(ready.voice, a.text)
+          .speak(
+            ready.voice,
+            a.text,
+            speed: delivery.speed,
+            pitch: delivery.pitch,
+          )
           .listen(
             (chunk) {
               if (ended.isCompleted) return;
@@ -976,6 +1016,10 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
 
 /// What announcements are said in, once ready.
 typedef _Ready = ({SpeechEngine engine, SpeechVoice voice});
+
+/// How fast and how high an utterance is spoken ([navigationVoiceSpeed],
+/// [navigationVoicePitch]).
+typedef _Delivery = ({double speed, double pitch});
 
 /// An engine opened from speech's data ([files], their release and paths), the voice
 /// loaded in it last, and its encoder once it's being attached, for cloning.

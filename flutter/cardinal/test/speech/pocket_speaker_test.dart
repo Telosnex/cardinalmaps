@@ -133,7 +133,8 @@ class Harness {
   }
 
   /// What was said, in order: `pocket <voice>: <text>` as synthesis started each, and
-  /// `platform: <text>` as the platform's voice was told each.
+  /// `platform: <text>` as the platform's voice was told each. Synthesis's at other than
+  /// the app's default speed and pitch have them after the text ([spokenAtAppDefaults]).
   List<String> get said => [
     for (final e in log)
       if (e.startsWith('speak '))
@@ -148,7 +149,7 @@ class Harness {
     final path = rest.substring(0, space);
     final file = path.substring(path.lastIndexOf('/') + 1);
     return 'pocket ${file.replaceAll('.safetensors', '')}: '
-        '${rest.substring(space + 1)}';
+        '${spokenAtAppDefaults(rest.substring(space + 1))}';
   }
 
   int count(String prefix) => log.where((e) => e.startsWith(prefix)).length;
@@ -1264,7 +1265,10 @@ void main() {
         final voice = clone(async, h);
         unawaited(h.speaker.preview('Preview', voice));
         async.flushMicrotasks();
-        expect(h.log, contains('speak cloned 1 Preview'));
+        expect(
+          h.log,
+          contains('speak cloned 1 Preview (speed 1.2, pitch 0.0)'),
+        );
         expect(h.said.where((e) => e.startsWith('platform:')), isEmpty);
         expect(h.player.log, [
           'prepare',
@@ -1287,7 +1291,10 @@ void main() {
           ..failure = _failure;
         unawaited(h.speaker.preview('Preview', voice));
         async.flushMicrotasks();
-        expect(h.log, contains('speak cloned 1 Preview'));
+        expect(
+          h.log,
+          contains('speak cloned 1 Preview (speed 1.2, pitch 0.0)'),
+        );
         expect(h.said.where((e) => e.startsWith('platform:')), isEmpty);
       });
     });
@@ -1339,6 +1346,190 @@ void main() {
         async.flushMicrotasks();
         expect(voice, isNotNull);
         expect(h.engine.disposed, isTrue);
+      });
+    });
+  });
+
+  group('speed and pitch', () {
+    Harness withEncoder() => Harness()
+      ..downloads.readySpeechFiles = fakeSpeechFiles(encoder: true)
+      ..ready();
+
+    /// A trip's announcement, a sample, then a preview of a voice just made.
+    void sayEachKind(FakeAsync async, Harness h) {
+      h.prepare(async);
+      h.say(async, 'Turn left');
+      h.stop(async);
+      h.sample(async, null);
+      SpeechVoice? voice;
+      unawaited(
+        h.speaker
+            .cloneVoice(Float32List(6 * 24000), 24000)
+            .then((v) => voice = v),
+      );
+      async.flushMicrotasks();
+      unawaited(h.speaker.preview('Preview', voice!));
+      async.flushMicrotasks();
+    }
+
+    test('unset, announcements, samples and previews are spoken at 1.2 '
+        "times and the voice's own pitch", () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        sayEachKind(async, h);
+        expect(h.log.where((e) => e.startsWith('speak ')), [
+          'speak $_dir/voices/alba.safetensors Turn left (speed 1.2, pitch 0.0)',
+          'speak $_dir/voices/alba.safetensors Sample (speed 1.2, pitch 0.0)',
+          'speak cloned 1 Preview (speed 1.2, pitch 0.0)',
+        ]);
+      });
+    });
+
+    test('announcements, samples and previews are spoken at the speed and '
+        'pitch stored', () {
+      fakeAsync((async) {
+        final h = withEncoder();
+        unawaited(h.settings.set(navigationVoiceSpeed, 1.5));
+        unawaited(h.settings.set(navigationVoicePitch, -3.0));
+        sayEachKind(async, h);
+        expect(h.log.where((e) => e.startsWith('speak ')), [
+          'speak $_dir/voices/alba.safetensors Turn left (speed 1.5, pitch -3.0)',
+          'speak $_dir/voices/alba.safetensors Sample (speed 1.5, pitch -3.0)',
+          'speak cloned 1 Preview (speed 1.5, pitch -3.0)',
+        ]);
+      });
+    });
+
+    test('a change is heard from the next announcement, with nothing opened '
+        'or loaded again', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.player.playsInstantly = false;
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        h.say(async, 'Then turn right');
+        // Stored while the first is said: the second, not yet started, is at it.
+        unawaited(h.settings.set(navigationVoiceSpeed, 2.0));
+        unawaited(h.settings.set(navigationVoicePitch, 6.0));
+        async.flushMicrotasks();
+        h.player.played();
+        async.flushMicrotasks();
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.said, [
+          'pocket alba: Turn left',
+          'pocket alba: Then turn right (speed 2.0, pitch 6.0)',
+        ]);
+        expect(h.count('open '), 1);
+        expect(h.count('loadVoice'), 1);
+      });
+    });
+
+    test('a stored speed or pitch past the range is spoken at its end', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        unawaited(h.settings.set(navigationVoiceSpeed, 3.0));
+        unawaited(h.settings.set(navigationVoicePitch, -12.0));
+        h.say(async, 'Turn left');
+        unawaited(h.settings.set(navigationVoiceSpeed, 0.1));
+        unawaited(h.settings.set(navigationVoicePitch, 99.0));
+        h.say(async, 'Turn right');
+        expect(h.said, [
+          'pocket alba: Turn left (speed 2.0, pitch -6.0)',
+          'pocket alba: Turn right (speed 0.8, pitch 6.0)',
+        ]);
+      });
+    });
+
+    test('the platform voice is told nothing of them', () {
+      fakeAsync((async) {
+        final calls = <MethodCall>[];
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const channel = MethodChannel('flutter_tts');
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return 1;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final settings = SettingsStore.inMemory();
+        unawaited(settings.set(navigationVoiceSpeed, 2.0));
+        unawaited(settings.set(navigationVoicePitch, 6.0));
+        unawaited(settings.set(navigationVoice, systemVoice));
+        final downloads = FakeOfflineDownloads()
+          ..readySpeechFiles = fakeSpeechFiles();
+        downloads.emit([
+          fakeRegion(200, kind: RegionKind.speech, state: RegionState.ready),
+        ]);
+        final engine = FakeSpeechEngine();
+        final speaker = PocketSpeaker(
+          platform: PlatformSpeaker(tts: FlutterTts(), focus: FakeFocus()),
+          downloads: Future.value(downloads),
+          settings: settings,
+          userVoicePath: (_) async => null,
+          canUseUserVoices: () => true,
+          player: FakePcmPlayer(),
+          open: engine.open,
+          focus: FakeFocus(),
+        );
+        unawaited(speaker.prepare('en-US'));
+        async.flushMicrotasks();
+        unawaited(speaker.speak('Turn left'));
+        async.flushMicrotasks();
+        // And when synthesis fails, with a built-in voice chosen.
+        unawaited(settings.set(navigationVoice, null));
+        async.flushMicrotasks();
+        engine
+          ..chunks = []
+          ..failure = _failure;
+        // Once the platform voice has said the first, or after the focus timeout, as
+        // the fake channel never says it has.
+        unawaited(speaker.speak('Turn right'));
+        async.elapse(speechFocusTimeout + const Duration(seconds: 1));
+        expect(
+          [
+            for (final call in calls)
+              if (call.method == 'speak') call.arguments,
+          ],
+          ['Turn left', 'Turn right'],
+        );
+        expect(engine.log, contains(startsWith('speak ')));
+        expect(
+          calls.map((call) => call.method),
+          isNot(anyOf(contains('setSpeechRate'), contains('setPitch'))),
+        );
+      });
+    });
+
+    test('at twice the speed, audio made no faster than it plays is played '
+        'out, however long the player waits for the next of it', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        unawaited(h.settings.set(navigationVoiceSpeed, maxVoiceSpeed));
+        h.player.playsInstantly = false;
+        h.prepare(async);
+        h.engine.stalls = true;
+        h.say(async, 'Turn left');
+        final utterance = h.engine.utterances.single;
+        // Each chunk 40 ms of audio, a second after the one before: the player has run
+        // dry long before each comes.
+        for (var i = 0; i < 5; i++) {
+          async.elapse(const Duration(seconds: 1));
+          utterance.say(Float32List(960));
+          async.flushMicrotasks();
+        }
+        utterance.end();
+        async.flushMicrotasks();
+        expect(utterance.cancelled, isFalse);
+        expect(h.player.log.last, 'finish');
+        // Its 200 ms of audio and the grace, from the last of it.
+        async.elapse(speechFinishGrace + const Duration(milliseconds: 150));
+        expect(h.player.log.last, 'finish');
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.said, ['pocket alba: Turn left (speed 2.0, pitch 0.0)']);
+        expect(h.player.utterances.single, hasLength(5 * 960));
       });
     });
   });

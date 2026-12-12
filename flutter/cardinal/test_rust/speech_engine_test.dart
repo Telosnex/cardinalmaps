@@ -15,8 +15,10 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/speech_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:speech/speech.dart' as native;
 
 final release = Platform.environment['CARDINAL_SPEECH_TEST_RELEASE'];
 final needsRelease = release == null
@@ -46,6 +48,20 @@ Future<Float32List> collect(Stream<Float32List> chunks) async {
 }
 
 void main() {
+  setUpAll(native.initSpeech);
+
+  test("the speed and pitch settings' ranges and defaults are the native "
+      "library's", () {
+    expect(
+      [minVoiceSpeed, defaultVoiceSpeed, maxVoiceSpeed],
+      [native.minSpeed(), native.defaultSpeed(), native.maxSpeed()],
+    );
+    expect(
+      [minVoicePitch, defaultVoicePitch, maxVoicePitch],
+      [native.minPitch(), native.defaultPitch(), native.maxPitch()],
+    );
+  });
+
   test('a model that is not there fails as a SpeechError', () async {
     await expectLater(
       RustSpeechEngine.open(

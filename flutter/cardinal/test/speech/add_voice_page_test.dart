@@ -162,7 +162,7 @@ class _Flow {
       ),
   ]);
 
-  /// What the new voices said, in order: `cloned <n> <text>`.
+  /// What the new voices said, in order: `cloned <n> <text> (speed <s>, pitch <p>)`.
   List<String> get previews => [
     for (final e in log)
       if (e.startsWith('speak cloned ')) e.substring('speak '.length),
@@ -793,14 +793,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Making your voice…'), findsNothing);
       expect(_name(tester), 'My voice');
-      expect(flow.previews, ['cloned 1 $navigationVoiceSample']);
+      // At the speed and pitch navigation speaks at, unset here.
+      expect(flow.previews, [
+        'cloned 1 $navigationVoiceSample (speed 1.2, pitch 0.0)',
+      ]);
       expect(flow.player.log, contains('finish'));
 
       await tester.tap(find.text('Play again'));
       await tester.pumpAndSettle();
       expect(flow.previews, [
-        'cloned 1 $navigationVoiceSample',
-        'cloned 1 $navigationVoiceSample',
+        'cloned 1 $navigationVoiceSample (speed 1.2, pitch 0.0)',
+        'cloned 1 $navigationVoiceSample (speed 1.2, pitch 0.0)',
+      ]);
+    });
+
+    testWidgets('the preview is at the speed and pitch stored', (tester) async {
+      final flow = _Flow(entitlements: await activeEntitlements());
+      await flow.settings.set(navigationVoiceSpeed, 1.6);
+      await flow.settings.set(navigationVoicePitch, 4.0);
+      await flow.pump(tester);
+      await flow.record(tester);
+      await tester.pumpAndSettle();
+      expect(flow.previews, [
+        'cloned 1 $navigationVoiceSample (speed 1.6, pitch 4.0)',
       ]);
     });
 

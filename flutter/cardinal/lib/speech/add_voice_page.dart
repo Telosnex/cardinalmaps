@@ -148,7 +148,7 @@ enum _Problem {
 /// | record | why | shorter than [minimumVoiceRecording], or interrupted (a call) | Record again |
 /// | processing | a spinner and one line | a recording long enough | the voice is cloned ([VoiceCloning.cloneVoice]); back discards it when it comes |
 /// | record | why | cloning failed (no voice in it, or an error) | Record again |
-/// | preview | Play again, the name ("My voice", numbered if taken), Save, Record again | cloned | the preview plays once ([navigationVoiceSample]), unless a trip has started |
+/// | preview | Play again, the name ("My voice", numbered if taken), Save, Record again | cloned | the preview plays once ([navigationVoiceSample]), at the speed and pitch navigation speaks at ([navigationVoiceSpeed], [navigationVoicePitch]), unless a trip has started |
 /// | preview | Save disabled | the name is blank | — |
 /// | preview | Save busy | Save | the voice is added and chosen ([navigationVoice]); back to the navigation voice page |
 /// | preview | why, under Save | saving failed | — |
@@ -615,7 +615,8 @@ class _AddVoicePageState extends State<AddVoicePage> {
     }
   }
 
-  /// Says [navigationVoiceSample] in the voice just made, unless a trip is under way.
+  /// Says [navigationVoiceSample] in the voice just made, at the stored speed and pitch
+  /// as navigation would, unless a trip is under way.
   void _play() {
     final voice = _voice;
     final cloning = _cloning;

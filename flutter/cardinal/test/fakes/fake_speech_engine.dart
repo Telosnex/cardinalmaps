@@ -1,7 +1,24 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/speech_engine.dart';
+
+/// What a `speak` line of [FakeSpeechEngine.log] says after the voice (the text, and the
+/// speed and pitch unless they're 1 and 0) as the app's tests compare it: the text alone
+/// at the app's default speed and pitch ([defaultVoiceSpeed], [defaultVoicePitch]), and
+/// with ` (speed <speed>, pitch <pitch>)` after it at any other, the engine's own 1 and 0
+/// included.
+String spokenAtAppDefaults(String spoken) {
+  const defaults = ' (speed $defaultVoiceSpeed, pitch $defaultVoicePitch)';
+  if (spoken.endsWith(defaults)) {
+    return spoken.substring(0, spoken.length - defaults.length);
+  }
+  if (_delivery.hasMatch(spoken)) return spoken;
+  return '$spoken (speed 1.0, pitch 0.0)';
+}
+
+final _delivery = RegExp(r' \(speed [^,]+, pitch [^)]+\)$');
 
 /// A speech engine that speaks scripted chunks, or stalls for a test to drive it, fails as a
 /// test says, and writes down what it's asked. Its utterances take turns as the real
