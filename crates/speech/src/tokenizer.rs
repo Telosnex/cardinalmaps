@@ -3,7 +3,8 @@
 //! English model's SentencePiece `tokenizer.model` (see `spm`). Adapted from Kyutai's
 //! `rust/src/tokenizer.rs`.
 
-use crate::{Error, Result};
+use crate::{Error, Model, Result};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -13,9 +14,9 @@ pub(crate) const MAX_TOKENIZER_BYTES: u64 = 64 << 20;
 pub(crate) struct Tokenizer(tokenizers::Tokenizer);
 
 impl Tokenizer {
-    /// Reads the `tokenizer.json` at `path`, which must have the `n_bins` tokens the model's
-    /// text table was trained for.
-    pub fn load(path: &Path, n_bins: usize) -> Result<Self> {
+    /// The token IDs must match the rows of the model's text embedding table.
+    pub fn load(path: &Path, model: Model) -> Result<Self> {
+        let n_bins = model.spec().n_bins;
         let invalid = |reason: String| Error::InvalidTokenizer {
             path: path.to_path_buf(),
             reason,
@@ -43,6 +44,23 @@ impl Tokenizer {
             return Err(invalid(format!(
                 "it has {vocab_size} tokens where the model has {n_bins}"
             )));
+        }
+        // Both languages have 4000 tokens. Check their mapping independently of JSON formatting.
+        let mut digest = Sha256::new();
+        for id in 0..n_bins {
+            let piece = tokenizer
+                .id_to_token(id as u32)
+                .ok_or_else(|| invalid(format!("missing token {id}")))?;
+            digest.update(piece.as_bytes());
+            digest.update([0]);
+        }
+        let found: String = digest
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if found != model.spec().vocab_sha256 {
+            return Err(invalid(format!("the vocabulary does not match {model}")));
         }
         Ok(Self(tokenizer))
     }
@@ -98,7 +116,10 @@ mod tests {
     #[test]
     fn a_missing_file_is_an_io_error() {
         let path = Path::new("/nonexistent/tokenizer.json");
-        assert!(matches!(Tokenizer::load(path, 4000), Err(Error::Io { .. })));
+        assert!(matches!(
+            Tokenizer::load(path, Model::English18m),
+            Err(Error::Io { .. })
+        ));
     }
 
     #[test]
@@ -109,14 +130,15 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             assert!(
                 matches!(
-                    Tokenizer::load(&path, 4000),
+                    Tokenizer::load(&path, Model::English18m),
                     Err(Error::InvalidTokenizer { .. })
                 ),
                 "{bytes:?}"
             );
         }
         std::fs::write(&path, b"\x0a\x09\x0a\x05<unk>").unwrap();
-        let Err(Error::InvalidTokenizer { reason, .. }) = Tokenizer::load(&path, 4000) else {
+        let Err(Error::InvalidTokenizer { reason, .. }) = Tokenizer::load(&path, Model::English18m)
+        else {
             panic!("a SentencePiece model loaded");
         };
         assert!(reason.contains("pack tool"), "{reason}");

@@ -162,6 +162,15 @@ fn write_voice(engine: &Engine, recording: &Path, bytes: &[u8], out: &Path) -> R
     Ok(())
 }
 
+#[test]
+fn failed_release_leaves_the_destination_available() {
+    let out = tempfile::tempdir().unwrap();
+    let missing = out.path().join("missing");
+    let result = release(Model::English18m, &missing, &missing, &missing, out.path());
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+}
+
 fn release(
     model: Model,
     source: &Path,
@@ -169,13 +178,17 @@ fn release(
     recordings: &Path,
     out: &Path,
 ) -> Result<(), String> {
-    let dir = out.join(model.release_dir());
-    if dir.exists() {
+    let destination = out.join(model.release_dir());
+    if destination.exists() {
         return Err(format!(
             "{} exists: a release is made whole, into a new directory",
-            dir.display()
+            destination.display()
         ));
     }
+    // Keep incomplete releases out of the published path, including on a failed retry.
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let staging = tempfile::tempdir_in(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let dir = staging.path().join(model.release_dir());
     let voices_dir = dir.join("voices");
     std::fs::create_dir_all(&voices_dir).map_err(|e| format!("{}: {e}", voices_dir.display()))?;
     let (model_file, encoder_file) = (dir.join("model.gguf"), dir.join("encoder.gguf"));
@@ -218,7 +231,8 @@ fn release(
             &voices_dir.join(format!("{name}.safetensors")),
         )?;
     }
-    println!("wrote {}", dir.display());
+    std::fs::rename(&dir, &destination).map_err(|e| format!("{}: {e}", destination.display()))?;
+    println!("wrote {}", destination.display());
     Ok(())
 }
 

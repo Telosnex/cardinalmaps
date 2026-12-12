@@ -89,6 +89,8 @@ pub(crate) struct ModelSpec {
     pub tokenizer: TokenizerKind,
     /// The tokenizer's vocabulary size, which the text table is built for.
     pub n_bins: usize,
+    /// SHA-256 of the packed vocabulary in token ID order, each UTF-8 piece followed by NUL.
+    pub vocab_sha256: &'static str,
     pub text: TextOptions,
     /// `default_temperature`: the variance of the sampling noise.
     pub temperature: f32,
@@ -118,6 +120,7 @@ const ENGLISH_18M: ModelSpec = ModelSpec {
     release_dir: "eng",
     tokenizer: TokenizerKind::SentencePiece,
     n_bins: 4000,
+    vocab_sha256: "0cc379b4731e301d3d7a5e117352a7532a62b0eaadde242ff2b6b65eaa5d8949",
     text: TextOptions {
         replace_characters: &[('–', ","), ('—', ","), ('’', "'"), ('‘', "'")],
         ..DEFAULT_TEXT
@@ -174,6 +177,7 @@ const FRENCH: ModelSpec = ModelSpec {
     release_dir: "fra",
     tokenizer: TokenizerKind::Json,
     n_bins: 4000,
+    vocab_sha256: "ac55fdc37e7f7c8b8e288406c6dfd7b877fdd178ea70149c5aea4269dfe69703",
     text: TextOptions {
         remove_semicolons: true,
         replace_characters: &[

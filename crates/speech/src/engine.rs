@@ -71,8 +71,7 @@ impl Engine {
     /// The first load also starts the pool of threads the tensor operations run on, for the
     /// whole process.
     pub fn load(model: Model, weights: &Path, tokenizer: &Path) -> Result<Engine> {
-        let spec = model.spec();
-        let tokenizer = Arc::new(Tokenizer::load(tokenizer, spec.n_bins)?);
+        let tokenizer = Arc::new(Tokenizer::load(tokenizer, model)?);
         let config = config::ptts_config(model)?;
         let vb = model_file::open(weights, model, Part::Model)?;
         let tts = guard(|| {
@@ -161,6 +160,11 @@ impl Engine {
         }
         // Cut at the recording's own rate, before resampling, as Kyutai does.
         let keep = samples.len().min(max_seconds * sample_rate as usize);
+        // A muted input can return a full recording of zeros. Check only the part we use,
+        // before resampling can introduce transients into a constant signal.
+        if samples[..keep].iter().all(|&sample| sample == samples[0]) {
+            return Err(Error::InvalidAudio("it contains no signal".into()));
+        }
         let rate = SAMPLE_RATE as usize;
         let audio = audio::resample(samples[..keep].to_vec(), sample_rate as usize, rate)?;
         let audio = audio::end_on_pause(&audio, rate);

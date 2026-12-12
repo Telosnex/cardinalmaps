@@ -323,6 +323,8 @@ fn recordings_that_cannot_be_cloned_are_errors() {
     let engine = english_with_encoder(&dir);
     for (samples, rate) in [
         (vec![], 24_000),
+        (vec![0.0; 6 * 24_000], 24_000),
+        (vec![0.01; 3 * 48_000], 48_000),
         (vec![0.1; 100], 0),
         (vec![0.1, f32::NAN, 0.1], 24_000),
     ] {
@@ -368,6 +370,17 @@ fn french_loads_and_speaks() {
     assert!((1.5..8.0).contains(&seconds), "{seconds} s");
     assert!(rms(&audio) > 0.02, "{}", rms(&audio));
 
+    // The two vocabularies are the same size, but assign different IDs.
+    for (model, tokenizer) in [
+        (Model::English18m, fr.join("tokenizer.json")),
+        (Model::French, packed(&dir).tokenizer.clone()),
+    ] {
+        assert!(matches!(
+            crate::tokenizer::Tokenizer::load(&tokenizer, model),
+            Err(Error::InvalidTokenizer { .. })
+        ));
+    }
+
     // Voices belong to their model.
     let english = english(&dir);
     assert!(matches!(
@@ -394,7 +407,8 @@ fn the_converted_tokenizer_encodes_as_sentencepiece_does() {
     use crate::text::{prepare_text_prompt, split_into_best_sentences};
     let Some(dir) = models() else { return };
     let spm = sentencepiece::SentencePieceProcessor::open(dir.join("tokenizer.model")).unwrap();
-    let ours = crate::tokenizer::Tokenizer::load(&packed(&dir).tokenizer, 4000).unwrap();
+    let ours =
+        crate::tokenizer::Tokenizer::load(&packed(&dir).tokenizer, Model::English18m).unwrap();
     let options = &Model::English18m.spec().text;
 
     let mut inputs = Vec::new();

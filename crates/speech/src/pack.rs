@@ -182,7 +182,7 @@ pub fn tokenizer(model: Model, source: &Path, destination: &Path) -> Result<u64>
     };
     let partial = destination.with_extension("partial");
     std::fs::write(&partial, &json).map_err(|e| Error::io(&partial, e))?;
-    if let Err(e) = Tokenizer::load(&partial, spec.n_bins) {
+    if let Err(e) = Tokenizer::load(&partial, model) {
         let _ = std::fs::remove_file(&partial);
         return Err(e);
     }
