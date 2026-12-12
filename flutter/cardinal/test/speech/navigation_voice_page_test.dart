@@ -1118,6 +1118,62 @@ void main() {
       ]);
     });
 
+    Future<void> renameMum(
+      WidgetTester tester,
+      _Page page,
+      Completer<void> save,
+    ) async {
+      await page.pump(tester);
+      page.voices.beforeRename = save.future;
+      await menuRename(tester, 'Mum');
+      await tester.enterText(find.byType(TextField), 'Aunt');
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Aunt'), findsOneWidget);
+      expect((await page.voices.list()).single.name, 'Mum');
+    }
+
+    testWidgets('a failed rename restores the saved name and warns', (
+      tester,
+    ) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      final first = Completer<void>();
+      await renameMum(tester, page, first);
+      first.completeError(StateError('full'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mum'), findsOneWidget);
+      expect(find.text('Aunt'), findsNothing);
+      expect(find.text("Couldn't rename voice"), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a newer rename survives an earlier failure', (tester) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      final first = Completer<void>();
+      await renameMum(tester, page, first);
+      page.voices.beforeRename = null;
+      await menuRename(tester, 'Aunt');
+      await tester.enterText(find.byType(TextField), 'Nan');
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Nan'), findsOneWidget);
+      expect((await page.voices.list()).single.name, 'Mum');
+      first.completeError(StateError('full'));
+      await tester.pumpAndSettle();
+      expect(find.text('Nan'), findsOneWidget);
+      expect((await page.voices.list()).single.name, 'Nan');
+      expect(find.text("Couldn't rename voice"), findsNothing);
+    });
+
     testWidgets('Cancel renames nothing', (tester) async {
       final page = _Page(
         entitlements: await activeEntitlements(),
@@ -1237,6 +1293,31 @@ void main() {
           e.widget is Text &&
           (e.widget as Text).data == text &&
           e.findAncestorWidgetOfExactType<Visibility>()?.visible != false,
+    );
+
+    testWidgets(
+      'switching to System voice during a drag discards the unfinished change',
+      (tester) async {
+        final page = _Page(entitlements: await activeEntitlements())..ready();
+        await page.settings.set(navigationVoiceSpeed, 1.3);
+        await page.pump(tester);
+        final gesture = await tester.startGesture(tester.getCenter(speed));
+        await gesture.moveBy(const Offset(1000, 0));
+        await tester.pump();
+        expect(shown(x(maxVoiceSpeed)), findsOneWidget);
+        await tester.tap(find.text('System voice'));
+        await tester.pumpAndSettle();
+        expect(shown(x(1.3)), findsOneWidget);
+        await gesture.up();
+        await tester.tap(find.text('Alba'));
+        await tester.pumpAndSettle();
+        expect(shown(x(1.3)), findsOneWidget);
+        expect(await page.settings.get(navigationVoiceSpeed), 1.3);
+        expect(
+          page.said.last,
+          'pocket alba: $navigationVoiceSample (speed 1.3, pitch 0.0)',
+        );
+      },
     );
 
     testWidgets('a failed save restores the last saved speed and warns', (
@@ -1758,6 +1839,33 @@ void main() {
       expect(on(), [true, true]);
       expect(rects(), before);
     });
+
+    testWidgets(
+      'on iOS, losing speech data mid-drag discards the pitch preview',
+      (tester) async {
+        final page = _Page(entitlements: await activeEntitlements())..ready();
+        await page.pump(tester, platform: TargetPlatform.iOS);
+        final slider = find.byType(CupertinoSlider).last;
+        final gesture = await tester.startGesture(tester.getCenter(slider));
+        await gesture.moveBy(const Offset(20, 0));
+        await tester.pump();
+        await gesture.moveBy(const Offset(1000, 0));
+        await tester.pump();
+        expect(shown('+6'), findsOneWidget);
+        page.region(RegionState.downloading);
+        await tester.pump();
+        expect(tester.widget<CupertinoSlider>(slider).onChanged, isNull);
+        expect(shown('0'), findsOneWidget);
+        page.ready();
+        await tester.pumpAndSettle();
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(tester.widget<CupertinoSlider>(slider).onChanged, isNotNull);
+        expect(shown('0'), findsOneWidget);
+        expect(await stored(page, navigationVoicePitch), defaultVoicePitch);
+        expect(page.said, isEmpty);
+      },
+    );
 
     testWidgets('on iOS, Cupertino sliders: the thumb dragged is stored as '
         "it's let go, and says the sample", (tester) async {

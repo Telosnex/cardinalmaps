@@ -290,8 +290,7 @@ class VoiceChoices extends ChangeNotifier {
     _changed();
   }
 
-  /// Shows the user's voice [id] as [name] at once, in its place, before its name is
-  /// stored.
+  /// Keep the confirmed name available while the file list refreshes.
   void renamed(String id, String name) {
     _userVoices = [
       for (final voice in _userVoices)
@@ -570,7 +569,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     );
   }
 
-  /// A newer drag takes precedence over an earlier save, even when the thumb
+  /// A newer save takes precedence over an earlier save, even when the thumb
   /// has come back to the same stop.
   Future<void> _store(_SliderValue slider, double value) async {
     setState(() => slider.change(value));
@@ -653,6 +652,10 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     if (await _confirmDelete(voice) && mounted) await _delete(voice);
   }
 
+  // Only the latest pending name is shown. Writes to the same metadata file
+  // run in order, including when the earlier write fails.
+  final _renames = <String, ({UserVoice voice, Future<void> done})>{};
+
   /// Asks for [voice]'s new name, and renames it in its place. The user's own data, as
   /// deleting is, so with or without premium.
   Future<void> _rename(UserVoice voice) async {
@@ -667,13 +670,30 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
         maxLength: maxVoiceNameLength,
       ),
     );
-    if (name == null || !mounted) return;
-    _voices.renamed(voice.id, name);
-    try {
-      await voices?.rename(voice.id, name);
-    } on Object catch (e) {
-      debugPrint('speech: renaming ${voice.id}: $e');
+    if (name == null || !mounted || voices == null) return;
+    final id = voice.id;
+    final previous = _renames[id]?.done;
+    final pending = UserVoice(id: id, name: name);
+    Future<void> save() async {
+      await previous;
+      try {
+        await voices.rename(id, name);
+        if (mounted) _voices.renamed(id, name);
+      } on Object catch (e) {
+        debugPrint('speech: renaming $id: $e');
+        if (mounted && identical(_renames[id]?.voice, pending)) {
+          showToast(context, "Couldn't rename voice");
+        }
+      } finally {
+        if (mounted && identical(_renames[id]?.voice, pending)) {
+          setState(() => _renames.remove(id));
+        }
+      }
     }
+
+    final done = save();
+    setState(() => _renames[id] = (voice: pending, done: done));
+    await done;
   }
 
   @override
@@ -746,7 +766,9 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     return AppListSection(
       header: 'My voices',
       children: [
-        for (final voice in choices.userVoices)
+        for (final voice in choices.userVoices.map(
+          (v) => _renames[v.id]?.voice ?? v,
+        ))
           _UserVoiceRow(
             key: ValueKey(voice.id),
             voice: voice,
@@ -899,7 +921,6 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
           value: _speed.value,
           format: _speedLabel,
           roomFor: values,
-          onChanged: (value) => setState(() => _speed.change(value)),
           onChangeEnd: (value) => unawaited(_store(_speed, value)),
         ),
         _VoiceSlider(
@@ -909,7 +930,6 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
           value: _pitch.value,
           format: _pitchLabel,
           roomFor: values,
-          onChanged: (value) => setState(() => _pitch.change(value)),
           onChangeEnd: (value) => unawaited(_store(_pitch, value)),
         ),
       ],
@@ -969,11 +989,10 @@ String _pitchLabel(double pitch) {
 
 /// A slider of the Speed and Pitch group: its [label] over it, and the value it's at
 /// after it, as [format] writes it, in room for the widest of [roomFor] so that nothing
-/// moves as it changes. It moves from stop to stop: [onChanged] is told of each as it's
-/// dragged to, and [onChangeEnd] of the one it's let go at, tapped to (Android), or
-/// stepped to by a screen reader or the keyboard. Not [enabled], it's the platform's
-/// disabled slider, its label and value dimmed, and tells neither of anything.
-class _VoiceSlider extends StatelessWidget {
+/// moves as it changes. [onChangeEnd] receives the stop chosen by releasing the
+/// thumb, tapping the track (Android), or stepping with a screen reader or keyboard.
+/// While disabled, the slider shows its setting dimmed and accepts no actions.
+class _VoiceSlider extends StatefulWidget {
   const _VoiceSlider({
     required this.label,
     required this.enabled,
@@ -981,7 +1000,6 @@ class _VoiceSlider extends StatelessWidget {
     required this.value,
     required this.format,
     required this.roomFor,
-    required this.onChanged,
     required this.onChangeEnd,
   });
 
@@ -994,11 +1012,26 @@ class _VoiceSlider extends StatelessWidget {
   /// Every value the slot after the slider may show, its own and any it's aligned with.
   final List<String> roomFor;
 
-  final ValueChanged<double> onChanged;
   final ValueChanged<double> onChangeEnd;
 
-  /// The stop [value] is at, or nearest.
+  @override
+  State<_VoiceSlider> createState() => _VoiceSliderState();
+}
+
+class _VoiceSliderState extends State<_VoiceSlider> {
+  // A drag is only a preview until release. Disabling the control removes
+  // its release callback, so discard any unfinished preview here.
+  int? _drag;
+
+  @override
+  void didUpdateWidget(_VoiceSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _drag = null;
+  }
+
   int get _at {
+    final stops = widget.stops;
+    final value = widget.value;
     var at = 0;
     for (var i = 1; i < stops.length; i++) {
       if ((stops[i] - value).abs() < (stops[at] - value).abs()) at = i;
@@ -1010,18 +1043,30 @@ class _VoiceSlider extends StatelessWidget {
   Widget build(BuildContext context) {
     final cupertino = isCupertinoOf(context);
     final colors = Theme.of(context).colorScheme;
-    final at = _at;
+    final _VoiceSlider(
+      :label,
+      :enabled,
+      :stops,
+      :format,
+      :roomFor,
+      :onChangeEnd,
+    ) = widget;
+    final at = _drag ?? _at;
     final last = stops.length - 1;
     // The slider runs over the stops' indices, so a stop is exactly what it gives.
     // Without callbacks it's disabled, in the platform's style, at the same size.
     final changed = enabled
-        ? (double position) => onChanged(stops[position.round()])
+        ? (double position) => setState(() => _drag = position.round())
         : null;
     final ended = enabled
-        ? (double position) => onChangeEnd(stops[position.round()])
+        ? (double position) {
+            setState(() => _drag = null);
+            onChangeEnd(stops[position.round()]);
+          }
         : null;
     final slider = cupertino
         ? CupertinoSlider(
+            key: ValueKey(enabled),
             value: at.toDouble(),
             max: last.toDouble(),
             divisions: last,
@@ -1029,6 +1074,7 @@ class _VoiceSlider extends StatelessWidget {
             onChangeEnd: ended,
           )
         : Slider(
+            key: ValueKey(enabled),
             value: at.toDouble(),
             max: last.toDouble(),
             divisions: last,

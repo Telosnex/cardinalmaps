@@ -42,8 +42,11 @@ class FakeUserVoices extends ChangeNotifier implements UserVoices {
     return id;
   }
 
+  Future<void>? beforeRename;
+
   @override
   Future<void> rename(String id, String name) async {
+    if (beforeRename case final delay?) await delay;
     if (!_names.containsKey(id)) return;
     _names[id] = name;
     notifyListeners();
