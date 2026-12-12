@@ -36,6 +36,11 @@ object AppEngine {
     private var engine: FlutterEngine? = null
     var navigation: NavigationChannels? = null
         private set
+
+    /** Navigation's voice from on-device synthesis, and recording a voice for it. */
+    private var speechPlayer: PcmPlayer? = null
+    var voiceRecorder: VoiceRecorder? = null
+        private set
     private val activities = HashSet<Activity>()
     private var car = false
 
@@ -53,6 +58,10 @@ object AppEngine {
         restored = false
         val messenger = engine.dartExecutor.binaryMessenger
         navigation = NavigationChannels(app, messenger)
+        val player = PcmPlayer(messenger)
+        speechPlayer = player
+        // The microphone is asked for through the activity showing the app, as navigation keeps it.
+        voiceRecorder = VoiceRecorder(app, messenger, player) { navigation?.activity }
         // A car's screen is told of the trip from this engine (see `CarBridge`).
         CarBridge.attachPhone(messenger)
         RedemptionLinks.attach(messenger)
@@ -76,6 +85,7 @@ object AppEngine {
     fun attach(activity: Activity) {
         activities.add(activity)
         navigation?.activity = activity
+        voiceRecorder?.activityShown(activity)
     }
 
     /** [activity] has its restored state to give, or has given it. */
@@ -87,6 +97,9 @@ object AppEngine {
     fun detach(activity: Activity) {
         if (!activities.remove(activity)) return
         navigation?.let { if (it.activity === activity) it.activity = activities.firstOrNull() }
+        // With navigation moved on to another activity, if any: a question asked through
+        // this one is answered now.
+        voiceRecorder?.activityGone(activity)
         if (activities.isEmpty() && !car) destroy()
     }
 
@@ -117,6 +130,10 @@ object AppEngine {
         // or to end the trip from it.
         navigation?.dispose()
         navigation = null
+        voiceRecorder?.dispose()
+        voiceRecorder = null
+        speechPlayer?.dispose()
+        speechPlayer = null
         CarBridge.detachPhone()
         RedemptionLinks.detach()
         NavLog.sink = null

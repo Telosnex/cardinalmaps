@@ -24,6 +24,9 @@
          (CardinalCarAppService). -->
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES"/>
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE"/>
+    <!-- Recording a voice for spoken directions to speak in (VoiceRecorder), asked for as
+         recording first starts. The recording stays in memory on the phone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <application
         android:label="${appLabel}"
         android:name="${applicationName}"
