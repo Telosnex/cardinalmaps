@@ -122,7 +122,7 @@ class PlatformVoiceRecorder implements VoiceRecorder {
   StreamController<double>? _levels;
   StreamSubscription<Object?>? _events;
 
-  /// A [start] waiting for the platform's answer, which the next waits for: a stop or
+  /// A [start] in progress, including cancellation of the previous recording. A stop or
   /// cancel meanwhile is then followed by a cancel of what it started, before anything
   /// else is started.
   Future<void>? _starting;
@@ -137,17 +137,17 @@ class PlatformVoiceRecorder implements VoiceRecorder {
     while (_starting != null) {
       await _starting;
     }
-    if (_recording != null) await cancel();
-    final id = ++_ids;
-    _recording = id;
-    _levels = StreamController<double>.broadcast();
-    _events = _levelChannel.receiveBroadcastStream().listen(
-      (event) => _heard(id, event),
-      onError: (Object e) => debugPrint('speech: recorder: levels: $e'),
-    );
     final starting = Completer<void>();
     _starting = starting.future;
     try {
+      if (_recording != null) await cancel();
+      final id = ++_ids;
+      _recording = id;
+      _levels = StreamController<double>.broadcast();
+      _events = _levelChannel.receiveBroadcastStream().listen(
+        (event) => _heard(id, event),
+        onError: (Object e) => debugPrint('speech: recorder: levels: $e'),
+      );
       final outcome = await _start(id, maxDuration);
       if (_recording != id) {
         // Stopped or cancelled while asking: what it started goes too. The answer is

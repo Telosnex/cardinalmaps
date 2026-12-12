@@ -65,7 +65,7 @@ class VoiceRecorder(
     private var recording: Recording? = null
 
     /** The last recording's thread, which the next waits for before opening the microphone. */
-    private var last: Recording? = null
+    private var lastThread: Thread? = null
 
     /** The `start` waiting for the person's answer to the system's question. */
     private var asking: Start? = null
@@ -189,10 +189,10 @@ class VoiceRecorder(
             start.result.success("busy")
             return
         }
-        val recording = Recording(start.id, start.maxMillis, last?.thread)
+        val recording = Recording(start.id, start.maxMillis, lastThread)
         recording.started = start.result
         this.recording = recording
-        last = recording
+        lastThread = recording.thread
         recording.thread.start()
     }
 

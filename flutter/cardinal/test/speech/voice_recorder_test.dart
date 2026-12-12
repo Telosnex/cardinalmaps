@@ -191,6 +191,27 @@ void main() {
     ]);
   });
 
+  test('overlapping restarts leave the newest recording active', () async {
+    await h.recorder.start();
+    final first = h.recorder.start(maxDuration: const Duration(seconds: 2));
+    final second = h.recorder.start(maxDuration: const Duration(seconds: 3));
+    expect(await first, RecordStart.started);
+    expect(await second, RecordStart.started);
+    expect(h.log, [
+      'listen',
+      'start 8000',
+      'unlisten',
+      'cancel',
+      'listen',
+      'start 2000',
+      'unlisten',
+      'cancel',
+      'listen',
+      'start 3000',
+    ]);
+    await h.recorder.cancel();
+  });
+
   test('cancel while the system asks cancels what the answer starts', () async {
     h.holdStart = true;
     final started = h.recorder.start();

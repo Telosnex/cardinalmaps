@@ -281,7 +281,18 @@ class PcmPlayer(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
                         // Synthesis is behind: the track plays out what it has, then
                         // silence, until more comes.
                         changed.await()
+                        // Time waiting for synthesis does not count as an output stall.
+                        head = -1L
                     }
+                }
+                val now = SystemClock.elapsedRealtime()
+                val at = track.playbackHeadPosition.toLong() and 0xffffffffL
+                if (at != head) {
+                    head = at
+                    moved = now
+                } else if (now - moved > STALL_MS) {
+                    Log.w(TAG, "speech: the track stopped at $at of $written")
+                    return Outcome.FAILED
                 }
                 if (!draining) {
                     val piece = samples!!
@@ -304,19 +315,10 @@ class PcmPlayer(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
                 // All of it is in the track: has it been heard?
                 val stamped = track.getTimestamp(stamp)
                 if (stamped && stamp.framePosition >= written) return Outcome.PLAYED
-                val now = SystemClock.elapsedRealtime()
-                val at = track.playbackHeadPosition.toLong() and 0xffffffffL
                 // Without a timestamp, by the head; with one that's stuck, by the head
                 // well past the end, where any speaker's latency would have been made up.
                 if (!stamped && at >= written) return Outcome.PLAYED
                 if (at >= written + rate.toLong() * LATENCY_MS / 1000) return Outcome.PLAYED
-                if (at != head) {
-                    head = at
-                    moved = now
-                } else if (now - moved > STALL_MS) {
-                    Log.w(TAG, "speech: the track stopped at $at of $written")
-                    return Outcome.FAILED
-                }
                 // Silence, as much as it takes, then a moment for it to play.
                 while (true) {
                     val n = track.write(silence, 0, silence.size, AudioTrack.WRITE_NON_BLOCKING)
