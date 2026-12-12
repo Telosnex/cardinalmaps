@@ -1,0 +1,947 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cardinal/navigation/speech.dart';
+import 'package:cardinal/offline/downloads/database.dart';
+import 'package:cardinal/speech/navigation_voice.dart';
+import 'package:cardinal/speech/pocket_speaker.dart';
+import 'package:cardinal/speech/speech_engine.dart';
+import 'package:cardinal/store/store.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+
+import '../fakes/fake_downloads.dart';
+import '../fakes/fake_speech_audio.dart';
+import '../fakes/fake_speech_engine.dart';
+
+/// The device's focus, faked: what's asked of it.
+class FakeFocus implements SpeechFocus {
+  final log = <String>[];
+
+  @override
+  Future<void> request() async => log.add('request');
+
+  @override
+  Future<void> abandon() async => log.add('abandon');
+}
+
+/// The platform's voice, faked: writes `platform: <text>` into [log] as it's told to
+/// speak, and holds its share of focus while it has anything to say, as
+/// [PlatformSpeaker] does. Says each announcement at once, unless it isn't [instant]:
+/// then each is said when a test calls [finish].
+class FakePlatformSpeaker implements FallbackSpeaker {
+  FakePlatformSpeaker(this.log, SpeechFocus focus)
+    : _batch = SpeechFocusBatch(focus, timeout: speechFocusTimeout);
+
+  final List<String> log;
+  final SpeechFocusBatch _batch;
+  final languages = <String>[];
+  bool instant = true;
+  int stops = 0;
+
+  /// Announcements it's been given and not yet said.
+  int get saying => _batch.queued;
+
+  @override
+  Future<void> prepare(String language) async => languages.add(language);
+
+  @override
+  Future<void> speak(String text) async {
+    log.add('platform: $text');
+    _batch.add();
+    if (instant) _batch.done();
+  }
+
+  /// The announcement being said has been said.
+  void finish() => _batch.done();
+
+  @override
+  Future<void> stop() async {
+    stops++;
+    _batch.clear();
+    _batch.letGo();
+  }
+
+  @override
+  Future<void> get idle => _batch.idle;
+}
+
+/// A [FakeSpeechEngine] that writes into a log shared with the engines opened before it,
+/// and won't load the voices named in [refused].
+class TestEngine extends FakeSpeechEngine {
+  TestEngine(this._log, this.refused);
+
+  final List<String> _log;
+
+  @override
+  List<String> get log => _log;
+
+  final Set<String> refused;
+
+  @override
+  Future<SpeechVoice> loadVoice(String path) async {
+    if (refused.any((name) => path.endsWith('/$name.safetensors'))) {
+      log.add('loadVoice $path');
+      throw const SpeechError(
+        kind: SpeechErrorKind.invalidVoice,
+        message: 'not a voice',
+      );
+    }
+    return super.loadVoice(path);
+  }
+}
+
+const _dir = '/offline/speech/2026-12-11/eng';
+
+class Harness {
+  Harness({
+    List<String> voices = const ['alba'],
+    Duration focusTimeout = speechFocusTimeout,
+  }) {
+    downloads.readySpeechFiles = fakeSpeechFiles(voices: voices);
+    speaker = PocketSpeaker(
+      platform: platform,
+      downloads: Future.value(downloads),
+      settings: settings,
+      userVoicePath: (id) async => userVoices[id],
+      player: player,
+      open: _open,
+      focus: shared.share(),
+      focusTimeout: focusTimeout,
+    );
+  }
+
+  /// What the engines and the platform's voice did, in order: see [said].
+  final log = <String>[];
+  final engines = <TestEngine>[];
+  final player = FakePcmPlayer();
+  final focus = FakeFocus();
+  late final shared = SharedSpeechFocus(focus);
+  late final platform = FakePlatformSpeaker(log, shared.share());
+  final downloads = FakeOfflineDownloads();
+  final settings = SettingsStore.inMemory();
+  final userVoices = <String, String>{};
+  late final PocketSpeaker speaker;
+
+  /// What engines opened from now on fail with.
+  SpeechError? openFailure;
+
+  /// Voices engines opened from now on won't load, by name.
+  final refusedVoices = <String>{};
+
+  /// While set, an engine opens once it's completed.
+  Completer<void>? opening;
+
+  /// The engine opened last.
+  TestEngine get engine => engines.last;
+
+  Future<SpeechEngine> _open({
+    required String model,
+    required String weights,
+    required String tokenizer,
+  }) async {
+    await opening?.future;
+    final engine = TestEngine(log, refusedVoices)..openFailure = openFailure;
+    engines.add(engine);
+    return engine.open(model: model, weights: weights, tokenizer: tokenizer);
+  }
+
+  /// Speech's data, ready.
+  void ready({int id = 200}) => downloads.emit([
+    fakeRegion(id, kind: RegionKind.speech, state: RegionState.ready),
+  ]);
+
+  void prepare(FakeAsync async, [String language = 'en-US']) {
+    unawaited(speaker.prepare(language));
+    async.flushMicrotasks();
+  }
+
+  void say(FakeAsync async, String text) {
+    unawaited(speaker.speak(text));
+    async.flushMicrotasks();
+  }
+
+  void stop(FakeAsync async) {
+    unawaited(speaker.stop());
+    async.flushMicrotasks();
+  }
+
+  /// What was said, in order: `pocket <voice>: <text>` as synthesis started each, and
+  /// `platform: <text>` as the platform's voice was told each.
+  List<String> get said => [
+    for (final e in log)
+      if (e.startsWith('speak '))
+        _spoken(e)
+      else if (e.startsWith('platform: '))
+        e,
+  ];
+
+  static String _spoken(String e) {
+    final rest = e.substring('speak '.length);
+    final space = rest.indexOf(' ');
+    final path = rest.substring(0, space);
+    final file = path.substring(path.lastIndexOf('/') + 1);
+    return 'pocket ${file.replaceAll('.safetensors', '')}: '
+        '${rest.substring(space + 1)}';
+  }
+
+  int count(String prefix) => log.where((e) => e.startsWith(prefix)).length;
+}
+
+const _failure = SpeechError(kind: SpeechErrorKind.runtime, message: 'boom');
+
+List<Float32List> _threeFrames() => [
+  for (var i = 0; i < 3; i++) Float32List(1920),
+];
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('which voice speaks', () {
+    test('with no speech data, the platform voice speaks, and synthesis is '
+        'never opened', () {
+      fakeAsync((async) {
+        final h = Harness();
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        h.say(async, 'Then turn right');
+        expect(h.said, ['platform: Turn left', 'platform: Then turn right']);
+        expect(h.platform.languages, ['en-US']);
+        expect(h.engines, isEmpty);
+        expect(h.player.log, isEmpty);
+      });
+    });
+
+    test('while the data downloads, the platform voice speaks', () {
+      fakeAsync((async) {
+        final h = Harness();
+        h.downloads.emit([
+          fakeRegion(
+            200,
+            kind: RegionKind.speech,
+            state: RegionState.downloading,
+          ),
+        ]);
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['platform: Turn left']);
+        expect(h.engines, isEmpty);
+      });
+    });
+
+    test('with the data ready, an English trip is spoken by synthesis in the '
+        'default voice', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        expect(h.log, [
+          'open $englishSpeechModel $_dir/model.gguf $_dir/tokenizer.json',
+          'loadVoice $_dir/voices/alba.safetensors',
+        ]);
+        expect(h.player.log, ['prepare']);
+        // The platform's voice is ready too, to fall back to.
+        expect(h.platform.languages, ['en-US']);
+
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket alba: Turn left']);
+        expect(h.player.log, [
+          'prepare',
+          'start 24000',
+          'write 1920',
+          'write 1920',
+          'write 1920',
+          'finish',
+        ]);
+      });
+    });
+
+    test('a trip in another language is spoken by the platform voice', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async, 'de-DE');
+        h.say(async, 'Links abbiegen');
+        expect(h.said, ['platform: Links abbiegen']);
+        expect(h.platform.languages, ['de-DE']);
+        expect(h.engines, isEmpty);
+      });
+    });
+
+    test("data in another language than the trip's leaves it to the platform "
+        'voice', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.downloads.readySpeechFiles = fakeSpeechFiles(language: 'deu');
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['platform: Turn left']);
+        expect(h.engines, isEmpty);
+      });
+    });
+
+    test('with the system voice chosen, the platform voice speaks', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        unawaited(h.settings.set(navigationVoice, systemVoice));
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['platform: Turn left']);
+        expect(h.engines, isEmpty);
+      });
+    });
+
+    test('a built-in voice chosen is spoken in', () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['alba', 'marius'])..ready();
+        unawaited(h.settings.set(navigationVoice, builtinVoice('marius')));
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket marius: Turn left']);
+      });
+    });
+
+    test('a built-in voice that is missing is the default one', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        unawaited(h.settings.set(navigationVoice, builtinVoice('nobody')));
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket alba: Turn left']);
+      });
+    });
+
+    test("a user's voice is spoken in", () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.userVoices['me'] = '/support/voices/me.safetensors';
+        unawaited(h.settings.set(navigationVoice, userVoice('me')));
+        h.prepare(async);
+        expect(h.count('loadVoice /support/voices/me.safetensors'), 1);
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket me: Turn left']);
+      });
+    });
+
+    test("a user's voice that is missing is the default one", () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        unawaited(h.settings.set(navigationVoice, userVoice('gone')));
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket alba: Turn left']);
+      });
+    });
+
+    test('with the default voice missing too, the platform voice speaks, and '
+        'nothing is opened', () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['marius'])..ready();
+        unawaited(h.settings.set(navigationVoice, builtinVoice('nobody')));
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['platform: Turn left']);
+        expect(h.engines, isEmpty);
+      });
+    });
+
+    test("a voice that won't load is the default one", () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['alba', 'marius'])..ready();
+        h.refusedVoices.add('marius');
+        unawaited(h.settings.set(navigationVoice, builtinVoice('marius')));
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket alba: Turn left']);
+      });
+    });
+
+    test("with the default voice won't load either, the platform voice "
+        'speaks', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.refusedVoices.add('alba');
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['platform: Turn left']);
+      });
+    });
+
+    test('the engine is opened once, and kept with its voice from trip to '
+        'trip', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        h.stop(async);
+        h.prepare(async);
+        h.say(async, 'Turn right');
+        expect(h.engines, hasLength(1));
+        expect(h.count('loadVoice'), 1);
+        expect(h.said, ['pocket alba: Turn left', 'pocket alba: Turn right']);
+        expect(h.count('dispose'), 0);
+      });
+    });
+
+    test('an engine that fails to open leaves the trip to the platform voice, '
+        'and is tried again at the next', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.openFailure = _failure;
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        expect(h.said, ['platform: Turn left']);
+
+        h.openFailure = null;
+        h.stop(async);
+        h.prepare(async);
+        h.say(async, 'Turn right');
+        expect(h.count('open '), 2);
+        expect(h.said, ['platform: Turn left', 'pocket alba: Turn right']);
+      });
+    });
+
+    test('a changed setting is spoken in from the next announcement', () {
+      fakeAsync((async) {
+        final h = Harness(voices: ['alba', 'marius'])..ready();
+        h.prepare(async);
+        h.say(async, 'Turn left');
+
+        unawaited(h.settings.set(navigationVoice, builtinVoice('marius')));
+        async.flushMicrotasks();
+        h.say(async, 'Turn right');
+
+        unawaited(h.settings.set(navigationVoice, systemVoice));
+        async.flushMicrotasks();
+        h.say(async, 'Keep left');
+
+        unawaited(h.settings.set(navigationVoice, null));
+        async.flushMicrotasks();
+        h.say(async, 'Arrive');
+
+        expect(h.said, [
+          'pocket alba: Turn left',
+          'pocket marius: Turn right',
+          'platform: Keep left',
+          'pocket alba: Arrive',
+        ]);
+        expect(h.engines, hasLength(1));
+      });
+    });
+  });
+
+  group('getting ready', () {
+    test('what comes before synthesis is ready is said by the platform voice, '
+        'and synthesis waits for it to finish', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.platform.instant = false;
+        h.opening = Completer();
+        h.prepare(async);
+        h.say(async, 'Head north');
+        expect(h.said, ['platform: Head north']);
+
+        h.opening!.complete();
+        async.flushMicrotasks();
+        h.say(async, 'Turn left');
+        // Not over the platform's voice.
+        expect(h.said, ['platform: Head north']);
+        expect(h.player.log, ['prepare']);
+
+        h.platform.finish();
+        async.flushMicrotasks();
+        expect(h.said, ['platform: Head north', 'pocket alba: Turn left']);
+      });
+    });
+
+    test('a prepare for another language goes back to the platform voice at '
+        'once', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        unawaited(h.speaker.prepare('fr-FR'));
+        h.say(async, 'Tournez à gauche');
+        async.flushMicrotasks();
+        expect(h.said, ['platform: Tournez à gauche']);
+        expect(h.platform.languages, ['en-US', 'fr-FR']);
+      });
+    });
+  });
+
+  group('announcements', () {
+    test('queued announcements are said one after another, in order', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.player.playsInstantly = false;
+        h.prepare(async);
+        h.say(async, 'In 500 m, turn left');
+        h.say(async, 'Then turn right');
+        h.say(async, 'Then keep left');
+        expect(h.said, ['pocket alba: In 500 m, turn left']);
+
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.said, [
+          'pocket alba: In 500 m, turn left',
+          'pocket alba: Then turn right',
+        ]);
+
+        h.player.played();
+        async.flushMicrotasks();
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.said, [
+          'pocket alba: In 500 m, turn left',
+          'pocket alba: Then turn right',
+          'pocket alba: Then keep left',
+        ]);
+        expect(h.player.utterances, hasLength(3));
+      });
+    });
+
+    test('a batch asks for focus once, and gives it back after the last', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.player.playsInstantly = false;
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        h.say(async, 'Then turn right');
+        expect(h.focus.log, ['request']);
+
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.focus.log, ['request']);
+
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.focus.log, ['request', 'abandon']);
+
+        // The next batch asks again.
+        h.say(async, 'Arrive');
+        expect(h.focus.log, ['request', 'abandon', 'request']);
+      });
+    });
+
+    test('the platform voice saying one in the middle of a batch leaves focus '
+        'held for the rest', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.player.playsInstantly = false;
+        h.platform.instant = false;
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        h.say(async, 'Then turn right');
+        h.say(async, 'Then keep left');
+
+        // The second fails before any of it is made.
+        h.engine
+          ..chunks = []
+          ..failure = _failure;
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.said, [
+          'pocket alba: Turn left',
+          'pocket alba: Then turn right',
+          'platform: Then turn right',
+        ]);
+
+        h.engine
+          ..chunks = _threeFrames()
+          ..failure = null;
+        h.platform.finish();
+        async.flushMicrotasks();
+        expect(h.said.last, 'pocket alba: Then keep left');
+        expect(h.focus.log, ['request']);
+
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.focus.log, ['request', 'abandon']);
+      });
+    });
+
+    test('focus is given back after the focus timeout with no progress, and '
+        'the late end gives nothing more back', () {
+      fakeAsync((async) {
+        final h = Harness(focusTimeout: const Duration(seconds: 2))..ready();
+        h.player.playsInstantly = false;
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        async.elapse(const Duration(milliseconds: 1900));
+        expect(h.focus.log, ['request']);
+        async.elapse(const Duration(milliseconds: 100));
+        expect(h.focus.log, ['request', 'abandon']);
+
+        // The player never says it's done: it's stopped, and the queue goes on.
+        async.elapse(speechFinishGrace);
+        expect(h.player.log.last, 'stop');
+        expect(h.focus.log, ['request', 'abandon']);
+
+        h.say(async, 'Turn right');
+        expect(h.said.last, 'pocket alba: Turn right');
+        expect(h.focus.log, ['request', 'abandon', 'request']);
+      });
+    });
+
+    test('stop cuts off the announcement being made, drops the rest, and '
+        'gives focus back', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.engine.stalls = true;
+        h.say(async, 'Turn left');
+        h.say(async, 'Then turn right');
+        h.engine.utterances.single.say(Float32List(1920));
+        async.flushMicrotasks();
+
+        unawaited(h.speaker.stop());
+        // At once: the engine's utterance and the player.
+        expect(h.engine.utterances.single.cancelled, isTrue);
+        expect(h.player.log.last, 'stop');
+        async.flushMicrotasks();
+        expect(h.platform.stops, 1);
+        expect(h.focus.log, ['request', 'abandon']);
+
+        async.elapse(const Duration(minutes: 1));
+        expect(h.said, ['pocket alba: Turn left']);
+        expect(h.player.log.where((e) => e == 'start 24000'), hasLength(1));
+        expect(h.focus.log, ['request', 'abandon']);
+      });
+    });
+
+    test('a reroute holds focus through "Rerouting", which synthesis says', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.player.playsInstantly = false;
+        h.prepare(async);
+        h.engine.stalls = true;
+        h.say(async, 'In 2 km, take exit 12');
+
+        // As the controller does on leaving the route: stop, then "Rerouting",
+        // unawaited.
+        unawaited(h.speaker.stop());
+        unawaited(h.speaker.speak('Rerouting'));
+        h.engine.stalls = false;
+        async.flushMicrotasks();
+        expect(h.said, [
+          'pocket alba: In 2 km, take exit 12',
+          'pocket alba: Rerouting',
+        ]);
+        expect(h.focus.log, ['request']);
+
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.focus.log, ['request', 'abandon']);
+      });
+    });
+
+    test('stop while the platform voice says one stops it too, and gives '
+        'focus back', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.platform.instant = false;
+        h.player.starts = false;
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        h.say(async, 'Then turn right');
+        expect(h.said, ['platform: Turn left']);
+
+        h.stop(async);
+        expect(h.platform.stops, 1);
+        expect(h.platform.saying, 0);
+        expect(h.focus.log, ['request', 'abandon']);
+        async.elapse(const Duration(minutes: 1));
+        expect(h.said, ['platform: Turn left']);
+      });
+    });
+
+    test('an error before any audio has the platform voice say it instead', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.engine
+          ..chunks = []
+          ..failure = _failure;
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket alba: Turn left', 'platform: Turn left']);
+        expect(h.player.log, ['prepare', 'start 24000', 'stop']);
+        expect(h.focus.log, ['request', 'abandon']);
+      });
+    });
+
+    test('an error part way is not said again; what was made is played', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.engine.failure = _failure;
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket alba: Turn left']);
+        expect(h.player.log.last, 'finish');
+      });
+    });
+
+    test('synthesis that ends having said nothing has the platform voice say '
+        'it', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.engine.chunks = [];
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket alba: Turn left', 'platform: Turn left']);
+      });
+    });
+
+    test('no audio for the stall timeout has the platform voice say it', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.engine.stalls = true;
+        h.say(async, 'Turn left');
+        async.elapse(speechStallTimeout - const Duration(milliseconds: 100));
+        expect(h.said, ['pocket alba: Turn left']);
+
+        async.elapse(const Duration(milliseconds: 100));
+        expect(h.engine.utterances.single.cancelled, isTrue);
+        expect(h.player.log.last, 'stop');
+        expect(h.said, ['pocket alba: Turn left', 'platform: Turn left']);
+      });
+    });
+
+    test('each chunk starts the stall timeout again', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.engine.stalls = true;
+        h.say(async, 'Turn left');
+        final utterance = h.engine.utterances.single;
+        for (var i = 0; i < 3; i++) {
+          async.elapse(speechStallTimeout - const Duration(milliseconds: 100));
+          utterance.say(Float32List(1920));
+          async.flushMicrotasks();
+        }
+        utterance.end();
+        async.flushMicrotasks();
+        expect(utterance.cancelled, isFalse);
+        expect(h.player.log.last, 'finish');
+        expect(h.said, ['pocket alba: Turn left']);
+      });
+    });
+
+    test('a stall part way is not said again; what was made is played', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.engine.stalls = true;
+        h.say(async, 'Turn left');
+        h.engine.utterances.single.say(Float32List(1920));
+        async.flushMicrotasks();
+        async.elapse(speechStallTimeout);
+        expect(h.engine.utterances.single.cancelled, isTrue);
+        expect(h.player.log.last, 'finish');
+        expect(h.said, ['pocket alba: Turn left']);
+        expect(h.focus.log, ['request', 'abandon']);
+      });
+    });
+
+    test("a player that doesn't start has the platform voice say it", () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.player.starts = false;
+        h.say(async, 'Turn left');
+        expect(h.said, ['platform: Turn left']);
+        // Synthesis wasn't asked for anything.
+        expect(h.count('speak '), 0);
+      });
+    });
+  });
+
+  group('the data changing', () {
+    test('deleting the data closes the engine, and the platform voice speaks '
+        'from then on', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.say(async, 'Turn left');
+        final voice = h.engine.utterances.single.voice;
+
+        h.downloads.emit([
+          fakeRegion(200, kind: RegionKind.speech, state: RegionState.deleting),
+        ]);
+        async.flushMicrotasks();
+        expect(h.engine.disposed, isTrue);
+        expect(voice.disposed, isTrue);
+
+        h.say(async, 'Turn right');
+        h.downloads.emit([]);
+        async.flushMicrotasks();
+        h.say(async, 'Arrive');
+        expect(h.said, [
+          'pocket alba: Turn left',
+          'platform: Turn right',
+          'platform: Arrive',
+        ]);
+      });
+    });
+
+    test('the utterance under way as the data goes is made before the engine '
+        'is closed', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.engine.stalls = true;
+        h.say(async, 'Turn left');
+        h.say(async, 'Then turn right');
+        final utterance = h.engine.utterances.single;
+        utterance.say(Float32List(1920));
+        async.flushMicrotasks();
+
+        h.downloads.emit([]);
+        async.flushMicrotasks();
+        expect(h.engine.disposed, isFalse);
+
+        utterance
+          ..say(Float32List(1920))
+          ..end();
+        async.flushMicrotasks();
+        expect(h.engine.disposed, isTrue);
+        expect(h.player.utterances.first, hasLength(3840));
+        // The one queued behind it is the platform's.
+        expect(h.said, ['pocket alba: Turn left', 'platform: Then turn right']);
+      });
+    });
+
+    test('data replaced by another download closes the engine; the next trip '
+        'opens the new one', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.say(async, 'Turn left');
+
+        h.downloads.readySpeechFiles = fakeSpeechFiles(release: '2026-12-20');
+        h.ready(id: 201);
+        async.flushMicrotasks();
+        expect(h.engines.single.disposed, isTrue);
+        h.say(async, 'Turn right');
+
+        h.stop(async);
+        h.prepare(async);
+        h.say(async, 'Arrive');
+        expect(h.engines, hasLength(2));
+        expect(
+          h.log,
+          contains(
+            'open $englishSpeechModel /offline/speech/2026-12-20/eng/model.gguf '
+            '/offline/speech/2026-12-20/eng/tokenizer.json',
+          ),
+        );
+        expect(h.said, [
+          'pocket alba: Turn left',
+          'platform: Turn right',
+          'pocket alba: Arrive',
+        ]);
+      });
+    });
+
+    test('the same data seen again keeps the engine', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.prepare(async);
+        h.ready();
+        async.flushMicrotasks();
+        h.say(async, 'Turn left');
+        expect(h.engines.single.disposed, isFalse);
+        expect(h.said, ['pocket alba: Turn left']);
+      });
+    });
+  });
+
+  group('PlatformSpeaker.idle', () {
+    const channel = MethodChannel('flutter_tts');
+    late TestDefaultBinaryMessenger messenger;
+    setUp(() {
+      messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async => 1);
+    });
+    tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    test('completes once all it was given has been said, cut off, or not '
+        'heard of for the focus timeout', () {
+      fakeAsync((async) {
+        final tts = FlutterTts();
+        final speaker = PlatformSpeaker(tts: tts, focus: FakeFocus());
+        void engine(String event) {
+          unawaited(tts.platformCallHandler(MethodCall('speak.$event')));
+          async.flushMicrotasks();
+        }
+
+        var idle = 0;
+        void follow() {
+          unawaited(speaker.idle.then((_) => idle++));
+          async.flushMicrotasks();
+        }
+
+        // Nothing to say.
+        follow();
+        expect(idle, 1);
+
+        unawaited(speaker.speak('Turn left'));
+        unawaited(speaker.speak('Then turn right'));
+        follow();
+        engine('onStart');
+        engine('onComplete');
+        expect(idle, 1);
+        engine('onStart');
+        engine('onComplete');
+        expect(idle, 2);
+
+        unawaited(speaker.speak('Keep left'));
+        follow();
+        unawaited(speaker.stop());
+        async.flushMicrotasks();
+        expect(idle, 3);
+
+        unawaited(speaker.speak('Arrive'));
+        follow();
+        async.elapse(speechFocusTimeout);
+        expect(idle, 4);
+      });
+    });
+  });
+
+  group('SharedSpeechFocus', () {
+    test('is taken by the first share and given back by the last', () {
+      fakeAsync((async) {
+        final focus = FakeFocus();
+        final shared = SharedSpeechFocus(focus);
+        final a = shared.share();
+        final b = shared.share();
+        unawaited(a.request());
+        unawaited(a.request());
+        unawaited(b.request());
+        unawaited(a.abandon());
+        async.flushMicrotasks();
+        expect(focus.log, ['request']);
+        unawaited(b.abandon());
+        unawaited(b.abandon());
+        async.flushMicrotasks();
+        expect(focus.log, ['request', 'abandon']);
+      });
+    });
+  });
+
+  group('userVoiceFile', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('voices'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('finds a voice by its ID, and nothing else', () async {
+      File('${dir.path}/me.safetensors').writeAsBytesSync([0]);
+      expect(await userVoiceFile(dir.path, 'me'), '${dir.path}/me.safetensors');
+      expect(await userVoiceFile(dir.path, 'gone'), isNull);
+      expect(await userVoiceFile(dir.path, '../me'), isNull);
+      expect(await userVoiceFile(dir.path, ''), isNull);
+    });
+  });
+}

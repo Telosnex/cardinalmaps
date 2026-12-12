@@ -118,6 +118,18 @@ class FakeOfflineDownloads implements OfflineDownloads {
   @override
   Future<void> deleteSpeech() async => deletedSpeech++;
 
+  /// What [speechFiles] gives while the speech region is ready; by default
+  /// [fakeSpeechFiles].
+  SpeechFiles readySpeechFiles = fakeSpeechFiles();
+
+  @override
+  Future<SpeechFiles?> speechFiles() async {
+    final region = _current
+        .where((r) => r.kind == RegionKind.speech)
+        .lastOrNull;
+    return region?.state == RegionState.ready ? readySpeechFiles : null;
+  }
+
   /// What [planSpeechEncoder] answers with; by default [fakeSpeechEncoderPlan].
   Future<SpeechEncoderPlan?> Function()? onPlanSpeechEncoder;
 
@@ -295,6 +307,23 @@ SpeechPlan fakeSpeechPlan({String language = 'eng'}) => SpeechPlan(
   tokenizer: _fakeSpeechFile(language, 'tokenizer.json', 600000),
   voices: [_fakeSpeechFile(language, 'voices/alba.safetensors', 2000000)],
 );
+
+/// Speech synthesis's files for [language] once they're ready, under `/offline` (none of
+/// them is there): [fakeSpeechPlan]'s, with the built-in [voices] by name.
+SpeechFiles fakeSpeechFiles({
+  String language = 'eng',
+  String release = '2026-12-11',
+  List<String> voices = const ['alba'],
+}) {
+  final dir = '/offline/speech/$release/$language';
+  return SpeechFiles(
+    release: release,
+    language: language,
+    model: '$dir/model.gguf',
+    tokenizer: '$dir/tokenizer.json',
+    voices: [for (final name in voices) '$dir/voices/$name.safetensors'],
+  );
+}
 
 /// Speech synthesis's encoder for [language], of 39 MB.
 SpeechEncoderPlan fakeSpeechEncoderPlan({String language = 'eng'}) =>

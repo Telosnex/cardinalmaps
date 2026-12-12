@@ -61,6 +61,7 @@ import 'premium/redemption.dart';
 import 'premium/revenuecat.dart';
 import 'premium/sideload.dart';
 import 'routes.dart';
+import 'speech/pocket_speaker.dart';
 import 'store/store.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_source.dart';
@@ -185,10 +186,19 @@ void main() {
   final navigation = NavigationController(
     routes: routes,
     location: fixes,
-    // flutter_tts has no Linux engine.
-    speaker: defaultTargetPlatform == TargetPlatform.linux
-        ? const LogSpeaker()
-        : PlatformSpeaker(),
+    // flutter_tts has no Linux engine. On a phone, speech synthesis speaks once its data
+    // is downloaded, and the platform's voice until then.
+    speaker: switch (defaultTargetPlatform) {
+      TargetPlatform.linux => const LogSpeaker(),
+      TargetPlatform.android || TargetPlatform.iOS => PocketSpeaker(
+        platform: PlatformSpeaker(),
+        downloads: offline.downloads,
+        settings: store.settings,
+        userVoicePath: (id) async =>
+            userVoiceFile(await supportFolder('voices'), id),
+      ),
+      _ => PlatformSpeaker(),
+    },
     screen: const PlatformScreenWake(),
     matcher: matcher,
     settings: store.settings,
