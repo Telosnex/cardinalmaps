@@ -3,20 +3,17 @@ import 'package:routing/routing.dart';
 
 import '../directions/route_source.dart';
 
-/// How far back the fixes matched with each new one go.
-///
-/// A fix alone can't tell two roads 15 m apart; the fixes before it can, since only one
-/// of the roads goes where they went. 30 s is 400 m at city driving speed and 40 m on
-/// foot: enough to tell a parallel street or a frontage road from the route, and short
-/// enough that a turn a block back doesn't still pull the match. Matching 60 s took
-/// about one and a half to two and a half times as long over Seattle's tiles
-/// (`match_latency` in the routing library).
-const matchWindow = Duration(seconds: 30);
+/// Keep the approach to a stop in view. Once only stationary fixes remain,
+/// GPS drift can put the car on an adjacent ramp or turn lane.
+const matchWindow = Duration(seconds: 300);
 
-/// The most fixes matched together: a second's apart over [matchWindow], as phones give
-/// them while navigating, so a location service that gives them faster doesn't make each
-/// match take longer.
-const maxMatchFixes = 30;
+/// Keep recent turns in detail. At 1 Hz this gives 20 recent fixes plus 56
+/// older samples. See crates/nav_replay/match-window.md.
+const _recentWindow = Duration(seconds: 20);
+const _sampleInterval = Duration(seconds: 5);
+
+/// Safety bound for unusually fast streams and repeated timestamps.
+const maxMatchFixes = 300;
 
 /// How long fixes may stop before the window starts over.
 ///
@@ -25,7 +22,8 @@ const maxMatchFixes = 30;
 /// sides of the gap to join them.
 const matchGap = Duration(seconds: 10);
 
-/// Matches recent fixes to the roads, so tests can fake it.
+/// Matches recent fixes to the roads, and reads routes from the same roads, so tests can
+/// fake it.
 abstract class RoadMatcher {
   /// Where on the roads the last of [fixes] (oldest first) was, matched together with
   /// those before it, for a trip traveling by [mode], by wheelchair if [mode] is walking
@@ -33,6 +31,15 @@ abstract class RoadMatcher {
   Future<MatchedPosition?> match(
     NavigationMode mode,
     List<NavLocation> fixes, {
+    required bool wheelchair,
+  });
+
+  /// What the roads say of [route], traveled as for [match]: its edges and the ways off
+  /// it, for the navigation session's off-route estimate. Null when there are no roads to
+  /// read it from, or they can't place the route. Throws what reading them throws.
+  Future<RouteContext?> routeContext(
+    NavigableRoute route,
+    NavigationMode mode, {
     required bool wheelchair,
   });
 }
@@ -64,6 +71,20 @@ class OfflineRoadMatcher implements RoadMatcher {
       return null;
     }
   }
+
+  @override
+  Future<RouteContext?> routeContext(
+    NavigableRoute route,
+    NavigationMode mode, {
+    required bool wheelchair,
+  }) async {
+    final area = await _area();
+    if (area == null) return null;
+    return area.useRouter(
+      (router) =>
+          router.routeContext(route: route, mode: mode, wheelchair: wheelchair),
+    );
+  }
 }
 
 /// The recent fixes, which each new one is matched with: those within [matchWindow] of
@@ -81,9 +102,16 @@ class MatchWindow {
       _fixes.clear();
     }
     _fixes.add(fix);
-    _fixes.removeWhere(
-      (old) => at - old.timestampMs.toInt() > matchWindow.inMilliseconds,
-    );
+    // Keep the first arrival in each older clock interval. Anchoring to
+    // timestamps keeps the samples stable as the window slides.
+    final sampled = <int>{};
+    _fixes.removeWhere((old) {
+      final time = old.timestampMs.toInt();
+      final age = at - time;
+      if (age >= matchWindow.inMilliseconds) return true;
+      if (age < _recentWindow.inMilliseconds) return false;
+      return !sampled.add(time ~/ _sampleInterval.inMilliseconds);
+    });
     if (_fixes.length > maxMatchFixes) {
       _fixes.removeRange(0, _fixes.length - maxMatchFixes);
     }

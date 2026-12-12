@@ -8,9 +8,10 @@ import 'navigation.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `congestion`, `congestion`, `elevation`, `elevation`, `failed`, `leg_congestion`, `maneuver_type`, `modifier`, `new`, `new`, `of_number`, `of_value`, `of`, `profile`, `request_through`, `road_name`, `route_details`, `runs`, `segments`, `slowdown`, `step_signs`, `valhalla_language`, `valhalla`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OsrmAdmin`, `OsrmAnnotation`, `OsrmAnswer`, `OsrmIntersection`, `OsrmLegDetails`, `OsrmLeg`, `OsrmManeuver`, `OsrmRoute`, `OsrmRun`, `OsrmStep`, `RouteDetails`, `StepDetails`, `StepSigns`
+// These functions are ignored because they are not marked as `pub`: `congestion`, `congestion`, `elevation`, `elevation`, `failed`, `leg_congestion`, `maneuver_type`, `modifier`, `new`, `new`, `of_number`, `of_value`, `of`, `profile`, `request_through`, `road_name`, `route_details`, `runs`, `segments`, `slowdown`, `step_signs`, `to_log_json`, `valhalla_language`, `valhalla`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `LoadedRoute`, `LoggedRoute`, `LoggedVersion`, `OsrmAdmin`, `OsrmAnnotation`, `OsrmAnswer`, `OsrmIntersection`, `OsrmLegDetails`, `OsrmLeg`, `OsrmManeuver`, `OsrmRoute`, `OsrmRun`, `OsrmStep`, `RouteDetails`, `StepDetails`, `StepSigns`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `from_log_json`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`, `default`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DirectionsAdapter>>
@@ -48,6 +49,14 @@ abstract class DirectionsAdapter implements RustOpaqueInterface {
   /// 30 m ([`ELEVATION_INTERVAL`]): a drive's row draws its speeds, not its hills. A
   /// router that has no such details ignores the one and answers the other with
   /// nothing, and the routes are read as they were before there were any.
+  ///
+  /// Every request departs now (`"date_time": {"type": 0}`), which the router takes as
+  /// the moment it gets the request, so an adapter kept for later never sends a stale
+  /// time: with a time the router uses its speeds for that time of day (historical, and
+  /// live with `auto_traffic`), which it doesn't without one. And every request sets
+  /// `prioritize_bidirectional`, so a timed request keeps the bidirectional search and
+  /// its alternates rather than a time-dependent search's single route. Ferrostar sets
+  /// neither; a reroute ([`Self::request_through`]) carries both, as any request does.
   static DirectionsAdapter valhalla({
     required String endpointUrl,
     required String costing,

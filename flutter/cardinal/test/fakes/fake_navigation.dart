@@ -32,10 +32,12 @@ NavLocation fakeFix(
 );
 
 /// An update while navigating, off the route or not, with [spoken] due, showing
-/// [visual] with the maneuver [toManeuver] meters off.
+/// [visual] with the maneuver [toManeuver] meters off; [decidedByEstimate] if
+/// experimental off-route detection judged it.
 NavUpdate fakeUpdate({
   TripStatus status = TripStatus.navigating,
   NavDeviation deviation = NavDeviation.onRoute,
+  bool decidedByEstimate = false,
   NavSpokenInstruction? spoken,
   NavLocation? location,
   NavLocation? snapped,
@@ -56,6 +58,7 @@ NavUpdate fakeUpdate({
   geometryIndex: geometryIndex,
   deviation: deviation,
   deviationMeters: deviation == NavDeviation.offRoute ? 100 : 0,
+  decidedByEstimate: decidedByEstimate,
   spokenInstruction: spoken,
   visualInstruction: visual,
   progress: toManeuver == null
@@ -192,8 +195,14 @@ class FakeTripSession implements TripSession {
   final matches = <MatchedPosition?>[];
   final replaced = <(NavigableRoute, NavLocation)>[];
 
+  /// The context given with each of [replaced].
+  final replacedContexts = <RouteContext?>[];
+
   /// The origin of each new route asked for.
   final rerouteFrom = <NavLocation>[];
+
+  /// Each time experimental off-route detection was turned on or off, in order.
+  final experimentalOffRouteDetection = <bool>[];
   bool disposed = false;
 
   /// How many calls are running now, which must never be more than one.
@@ -240,9 +249,25 @@ class FakeTripSession implements TripSession {
   }
 
   @override
-  Future<NavUpdate> replaceRoute(NavigableRoute route, NavLocation location) {
+  Future<NavUpdate> replaceRoute(
+    NavigableRoute route,
+    NavLocation location,
+    RouteContext? context,
+  ) {
     replaced.add((route, location));
+    replacedContexts.add(context);
     return _answer();
+  }
+
+  @override
+  Future<void> setExperimentalOffRouteDetection(bool on) async {
+    inFlight++;
+    if (inFlight > mostInFlight) mostInFlight = inFlight;
+    try {
+      experimentalOffRouteDetection.add(on);
+    } finally {
+      inFlight--;
+    }
   }
 
   @override
@@ -252,6 +277,12 @@ class FakeTripSession implements TripSession {
 /// Starts [FakeTripSession]s, keeping each for the test.
 class FakeSessions {
   final started = <(NavigableRoute, NavigationMode, NavLocation)>[];
+
+  /// The context each of [started] was given.
+  final contexts = <RouteContext?>[];
+
+  /// Whether each of [started] started with experimental off-route detection on.
+  final experimentalOffRouteDetection = <bool>[];
   final sessions = <FakeTripSession>[];
 
   /// What the next session starts at.
@@ -261,8 +292,12 @@ class FakeSessions {
     NavigableRoute route,
     NavigationMode mode,
     NavLocation location,
-  ) async {
+    RouteContext? context, {
+    required bool experimentalOffRouteDetection,
+  }) async {
     started.add((route, mode, location));
+    contexts.add(context);
+    this.experimentalOffRouteDetection.add(experimentalOffRouteDetection);
     final session = FakeTripSession(start: start);
     sessions.add(session);
     return session;
@@ -272,9 +307,20 @@ class FakeSessions {
 }
 
 /// A matcher that answers [answer] (no match, by default), and records what it's asked.
+///
+/// A route's context is [context] (none, by default), or [contextError] thrown; held
+/// while [contextHold] is set, until the test completes it.
 class FakeRoadMatcher implements RoadMatcher {
   MatchedPosition? answer;
   final asked = <(NavigationMode, List<NavLocation>, {bool wheelchair})>[];
+
+  RouteContext? context;
+  Object? contextError;
+  Completer<void>? contextHold;
+  Completer<void>? matchHold;
+
+  /// The routes contexts were asked for, as asked.
+  final contextsAsked = <(NavigableRoute, NavigationMode, {bool wheelchair})>[];
 
   @override
   Future<MatchedPosition?> match(
@@ -283,8 +329,37 @@ class FakeRoadMatcher implements RoadMatcher {
     required bool wheelchair,
   }) async {
     asked.add((mode, fixes, wheelchair: wheelchair));
+    await matchHold?.future;
     return answer;
   }
+
+  @override
+  Future<RouteContext?> routeContext(
+    NavigableRoute route,
+    NavigationMode mode, {
+    required bool wheelchair,
+  }) async {
+    contextsAsked.add((route, mode, wheelchair: wheelchair));
+    await contextHold?.future;
+    if (contextError case final error?) throw error;
+    return context;
+  }
+}
+
+/// A route's context with [edges] edges, which says whether it was disposed.
+class FakeRouteContext implements RouteContext {
+  FakeRouteContext([this.edges = 3]);
+
+  final int edges;
+
+  @override
+  int edgeCount() => edges;
+
+  @override
+  bool isDisposed = false;
+
+  @override
+  void dispose() => isDisposed = true;
 }
 
 /// Fixes sent by the test.

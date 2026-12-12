@@ -1,0 +1,216 @@
+// A navigation session log: everything a turn-by-turn trip took in, and what the app did
+// with it. A file is the magic "CNAVLOG", a format version byte, then length-delimited
+// Records, the first of which is the SessionHeader.
+
+syntax = "proto3";
+package cardinal.navlog.v1;
+
+// One entry in a session file.
+message Record {
+  // Microseconds since the session started, on a monotonic clock.
+  uint64 elapsed_us = 1;
+  oneof payload {
+    SessionHeader header = 2;
+    Fix fix = 3;
+    Route route = 4;
+    Command command = 5;
+    LocationProblem location_problem = 6;
+    StateChange state = 7;
+    FixOutcome outcome = 8;
+    RerouteRequest reroute_request = 9;
+    Spoken spoken = 10;
+    TextLog text = 11;
+  }
+}
+
+// How the trip travels.
+enum TravelMode {
+  TRAVEL_MODE_UNSPECIFIED = 0;
+  TRAVEL_MODE_DRIVING = 1;
+  TRAVEL_MODE_CYCLING = 2;
+  TRAVEL_MODE_WALKING = 3;
+}
+
+// Input. Always the first record.
+message SessionHeader {
+  int64 started_unix_ms = 1;
+  string app_version = 2;
+  string build_number = 3;
+  string package_name = 4;
+  string platform = 5;          // "android", "ios", "linux", ...
+  string os_version = 6;
+  string routing_release = 7;   // empty when the trip has no on-device routing tiles
+  TravelMode mode = 8;
+  bool wheelchair = 9;
+  bool simulated = 10;          // the fixes come from the app's trip simulation, not a receiver
+}
+
+// Input. A location fix exactly as the platform gave it.
+message Fix {
+  double lat = 1;
+  double lng = 2;
+  double horizontal_accuracy = 3;       // meters
+  optional double course = 4;           // degrees clockwise from true north
+  optional double course_accuracy = 5;  // degrees
+  optional double speed = 6;            // meters per second
+  optional double speed_accuracy = 7;   // meters per second
+  int64 timestamp_ms = 8;               // the fix's own time, Unix milliseconds
+  optional uint32 fix_id = 9;           // per-trip arrival sequence, absent in older logs
+}
+
+// Input. A route the trip follows: the one it started with, or a new one after leaving it.
+message Route {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_INITIAL = 1;
+    REASON_REROUTE = 2;
+  }
+  Reason reason = 1;
+  // The route as the app's routing library serializes it (JSON); opaque to this crate.
+  bytes navigable = 2;
+  optional uint32 fix_id = 3;  // origin, even if the following outcome is torn
+}
+
+// Input. Something the user or the system did to the trip.
+message Command {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_START = 1;
+    KIND_END = 2;
+    KIND_MUTE = 3;
+    KIND_UNMUTE = 4;
+    KIND_RESUME_LOCATION = 5;
+    KIND_LIFECYCLE = 6;   // detail holds the app lifecycle state's name
+  }
+  Kind kind = 1;
+  string detail = 2;
+}
+
+// Input. Fixes stopped coming; problem names why.
+message LocationProblem {
+  string problem = 1;
+}
+
+// Output. The navigation controller changed state; names are the app's own state names.
+message StateChange {
+  string from = 1;
+  string to = 2;
+}
+
+// Where the map matcher put a fix on the roads.
+message MatchedPosition {
+  double lat = 1;
+  double lng = 2;
+  bool interpolated = 3;
+  optional double heading = 4;  // degrees clockwise from true north
+  // The directed graph edge matched to, as the routing tiles number it; only meaningful
+  // against the same tiles.
+  optional uint64 edge_id = 5;
+  optional double distance_along_edge = 6;  // 0 at the edge's start to 1 at its end
+}
+
+// Output. What navigation made of one fix.
+message FixOutcome {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_IDLE = 1;
+    STATUS_NAVIGATING = 2;
+    STATUS_COMPLETE = 3;
+  }
+  enum Deviation {
+    DEVIATION_UNSPECIFIED = 0;
+    DEVIATION_ON_ROUTE = 1;
+    DEVIATION_OFF_STEP = 2;
+    DEVIATION_OFF_ROUTE = 3;
+  }
+  int64 fix_timestamp_ms = 1;            // legacy join key when fix_id is absent
+  optional uint32 fix_id = 14;           // identity of the input Fix
+  bool starts_route = 15;               // distinguishes a route start from a normal update
+  optional MatchedPosition matched = 2;  // where the map matcher put the fix, if it could
+  bool followed_match = 3;               // navigation used the match, not the raw fix
+  optional Fix effective = 4;            // the location navigation used
+  Status status = 5;
+  Deviation deviation = 6;
+  double deviation_meters = 7;
+  uint32 step_index = 8;
+  uint32 geometry_index = 9;
+  optional double distance_remaining = 10;  // meters
+  optional double duration_remaining = 11;  // seconds
+  // The off-route detector's estimate for the fix: the probability that the traveler has
+  // left the route. None for a fix a route started from, and none when the route had no
+  // context from the device's tiles or the detector skipped the fix.
+  optional OffRouteEstimate off_route = 12;
+  // Experimental detection controls this update. If estimate_retained is also
+  // true, navigation kept its previous position and decision for this input.
+  bool estimate_decides = 13;
+  // The detector skipped this observation and retained its state. No fresh off_route.
+  bool estimate_retained = 16;
+}
+
+// What the off-route detector made of one fix: the probability that the traveler has left
+// the route, and how it got there. Evidence terms are log-likelihood ratios, positive for
+// off the route.
+message OffRouteEstimate {
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_ON_ROUTE = 1;
+    LEVEL_SUSPECT = 2;
+    LEVEL_OFF_ROUTE = 3;
+  }
+  enum HeadingSource {
+    HEADING_SOURCE_UNSPECIFIED = 0;
+    HEADING_SOURCE_COURSE = 1;        // the fix's own course
+    HEADING_SOURCE_DISPLACEMENT = 2;  // the direction from an earlier fix to this one
+  }
+  uint32 model = 1;                  // which model and constants made it; estimates of different models don't compare
+  double probability = 2;            // P(off the route) after this fix
+  Level level = 3;
+  double prior = 4;                  // P(off the route) before this fix's evidence
+  double hazard = 5;                 // the probability of leaving the route added for this fix
+  double floor = 6;                  // the least the prior could be, for ways off not yet told from the route
+  double lateral_term = 7;           // from where the fix is across the route
+  optional double heading_term = 8;  // from the direction of travel; none without one
+  optional double identity_term = 9; // from whether the matched edge is the route's; none without one
+  optional double matched_term = 10; // from how far the match is from the route; none without a match
+  double evidence = 11;              // the terms' sum after the per-fix clamp
+  double distance_meters = 12;       // from the fix to the route
+  double lateral_meters = 13;        // the same, signed: positive right of the route
+  double lane_offset_meters = 14;    // where on the road the fix's offset is taken to come from, right of the line
+  double half_width_meters = 15;     // half the road's width as this trip may use it
+  double along_meters = 16;          // along the route, of the nearest point
+  bool near_branch = 17;             // a node with a way off the route is near
+  optional bool edge_on_route = 18;  // the matched edge is one of the route's; none without one
+  optional HeadingSource heading_source = 19;     // none when the heading term had nothing to go on
+  optional double matched_distance_meters = 20;   // from the match to the route; none without a match
+}
+
+// Output. A new route was asked for, starting from origin.
+message RerouteRequest {
+  Fix origin = 1;
+}
+
+// Output. An announcement was spoken.
+message Spoken {
+  string text = 1;
+}
+
+// Output. A line of application log.
+message TextLog {
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_DEBUG = 1;
+    LEVEL_INFO = 2;
+    LEVEL_WARNING = 3;
+    LEVEL_ERROR = 4;
+  }
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;
+    SOURCE_DART = 1;
+    SOURCE_RUST = 2;
+    SOURCE_KOTLIN = 3;
+    SOURCE_SWIFT = 4;
+  }
+  Level level = 1;
+  Source source = 2;
+  string message = 3;
+}

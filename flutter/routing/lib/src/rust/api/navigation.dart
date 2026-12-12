@@ -9,9 +9,12 @@ import 'matching.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `config`, `deviation_from_steps`, `deviation`, `effective`, `from_annotation`, `match_limit`, `meters_between`, `nav_step`, `new`, `past_step`, `push`, `step_line`, `step_starts`, `update`, `update`, `was_matched`, `whole_degrees`
+import 'route_context.dart';
+
+// These functions are ignored because they are not marked as `pub`: `by_thresholds`, `config`, `detector`, `deviation_from_steps`, `deviation`, `effective`, `from_annotation`, `log_route`, `match_limit`, `meters_between`, `nav_step`, `new`, `observation`, `off_route_from_steps`, `past_step`, `push`, `set_verdict`, `step_line`, `step_starts`, `update`, `update`, `verdict`, `was_matched`, `whole_degrees`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FedLocations`, `MatchAwareDeviation`, `MatchSelection`, `PastStepOr`, `Trip`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `check_route_deviation`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `new_instance`, `should_advance_step`, `to_js`
+// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `off_route_estimate`, `start`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocationSimulation>>
@@ -46,7 +49,8 @@ abstract class LocationSimulation implements RustOpaqueInterface {
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<NavigationSession>>
 abstract class NavigationSession implements RustOpaqueInterface {
   /// Skips to the next step, or finishes the trip from the last, whatever the fixes say:
-  /// for when they can't be trusted, as in a tunnel.
+  /// for when they can't be trusted, as in a tunnel. Whether you're off the route stays
+  /// as the latest fix left it, and so does how that was judged.
   Future<NavUpdate> advance();
 
   /// Where navigation stands now: after [`Self::start`], where it starts.
@@ -59,9 +63,14 @@ abstract class NavigationSession implements RustOpaqueInterface {
 
   /// Navigates `route` instead, from `location` as it came, traveling the same way: for a
   /// new route after leaving the old one. Matching carries on with the next fix.
+  ///
+  /// `context` is the new route's, as for [`Self::start`]: the old route's detector goes,
+  /// and a new one starts afresh with the new route if it came with its context.
+  /// Experimental off-route detection stays on or off as it was.
   Future<NavUpdate> replaceRoute({
     required NavigableRoute route,
     required NavLocation location,
+    RouteContext? context,
   });
 
   /// Where a new route would start from now: the latest fix's matched position, with the
@@ -76,17 +85,29 @@ abstract class NavigationSession implements RustOpaqueInterface {
   /// Errs once the trip is over, when there's nowhere left to go.
   DirectionsRequest rerouteRequest({required DirectionsAdapter adapter});
 
-  /// Starts navigating `route` from `location`, traveling by `mode`.
-  ///
-  /// The start is the fix as it came; matching starts with the next.
+  /// Turns experimental off-route detection on or off, from the next fix on, for this
+  /// route and every new one: on, whether a fix is off the route is the off-route
+  /// detector's judgement of the probability that you've left it; off, it's how far from
+  /// the route's line the fix is, and the detector's estimate is only recorded. Where the
+  /// route came without its context, there's no estimate, and the distance decides
+  /// either way.
+  Future<void> setEstimateDecides({required bool decides});
+
+  /// Starts navigation with the recording captured by Dart before dispatch.
   static Future<NavigationSession> start({
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
-  }) => RustLib.instance.api.crateApiNavigationNavigationSessionStart(
+    RouteContext? context,
+    required bool estimateDecides,
+    int? recording,
+  }) => RustLib.instance.api.crateApiNavigationNavigationSessionStartRecorded(
     route: route,
     mode: mode,
     location: location,
+    context: context,
+    estimateDecides: estimateDecides,
+    recording: recording,
   );
 
   /// Moves navigation on to `location`: advances the step when its maneuver is done,
@@ -99,6 +120,13 @@ abstract class NavigationSession implements RustOpaqueInterface {
   /// What it followed is the update's [`NavUpdate::effective_location`]; off-route
   /// detection holds a match to a much tighter threshold than a fix
   /// ([`MatchAwareDeviation`]), since a match has none of the fix's noise.
+  ///
+  /// With a detector for the route, the fix as it came and its match, followed or not, are
+  /// also given to the off-route detector, once, and its estimate goes into the fix's
+  /// outcome in the session log. With experimental off-route detection off, it changes
+  /// nothing in the update; on, the estimate says whether the fix is off the route, before
+  /// Ferrostar takes it, so that what Ferrostar does off the route (no banner, no step
+  /// done by leaving it) follows the estimate too.
   Future<NavUpdate> updateLocation({
     required NavLocation location,
     MatchedPosition? matched,
@@ -254,6 +282,9 @@ class NavLocation {
   /// When the fix was taken, in milliseconds since the Unix epoch.
   final PlatformInt64 timestampMs;
 
+  /// Arrival order within a recorded trip. Timestamps alone need not be unique.
+  final int? fixId;
+
   const NavLocation({
     required this.lat,
     required this.lng,
@@ -263,6 +294,7 @@ class NavLocation {
     this.speed,
     this.speedAccuracy,
     required this.timestampMs,
+    this.fixId,
   });
 
   @override
@@ -274,7 +306,8 @@ class NavLocation {
       courseAccuracy.hashCode ^
       speed.hashCode ^
       speedAccuracy.hashCode ^
-      timestampMs.hashCode;
+      timestampMs.hashCode ^
+      fixId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -288,7 +321,8 @@ class NavLocation {
           courseAccuracy == other.courseAccuracy &&
           speed == other.speed &&
           speedAccuracy == other.speedAccuracy &&
-          timestampMs == other.timestampMs;
+          timestampMs == other.timestampMs &&
+          fixId == other.fixId;
 }
 
 /// How far there is to go.
@@ -520,6 +554,17 @@ class NavUpdate {
   /// location was, in meters; 0 on the route.
   final double deviationMeters;
 
+  /// Whether the experimental off-route detection judged [`Self::deviation`]: whether
+  /// you're off the route came from the probability that you've left it
+  /// ([`crate::off_route`]), rather than from how far from the route's line you are.
+  ///
+  /// True only for an update for a fix, while experimental off-route detection is on for
+  /// the session ([`NavigationSession::set_estimate_decides`]) and the route came with
+  /// what the device's tiles say of it, which the probability needs. Off the route by
+  /// the probability, there's no need to wait and see whether you come back before
+  /// asking for a new route, as there is for a distance thrown off by a poor fix.
+  final bool decidedByEstimate;
+
   /// The banner to show; none off the route, where its distances would be wrong.
   final NavVisualInstruction? visualInstruction;
 
@@ -544,6 +589,7 @@ class NavUpdate {
     required this.geometryIndex,
     required this.deviation,
     required this.deviationMeters,
+    required this.decidedByEstimate,
     this.visualInstruction,
     this.spokenInstruction,
     this.progress,
@@ -561,6 +607,7 @@ class NavUpdate {
       geometryIndex.hashCode ^
       deviation.hashCode ^
       deviationMeters.hashCode ^
+      decidedByEstimate.hashCode ^
       visualInstruction.hashCode ^
       spokenInstruction.hashCode ^
       progress.hashCode ^
@@ -580,6 +627,7 @@ class NavUpdate {
           geometryIndex == other.geometryIndex &&
           deviation == other.deviation &&
           deviationMeters == other.deviationMeters &&
+          decidedByEstimate == other.decidedByEstimate &&
           visualInstruction == other.visualInstruction &&
           spokenInstruction == other.spokenInstruction &&
           progress == other.progress &&

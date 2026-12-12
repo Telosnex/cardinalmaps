@@ -7,13 +7,16 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:routing/routing.dart' show freeBytes, initRouting;
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:routing/routing.dart'
+    show SessionCommand, SessionLogSource, freeBytes, initRouting;
 import 'package:sparkle/sparkle.dart';
 
 import 'car/car_destinations.dart';
 import 'car/car_link.dart';
 import 'car/car_screen.dart';
 import 'config.dart';
+import 'developer/session_logs.dart';
 import 'directions/map_requests.dart';
 import 'directions/online_routing.dart';
 import 'directions/route_source.dart';
@@ -28,6 +31,8 @@ import 'go/live_activity.dart';
 import 'go/trip_live_activity.dart';
 import 'l10n/app_localizations.dart';
 import 'l10n/lookup.dart';
+import 'logging/log_capture.dart';
+import 'logging/native_log.dart';
 import 'map/location.dart';
 import 'map/map.dart';
 import 'map/map_drawing.dart';
@@ -39,6 +44,7 @@ import 'navigation/navigation_controller.dart';
 import 'navigation/navigation_location.dart';
 import 'navigation/navigation_notification.dart';
 import 'navigation/navigation_scope.dart';
+import 'navigation/session_recorder.dart';
 import 'navigation/shared_fixes.dart';
 import 'navigation/trip_notification.dart';
 import 'navigation/speech.dart';
@@ -150,6 +156,32 @@ void main() {
         ? simulatedTrip = SimulatedTripLocation()
         : deviceNavigationSource(),
   );
+  // Turn-by-turn sessions as recorded, for developer mode to list and share.
+  final sessionLogs = SessionLogs(
+    directory: sessionLogDirectory,
+    sharer: const PlatformSessionLogSharer(),
+  );
+  // Records each turn-by-turn trip into the session logs.
+  final recorder = RustSessionRecorder(
+    logs: sessionLogs,
+    settings: store.settings,
+    package: PackageInfo.fromPlatform(),
+    routingRelease: () async => (await offline.area())?.routingRelease ?? '',
+    simulated: simulateNavigation,
+  );
+  // The app's own log and uncaught errors go into the trip being recorded.
+  LogCapture(
+    (level, message) => recorder.text(level, SessionLogSource.dart, message),
+  ).install();
+  // So do the Android app's log lines.
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    NativeLogs(recorder.text).listen();
+  }
+  // And the app's comings and goings while one is recorded.
+  AppLifecycleListener(
+    onStateChange: (state) =>
+        recorder.command(SessionCommand.lifecycle, detail: state.name),
+  );
   final navigation = NavigationController(
     routes: routes,
     location: fixes,
@@ -161,6 +193,7 @@ void main() {
     matcher: matcher,
     settings: store.settings,
     measureDrive: measurements.start,
+    recorder: recorder,
   );
   if (simulatedTrip case final simulated?) {
     navigation.addListener(
@@ -332,7 +365,10 @@ void main() {
                         // Wikipedia and Wikidata for the place card, never offline.
                         child: WikimediaScope(
                           wikimedia: wikimedia,
-                          child: MainApp(router: router),
+                          child: SessionLogsScope(
+                            logs: sessionLogs,
+                            child: MainApp(router: router),
+                          ),
                         ),
                       ),
                     ),

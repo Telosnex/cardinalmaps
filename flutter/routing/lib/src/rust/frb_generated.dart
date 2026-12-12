@@ -7,7 +7,9 @@ import 'api/directions.dart';
 import 'api/matching.dart';
 import 'api/navigation.dart';
 import 'api/offline.dart';
+import 'api/route_context.dart';
 import 'api/router.dart';
+import 'api/session_log.dart';
 import 'api/storage.dart';
 import 'api/trace_report.dart';
 import 'api/transit.dart';
@@ -74,7 +76,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -134416743;
+  int get rustContentHash => 924232683;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -181,6 +183,7 @@ abstract class RustLibApi extends BaseApi {
     required NavigationSession that,
     required NavigableRoute route,
     required NavLocation location,
+    RouteContext? context,
   });
 
   NavLocation crateApiNavigationNavigationSessionRerouteOrigin({
@@ -192,10 +195,18 @@ abstract class RustLibApi extends BaseApi {
     required DirectionsAdapter adapter,
   });
 
-  Future<NavigationSession> crateApiNavigationNavigationSessionStart({
+  Future<void> crateApiNavigationNavigationSessionSetEstimateDecides({
+    required NavigationSession that,
+    required bool decides,
+  });
+
+  Future<NavigationSession> crateApiNavigationNavigationSessionStartRecorded({
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
+    RouteContext? context,
+    required bool estimateDecides,
+    int? recording,
   });
 
   Future<NavUpdate> crateApiNavigationNavigationSessionUpdateLocation({
@@ -223,6 +234,13 @@ abstract class RustLibApi extends BaseApi {
   Future<RouterResponse> crateApiRouterOfflineRouterRoute({
     required OfflineRouter that,
     required List<int> body,
+  });
+
+  Future<RouteContext?> crateApiRouterOfflineRouterRouteContext({
+    required OfflineRouter that,
+    required NavigableRoute route,
+    required NavigationMode mode,
+    required bool wheelchair,
   });
 
   Future<RouterResponse> crateApiRouterOfflineRouterTraceAttributes({
@@ -294,6 +312,8 @@ abstract class RustLibApi extends BaseApi {
     required String id,
   });
 
+  int crateApiRouteContextRouteContextEdgeCount({required RouteContext that});
+
   Future<String?> crateApiTraceReportTraceMeasurementFinish({
     required TraceMeasurement that,
     required OfflineRouter router,
@@ -338,6 +358,49 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<PlatformInt64> crateApiStorageFreeBytes({required String path});
+
+  void crateApiSessionLogSessionLogCommand({
+    required SessionCommand command,
+    required String detail,
+  });
+
+  void crateApiSessionLogSessionLogEnd();
+
+  Future<bool> crateApiSessionLogSessionLogFinished({required String path});
+
+  void crateApiSessionLogSessionLogFix({required NavLocation fix});
+
+  int? crateApiSessionLogSessionLogGeneration();
+
+  void crateApiSessionLogSessionLogLocationProblem({required String problem});
+
+  Future<bool> crateApiSessionLogSessionLogPrune({
+    required String dir,
+    required int keep,
+  });
+
+  void crateApiSessionLogSessionLogRerouteRequest({
+    required NavLocation origin,
+  });
+
+  void crateApiSessionLogSessionLogSpoken({required String text});
+
+  String crateApiSessionLogSessionLogStart({
+    required String dir,
+    required int keep,
+    required SessionLogHeader header,
+  });
+
+  void crateApiSessionLogSessionLogState({
+    required String from,
+    required String to,
+  });
+
+  void crateApiSessionLogSessionLogText({
+    required SessionLogLevel level,
+    required SessionLogSource source,
+    required String message,
+  });
 
   Future<String> crateApiOfflineSha256File({required String path});
 
@@ -410,6 +473,14 @@ abstract class RustLibApi extends BaseApi {
 
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_OfflineTransitPtr;
+
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_RouteContext;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_RouteContext;
+
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_RouteContextPtr;
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_TraceMeasurement;
@@ -1092,6 +1163,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required NavigationSession that,
     required NavigableRoute route,
     required NavLocation location,
+    RouteContext? context,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1106,6 +1178,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_box_autoadd_nav_location(location, serializer);
+          sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+            context,
+            serializer,
+          );
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1118,7 +1194,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiNavigationNavigationSessionReplaceRouteConstMeta,
-        argValues: [that, route, location],
+        argValues: [that, route, location, context],
         apiImpl: this,
       ),
     );
@@ -1127,7 +1203,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiNavigationNavigationSessionReplaceRouteConstMeta =>
       const TaskConstMeta(
         debugName: "NavigationSession_replace_route",
-        argNames: ["that", "route", "location"],
+        argNames: ["that", "route", "location", "context"],
       );
 
   @override
@@ -1200,10 +1276,53 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<NavigationSession> crateApiNavigationNavigationSessionStart({
+  Future<void> crateApiNavigationNavigationSessionSetEstimateDecides({
+    required NavigationSession that,
+    required bool decides,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigationSession(
+            that,
+            serializer,
+          );
+          sse_encode_bool(decides, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiNavigationNavigationSessionSetEstimateDecidesConstMeta,
+        argValues: [that, decides],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiNavigationNavigationSessionSetEstimateDecidesConstMeta =>
+      const TaskConstMeta(
+        debugName: "NavigationSession_set_estimate_decides",
+        argNames: ["that", "decides"],
+      );
+
+  @override
+  Future<NavigationSession> crateApiNavigationNavigationSessionStartRecorded({
     required NavigableRoute route,
     required NavigationMode mode,
     required NavLocation location,
+    RouteContext? context,
+    required bool estimateDecides,
+    int? recording,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1215,10 +1334,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_navigation_mode(mode, serializer);
           sse_encode_box_autoadd_nav_location(location, serializer);
+          sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+            context,
+            serializer,
+          );
+          sse_encode_bool(estimateDecides, serializer);
+          sse_encode_opt_box_autoadd_u_32(recording, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1227,17 +1352,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
               sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigationSession,
           decodeErrorData: null,
         ),
-        constMeta: kCrateApiNavigationNavigationSessionStartConstMeta,
-        argValues: [route, mode, location],
+        constMeta: kCrateApiNavigationNavigationSessionStartRecordedConstMeta,
+        argValues: [route, mode, location, context, estimateDecides, recording],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiNavigationNavigationSessionStartConstMeta =>
+  TaskConstMeta
+  get kCrateApiNavigationNavigationSessionStartRecordedConstMeta =>
       const TaskConstMeta(
-        debugName: "NavigationSession_start",
-        argNames: ["route", "mode", "location"],
+        debugName: "NavigationSession_start_recorded(dart_style=start)",
+        argNames: [
+          "route",
+          "mode",
+          "location",
+          "context",
+          "estimateDecides",
+          "recording",
+        ],
       );
 
   @override
@@ -1259,7 +1392,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1302,7 +1435,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1337,7 +1470,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1374,7 +1507,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1412,7 +1545,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1434,6 +1567,52 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<RouteContext?> crateApiRouterOfflineRouterRouteContext({
+    required OfflineRouter that,
+    required NavigableRoute route,
+    required NavigationMode mode,
+    required bool wheelchair,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOfflineRouter(
+            that,
+            serializer,
+          );
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigableRoute(
+            route,
+            serializer,
+          );
+          sse_encode_navigation_mode(mode, serializer);
+          sse_encode_bool(wheelchair, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 30,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiRouterOfflineRouterRouteContextConstMeta,
+        argValues: [that, route, mode, wheelchair],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiRouterOfflineRouterRouteContextConstMeta =>
+      const TaskConstMeta(
+        debugName: "OfflineRouter_route_context",
+        argNames: ["that", "route", "mode", "wheelchair"],
+      );
+
+  @override
   Future<RouterResponse> crateApiRouterOfflineRouterTraceAttributes({
     required OfflineRouter that,
     required List<int> body,
@@ -1450,7 +1629,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1488,7 +1667,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1533,7 +1712,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1578,7 +1757,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1617,7 +1796,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1663,7 +1842,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1699,7 +1878,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1744,7 +1923,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1789,7 +1968,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1834,7 +2013,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1874,7 +2053,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1893,6 +2072,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "OfflineTransit_vehicle",
         argNames: ["that", "feed", "id"],
+      );
+
+  @override
+  int crateApiRouteContextRouteContextEdgeCount({required RouteContext that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_32,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiRouteContextRouteContextEdgeCountConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiRouteContextRouteContextEdgeCountConstMeta =>
+      const TaskConstMeta(
+        debugName: "RouteContext_edge_count",
+        argNames: ["that"],
       );
 
   @override
@@ -1915,7 +2123,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 43,
             port: port_,
           );
         },
@@ -1948,7 +2156,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -1991,7 +2199,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 45,
             port: port_,
           );
         },
@@ -2031,7 +2239,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             route,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2061,7 +2269,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2089,7 +2297,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 48,
             port: port_,
           );
         },
@@ -2114,7 +2322,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -2137,7 +2345,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 50)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_i_64,
@@ -2159,7 +2367,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_i_64,
@@ -2181,7 +2389,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_i_64,
@@ -2217,7 +2425,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 53,
             port: port_,
           );
         },
@@ -2248,7 +2456,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2267,6 +2475,340 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "free_bytes", argNames: ["path"]);
 
   @override
+  void crateApiSessionLogSessionLogCommand({
+    required SessionCommand command,
+    required String detail,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_session_command(command, serializer);
+          sse_encode_String(detail, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 55)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogCommandConstMeta,
+        argValues: [command, detail],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogCommandConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_command",
+        argNames: ["command", "detail"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogEnd() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogEndConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogEndConstMeta =>
+      const TaskConstMeta(debugName: "session_log_end", argNames: []);
+
+  @override
+  Future<bool> crateApiSessionLogSessionLogFinished({required String path}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 57,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogFinishedConstMeta,
+        argValues: [path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogFinishedConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_finished",
+        argNames: ["path"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogFix({required NavLocation fix}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_nav_location(fix, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogFixConstMeta,
+        argValues: [fix],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogFixConstMeta =>
+      const TaskConstMeta(debugName: "session_log_fix", argNames: ["fix"]);
+
+  @override
+  int? crateApiSessionLogSessionLogGeneration() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 59)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_u_32,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogGenerationConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogGenerationConstMeta =>
+      const TaskConstMeta(debugName: "session_log_generation", argNames: []);
+
+  @override
+  void crateApiSessionLogSessionLogLocationProblem({required String problem}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(problem, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 60)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogLocationProblemConstMeta,
+        argValues: [problem],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogLocationProblemConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_location_problem",
+        argNames: ["problem"],
+      );
+
+  @override
+  Future<bool> crateApiSessionLogSessionLogPrune({
+    required String dir,
+    required int keep,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dir, serializer);
+          sse_encode_u_32(keep, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 61,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogPruneConstMeta,
+        argValues: [dir, keep],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogPruneConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_prune",
+        argNames: ["dir", "keep"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogRerouteRequest({
+    required NavLocation origin,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_nav_location(origin, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 62)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogRerouteRequestConstMeta,
+        argValues: [origin],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogRerouteRequestConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_reroute_request",
+        argNames: ["origin"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogSpoken({required String text}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(text, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 63)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogSpokenConstMeta,
+        argValues: [text],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogSpokenConstMeta =>
+      const TaskConstMeta(debugName: "session_log_spoken", argNames: ["text"]);
+
+  @override
+  String crateApiSessionLogSessionLogStart({
+    required String dir,
+    required int keep,
+    required SessionLogHeader header,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dir, serializer);
+          sse_encode_u_32(keep, serializer);
+          sse_encode_box_autoadd_session_log_header(header, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 64)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogStartConstMeta,
+        argValues: [dir, keep, header],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogStartConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_start",
+        argNames: ["dir", "keep", "header"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogState({
+    required String from,
+    required String to,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(from, serializer);
+          sse_encode_String(to, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 65)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogStateConstMeta,
+        argValues: [from, to],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogStateConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_state",
+        argNames: ["from", "to"],
+      );
+
+  @override
+  void crateApiSessionLogSessionLogText({
+    required SessionLogLevel level,
+    required SessionLogSource source,
+    required String message,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_session_log_level(level, serializer);
+          sse_encode_session_log_source(source, serializer);
+          sse_encode_String(message, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 66)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSessionLogSessionLogTextConstMeta,
+        argValues: [level, source, message],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSessionLogSessionLogTextConstMeta =>
+      const TaskConstMeta(
+        debugName: "session_log_text",
+        argNames: ["level", "source", "message"],
+      );
+
+  @override
   Future<String> crateApiOfflineSha256File({required String path}) {
     return handler.executeNormal(
       NormalTask(
@@ -2276,7 +2818,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 67,
             port: port_,
           );
         },
@@ -2312,7 +2854,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 53,
+            funcId: 68,
             port: port_,
           );
         },
@@ -2388,6 +2930,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RustArcDecrementStrongCountFnType
   get rust_arc_decrement_strong_count_OfflineTransit => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOfflineTransit;
+
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_RouteContext => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_RouteContext => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext;
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_TraceMeasurement => wire
@@ -2466,6 +3016,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return OfflineTransitImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  RouteContext
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return RouteContextImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
@@ -2586,6 +3145,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RouteContext
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return RouteContextImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
   TraceMeasurement
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     dynamic raw,
@@ -2676,6 +3244,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RouteContext
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return RouteContextImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
   TraceMeasurement
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     dynamic raw,
@@ -2750,6 +3327,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  RouteContext
+  dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+      raw,
+    );
   }
 
   @protected
@@ -2851,6 +3439,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SessionLogHeader dco_decode_box_autoadd_session_log_header(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_session_log_header(raw);
+  }
+
+  @protected
   SpeedLimitSign dco_decode_box_autoadd_speed_limit_sign(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_speed_limit_sign(raw);
@@ -2872,6 +3466,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int dco_decode_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
+  }
+
+  @protected
+  BigInt dco_decode_box_autoadd_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_u_64(raw);
   }
 
   @protected
@@ -3241,13 +3841,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MatchedPosition dco_decode_matched_position(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return MatchedPosition(
       lat: dco_decode_f_64(arr[0]),
       lng: dco_decode_f_64(arr[1]),
       kind: dco_decode_match_kind(arr[2]),
       heading: dco_decode_opt_box_autoadd_f_64(arr[3]),
+      edgeId: dco_decode_opt_box_autoadd_u_64(arr[4]),
+      distanceAlongEdge: dco_decode_opt_box_autoadd_f_64(arr[5]),
     );
   }
 
@@ -3296,8 +3898,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NavLocation dco_decode_nav_location(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return NavLocation(
       lat: dco_decode_f_64(arr[0]),
       lng: dco_decode_f_64(arr[1]),
@@ -3307,6 +3909,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       speed: dco_decode_opt_box_autoadd_f_64(arr[5]),
       speedAccuracy: dco_decode_opt_box_autoadd_f_64(arr[6]),
       timestampMs: dco_decode_i_64(arr[7]),
+      fixId: dco_decode_opt_box_autoadd_u_32(arr[8]),
     );
   }
 
@@ -3377,8 +3980,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   NavUpdate dco_decode_nav_update(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return NavUpdate(
       status: dco_decode_trip_status(arr[0]),
       location: dco_decode_opt_box_autoadd_nav_location(arr[1]),
@@ -3389,14 +3992,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       geometryIndex: dco_decode_u_32(arr[6]),
       deviation: dco_decode_nav_deviation(arr[7]),
       deviationMeters: dco_decode_f_64(arr[8]),
+      decidedByEstimate: dco_decode_bool(arr[9]),
       visualInstruction: dco_decode_opt_box_autoadd_nav_visual_instruction(
-        arr[9],
-      ),
-      spokenInstruction: dco_decode_opt_box_autoadd_nav_spoken_instruction(
         arr[10],
       ),
-      progress: dco_decode_opt_box_autoadd_nav_progress(arr[11]),
-      speedLimit: dco_decode_nav_speed_limit(arr[12]),
+      spokenInstruction: dco_decode_opt_box_autoadd_nav_spoken_instruction(
+        arr[11],
+      ),
+      progress: dco_decode_opt_box_autoadd_nav_progress(arr[12]),
+      speedLimit: dco_decode_nav_speed_limit(arr[13]),
     );
   }
 
@@ -3442,6 +4046,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  RouteContext?
+  dco_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+            raw,
+          );
   }
 
   @protected
@@ -3575,6 +4192,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_64(raw);
+  }
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_8(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_8(raw);
@@ -3652,6 +4275,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       status: dco_decode_u_16(arr[0]),
       body: dco_decode_list_prim_u_8_strict(arr[1]),
     );
+  }
+
+  @protected
+  SessionCommand dco_decode_session_command(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SessionCommand.values[raw as int];
+  }
+
+  @protected
+  SessionLogHeader dco_decode_session_log_header(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return SessionLogHeader(
+      startedUnixMs: dco_decode_i_64(arr[0]),
+      appVersion: dco_decode_String(arr[1]),
+      buildNumber: dco_decode_String(arr[2]),
+      packageName: dco_decode_String(arr[3]),
+      platform: dco_decode_String(arr[4]),
+      osVersion: dco_decode_String(arr[5]),
+      routingRelease: dco_decode_String(arr[6]),
+      mode: dco_decode_navigation_mode(arr[7]),
+      wheelchair: dco_decode_bool(arr[8]),
+      simulated: dco_decode_bool(arr[9]),
+    );
+  }
+
+  @protected
+  SessionLogLevel dco_decode_session_log_level(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SessionLogLevel.values[raw as int];
+  }
+
+  @protected
+  SessionLogSource dco_decode_session_log_source(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SessionLogSource.values[raw as int];
   }
 
   @protected
@@ -3766,6 +4427,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BigInt dco_decode_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeU64(raw);
+  }
+
+  @protected
   int dco_decode_u_8(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -3862,6 +4529,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return OfflineTransitImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  RouteContext
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return RouteContextImpl.frbInternalSseDecode(
       sse_decode_usize(deserializer),
       sse_decode_i_32(deserializer),
     );
@@ -4024,6 +4703,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RouteContext
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return RouteContextImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
   TraceMeasurement
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     SseDeserializer deserializer,
@@ -4141,6 +4832,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RouteContext
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return RouteContextImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
   TraceMeasurement
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     SseDeserializer deserializer,
@@ -4212,6 +4915,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  RouteContext
+  sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+      deserializer,
+    ));
   }
 
   @protected
@@ -4331,6 +5045,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SessionLogHeader sse_decode_box_autoadd_session_log_header(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_session_log_header(deserializer));
+  }
+
+  @protected
   SpeedLimitSign sse_decode_box_autoadd_speed_limit_sign(
     SseDeserializer deserializer,
   ) {
@@ -4356,6 +5078,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
+  BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_64(deserializer));
   }
 
   @protected
@@ -4892,11 +5620,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lng = sse_decode_f_64(deserializer);
     var var_kind = sse_decode_match_kind(deserializer);
     var var_heading = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_edgeId = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_distanceAlongEdge = sse_decode_opt_box_autoadd_f_64(deserializer);
     return MatchedPosition(
       lat: var_lat,
       lng: var_lng,
       kind: var_kind,
       heading: var_heading,
+      edgeId: var_edgeId,
+      distanceAlongEdge: var_distanceAlongEdge,
     );
   }
 
@@ -4965,6 +5697,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_speed = sse_decode_opt_box_autoadd_f_64(deserializer);
     var var_speedAccuracy = sse_decode_opt_box_autoadd_f_64(deserializer);
     var var_timestampMs = sse_decode_i_64(deserializer);
+    var var_fixId = sse_decode_opt_box_autoadd_u_32(deserializer);
     return NavLocation(
       lat: var_lat,
       lng: var_lng,
@@ -4974,6 +5707,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       speed: var_speed,
       speedAccuracy: var_speedAccuracy,
       timestampMs: var_timestampMs,
+      fixId: var_fixId,
     );
   }
 
@@ -5078,6 +5812,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_geometryIndex = sse_decode_u_32(deserializer);
     var var_deviation = sse_decode_nav_deviation(deserializer);
     var var_deviationMeters = sse_decode_f_64(deserializer);
+    var var_decidedByEstimate = sse_decode_bool(deserializer);
     var var_visualInstruction =
         sse_decode_opt_box_autoadd_nav_visual_instruction(deserializer);
     var var_spokenInstruction =
@@ -5094,6 +5829,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       geometryIndex: var_geometryIndex,
       deviation: var_deviation,
       deviationMeters: var_deviationMeters,
+      decidedByEstimate: var_decidedByEstimate,
       visualInstruction: var_visualInstruction,
       spokenInstruction: var_spokenInstruction,
       progress: var_progress,
@@ -5150,6 +5886,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  RouteContext?
+  sse_decode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+        deserializer,
+      ));
     } else {
       return null;
     }
@@ -5382,6 +6134,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -5475,6 +6238,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_status = sse_decode_u_16(deserializer);
     var var_body = sse_decode_list_prim_u_8_strict(deserializer);
     return RouterResponse(status: var_status, body: var_body);
+  }
+
+  @protected
+  SessionCommand sse_decode_session_command(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SessionCommand.values[inner];
+  }
+
+  @protected
+  SessionLogHeader sse_decode_session_log_header(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_startedUnixMs = sse_decode_i_64(deserializer);
+    var var_appVersion = sse_decode_String(deserializer);
+    var var_buildNumber = sse_decode_String(deserializer);
+    var var_packageName = sse_decode_String(deserializer);
+    var var_platform = sse_decode_String(deserializer);
+    var var_osVersion = sse_decode_String(deserializer);
+    var var_routingRelease = sse_decode_String(deserializer);
+    var var_mode = sse_decode_navigation_mode(deserializer);
+    var var_wheelchair = sse_decode_bool(deserializer);
+    var var_simulated = sse_decode_bool(deserializer);
+    return SessionLogHeader(
+      startedUnixMs: var_startedUnixMs,
+      appVersion: var_appVersion,
+      buildNumber: var_buildNumber,
+      packageName: var_packageName,
+      platform: var_platform,
+      osVersion: var_osVersion,
+      routingRelease: var_routingRelease,
+      mode: var_mode,
+      wheelchair: var_wheelchair,
+      simulated: var_simulated,
+    );
+  }
+
+  @protected
+  SessionLogLevel sse_decode_session_log_level(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SessionLogLevel.values[inner];
+  }
+
+  @protected
+  SessionLogSource sse_decode_session_log_source(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SessionLogSource.values[inner];
   }
 
   @protected
@@ -5588,6 +6399,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getBigUint64();
+  }
+
+  @protected
   int sse_decode_u_8(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8();
@@ -5691,6 +6508,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
       (self as OfflineTransitImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    RouteContext self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as RouteContextImpl).frbInternalSseEncode(move: true),
       serializer,
     );
   }
@@ -5866,6 +6696,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    RouteContext self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as RouteContextImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
+  }
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     TraceMeasurement self,
     SseSerializer serializer,
@@ -5995,6 +6838,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    RouteContext self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as RouteContextImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
+  }
+
+  @protected
+  void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     TraceMeasurement self,
     SseSerializer serializer,
@@ -6058,6 +6914,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void
+  sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    RouteContext self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+      self,
+      serializer,
+    );
   }
 
   @protected
@@ -6193,6 +7062,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_session_log_header(
+    SessionLogHeader self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_session_log_header(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_speed_limit_sign(
     SpeedLimitSign self,
     SseSerializer serializer,
@@ -6220,6 +7098,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(self, serializer);
   }
 
   @protected
@@ -6695,6 +7579,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.lng, serializer);
     sse_encode_match_kind(self.kind, serializer);
     sse_encode_opt_box_autoadd_f_64(self.heading, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.edgeId, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.distanceAlongEdge, serializer);
   }
 
   @protected
@@ -6748,6 +7634,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_f_64(self.speed, serializer);
     sse_encode_opt_box_autoadd_f_64(self.speedAccuracy, serializer);
     sse_encode_i_64(self.timestampMs, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.fixId, serializer);
   }
 
   @protected
@@ -6817,6 +7704,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.geometryIndex, serializer);
     sse_encode_nav_deviation(self.deviation, serializer);
     sse_encode_f_64(self.deviationMeters, serializer);
+    sse_encode_bool(self.decidedByEstimate, serializer);
     sse_encode_opt_box_autoadd_nav_visual_instruction(
       self.visualInstruction,
       serializer,
@@ -6876,6 +7764,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void
+  sse_encode_opt_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+    RouteContext? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
+        self,
+        serializer,
+      );
     }
   }
 
@@ -7105,6 +8010,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_64(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -7188,6 +8103,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_16(self.status, serializer);
     sse_encode_list_prim_u_8_strict(self.body, serializer);
+  }
+
+  @protected
+  void sse_encode_session_command(
+    SessionCommand self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_session_log_header(
+    SessionLogHeader self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.startedUnixMs, serializer);
+    sse_encode_String(self.appVersion, serializer);
+    sse_encode_String(self.buildNumber, serializer);
+    sse_encode_String(self.packageName, serializer);
+    sse_encode_String(self.platform, serializer);
+    sse_encode_String(self.osVersion, serializer);
+    sse_encode_String(self.routingRelease, serializer);
+    sse_encode_navigation_mode(self.mode, serializer);
+    sse_encode_bool(self.wheelchair, serializer);
+    sse_encode_bool(self.simulated, serializer);
+  }
+
+  @protected
+  void sse_encode_session_log_level(
+    SessionLogLevel self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_session_log_source(
+    SessionLogSource self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -7307,6 +8267,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint32(self);
+  }
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putBigUint64(self);
   }
 
   @protected
@@ -7534,7 +8500,8 @@ class NavigationSessionImpl extends RustOpaque implements NavigationSession {
   );
 
   /// Skips to the next step, or finishes the trip from the last, whatever the fixes say:
-  /// for when they can't be trusted, as in a tunnel.
+  /// for when they can't be trusted, as in a tunnel. Whether you're off the route stays
+  /// as the latest fix left it, and so does how that was judged.
   Future<NavUpdate> advance() => RustLib.instance.api
       .crateApiNavigationNavigationSessionAdvance(that: this);
 
@@ -7550,13 +8517,19 @@ class NavigationSessionImpl extends RustOpaque implements NavigationSession {
 
   /// Navigates `route` instead, from `location` as it came, traveling the same way: for a
   /// new route after leaving the old one. Matching carries on with the next fix.
+  ///
+  /// `context` is the new route's, as for [`Self::start`]: the old route's detector goes,
+  /// and a new one starts afresh with the new route if it came with its context.
+  /// Experimental off-route detection stays on or off as it was.
   Future<NavUpdate> replaceRoute({
     required NavigableRoute route,
     required NavLocation location,
+    RouteContext? context,
   }) => RustLib.instance.api.crateApiNavigationNavigationSessionReplaceRoute(
     that: this,
     route: route,
     location: location,
+    context: context,
   );
 
   /// Where a new route would start from now: the latest fix's matched position, with the
@@ -7576,6 +8549,20 @@ class NavigationSessionImpl extends RustOpaque implements NavigationSession {
         adapter: adapter,
       );
 
+  /// Turns experimental off-route detection on or off, from the next fix on, for this
+  /// route and every new one: on, whether a fix is off the route is the off-route
+  /// detector's judgement of the probability that you've left it; off, it's how far from
+  /// the route's line the fix is, and the detector's estimate is only recorded. Where the
+  /// route came without its context, there's no estimate, and the distance decides
+  /// either way.
+  Future<void> setEstimateDecides({required bool decides}) => RustLib
+      .instance
+      .api
+      .crateApiNavigationNavigationSessionSetEstimateDecides(
+        that: this,
+        decides: decides,
+      );
+
   /// Moves navigation on to `location`: advances the step when its maneuver is done,
   /// finishes the trip on arrival, and says how far off the route you are.
   ///
@@ -7586,6 +8573,13 @@ class NavigationSessionImpl extends RustOpaque implements NavigationSession {
   /// What it followed is the update's [`NavUpdate::effective_location`]; off-route
   /// detection holds a match to a much tighter threshold than a fix
   /// ([`MatchAwareDeviation`]), since a match has none of the fix's noise.
+  ///
+  /// With a detector for the route, the fix as it came and its match, followed or not, are
+  /// also given to the off-route detector, once, and its estimate goes into the fix's
+  /// outcome in the session log. With experimental off-route detection off, it changes
+  /// nothing in the update; on, the estimate says whether the fix is off the route, before
+  /// Ferrostar takes it, so that what Ferrostar does off the route (no banner, no step
+  /// done by leaving it) follows the estimate too.
   Future<NavUpdate> updateLocation({
     required NavLocation location,
     MatchedPosition? matched,
@@ -7646,6 +8640,28 @@ class OfflineRouterImpl extends RustOpaque implements OfflineRouter {
       .instance
       .api
       .crateApiRouterOfflineRouterRoute(that: this, body: body);
+
+  /// The route's edges and the ways off it, from this router's tiles; none if the route's
+  /// line can't be walked on them (see below).
+  ///
+  /// It walks the route's geometry over the tiles as it is, with the costing the trip's
+  /// fixes are matched with (`mode`, and `wheelchair` if walking), in one
+  /// `trace_attributes` call ([`route_context::context_body`],
+  /// [`route_context::parse_context`]). The walk fails where the line doesn't follow the
+  /// tiles' edges point for point, as a route from another tile build may not, and where
+  /// two of its points are too close together for the walk to tell them apart; such a
+  /// route has no context. Nothing else is tried: a context is only ever the route's own
+  /// edges.
+  Future<RouteContext?> routeContext({
+    required NavigableRoute route,
+    required NavigationMode mode,
+    required bool wheelchair,
+  }) => RustLib.instance.api.crateApiRouterOfflineRouterRouteContext(
+    that: this,
+    route: route,
+    mode: mode,
+    wheelchair: wheelchair,
+  );
 
   /// Answers a Valhalla `trace_attributes` request body (a trace to map match, answered with
   /// the matched edges, their attributes, and where each point matched)
@@ -7798,6 +8814,30 @@ class OfflineTransitImpl extends RustOpaque implements OfflineTransit {
         feed: feed,
         id: id,
       );
+}
+
+@sealed
+class RouteContextImpl extends RustOpaque implements RouteContext {
+  // Not to be used by end users
+  RouteContextImpl.frbInternalDcoDecode(List<dynamic> wire)
+    : super.frbInternalDcoDecode(wire, _kStaticData);
+
+  // Not to be used by end users
+  RouteContextImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+
+  static final _kStaticData = RustArcStaticData(
+    rustArcIncrementStrongCount:
+        RustLib.instance.api.rust_arc_increment_strong_count_RouteContext,
+    rustArcDecrementStrongCount:
+        RustLib.instance.api.rust_arc_decrement_strong_count_RouteContext,
+    rustArcDecrementStrongCountPtr:
+        RustLib.instance.api.rust_arc_decrement_strong_count_RouteContextPtr,
+  );
+
+  /// How many edges; for Dart's logs.
+  int edgeCount() => RustLib.instance.api
+      .crateApiRouteContextRouteContextEdgeCount(that: this);
 }
 
 @sealed
