@@ -9,7 +9,8 @@ import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_engine.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:fake_async/fake_async.dart';
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueNotifier, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -762,6 +763,95 @@ void main() {
         expect(h.said, ['platform: Turn left']);
         // Synthesis wasn't asked for anything.
         expect(h.count('speak '), 0);
+      });
+    });
+  });
+
+  group('playback startup', () {
+    setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.iOS);
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    Harness start(FakeAsync async) {
+      final h = Harness()..ready();
+      h.prepare(async);
+      h.engine.stalls = true;
+      h.say(async, 'Turn right');
+      return h;
+    }
+
+    test('iOS joins small chunks for the first 80 ms, then streams', () {
+      fakeAsync((async) {
+        final h = start(async);
+        final utterance = h.engine.utterances.single;
+        utterance.say(Float32List(269)..first = 0.25);
+        async.flushMicrotasks();
+        async.elapse(const Duration(milliseconds: 40));
+        utterance.say(Float32List(1086)..first = 0.5);
+        async.flushMicrotasks();
+        expect(h.player.utterances.single, isEmpty);
+        async.elapse(const Duration(milliseconds: 40));
+        utterance.say(Float32List(1086)..first = 0.75);
+        async.flushMicrotasks();
+        expect(h.player.log.last, 'write 2441');
+        final audio = h.player.utterances.single;
+        expect([audio.first, audio[269], audio[1355]], [0.25, 0.5, 0.75]);
+        utterance.say(Float32List(360));
+        async.flushMicrotasks();
+        expect(h.player.log.last, 'write 360');
+        utterance.end();
+        async.flushMicrotasks();
+        expect(h.player.log.last, 'finish');
+        expect(audio, hasLength(2801));
+      });
+    });
+
+    test('iOS plays a short utterance as soon as it ends', () {
+      fakeAsync((async) {
+        final h = start(async);
+        h.engine.utterances.single
+          ..say(Float32List(269))
+          ..end();
+        async.flushMicrotasks();
+        expect(h.player.log, ['prepare', 'start 24000', 'write 269', 'finish']);
+      });
+    });
+
+    test('stop drops buffered audio before the next announcement', () {
+      fakeAsync((async) {
+        final h = start(async);
+        h.engine.utterances.single.say(Float32List(269));
+        async.flushMicrotasks();
+        h.stop(async);
+        expect(h.player.utterances.single, isEmpty);
+        expect(h.player.log.last, 'stop');
+        h.say(async, 'Rerouting');
+        h.engine.utterances.last.say(Float32List(1920));
+        async.flushMicrotasks();
+        expect(h.player.log.last, 'write 1920');
+        h.stop(async);
+      });
+    });
+
+    test('failure before the first write still uses the platform voice', () {
+      fakeAsync((async) {
+        final h = start(async);
+        h.engine.utterances.single
+          ..say(Float32List(269))
+          ..fail(_failure);
+        async.flushMicrotasks();
+        expect(h.player.utterances.single, isEmpty);
+        expect(h.said, ['pocket alba: Turn right', 'platform: Turn right']);
+      });
+    });
+
+    test('Android gets even the shortest first chunk immediately', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      fakeAsync((async) {
+        final h = start(async);
+        h.engine.utterances.single.say(Float32List(269));
+        async.flushMicrotasks();
+        expect(h.player.log.last, 'write 269');
+        h.stop(async);
       });
     });
   });

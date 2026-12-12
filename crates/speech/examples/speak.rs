@@ -21,27 +21,15 @@ use std::time::Instant;
 fn main() -> ExitCode {
     let usage = "usage: speak [--speed X] [--pitch N] MODEL WEIGHTS TOKENIZER.json VOICE TEXT \
                  OUT.wav [ENCODER]";
-    let (mut speed, mut pitch) = (1.0f32, 0.0f32);
-    let mut args: Vec<String> = Vec::new();
-    let mut given = std::env::args().skip(1);
-    while let Some(arg) = given.next() {
-        let option = match arg.as_str() {
-            "--speed" => &mut speed,
-            "--pitch" => &mut pitch,
-            _ => {
-                args.push(arg);
-                continue;
-            }
-        };
-        match given.next().map(|value| value.parse()) {
-            Some(Ok(value)) => *option = value,
-            _ => {
-                eprintln!("{arg} needs a number\n{usage}");
-                return ExitCode::from(2);
-            }
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let (speed, pitch, args) = match options(&args) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("{error}\n{usage}");
+            return ExitCode::from(2);
         }
-    }
-    let (encoder, args) = match &args[..] {
+    };
+    let (encoder, args) = match args {
         [args @ .., encoder] if args.len() == 6 => (Some(encoder.as_str()), args),
         args => (None, args),
     };
@@ -58,6 +46,24 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Options precede MODEL. From MODEL on, even "--speed" can be text or a path.
+fn options(mut args: &[String]) -> Result<(f32, f32, &[String]), String> {
+    let (mut speed, mut pitch) = (1.0, 0.0);
+    while let Some((arg, rest)) = args.split_first() {
+        let option = match arg.as_str() {
+            "--speed" => &mut speed,
+            "--pitch" => &mut pitch,
+            _ => break,
+        };
+        *option = rest
+            .first()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| format!("{arg} needs a number"))?;
+        args = &rest[1..];
+    }
+    Ok((speed, pitch, args))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -163,4 +169,35 @@ fn read_wav(path: &Path) -> Result<(Vec<f32>, u32), String> {
         .map(|frame| frame.iter().sum::<f32>() / channels as f32)
         .collect();
     Ok((mono, spec.sample_rate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_stop_at_the_model() {
+        let args = [
+            "--pitch",
+            "-6",
+            "--speed",
+            "1.5",
+            "model",
+            "weights",
+            "tokenizer",
+            "voice",
+            "--speed",
+            "--pitch",
+            "encoder",
+        ]
+        .map(String::from);
+        assert_eq!(options(&args).unwrap(), (1.5, -6.0, &args[4..]));
+        assert_eq!(options(&args[4..]).unwrap(), (1.0, 0.0, &args[4..]));
+    }
+
+    #[test]
+    fn leading_options_need_numbers() {
+        assert!(options(&["--pitch".into()]).is_err());
+        assert!(options(&["--speed".into(), "model".into()]).is_err());
+    }
 }

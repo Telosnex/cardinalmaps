@@ -801,6 +801,26 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
       stall = Timer(stallTimeout, () => end(_Ended.stalled));
     }
 
+    // iOS plays the first write immediately. At 2x and -6 semitones it can
+    // contain only 11 ms, with the next chunk 40 ms away. Start with one
+    // decoder frame's duration in hand. Android's AudioTrack buffers itself.
+    final startup = defaultTargetPlatform == TargetPlatform.iOS
+        ? ready.engine.sampleRate * 80 ~/ 1000
+        : 0;
+    final pending = <Float32List>[];
+    var held = 0;
+    void flush() {
+      final first = Float32List(held);
+      var offset = 0;
+      for (final piece in pending) {
+        first.setRange(offset, offset + piece.length, piece);
+        offset += piece.length;
+      }
+      pending.clear();
+      a.written += held;
+      _write(first);
+    }
+
     StreamSubscription<Float32List>? chunks;
     try {
       chunks = ready.engine
@@ -810,6 +830,13 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
               if (ended.isCompleted) return;
               wait();
               if (chunk.isEmpty) return;
+              if (a.written == 0 &&
+                  (pending.isNotEmpty || chunk.length < startup)) {
+                pending.add(chunk);
+                held += chunk.length;
+                if (held >= startup) flush();
+                return;
+              }
               a.written += chunk.length;
               _write(chunk);
             },
@@ -830,6 +857,9 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     a.cut = null;
     // Stops synthesis at its next frame, unless it's over.
     unawaited(chunks?.cancel());
+    // A short utterance can end below the threshold. On cancellation discard
+    // it, and on failure leave the announcement to the platform voice.
+    if (how == _Ended.spoken && !_stale(a) && pending.isNotEmpty) flush();
     return how;
   }
 
