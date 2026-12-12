@@ -1,0 +1,166 @@
+{
+  "about": "The built-in voices: each is cloned by `pack release` from the whole recording (all are under Kyutai's 30 s export length) of the file at `file` in the Hugging Face repository `repository`, at `revision`, with the SHA-256 digest `sha256`. Names and files are Kyutai's (rust/src/defaults.rs of pocket-tts at e6d97d446bb145d0f188088e8f589753354ffe09). Only voices whose recordings allow commercial use are listed; `licence` and `credit` are for the app's licences screen.",
+  "repository": "https://huggingface.co/kyutai/tts-voices",
+  "voices": [
+    {
+      "name": "alba",
+      "file": "alba-mackenna/casual.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "46264e83cb99115c3d210260e029117566d9c64f20266d10daa78107759ede3e",
+      "licence": "CC BY 4.0",
+      "credit": "Voiced by Alba MacKenna"
+    },
+    {
+      "name": "anna",
+      "file": "vctk/p228_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "0a6de25cf12bf1540beb85979f306a92be81fecc051c547c5395e7e5237a3856",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p228, enhanced version by Kyutai"
+    },
+    {
+      "name": "azelma",
+      "file": "vctk/p303_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "60e3d26cdf2efdec5df712152c839928f4d5522821e6554ae11fd96c57ab1026",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p303, enhanced version by Kyutai"
+    },
+    {
+      "name": "charles",
+      "file": "vctk/p254_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "6b681a429198f16e378d53bccb08d06939da7b00144a7696111d4f8f76be7756",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p254, enhanced version by Kyutai"
+    },
+    {
+      "name": "eponine",
+      "file": "vctk/p262_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "a13c27fb47627b05223691a0ef2974358a18c886e6c2f9d2762ff1d02c20926b",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p262, enhanced version by Kyutai"
+    },
+    {
+      "name": "eve",
+      "file": "vctk/p361_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "396e7cbd066b0f3fb6d67fa26e7904076958239d736d4390f15b5fe88feb14cd",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p361, enhanced version by Kyutai"
+    },
+    {
+      "name": "fantine",
+      "file": "vctk/p244_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "5f07d4e2a3f20a15572aae885156b43ef3fc12ef3812996fd135680d9956448b",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p244, enhanced version by Kyutai"
+    },
+    {
+      "name": "george",
+      "file": "vctk/p315_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "29a41f93bf5236e5b21501091d7774c255d5f3d4e62fa4f9fdf0a92a793c84ae",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p315, enhanced version by Kyutai"
+    },
+    {
+      "name": "jane",
+      "file": "vctk/p339_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "2f12e7f155eb3118f55425394f1b049e5b1b67bdc9b3932c8ba4521420aeb84a",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p339, enhanced version by Kyutai"
+    },
+    {
+      "name": "mary",
+      "file": "vctk/p333_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "a35b0468382218e9f37a9a7494d1e4b74deaf18d7ced22265b4e325bb55c183f",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p333, enhanced version by Kyutai"
+    },
+    {
+      "name": "michael",
+      "file": "vctk/p360_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "b6743e9195e5e3fd34fe9d1633ae93f7ffab787b249e45f6467d7d6f7a6ee6ad",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p360, enhanced version by Kyutai"
+    },
+    {
+      "name": "paul",
+      "file": "vctk/p259_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "7aba504fe0b3b16478b69eb27ce6007e3cb42b0c1915b5f1c6a6024ae37d679b",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p259, enhanced version by Kyutai"
+    },
+    {
+      "name": "vera",
+      "file": "vctk/p229_023_enhanced.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "309cf91a895830f15842b398f69a4962cb1f7e0bfab10e25dd27838e826c204b",
+      "licence": "CC BY 4.0",
+      "credit": "CSTR VCTK Corpus (University of Edinburgh), speaker p229, enhanced version by Kyutai"
+    },
+    {
+      "name": "bill_boerst",
+      "file": "voice-zero/bill_boerst.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "be4815e4fb760ba1b78117545a260cce4a4c124c7657bc5c6127a0fef8ba661f",
+      "licence": "CC0",
+      "credit": "Voice-Zero, a selection of LibriVox voices: bill_boerst"
+    },
+    {
+      "name": "caro_davy",
+      "file": "voice-zero/caro_davy.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "40c692c005a0268a7a5b6ebae348077d3dca6a86eb6b12bd36e343bbcd71b5f6",
+      "licence": "CC0",
+      "credit": "Voice-Zero, a selection of LibriVox voices: caro_davy"
+    },
+    {
+      "name": "peter_yearsley",
+      "file": "voice-zero/peter_yearsley.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "fbb3920fda7ae26a5a8b317ffcae1d55c0bd5d89d075205f5a52b1e924b83f51",
+      "licence": "CC0",
+      "credit": "Voice-Zero, a selection of LibriVox voices: peter_yearsley"
+    },
+    {
+      "name": "stuart_bell",
+      "file": "voice-zero/stuart_bell.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "00c7baeb2fb7a8c1c6198e045b5e853a7ccc04002a51a09b4be3dd7c96994f73",
+      "licence": "CC0",
+      "credit": "Voice-Zero, a selection of LibriVox voices: stuart_bell"
+    },
+    {
+      "name": "javert",
+      "file": "voice-donations/Butter.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "b889e080eec3efa824bddaf875b4f531d75464f88128d08941ae648d9d3ade70",
+      "licence": "CC0",
+      "credit": "Unmute Voice Donation Project (Kyutai)"
+    },
+    {
+      "name": "marius",
+      "file": "voice-donations/Selfie.wav",
+      "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+      "sha256": "076968c3122520f3412eb7090e8c1c3f75fe57be1e24a2f96465583d84c71e16",
+      "licence": "CC0",
+      "credit": "Unmute Voice Donation Project (Kyutai)"
+    },
+    {
+      "name": "estelle",
+      "file": "unmute-prod-website/developpeuse-3.wav",
+      "revision": "1fc7395b7e012e2bbebfca14b942a4ef62ccc899",
+      "sha256": "d14dc373ead723bc818d8970d271b876aa02833673cabd97aea859444a8cdc3a",
+      "licence": "CC0",
+      "credit": "Kyutai's own recording, from the voices of unmute.sh"
+    }
+  ]
+}

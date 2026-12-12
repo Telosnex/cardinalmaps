@@ -1,0 +1,35 @@
+[package]
+name = "speech"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "On-device text to speech: Kyutai's Pocket TTS (english_18m_2026-10) on the CPU with int8 weights, streaming 24 kHz audio, and voices cloned from a recording."
+
+[dependencies]
+# The model, through the fork of xn-ptts that Kyutai's pocket-tts pins (rust/Cargo.toml at
+# e6d97d4), at the same commit: its API still moves between release candidates. No features:
+# the tokenizer is read below, and audio comes in as PCM, so neither `hf` nor `audio`
+# (symphonia's decoders) is needed.
+ptts = { git = "https://github.com/gabrieldemarmiesse/xn-ptts", rev = "7efa26973f81bba42cf2ace8da2c1eb9b605d54d", default-features = false }
+# Must be the version ptts uses: its tensors cross the boundary.
+xn = "0.2.12"
+# Every model's tokenizer is read as a Hugging Face `tokenizer.json`, in pure Rust, with the
+# regex engine Kyutai's binary uses. The English model's SentencePiece `tokenizer.model` is
+# converted to one by the pack tool, so no C++ is built for the phone.
+tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }
+# Resampling a recording to 24 kHz for cloning, as `ptts::audio::resample` does.
+rubato = "0.15"
+safetensors = "0.7"
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+hound = "3.5"
+# The release step checks each recording against the digest `voices.json` lists.
+sha2 = "0.11"
+tempfile = "3.27.0"
+
+# SentencePiece itself (C++), only to test on a desktop that the converted tokenizer encodes
+# as the original does; never built for the phones.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dev-dependencies]
+sentencepiece = { version = "0.14", features = ["static"] }

@@ -1,0 +1,137 @@
+//! Speaks a text into a WAV file and says how long each step took, to try a model and voice
+//! on a desktop.
+//!
+//! ```text
+//! cargo run --release -p speech --example speak -- MODEL WEIGHTS TOKENIZER.json VOICE TEXT OUT.wav [ENCODER]
+//! ```
+//!
+//! `VOICE` is a voice file (`.safetensors`) or a WAV recording to clone, as the phone does
+//! (the first 8 s), which needs the packed `ENCODER` file unless `WEIGHTS` is Kyutai's file.
+//! The WAV written is 16-bit, as Kyutai's binary writes it, without the silence it appends.
+
+use speech::{Engine, Model, SAMPLE_RATE};
+use std::ops::ControlFlow;
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Instant;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (encoder, args) = match &args[..] {
+        [args @ .., encoder] if args.len() == 6 => (Some(encoder.as_str()), args),
+        args => (None, args),
+    };
+    let [model, weights, tokenizer, voice, text, out] = args else {
+        eprintln!("usage: speak MODEL WEIGHTS TOKENIZER.json VOICE TEXT OUT.wav [ENCODER]");
+        return ExitCode::from(2);
+    };
+    match speak(model, weights, tokenizer, encoder, voice, text, out) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn speak(
+    model: &str,
+    weights: &str,
+    tokenizer: &str,
+    encoder: Option<&str>,
+    voice: &str,
+    text: &str,
+    out: &str,
+) -> Result<(), String> {
+    let model = Model::from_name(model).ok_or(format!("no model {model:?}"))?;
+    let start = Instant::now();
+    let mut engine =
+        Engine::load(model, Path::new(weights), Path::new(tokenizer)).map_err(|e| e.to_string())?;
+    println!("loaded the model in {} ms", start.elapsed().as_millis());
+    if let Some(encoder) = encoder {
+        let start = Instant::now();
+        engine
+            .attach_encoder(Path::new(encoder))
+            .map_err(|e| e.to_string())?;
+        println!("attached the encoder in {} ms", start.elapsed().as_millis());
+    }
+
+    let start = Instant::now();
+    let voice = if voice.ends_with(".wav") {
+        let (samples, rate) = read_wav(Path::new(voice))?;
+        let voice = engine
+            .clone_voice(&samples, rate)
+            .map_err(|e| e.to_string())?;
+        println!(
+            "cloned {:.1} s of recording in {} ms",
+            samples.len() as f64 / rate as f64,
+            start.elapsed().as_millis()
+        );
+        voice
+    } else {
+        let voice = engine
+            .load_voice(Path::new(voice))
+            .map_err(|e| e.to_string())?;
+        println!("loaded the voice in {} ms", start.elapsed().as_millis());
+        voice
+    };
+
+    let mut samples: Vec<f32> = Vec::new();
+    let mut first_audio = None;
+    let mut callbacks = 0;
+    let start = Instant::now();
+    engine
+        .synthesize(&voice, text, |pcm| {
+            first_audio.get_or_insert_with(|| start.elapsed());
+            callbacks += 1;
+            samples.extend_from_slice(pcm);
+            ControlFlow::Continue(())
+        })
+        .map_err(|e| e.to_string())?;
+    let elapsed = start.elapsed();
+    let seconds = samples.len() as f64 / SAMPLE_RATE as f64;
+    println!(
+        "spoke {seconds:.2} s of audio in {} ms ({:.2}x real time), first audio after {} ms, \
+         in {callbacks} callbacks",
+        elapsed.as_millis(),
+        seconds / elapsed.as_secs_f64(),
+        first_audio.map_or(0, |t| t.as_millis()),
+    );
+
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: SAMPLE_RATE,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(out, spec).map_err(|e| e.to_string())?;
+    for sample in samples {
+        let sample = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
+        writer.write_sample(sample).map_err(|e| e.to_string())?;
+    }
+    writer.finalize().map_err(|e| e.to_string())
+}
+
+/// A WAV file's samples, the channels averaged, and its sample rate.
+fn read_wav(path: &Path) -> Result<(Vec<f32>, u32), String> {
+    let mut reader =
+        hound::WavReader::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let spec = reader.spec();
+    let samples: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader.samples::<f32>().collect::<Result<_, _>>(),
+        hound::SampleFormat::Int => {
+            let scale = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
+            reader
+                .samples::<i32>()
+                .map(|s| s.map(|s| s as f32 * scale))
+                .collect::<Result<_, _>>()
+        }
+    }
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    let channels = spec.channels.max(1) as usize;
+    let mono = samples
+        .chunks_exact(channels)
+        .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+        .collect();
+    Ok((mono, spec.sample_rate))
+}
