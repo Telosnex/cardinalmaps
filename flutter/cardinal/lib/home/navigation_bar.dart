@@ -79,7 +79,7 @@ int _currentTab(String path) {
 }
 
 /// Builds [builder] with which of [_tabs] is selected: the one the router's on, or none
-/// while the sheet is collapsed.
+/// while the sheet is collapsed or returning home collapsed.
 class _SelectedTab extends StatelessWidget {
   const _SelectedTab({required this.builder});
 
@@ -88,12 +88,14 @@ class _SelectedTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final router = GoRouter.of(context);
-    final collapsed = SheetScaffold.controllerOf(context).collapsed;
+    final sheet = SheetScaffold.controllerOf(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([router.routerDelegate, collapsed]),
+      listenable: Listenable.merge([router.routerDelegate, sheet.collapsed]),
       builder: (context, _) => builder(
         context,
-        collapsed.value
+        // The sheet leaves its resting anchor during a page transition, even
+        // when it stays out of sight the whole way home.
+        sheet.isCollapsed || sheet.arrivingCollapsed
             ? null
             : _currentTab(router.routerDelegate.currentConfiguration.uri.path),
       ),
