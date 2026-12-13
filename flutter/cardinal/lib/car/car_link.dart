@@ -7,7 +7,8 @@ import 'dart:async';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:routing/routing.dart';
 
 import '../l10n/app_localizations.dart';
@@ -105,6 +106,7 @@ class CarLink {
     this.freeDrive = false,
     this.freeDriveInBackground = false,
     this.endTripCarLeaves = false,
+    this.unattendedArrivalTimeout,
     this.destinations,
     bool Function()? phoneShown,
     CarChannel? channel,
@@ -125,6 +127,13 @@ class CarLink {
 
   /// Whether a trip under way ends as the car goes, if the phone isn't showing it.
   final bool endTripCarLeaves;
+
+  /// On Android the trip can outlive both screens. Once arrived, end it
+  /// after this long with the phone hidden and no car connected, so GPS
+  /// and the service's wake lock aren't held indefinitely.
+  final Duration? unattendedArrivalTimeout;
+  Timer? _arrival;
+  AppLifecycleListener? _lifecycle;
 
   /// How long a car that went has to come back before the trip ends with it
   /// ([endTripCarLeaves]).
@@ -174,6 +183,10 @@ class CarLink {
 
   /// Starts following the controller, and listening to the car.
   void start() {
+    if (unattendedArrivalTimeout != null) {
+      _lifecycle = AppLifecycleListener(onStateChange: (_) => _updateArrival());
+      _updateArrival();
+    }
     _channel.onCall = _called;
     controller.addListener(_changed);
     offlineMode?.addListener(_offlineModeChanged);
@@ -192,6 +205,8 @@ class CarLink {
   }
 
   void dispose() {
+    _lifecycle?.dispose();
+    _arrival?.cancel();
     _channel.onCall = null;
     _carGone?.cancel();
     controller.removeListener(_changed);
@@ -209,6 +224,7 @@ class CarLink {
         _connect();
       case 'disconnected':
         _disconnect();
+        _updateArrival();
         if (endTripCarLeaves && controller.state != NavigationState.idle) {
           _carGone?.cancel();
           _carGone = Timer(carGoneGrace, _carStayedGone);
@@ -316,7 +332,23 @@ class CarLink {
     }
   }
 
+  void _updateArrival() {
+    final timeout = unattendedArrivalTimeout;
+    if (timeout == null) return;
+    if (controller.state != NavigationState.arrived ||
+        _connected ||
+        _phoneShown()) {
+      _arrival?.cancel();
+      _arrival = null;
+      return;
+    }
+    // Fixes keep coming after arrival. They mustn't reset the timer.
+    // End only turn-by-turn. Go mode may still need the shared fixes.
+    _arrival ??= Timer(timeout, () => unawaited(controller.end()));
+  }
+
   void _changed({bool force = false}) {
+    _updateArrival();
     // The trip the car left behind is over: a later one isn't ended for it.
     if (controller.state == NavigationState.idle) {
       _carGone?.cancel();

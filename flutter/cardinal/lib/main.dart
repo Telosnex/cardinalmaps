@@ -255,6 +255,9 @@ void main() {
       freeDrive: true,
       freeDriveInBackground: defaultTargetPlatform == TargetPlatform.iOS,
       endTripCarLeaves: defaultTargetPlatform == TargetPlatform.iOS,
+      unattendedArrivalTimeout: defaultTargetPlatform == TargetPlatform.android
+          ? arrivedTimeout
+          : null,
       destinations: CarDestinations(
         controller: navigation,
         saved: store.saved,
