@@ -45,6 +45,7 @@ import '../transit/countdown.dart';
 import '../transit/nearby_page.dart' show CountdownNumber, nearbyRefresh;
 import '../transit/nearby_source.dart';
 import '../transit/nearby_transit.dart';
+import '../ui/app_visibility.dart';
 import 'place_section.dart';
 import 'stop_match.dart';
 
@@ -91,7 +92,6 @@ class StopDepartures extends ChangeNotifier {
   /// The latest answer.
   NearbyTransit? _answer;
 
-  bool _appShown = true;
   bool _covered = false;
   bool _started = false;
   bool _running = false;
@@ -112,22 +112,7 @@ class StopDepartures extends ChangeNotifier {
   void start() {
     if (_started || _disposed) return;
     _started = true;
-    _appShown = switch (WidgetsBinding.instance.lifecycleState) {
-      AppLifecycleState.hidden ||
-      AppLifecycleState.paused ||
-      AppLifecycleState.detached => false,
-      _ => true,
-    };
-    _lifecycle = AppLifecycleListener(
-      onShow: () {
-        _appShown = true;
-        _update();
-      },
-      onHide: () {
-        _appShown = false;
-        _update();
-      },
-    );
+    _lifecycle = watchAppVisibility(_update);
     _update();
   }
 
@@ -141,7 +126,7 @@ class StopDepartures extends ChangeNotifier {
     final showing =
         _started &&
         !_disposed &&
-        _appShown &&
+        appVisible &&
         !_covered &&
         _phase != StopDeparturesPhase.none;
     if (showing && !_running) {

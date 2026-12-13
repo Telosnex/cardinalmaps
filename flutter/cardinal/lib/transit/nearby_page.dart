@@ -21,6 +21,7 @@ import '../settings/accessibility.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
+import '../ui/app_visibility.dart';
 import '../ui/haptics.dart';
 import 'countdown.dart';
 import 'nearby_rows.dart';
@@ -176,9 +177,6 @@ class _NearbyTransitPageState extends State<NearbyTransitPage> with RouteAware {
   late final ValueNotifier<DateTime> _now;
   ModalRoute<Object?>? _route;
 
-  /// Whether the app is in front.
-  bool _appShown = true;
-
   /// Whether a page covers this one.
   bool _covered = false;
 
@@ -201,16 +199,7 @@ class _NearbyTransitPageState extends State<NearbyTransitPage> with RouteAware {
   StreamSubscription<Fix>? _positions;
   StreamSubscription<bool>? _wheelchair;
 
-  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
-    onShow: () {
-      _appShown = true;
-      _update();
-    },
-    onHide: () {
-      _appShown = false;
-      _update();
-    },
-  );
+  late final AppLifecycleListener _lifecycle = watchAppVisibility(_update);
 
   @override
   void didChangeDependencies() {
@@ -226,12 +215,6 @@ class _NearbyTransitPageState extends State<NearbyTransitPage> with RouteAware {
         headsigns: StoreScope.of(context).headsigns,
         clock: _clock,
       )..addListener(_changed);
-      _appShown = switch (WidgetsBinding.instance.lifecycleState) {
-        AppLifecycleState.hidden ||
-        AppLifecycleState.paused ||
-        AppLifecycleState.detached => false,
-        _ => true,
-      };
       _lifecycle;
       _update();
     }
@@ -261,7 +244,7 @@ class _NearbyTransitPageState extends State<NearbyTransitPage> with RouteAware {
 
   /// Starts or stops as the page comes to show or stops showing.
   void _update() {
-    final showing = _appShown && !_covered;
+    final showing = appVisible && !_covered;
     if (showing && !_running) {
       _start();
     } else if (!showing && _running) {

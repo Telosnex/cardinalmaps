@@ -447,10 +447,46 @@ void main() {
   }
 }
 
-class MainApp extends StatelessWidget {
+class MainApp extends StatefulWidget {
   const MainApp({super.key, required this.router});
 
   final GoRouter router;
+
+  @override
+  State<MainApp> createState() => _MainAppState();
+}
+
+class _MainAppState extends State<MainApp> {
+  // Android registers predictive Back on the activity. A new activity attached
+  // to this engine gets no navigation notification until the stack changes.
+  bool _handlesBack = false;
+  AppLifecycleListener? _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _lifecycle = AppLifecycleListener(onResume: _updateBack);
+    }
+  }
+
+  void _updateBack() {
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.detached) {
+      unawaited(SystemNavigator.setFrameworkHandlesBack(_handlesBack));
+    }
+  }
+
+  bool _navigationChanged(NavigationNotification notification) {
+    _handlesBack = notification.canHandlePop;
+    _updateBack();
+    return true;
+  }
+
+  @override
+  void dispose() {
+    _lifecycle?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -460,7 +496,8 @@ class MainApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: appTheme(Brightness.light),
       darkTheme: appTheme(Brightness.dark),
-      routerConfig: router,
+      routerConfig: widget.router,
+      onNavigationNotification: _lifecycle == null ? null : _navigationChanged,
       // English only for now; other languages come as reviewed translations do.
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,

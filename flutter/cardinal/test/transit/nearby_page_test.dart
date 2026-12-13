@@ -666,38 +666,55 @@ void main() {
     expect(source.asked, hasLength(4));
   });
 
-  testWidgets('coming back keeps the rows and refreshes them in place', (
-    tester,
-  ) async {
-    await open(tester);
-    await answer(tester, [_route('40'), _route('62')]);
-    final row40 = tester.element(_row('40'));
+  for (final detached in [false, true]) {
+    testWidgets(
+      'coming back from ${detached ? "detached" : "paused"} keeps the rows and refreshes them in place',
+      (tester) async {
+        await open(tester);
+        await answer(tester, [_route('40'), _route('62')]);
+        final row40 = tester.element(_row('40'));
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pump();
-    // Nothing is asked while it's away.
-    now = now.add(const Duration(minutes: 2));
-    await tester.pump(const Duration(minutes: 2));
-    expect(source.asked, hasLength(1));
-    expect(_row('40'), findsOneWidget);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        // Nothing is asked while it's away.
+        now = now.add(const Duration(minutes: 2));
+        await tester.pump(const Duration(minutes: 2));
+        expect(source.asked, hasLength(1));
+        expect(_row('40'), findsOneWidget);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pumpAndSettle();
-    expect(source.asked, hasLength(2));
-    expect(find.text('Finding departures near you…'), findsNothing);
-    expect(find.text('Finding your location…'), findsNothing);
-    expect(tester.element(_row('40')), same(row40));
+        if (detached) {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.detached,
+          );
+        } else {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.hidden,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+        }
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(source.asked, hasLength(2));
+        expect(find.text('Finding departures near you…'), findsNothing);
+        expect(find.text('Finding your location…'), findsNothing);
+        expect(tester.element(_row('40')), same(row40));
 
-    await answer(tester, [_route('62'), _route('40')]);
-    expect(
-      tester.getTopLeft(_row('40')).dy,
-      lessThan(tester.getTopLeft(_row('62')).dy),
+        await answer(tester, [_route('62'), _route('40')]);
+        expect(
+          tester.getTopLeft(_row('40')).dy,
+          lessThan(tester.getTopLeft(_row('62')).dy),
+        );
+      },
     );
-  });
+  }
 
   testWidgets('shows the clock time past 60 minutes', (tester) async {
     await open(tester);

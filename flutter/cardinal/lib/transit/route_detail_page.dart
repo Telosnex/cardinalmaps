@@ -24,6 +24,7 @@ import '../settings/accessibility.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
+import '../ui/app_visibility.dart';
 import 'countdown.dart';
 import 'nearby_page.dart';
 import 'nearby_source.dart';
@@ -124,7 +125,6 @@ class _RouteDetailPageState extends State<RouteDetailPage> with RouteAware {
   /// What the map was last given, encoded.
   String? _drawn;
 
-  bool _appShown = true;
   bool _covered = false;
   bool _running = false;
   int _runs = 0;
@@ -133,16 +133,7 @@ class _RouteDetailPageState extends State<RouteDetailPage> with RouteAware {
   Timer? _refresh;
   StreamSubscription<bool>? _wheelchair;
 
-  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
-    onShow: () {
-      _appShown = true;
-      _update();
-    },
-    onHide: () {
-      _appShown = false;
-      _update();
-    },
-  );
+  late final AppLifecycleListener _lifecycle = watchAppVisibility(_update);
 
   RouteDetailController _controllerFor(NearbyRoute? route, HeadsignPage? page) {
     final query = route != null && page != null
@@ -186,12 +177,6 @@ class _RouteDetailPageState extends State<RouteDetailPage> with RouteAware {
               .firstOrNull ??
           _route?.pages.firstOrNull;
       _controller = _controllerFor(_route, _page);
-      _appShown = switch (WidgetsBinding.instance.lifecycleState) {
-        AppLifecycleState.hidden ||
-        AppLifecycleState.paused ||
-        AppLifecycleState.detached => false,
-        _ => true,
-      };
       _lifecycle;
       _update();
     }
@@ -216,7 +201,7 @@ class _RouteDetailPageState extends State<RouteDetailPage> with RouteAware {
   }
 
   void _update() {
-    final showing = _appShown && !_covered;
+    final showing = appVisible && !_covered;
     if (showing && !_running) {
       _start();
     } else if (!showing && _running) {

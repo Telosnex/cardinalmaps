@@ -15,6 +15,7 @@ import '../directions/route_source.dart';
 import '../directions/transit_plan.dart';
 import '../navigation/location_activity.dart';
 import '../routes.dart';
+import '../ui/app_visibility.dart';
 import 'go_controller.dart';
 import 'go_prompts.dart';
 import 'go_scope.dart';
@@ -100,9 +101,6 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
   final _watch = BoardingWatch();
   StreamSubscription<NavLocation>? _fixes;
 
-  /// Whether the app is in front.
-  bool _appShown = true;
-
   /// Whether a page of the sheet covers Trip details.
   bool _covered = false;
 
@@ -114,16 +112,7 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
   /// Whether the dialog or the sheet after it is showing.
   bool _asking = false;
 
-  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
-    onShow: () {
-      _appShown = true;
-      _update();
-    },
-    onHide: () {
-      _appShown = false;
-      _update();
-    },
-  );
+  late final AppLifecycleListener _lifecycle = watchAppVisibility(_update);
 
   @override
   void initState() {
@@ -153,12 +142,6 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
       _shown?.removeListener(_update);
       _shown = shown..addListener(_update);
     }
-    _appShown = switch (WidgetsBinding.instance.lifecycleState) {
-      AppLifecycleState.hidden ||
-      AppLifecycleState.paused ||
-      AppLifecycleState.detached => false,
-      _ => true,
-    };
     _lifecycle;
     _update();
   }
@@ -200,7 +183,7 @@ class _GoAutoStartState extends State<GoAutoStart> with RouteAware {
   bool get _watching {
     final go = _go;
     return go != null &&
-        _appShown &&
+        appVisible &&
         !_covered &&
         (_shown?.value.enabled ?? true) &&
         !_asking &&
