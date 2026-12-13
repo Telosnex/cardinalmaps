@@ -136,41 +136,33 @@ class OnlineRouteSource implements RouteSource {
       from: directionsPoint(from),
       to: directionsPoint(to),
     );
-    return _route(adapter, made, abort, 'street route ${mode.name}');
+    final body = await _route(made, abort, 'street route ${mode.name}');
+    return adapter.parse(body: body);
   }
 
   @override
   Future<DirectionsRoute> reroute({
     required TravelMode mode,
     required bool wheelchair,
-    required LngLat from,
+    required RerouteContext context,
     required LngLat to,
     required Future<DirectionsRequest> Function(DirectionsAdapter adapter)
     request,
   }) async {
-    // Only the best, as on the device.
     final adapter = await _adapters.of(
       mode,
-      0,
+      ValhallaAdapters.rerouteAlternates,
       wheelchair: mode.byWheelchair(wheelchair: wheelchair),
       costing: onlineCosting(mode),
     );
     final made = await request(adapter);
-    final routes = await _route(adapter, made, null, 'reroute ${mode.name}');
-    if (routes.isEmpty) {
-      throw const DirectionsError(
-        kind: DirectionsErrorKind.failed,
-        message: 'the router answered with no routes',
-      );
-    }
-    return routes.first;
+    final body = await _route(made, null, 'reroute ${mode.name}');
+    return context.choose(adapter, body);
   }
 
-  /// The routes the router answers [made] with, read by [adapter]. The router's own
-  /// answers, routes or not, are Ferrostar's to read, as the device's are; a server
-  /// error or a refusal from in front of it is a failure.
-  Future<List<DirectionsRoute>> _route(
-    DirectionsAdapter adapter,
+  /// Let Ferrostar read the router's own errors. A refusal from in front of
+  /// the router or a server error is a failure here.
+  Future<Uint8List> _route(
     DirectionsRequest made,
     Future<void>? abort,
     String what,
@@ -188,7 +180,7 @@ class OnlineRouteSource implements RouteSource {
         message: 'the router answered ${response.status}',
       );
     }
-    return adapter.parse(body: Uint8List.fromList(response.body));
+    return Uint8List.fromList(response.body);
   }
 }
 
@@ -331,14 +323,14 @@ class ModeRouteSource implements RouteSource {
   Future<DirectionsRoute> reroute({
     required TravelMode mode,
     required bool wheelchair,
-    required LngLat from,
+    required RerouteContext context,
     required LngLat to,
     required Future<DirectionsRequest> Function(DirectionsAdapter adapter)
     request,
   }) async => (await _source()).reroute(
     mode: mode,
     wheelchair: wheelchair,
-    from: from,
+    context: context,
     to: to,
     request: request,
   );

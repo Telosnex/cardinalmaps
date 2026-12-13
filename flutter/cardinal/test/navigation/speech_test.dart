@@ -145,47 +145,43 @@ void main() {
     });
   });
 
-  test(
-    'a reroute holds focus through "Rerouting", and gives it back after',
-    () {
-      fakeAsync((async) {
-        h.holdStops = true;
-        unawaited(h.speaker.speak('In 2 km, take exit 12'));
-        async.flushMicrotasks();
-        h.engine('onStart');
-        async.flushMicrotasks();
+  test('focus stays held for speech queued during a stop', () {
+    fakeAsync((async) {
+      h.holdStops = true;
+      unawaited(h.speaker.speak('In 2 km, take exit 12'));
+      async.flushMicrotasks();
+      h.engine('onStart');
+      async.flushMicrotasks();
 
-        // As the controller does on leaving the route: stop, then "Rerouting", unawaited.
-        unawaited(h.speaker.stop());
-        unawaited(h.speaker.speak('Rerouting'));
-        async.flushMicrotasks();
-        // What the engine says before the stop reaches it is about the cut-off one.
-        h.engine('onComplete');
-        async.flushMicrotasks();
-        h.pendingStops.single.complete(1);
-        async.flushMicrotasks();
-        expect(h.focus, ['requestSpeechFocus']);
+      unawaited(h.speaker.stop());
+      unawaited(h.speaker.speak('Turn right'));
+      async.flushMicrotasks();
+      // What the engine says before the stop reaches it is about the cut-off one.
+      h.engine('onComplete');
+      async.flushMicrotasks();
+      h.pendingStops.single.complete(1);
+      async.flushMicrotasks();
+      expect(h.focus, ['requestSpeechFocus']);
 
-        // The cut-off one's cancel comes after, and changes nothing.
-        h.engine('onCancel');
-        async.flushMicrotasks();
-        expect(h.focus, ['requestSpeechFocus']);
+      // The cut-off one's cancel comes after, and changes nothing.
+      h.engine('onCancel');
+      async.flushMicrotasks();
+      expect(h.focus, ['requestSpeechFocus']);
 
-        h.sayAll(async, 1);
-        expect(h.focus, ['requestSpeechFocus', 'abandonSpeechFocus']);
-        expect(h.log.where((e) => !e.endsWith('SpeechFocus')), [
-          'tts speak',
-          'tts stop',
-          'tts speak',
-        ]);
-      });
-    },
-  );
+      h.sayAll(async, 1);
+      expect(h.focus, ['requestSpeechFocus', 'abandonSpeechFocus']);
+      expect(h.log.where((e) => !e.endsWith('SpeechFocus')), [
+        'tts speak',
+        'tts stop',
+        'tts speak',
+      ]);
+    });
+  });
 
-  test('a reroute with nothing being said asks for focus for "Rerouting"', () {
+  test('speech after an idle stop asks for focus', () {
     fakeAsync((async) {
       unawaited(h.speaker.stop());
-      unawaited(h.speaker.speak('Rerouting'));
+      unawaited(h.speaker.speak('Turn right'));
       async.flushMicrotasks();
       expect(h.focus, ['requestSpeechFocus']);
       h.sayAll(async, 1);

@@ -45,6 +45,9 @@ class FakePlatformSpeaker implements FallbackSpeaker {
     if (instant) _batch.done();
   }
 
+  @override
+  void playRerouting() => throw StateError('unexpected platform earcon');
+
   /// The announcement being said has been said.
   void finish() => _batch.done();
 

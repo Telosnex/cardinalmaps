@@ -1214,8 +1214,9 @@ void main() {
 
         await fix(tester, spoken: fakeSpoken('b', 'Turn right'));
         await fix(tester, deviation: NavDeviation.offRoute);
-        // Neither the announcement nor "Rerouting".
+        // Neither the announcement nor the rerouting earcon.
         expect(speaker.said, ['Turn left']);
+        expect(speaker.log, isNot(contains('(earcon)')));
         await fix(tester);
         expect(navigation.state, NavigationState.onRoute);
 

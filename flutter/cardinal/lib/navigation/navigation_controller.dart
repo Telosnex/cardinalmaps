@@ -6,7 +6,6 @@ import 'package:routing/routing.dart';
 
 import '../developer/developer_mode.dart';
 import '../directions/route_source.dart';
-import '../l10n/lookup.dart';
 import '../store/store.dart';
 import 'location_activity.dart';
 import 'road_matcher.dart';
@@ -128,18 +127,21 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// | [NavigationState.offRoute] | on route | the session says you're back on the line (and, if that update also completes the trip, on to arrived) |
 /// | | rerouting | still off after [offRouteHold], or at once if experimental off-route detection put you off ([NavUpdate.decidedByEstimate]); either way, only once [minRerouteInterval] has passed since the last new route was asked for |
 /// | | idle | [end] |
-/// | [NavigationState.rerouting] | on route | a new route came, and the session follows it |
+/// | [NavigationState.rerouting] | on route | a new route came, or two consecutive updates put you back on the original route |
+/// | | arrived | the original route completed while waiting |
 /// | | off route | no new route came: tried again after a backoff, from [rerouteBackoff] doubling to [maxRerouteBackoff], with [rerouteFailure] saying why |
 /// | | idle | [end] |
 /// | [NavigationState.arrived] | idle | [end], when you say you're done or Android's unattended arrival timer expires |
 ///
 /// While rerouting, fixes still go to the old route, so the banner and progress keep
-/// up; the new route replaces it when it comes.
+/// up. Rejoining it or arriving supersedes the answer, even if the router
+/// or a context lookup is still working.
 ///
 /// Leaving the route cuts off whatever is being said. Off the route and while rerouting,
 /// the old route's announcements aren't spoken, and aren't spoken late either; speaking
 /// picks up with the new route, or with the old one's next announcement once you're back
-/// on it.
+/// on it. The rerouting earcon plays when the first request goes out, after any
+/// hold and minimum interval. A failed request retries silently.
 ///
 /// There's no state for having lost your location: [lastFixAt] says how stale it is,
 /// and when fixes stop because location was turned off, permission was taken away or the
@@ -152,9 +154,8 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// them, and the service that keeps them coming with the screen off runs on while go
 /// mode holds it.
 ///
-/// [muted] silences navigation: whatever is being said stops, and nothing more is said,
-/// "Rerouting" included, until it's unmuted. It's here rather than in the screen's
-/// button so that every screen showing the trip, a car's included, shares it. It's the
+/// [muted] stops both speech and the rerouting earcon until navigation is unmuted.
+/// Every screen showing the trip, a car's included, shares it. It's the
 /// app's [navigationMuted] setting, so it lasts across trips and restarts: someone who
 /// muted wants quiet until they say otherwise, not a voice at the next trip's start.
 ///
@@ -166,8 +167,7 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// [MatchWindow] before it, and the session is given both: it follows the match where
 /// the match is plausible, which lets it tell a parallel road from the route, and the fix
 /// where it isn't (see `NavigationSession.updateLocation` in the routing library). A new
-/// route starts from the session's [TripSession.rerouteOrigin], the latest match when
-/// there was one.
+/// route starts from the session's [TripSession.rerouteOrigin].
 ///
 /// ## Free drive
 ///
@@ -392,7 +392,10 @@ class NavigationController extends ChangeNotifier {
     if (_state != NavigationState.idle) {
       _recording?.command(muted ? SessionCommand.mute : SessionCommand.unmute);
     }
-    if (muted) unawaited(_speaker.stop());
+    if (muted) {
+      _roundabout = null;
+      unawaited(_speaker.stop());
+    }
     notifyListeners();
   }
 
@@ -419,15 +422,19 @@ class NavigationController extends ChangeNotifier {
   /// said at most once.
   final _spoken = <String>{};
 
+  /// The last step for the queued roundabout instructions and whether
+  /// the approach and its repeat were combined into one short prompt.
+  ({int through, bool combined})? _roundabout;
+
   /// What [offRouteHold] or the backoff after a failure is timed with.
   Timer? _hold;
 
   /// Running from when a new route is asked for until [minRerouteInterval] after.
   Timer? _interval;
 
-  /// Whether a hold ended while [_interval] was running, so a new route is asked for when
-  /// it ends.
-  bool _waitingForInterval = false;
+  /// A rejoin can resume guidance while the request is still outstanding.
+  bool _rerouteInFlight = false;
+  bool _waitingToReroute = false;
   Duration _backoff = rerouteBackoff;
 
   /// The last of the session calls made so far, which the next waits for.
@@ -793,6 +800,7 @@ class NavigationController extends ChangeNotifier {
   }
 
   void _apply(NavUpdate update) {
+    final previous = _update;
     _update = update;
     switch (_state) {
       case NavigationState.onRoute:
@@ -813,16 +821,23 @@ class NavigationController extends ChangeNotifier {
           _hold!.cancel();
           _holdEnded();
         }
-      case NavigationState.rerouting ||
-          NavigationState.acquiring ||
+      case NavigationState.rerouting:
+        // A single match on the old road can be a transient snap during a turn.
+        if (update.status == TripStatus.complete) {
+          _backOn();
+          _arrive();
+        } else if (update.deviation != NavDeviation.offRoute &&
+            previous?.deviation != NavDeviation.offRoute) {
+          _backOn();
+        }
+      case NavigationState.acquiring ||
           NavigationState.arrived ||
           NavigationState.idle:
-        // Rerouting waits for its answer whatever the old route says.
         break;
     }
     // After the state moves, so the update that takes you off the route is held to the
     // off-route rule, and the one that brings you back on is spoken.
-    _speak(update.spokenInstruction);
+    _speak(update);
     // Keep the arrival announcement, then stop all capture even if the arrival
     // screen stays open and keeps receiving fixes.
     if (_state == NavigationState.arrived) {
@@ -832,19 +847,30 @@ class NavigationController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Says [spoken] if it hasn't been said on this trip, and only while on the route or
+  /// Says the instruction due if it hasn't been said, and only while on the route or
   /// arriving, and not [muted].
   ///
   /// Off the route, and while rerouting, the old route's announcements are about turns
   /// you're no longer heading for, so they're dropped rather than said. They're marked as
   /// said all the same, so one that came due while you were off isn't said late if you
   /// come back onto the line: by then it's about a point you may already be past.
-  void _speak(NavSpokenInstruction? spoken) {
+  void _speak(NavUpdate update) {
+    // Clear any backlog before queuing the next turn, even if no instruction
+    // is due on the fix that takes us out of the roundabout.
+    final through = _roundabout?.through;
+    if (through != null &&
+        (update.stepIndex > through || _state == NavigationState.arrived)) {
+      _roundabout = null;
+      unawaited(_speaker.stop());
+    }
+    final spoken = update.spokenInstruction;
     if (spoken == null || !_spoken.add(spoken.utteranceId) || _muted) return;
     switch (_state) {
       case NavigationState.onRoute || NavigationState.arrived:
-        _recording?.spoken(spoken.text);
-        unawaited(_speaker.speak(spoken.text));
+        final text = _roundaboutGuidance(update, spoken);
+        if (text == null) return;
+        _recording?.spoken(text);
+        unawaited(_speaker.speak(text));
       case NavigationState.offRoute ||
           NavigationState.rerouting ||
           NavigationState.acquiring ||
@@ -853,21 +879,80 @@ class NavigationController extends ChangeNotifier {
     }
   }
 
+  /// At a small roundabout the approach, repeat and exit can all fall
+  /// within one sentence. Keep the exit choice and let the next turn be
+  /// heard. Other maneuvers keep the router's wording and timing.
+  String? _roundaboutGuidance(NavUpdate update, NavSpokenInstruction spoken) {
+    final i = update.stepIndex;
+    if (i >= _steps.length || _state == NavigationState.arrived) {
+      return spoken.text;
+    }
+    final step = _steps[i];
+    final type =
+        update.visualInstruction?.primary.maneuverType ??
+        step.visualInstructions.lastOrNull?.primary.maneuverType;
+    final entering =
+        type == ManeuverType.roundabout ||
+        type == ManeuverType.rotary ||
+        type == ManeuverType.roundaboutTurn;
+    if (!entering && !_isRoundaboutExit(type)) return spoken.text;
+
+    // Allow about three seconds for a short exit prompt, twice that for
+    // the full entry instruction. Use the current speed where possible:
+    // a recorded 11 m circle took 2 s despite a route estimate of 9 s.
+    const exitSeconds = 3;
+    final speed = update.location?.speed;
+    final progress = update.progress;
+    final seconds = speed != null && speed > 0 && progress != null
+        ? progress.distanceToNextManeuver / speed
+        : progress?.durationToNextManeuver ?? step.duration;
+    if (!entering) {
+      // Only omit a quick follow-up to a combined prompt. A standalone
+      // exit instruction can also give the next turn.
+      final circle = _roundabout;
+      if (circle != null &&
+          circle.through == i &&
+          circle.combined &&
+          seconds < exitSeconds) {
+        return null;
+      }
+      _roundabout = (through: i, combined: false);
+      return spoken.text;
+    }
+
+    final next = _steps.elementAtOrNull(i + 1);
+    final exit = next?.visualInstructions.lastOrNull?.primary.maneuverType;
+    final through = _isRoundaboutExit(exit) ? i + 1 : i;
+    // A reroute just before the circle can give a departure sentence
+    // followed by the entire final prompt, then repeat it seconds later.
+    // Use the router's own words and ID, in any language.
+    if (seconds <= 2 * exitSeconds) {
+      for (final prompt in step.spokenInstructions) {
+        if (prompt.triggerDistanceBeforeManeuver <
+                spoken.triggerDistanceBeforeManeuver &&
+            prompt.text.isNotEmpty &&
+            spoken.text.endsWith(prompt.text)) {
+          if (!_spoken.add(prompt.utteranceId)) return null;
+          _roundabout = (through: through, combined: true);
+          return prompt.text;
+        }
+      }
+    }
+    _roundabout = (through: through, combined: false);
+    return spoken.text;
+  }
+
+  static bool _isRoundaboutExit(ManeuverType? type) =>
+      type == ManeuverType.exitRoundabout || type == ManeuverType.exitRotary;
+
   /// Off the route, a new route is asked for after [offRouteHold], or [atOnce], each
   /// subject to [minRerouteInterval].
   void _leave({required bool atOnce}) {
     _setState(NavigationState.offRoute);
+    _roundabout = null;
     // Whatever is being said, or waiting to be, is about the route you just left: cut it
     // off rather than let it run on while you're heading somewhere else.
     unawaited(_speaker.stop());
-    // Said once as you leave, not on each try for a new route, so a reroute that keeps
-    // failing doesn't keep repeating it. Only in the route's own language: with no
-    // translation for it, staying quiet beats another language in this voice.
-    final rerouting = localizationsFor(_language!)?.rerouting;
-    if (rerouting != null && !_muted) {
-      _recording?.spoken(rerouting);
-      unawaited(_speaker.speak(rerouting));
-    }
     _hold?.cancel();
     if (atOnce) {
       _hold = null;
@@ -881,7 +966,7 @@ class NavigationController extends ChangeNotifier {
     _setState(NavigationState.onRoute);
     _hold?.cancel();
     _hold = null;
-    _waitingForInterval = false;
+    _waitingToReroute = false;
     _rerouteFailure = null;
     _rerouteError = null;
     _backoff = rerouteBackoff;
@@ -892,36 +977,52 @@ class NavigationController extends ChangeNotifier {
     _finishMeasuring();
     _hold?.cancel();
     _hold = null;
-    _waitingForInterval = false;
+    _waitingToReroute = false;
   }
 
   void _holdEnded() {
     _hold = null;
     if (_state != NavigationState.offRoute) return;
-    if (_interval != null) {
-      _waitingForInterval = true;
-      return;
-    }
+    _waitingToReroute = true;
+    _tryReroute();
+  }
+
+  void _tryReroute() {
+    if (!_waitingToReroute || _interval != null || _rerouteInFlight) return;
+    _waitingToReroute = false;
     unawaited(_reroute(_trip));
   }
 
-  void _intervalEnded() {
-    _interval = null;
-    if (!_waitingForInterval) return;
-    _waitingForInterval = false;
-    _holdEnded();
-  }
-
   Future<void> _reroute(int trip) async {
+    _rerouteInFlight = true;
+    bool pending() => trip == _trip && _state == NavigationState.rerouting;
     final session = _session!;
     final from = session.rerouteOrigin();
+    // Wait for the hold and minimum interval, just as the request does. A
+    // brief departure can clear before then. Retries stay quiet.
+    if (!_muted && _rerouteFailure == null) {
+      _recording?.text(
+        SessionLogLevel.info,
+        SessionLogSource.dart,
+        'navigation: rerouting earcon',
+      );
+      _speaker.playRerouting();
+    }
     _recording?.rerouteRequest(from);
     _setState(NavigationState.rerouting);
-    _interval = Timer(minRerouteInterval, _intervalEnded);
+    _interval = Timer(minRerouteInterval, () {
+      _interval = null;
+      _tryReroute();
+    });
     notifyListeners();
     try {
-      final origin = LngLat(from.lng, from.lat);
-      if (!_mode!.allowsLongTrips && isLongTrip(origin, _destination!)) {
+      final snapshot = RerouteContext(
+        previous: _route!.navigable,
+        geometryIndex: _update!.geometryIndex,
+        origin: from,
+        fixes: _window.fixes,
+      );
+      if (!_mode!.allowsLongTrips && isLongTrip(snapshot.from, _destination!)) {
         throw const DirectionsError(
           kind: DirectionsErrorKind.noRoute,
           message: 'Beyond the distance limit for walking and cycling',
@@ -930,14 +1031,16 @@ class NavigationController extends ChangeNotifier {
       final route = await _routes.reroute(
         mode: _mode!,
         wheelchair: _wheelchair,
-        from: origin,
+        context: snapshot,
         to: _destination!,
-        request: (adapter) =>
-            _call(() async => session.rerouteRequest(adapter)),
+        request: (adapter) => _call(() async {
+          if (!pending()) throw StateError('reroute superseded');
+          return session.rerouteRequest(adapter);
+        }),
       );
-      if (trip != _trip) return;
+      if (!pending()) return;
       final context = await _routeContext(route.navigable, trip);
-      if (trip != _trip) {
+      if (!pending()) {
         context?.dispose();
         return;
       }
@@ -950,7 +1053,7 @@ class NavigationController extends ChangeNotifier {
       final update = await _call(
         () => session.replaceRoute(route.navigable, at, context),
       );
-      if (trip != _trip) return;
+      if (!pending()) return;
       _route = route;
       _steps = route.navigable.steps();
       // The same as the old route's, unless the device's language changed on the way.
@@ -962,7 +1065,7 @@ class NavigationController extends ChangeNotifier {
       _backOn();
       _apply(update);
     } on Object catch (e) {
-      if (trip != _trip) return;
+      if (!pending()) return;
       debugPrint('navigation: reroute: $e');
       _rerouteFailure = RerouteFailure.of(e);
       _rerouteError = e;
@@ -975,6 +1078,11 @@ class NavigationController extends ChangeNotifier {
         ),
       );
       notifyListeners();
+    } finally {
+      if (trip == _trip) {
+        _rerouteInFlight = false;
+        _tryReroute();
+      }
     }
   }
 
@@ -987,7 +1095,8 @@ class NavigationController extends ChangeNotifier {
     _hold = null;
     _interval?.cancel();
     _interval = null;
-    _waitingForInterval = false;
+    _rerouteInFlight = false;
+    _waitingToReroute = false;
     _backoff = rerouteBackoff;
     _pending = null;
     _handling = false;
@@ -1013,6 +1122,7 @@ class NavigationController extends ChangeNotifier {
     _rerouteError = null;
     _destination = null;
     _spoken.clear();
+    _roundabout = null;
     _recording?.end();
     return Future.wait([
       if (fixes != null) fixes.cancel(),

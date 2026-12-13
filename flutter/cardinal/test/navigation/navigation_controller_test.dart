@@ -235,6 +235,7 @@ void main() {
         async.elapse(offRouteHold * 2);
         expect(h.state, NavigationState.onRoute);
         expect(h.routes.rerouted, isEmpty);
+        expect(h.speaker.log, ['(stop)']);
       });
     });
 
@@ -321,6 +322,30 @@ void main() {
         async.elapse(offRouteHold * 2);
         expect(h.state, NavigationState.idle);
         expect(h.routes.rerouted, isEmpty);
+      });
+    });
+
+    test('chooses against the route and fixes at request time', () {
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        final original = h.controller.route!;
+        final departure = fakeFix(42.49, 1.50);
+        h.session.next = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          geometryIndex: 3,
+        );
+        h.fix(async, departure);
+        async.elapse(offRouteHold);
+        final context = h.routes.rerouted.single.context;
+        h.session.next = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          geometryIndex: 4,
+        );
+        h.fix(async, fakeFix(42.48, 1.49));
+        expect(context.previous, same(original.navigable));
+        expect(context.geometryIndex, 3);
+        expect(context.origin, departure);
+        expect(context.fixes.last, departure);
       });
     });
 
@@ -439,6 +464,67 @@ void main() {
   });
 
   group('rerouting', () {
+    test(
+      'rejoining supersedes a pending answer, even during context lookup',
+      () {
+        fakeAsync((async, h) {
+          h.rerouting(async);
+          final context = FakeRouteContext();
+          h.matcher.context = context;
+          h.matcher.contextHold = Completer();
+          h.routes.rerouted.single.answer.complete(newRoute());
+          async.flushMicrotasks();
+          h.session.next = fakeUpdate();
+          h.fix(async);
+          expect(h.state, NavigationState.rerouting);
+          h.session.next = fakeUpdate(spoken: fakeSpoken('back', 'Turn left'));
+          h.fix(async);
+          expect(h.state, NavigationState.onRoute);
+          expect(h.speaker.said, ['Turn left']);
+          h.matcher.contextHold!.complete();
+          async.flushMicrotasks();
+          expect(context.isDisposed, isTrue);
+          expect(h.session.replaced, isEmpty);
+          expect(h.controller.route, same(h.route));
+        });
+      },
+    );
+
+    test('a second departure waits for an obsolete request to finish', () {
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        h.session.next = fakeUpdate();
+        h.fix(async);
+        h.fix(async);
+        h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+        h.fix(async);
+        async.elapse(minRerouteInterval + offRouteHold);
+        expect(h.routes.rerouted, hasLength(1));
+        expect(h.state, NavigationState.offRoute);
+        final latest = fakeFix(42.48, 1.49);
+        h.fix(async, latest);
+        h.routes.rerouted.single.answer.completeError(const NoOfflineArea());
+        async.flushMicrotasks();
+        expect(h.routes.rerouted, hasLength(2));
+        expect(h.routes.rerouted.last.context.origin, latest);
+        expect(h.state, NavigationState.rerouting);
+        expect(h.controller.rerouteFailure, isNull);
+      });
+    });
+
+    test('arrival during rerouting wins over a late response', () {
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        h.session.next = fakeUpdate(status: TripStatus.complete);
+        h.fix(async);
+        expect(h.state, NavigationState.arrived);
+        h.routes.rerouted.single.answer.complete(newRoute());
+        async.flushMicrotasks();
+        expect(h.session.replaced, isEmpty);
+        expect(h.state, NavigationState.arrived);
+      });
+    });
+
     test('waits the least time between reroutes', () {
       fakeAsync((async, h) {
         h.rerouting(async);
@@ -584,6 +670,141 @@ void main() {
       });
     });
 
+    group('roundabouts', () {
+      const entry = NavSpokenInstruction(
+        utteranceId: 'enter',
+        text: 'Take the second exit.',
+        triggerDistanceBeforeManeuver: 5,
+      );
+      const combined = NavSpokenInstruction(
+        utteranceId: 'start',
+        text: 'Drive north. Then Take the second exit.',
+        triggerDistanceBeforeManeuver: 21,
+      );
+
+      void approach(FakeAsync async, Harness h, {double meters = 21}) {
+        h.rerouting(async);
+        h.speaker.log.clear();
+        h.session.next = fakeUpdate(
+          spoken: combined,
+          toManeuver: meters,
+          location: fakeFix(42.5, 1.52, speed: 6),
+        );
+        h.routes.rerouted.single.answer.complete(
+          fakeRoute(
+            [
+              [1.60, 42.60],
+              [1.53, 42.51],
+            ],
+            navigationSteps: [
+              NavStep(
+                instruction: 'Drive north.',
+                distance: meters,
+                duration: meters / 6,
+                exits: const [],
+                visualInstructions: [
+                  fakeVisual(
+                    fakeContent('Enter', type: ManeuverType.roundabout),
+                  ),
+                ],
+                spokenInstructions: const [combined, entry],
+                geometry: const [],
+                geometryStart: 0,
+              ),
+              fakeManeuverStep('Exit', type: ManeuverType.exitRoundabout),
+              fakeManeuverStep('Turn right', type: ManeuverType.turn),
+            ],
+          ),
+        );
+        async.flushMicrotasks();
+      }
+
+      test('a short approach, repeat and quick exit give one instruction', () {
+        fakeAsync((async, h) {
+          // A recorded reroute started 21 m before an 11 m roundabout.
+          approach(async, h);
+          expect(h.speaker.said, [entry.text]);
+          h.session.next = fakeUpdate(spoken: entry, toManeuver: 5);
+          h.fix(async);
+          h.session.next = fakeUpdate(
+            stepIndex: 1,
+            spoken: fakeSpoken('exit'),
+            location: fakeFix(42.5, 1.52, speed: 5.8),
+            toManeuver: 11,
+          );
+          h.fix(async);
+          expect(h.speaker.said, [entry.text]);
+
+          // No announcement due yet, but stop any remaining audio now.
+          h.session.next = fakeUpdate(stepIndex: 2);
+          h.fix(async);
+          h.session.next = fakeUpdate(stepIndex: 2, spoken: fakeSpoken('turn'));
+          h.fix(async);
+          expect(h.speaker.log, [entry.text, '(stop)', 'say turn']);
+        });
+      });
+
+      test('a standalone exit can also give the next turn', () {
+        fakeAsync((async, h) {
+          approach(async, h, meters: 120);
+          h.session.next = fakeUpdate(
+            stepIndex: 1,
+            spoken: fakeSpoken('exit', 'Exit, then keep right.'),
+            toManeuver: 10,
+          );
+          h.fix(async);
+          expect(h.speaker.said.last, 'Exit, then keep right.');
+        });
+      });
+
+      test('a longer approach and circle keep reminders until the exit', () {
+        fakeAsync((async, h) {
+          approach(async, h, meters: 120);
+          h.session.next = fakeUpdate(spoken: entry, toManeuver: 5);
+          h.fix(async);
+          h.session.next = fakeUpdate(
+            stepIndex: 1,
+            spoken: fakeSpoken('exit'),
+            toManeuver: 80,
+          );
+          h.fix(async);
+          h.session.next = fakeUpdate(stepIndex: 2, spoken: fakeSpoken('turn'));
+          h.fix(async);
+          expect(h.speaker.log, [
+            combined.text,
+            entry.text,
+            'say exit',
+            '(stop)',
+            'say turn',
+          ]);
+        });
+      });
+
+      test(
+        'a departure discards the old circle without stopping the earcon',
+        () {
+          fakeAsync((async, h) {
+            approach(async, h);
+            h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+            h.fix(async);
+            async.elapse(minRerouteInterval);
+            h.session.next = fakeUpdate(
+              stepIndex: 2,
+              spoken: fakeSpoken('turn'),
+            );
+            h.routes.rerouted.last.answer.complete(newRoute());
+            async.flushMicrotasks();
+            expect(h.speaker.log, [
+              entry.text,
+              '(stop)',
+              '(earcon)',
+              'say turn',
+            ]);
+          });
+        },
+      );
+    });
+
     test('leaving the route cuts off what is being said, once', () {
       fakeAsync((async, h) {
         h.sessions.start = fakeUpdate(spoken: fakeSpoken('a', 'Turn left'));
@@ -606,50 +827,50 @@ void main() {
       });
     });
 
-    test(
-      'says "Rerouting" once each time you leave, right after the cut-off',
-      () {
-        fakeAsync((async, h) {
-          h.sessions.start = fakeUpdate(spoken: fakeSpoken('a', 'Turn left'));
-          h.onRoute(async);
-          h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
-          h.fix(async);
-          expect(h.speaker.log, ['Turn left', '(stop)', 'Rerouting']);
-
-          // Not again while off, rerouting, or trying again after a failed reroute.
-          h.fix(async);
-          async.elapse(offRouteHold);
-          h.routes.rerouted.single.answer.completeError(const NoOfflineArea());
-          async.flushMicrotasks();
-          h.fix(async);
-          async.elapse(rerouteBackoff);
-          expect(h.routes.rerouted, hasLength(2));
-          h.fix(async);
-          expect(h.speaker.log, ['Turn left', '(stop)', 'Rerouting']);
-
-          // Back on the line and off it again is a new departure, so it's said again.
-          h.session.next = fakeUpdate();
-          h.routes.rerouted.last.answer.completeError(const NoOfflineArea());
-          async.flushMicrotasks();
-          h.fix(async);
-          expect(h.state, NavigationState.onRoute);
-          h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
-          h.fix(async);
-          expect(h.speaker.log, [
-            'Turn left',
-            '(stop)',
-            'Rerouting',
-            '(stop)',
-            'Rerouting',
-          ]);
-        }, language: 'en-GB');
-      },
-    );
-
-    test('says "Rerouting" only in a language the app has it in', () {
+    test('plays the earcon on the first request for each departure', () {
       fakeAsync((async, h) {
-        h.offRoute(async);
-        expect(h.speaker.log, ['(stop)']);
+        h.sessions.start = fakeUpdate(spoken: fakeSpoken('a', 'Turn left'));
+        h.onRoute(async);
+        h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+        h.fix(async);
+        expect(h.speaker.log, ['Turn left', '(stop)']);
+
+        // The hold comes first. Only the first request gets the earcon.
+        h.fix(async);
+        async.elapse(offRouteHold);
+        h.routes.rerouted.single.answer.completeError(const NoOfflineArea());
+        async.flushMicrotasks();
+        h.fix(async);
+        async.elapse(rerouteBackoff);
+        expect(h.routes.rerouted, hasLength(2));
+        h.fix(async);
+        expect(h.speaker.log, ['Turn left', '(stop)', '(earcon)']);
+
+        // Leaving again has to wait for the interval before sounding.
+        h.session.next = fakeUpdate();
+        h.routes.rerouted.last.answer.completeError(const NoOfflineArea());
+        async.flushMicrotasks();
+        h.fix(async);
+        expect(h.state, NavigationState.onRoute);
+        h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+        h.fix(async);
+        expect(h.speaker.log.last, '(stop)');
+        async.elapse(minRerouteInterval);
+        expect(h.speaker.log, [
+          'Turn left',
+          '(stop)',
+          '(earcon)',
+          '(stop)',
+          '(earcon)',
+        ]);
+      }, language: 'en-GB');
+    });
+
+    test('the earcon needs no translation', () {
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        expect(h.speaker.log, ['(stop)', '(earcon)']);
+        expect(h.speaker.said, isEmpty);
       }, language: 'de-DE');
     });
 
@@ -748,7 +969,7 @@ void main() {
       });
     });
 
-    test('says nothing on leaving the route, "Rerouting" included', () {
+    test('mute silences speech and the rerouting earcon', () {
       fakeAsync((async, h) {
         h.onRoute(async);
         h.controller.setMuted(true);
@@ -759,6 +980,7 @@ void main() {
 
         // Nor with the new route.
         async.elapse(offRouteHold);
+        expect(h.speaker.log, isNot(contains('(earcon)')));
         h.session.next = fakeUpdate(spoken: fakeSpoken('n', 'Head south'));
         h.routes.rerouted.single.answer.complete(newRoute());
         async.flushMicrotasks();
@@ -784,10 +1006,12 @@ void main() {
         h.fix(async);
         expect(h.speaker.said, ['Turn right']);
 
-        // And "Rerouting" is said again.
+        // Rerouting is audible again.
         h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
         h.fix(async);
-        expect(h.speaker.said, ['Turn right', 'Rerouting']);
+        async.elapse(offRouteHold);
+        expect(h.speaker.log.last, '(earcon)');
+        expect(h.speaker.said, ['Turn right']);
       }, language: 'en-GB');
     });
 
@@ -1145,7 +1369,7 @@ void main() {
             'spoken Head north',
             'fix 2000',
             'state onRoute>offRoute',
-            'spoken Rerouting',
+            'text info dart navigation: rerouting earcon',
             'reroute 42.49,1.5',
             'state offRoute>rerouting',
             'fix 2500',
@@ -1624,33 +1848,42 @@ void main() {
       });
     });
 
-    test('off the route by the estimate, the least time between reroutes holds', () {
-      fakeAsync((async, h) {
-        h.onRoute(async);
-        final off = fakeUpdate(
-          deviation: NavDeviation.offRoute,
-          decidedByEstimate: true,
-        );
-        h.session.next = off;
-        h.fix(async);
-        expect(h.state, NavigationState.rerouting);
-        h.session.next = fakeUpdate();
-        h.routes.rerouted.single.answer.complete(newRoute());
-        async.flushMicrotasks();
-        expect(h.state, NavigationState.onRoute);
+    test(
+      'off the route by the estimate, the least time between reroutes holds',
+      () {
+        fakeAsync((async, h) {
+          h.onRoute(async);
+          final off = fakeUpdate(
+            deviation: NavDeviation.offRoute,
+            decidedByEstimate: true,
+          );
+          h.session.next = off;
+          h.fix(async);
+          expect(h.state, NavigationState.rerouting);
+          h.session.next = fakeUpdate();
+          h.routes.rerouted.single.answer.complete(newRoute());
+          async.flushMicrotasks();
+          expect(h.state, NavigationState.onRoute);
 
-        // Off the new route at once: it waits for the interval, off the route.
-        h.session.next = off;
-        h.fix(async);
-        expect(h.state, NavigationState.offRoute);
-        expect(h.routes.rerouted, hasLength(1));
-        async.elapse(minRerouteInterval - const Duration(milliseconds: 1));
-        expect(h.routes.rerouted, hasLength(1));
-        async.elapse(const Duration(milliseconds: 1));
-        expect(h.state, NavigationState.rerouting);
-        expect(h.routes.rerouted, hasLength(2));
-      });
-    });
+          // As in a recorded trip, the replacement is already off two
+          // seconds after the request. Don't interrupt with a second cue.
+          const elapsed = Duration(seconds: 2);
+          const tick = Duration(milliseconds: 1);
+          async.elapse(elapsed);
+          h.session.next = off;
+          h.fix(async);
+          expect(h.state, NavigationState.offRoute);
+          expect(h.routes.rerouted, hasLength(1));
+          async.elapse(minRerouteInterval - elapsed - tick);
+          expect(h.routes.rerouted, hasLength(1));
+          expect(h.speaker.log, ['(stop)', '(earcon)', '(stop)']);
+          async.elapse(tick);
+          expect(h.speaker.log, ['(stop)', '(earcon)', '(stop)', '(earcon)']);
+          expect(h.state, NavigationState.rerouting);
+          expect(h.routes.rerouted, hasLength(2));
+        });
+      },
+    );
 
     test('the session starts with it only in developer mode', () {
       fakeAsync((async, h) {

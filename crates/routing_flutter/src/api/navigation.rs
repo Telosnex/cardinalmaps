@@ -1273,6 +1273,9 @@ pub struct NavigationSession {
     /// Where navigation put you for it, and whether that's its match.
     effective: NavLocation,
     matched: bool,
+    /// The detector confirmed a departure but the matcher still has us on the
+    /// old route. Keep this with the accepted fix across skipped observations.
+    match_on_departed_route: bool,
     /// The off-route detector for the route being followed, made with the route from its
     /// context; none when the route came without one.
     detector: Option<Detector>,
@@ -1339,6 +1342,7 @@ impl NavigationSession {
             raw: location,
             effective: location,
             matched: false,
+            match_on_departed_route: false,
             detector: detector(route, context.as_ref(), mode),
             estimate: None,
             estimate_retained: false,
@@ -1455,6 +1459,8 @@ impl NavigationSession {
             self.raw = location;
             self.effective = effective;
             self.matched = is_matched;
+            self.match_on_departed_route = verdict == Some(true)
+                && self.estimate.is_some_and(|e| e.edge_on_route == Some(true));
             self.decided_by_estimate = verdict.is_some();
             self.fed.set_verdict(verdict.map(|off| (off, effective)));
             let trip = &mut self.trip;
@@ -1486,10 +1492,12 @@ impl NavigationSession {
 
     /// Where a new route would start from now: the latest fix's matched position, with the
     /// road's heading as its course and [`REROUTE_MATCHED_ACCURACY`], or the fix as it came
-    /// where it wasn't matched.
+    /// where it wasn't matched or the match is still on the route the detector
+    /// says we left. In a turn the match can lag by a fix, giving the router
+    /// both the wrong road and its heading.
     #[frb(sync)]
     pub fn reroute_origin(&self) -> NavLocation {
-        if self.matched {
+        if self.matched && !self.match_on_departed_route {
             NavLocation {
                 horizontal_accuracy: REROUTE_MATCHED_ACCURACY,
                 ..self.effective
@@ -1535,6 +1543,7 @@ impl NavigationSession {
         self.raw = location;
         self.effective = location;
         self.matched = false;
+        self.match_on_departed_route = false;
         self.trip = Trip::new(route, self.mode, location, self.fed.clone());
         self.detector = detector(route, context.as_ref(), self.mode);
         self.estimate = None;
@@ -3423,6 +3432,42 @@ mod tests {
         let origin = session.reroute_origin();
         assert_eq!(session.update_location(f[1], None), confirmed);
         assert_eq!(session.reroute_origin(), origin);
+    }
+
+    #[test]
+    fn a_reroute_after_a_turn_does_not_start_on_the_road_just_left() {
+        let route = capture("ferrostar_auto", "auto");
+        let fixes = first_fixes(&route, 6);
+        for (decides, edge) in [(true, 1), (false, 1), (true, 9999)] {
+            let mut session = NavigationSession::start(
+                &route,
+                NavigationMode::Driving,
+                fixes[0],
+                Some(context_of(&route, 1)),
+                decides,
+            );
+            let road = fixes[1];
+            let mut turn = road;
+            for (i, meters) in [7.0, 13.0, 21.0, 27.0].into_iter().enumerate() {
+                turn = beside(road, meters);
+                turn.timestamp_ms = fixes[i + 1].timestamp_ms;
+                turn.course = Some((road.course.unwrap() + 270.0) % 360.0);
+                turn.horizontal_accuracy = 3.0;
+                let update = session.update_location(turn, Some(matched_on(road, edge)));
+                assert!(update.matched);
+            }
+            assert_eq!(session.off_route_estimate().unwrap().level, Level::OffRoute);
+            if decides && edge == 1 {
+                assert_eq!(session.reroute_origin(), turn);
+                // A late observation must not bring back the stale match.
+                session.update_location(fixes[1], None);
+                assert!(session.estimate_retained());
+                assert_eq!(session.reroute_origin(), turn);
+            } else {
+                // A shadow estimate, or a match on a different road.
+                assert_eq!(session.reroute_origin().course, road.course);
+            }
+        }
     }
 
     #[test]

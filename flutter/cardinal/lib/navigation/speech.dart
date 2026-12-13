@@ -18,7 +18,10 @@ abstract class Speaker {
   /// Says [text], after anything still being said.
   Future<void> speak(String text);
 
-  /// Stops speaking, and drops anything waiting to be said.
+  /// Queues the two-note rerouting sound, independent of the voice or language.
+  void playRerouting();
+
+  /// Stops speech and earcons, and drops anything queued.
   Future<void> stop();
 }
 
@@ -418,12 +421,16 @@ class PlatformSpeaker implements FallbackSpeaker {
     } finally {
       if (_focus != null) {
         _stopping--;
-        // Unless something was queued since, as "Rerouting" is right after the stop on
-        // a reroute: then focus stays held for it.
+        // Keep focus if another announcement was queued during the stop.
         if (_batch.queued == 0) _batch.letGo();
       }
     }
   }
+
+  // Used on its own only on desktops without the native PCM player.
+  // On phones PocketSpeaker handles earcons even with the system voice.
+  @override
+  void playRerouting() => debugPrint('cardinal-speech: (rerouting earcon)');
 
   void _started() {
     if (_stopping > 0) return;
@@ -482,6 +489,9 @@ class LogSpeaker implements Speaker {
 
   @override
   Future<void> speak(String text) async => debugPrint('cardinal-speech: $text');
+
+  @override
+  void playRerouting() => debugPrint('cardinal-speech: (rerouting earcon)');
 
   @override
   Future<void> stop() async {}

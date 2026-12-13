@@ -421,7 +421,7 @@ fn logit(p: f64) -> f64 {
 /// A flat map around one point, good to well under 0.1% over the few hundred meters that
 /// matter around a fix.
 #[derive(Clone, Copy, Debug)]
-struct Frame {
+pub(crate) struct Frame {
     lat: f64,
     lng: f64,
     /// Meters per degree of longitude at `lat`.
@@ -441,7 +441,7 @@ fn longitude_delta(from: f64, to: f64) -> f64 {
 }
 
 impl Frame {
-    fn at(lat: f64, lng: f64) -> Self {
+    pub(crate) fn at(lat: f64, lng: f64) -> Self {
         Self {
             lat,
             lng,
@@ -450,7 +450,7 @@ impl Frame {
     }
 
     /// Meters east and north of the frame's point.
-    fn xy(&self, lat: f64, lng: f64) -> (f64, f64) {
+    pub(crate) fn xy(&self, lat: f64, lng: f64) -> (f64, f64) {
         (
             longitude_delta(self.lng, lng) * self.east_per_degree,
             (lat - self.lat) * METERS_PER_DEGREE,

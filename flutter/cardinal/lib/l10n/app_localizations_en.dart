@@ -10,9 +10,6 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get rerouting => 'Rerouting';
-
-  @override
   String tripHoursMinutes(int hours, int minutes) {
     return '$hours hr $minutes min';
   }

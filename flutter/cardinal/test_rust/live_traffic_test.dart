@@ -103,6 +103,18 @@ void expectDepartsNow(List<Map<String, Object?>> sent) {
 Future<DirectionsRequest> rerouteRequest(DirectionsAdapter adapter) async =>
     adapter.request(from: directionsPoint(from), to: directionsPoint(to));
 
+RerouteContext following(DirectionsRoute route) => RerouteContext(
+  previous: route.navigable,
+  geometryIndex: 0,
+  origin: NavLocation(
+    lat: from.lat,
+    lng: from.lon,
+    horizontalAccuracy: 5,
+    timestampMs: 0,
+  ),
+  fixes: const [],
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -119,14 +131,16 @@ void main() {
         from: from,
         to: to,
       );
-      expect(routes, isNotEmpty);
-      await source.reroute(
+      expect(routes, hasLength(2));
+      expect(routes.first.geometry, isNot(routes.last.geometry));
+      final replacement = await source.reroute(
         mode: TravelMode.driving,
         wheelchair: false,
-        from: from,
+        context: following(routes.last),
         to: to,
         request: rerouteRequest,
       );
+      expect(replacement.geometry, routes.last.geometry);
       expect(sent.map((body) => body['costing']), [
         'auto_traffic',
         'auto_traffic',
@@ -135,7 +149,7 @@ void main() {
       expectDepartsNow(sent);
       expect(sent.first['costing_options'], isNull);
       expect(sent.first['alternates'], ValhallaAdapters.alternates);
-      expect(sent.last['alternates'], 0);
+      expect(sent.last['alternates'], 10);
     });
 
     test('walks, cycles and rolls as before', () async {
@@ -147,19 +161,20 @@ void main() {
         // Wheelchair means nothing for cycling.
         (TravelMode.cycling, true),
       ]) {
-        await source.routes(
+        final routes = await source.routes(
           mode: mode,
           wheelchair: wheelchair,
           from: from,
           to: to,
         );
-        await source.reroute(
+        final replacement = await source.reroute(
           mode: mode,
           wheelchair: wheelchair,
-          from: from,
+          context: following(routes.last),
           to: to,
           request: rerouteRequest,
         );
+        expect(replacement.geometry, routes.last.geometry);
       }
       expect(sent.map((body) => body['costing']), [
         ...['pedestrian', 'pedestrian'],
@@ -198,21 +213,25 @@ void main() {
       (TravelMode.walking, true),
       (TravelMode.cycling, false),
     ]) {
-      await source.routes(
+      final routes = await source.routes(
         mode: travel,
         wheelchair: wheelchair,
         from: from,
         to: to,
       );
-      await source.reroute(
+      final replacement = await source.reroute(
         mode: travel,
         wheelchair: wheelchair,
-        from: from,
+        context: following(routes.last),
         to: to,
         request: rerouteRequest,
       );
+      expect(replacement.geometry, routes.last.geometry);
     }
     expect(sentOnline, isEmpty);
+    expect(router.sent.map((body) => body['alternates']), [
+      for (var i = 0; i < 4; i++) ...[3, 10],
+    ]);
     expect(router.sent.map((body) => body['costing']), [
       'auto',
       'auto',

@@ -418,6 +418,9 @@ class FakeSpeaker implements Speaker {
   }
 
   @override
+  void playRerouting() => log.add('(earcon)');
+
+  @override
   Future<void> stop() async {
     stopped++;
     log.add('(stop)');

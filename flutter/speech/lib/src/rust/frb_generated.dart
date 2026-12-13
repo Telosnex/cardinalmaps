@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/earcon.dart';
 import 'api/synthesizer.dart';
 
 import 'dart:async';
@@ -67,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1988539396;
+  int get rustContentHash => 1738425787;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -142,6 +143,8 @@ abstract class RustLibApi extends BaseApi {
   double crateApiSynthesizerMinPitch();
 
   double crateApiSynthesizerMinSpeed();
+
+  Future<(int, Float32List)> crateApiEarconReroutingEarcon();
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_Synthesizer;
@@ -765,6 +768,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiSynthesizerMinSpeedConstMeta =>
       const TaskConstMeta(debugName: "min_speed", argNames: []);
 
+  @override
+  Future<(int, Float32List)> crateApiEarconReroutingEarcon() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_record_u_32_list_prim_f_32_strict,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEarconReroutingEarconConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEarconReroutingEarconConstMeta =>
+      const TaskConstMeta(debugName: "rerouting_earcon", argNames: []);
+
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_Synthesizer => wire
       .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynthesizer;
@@ -956,6 +986,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SpeechError? dco_decode_opt_box_autoadd_speech_error(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_speech_error(raw);
+  }
+
+  @protected
+  (int, Float32List) dco_decode_record_u_32_list_prim_f_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2) {
+      throw Exception('Expected 2 elements, got ${arr.length}');
+    }
+    return (dco_decode_u_32(arr[0]), dco_decode_list_prim_f_32_strict(arr[1]));
   }
 
   @protected
@@ -1207,6 +1247,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     } else {
       return null;
     }
+  }
+
+  @protected
+  (int, Float32List) sse_decode_record_u_32_list_prim_f_32_strict(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_field0 = sse_decode_u_32(deserializer);
+    var var_field1 = sse_decode_list_prim_f_32_strict(deserializer);
+    return (var_field0, var_field1);
   }
 
   @protected
@@ -1484,6 +1534,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (self != null) {
       sse_encode_box_autoadd_speech_error(self, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_record_u_32_list_prim_f_32_strict(
+    (int, Float32List) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.$1, serializer);
+    sse_encode_list_prim_f_32_strict(self.$2, serializer);
   }
 
   @protected

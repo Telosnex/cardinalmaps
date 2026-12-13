@@ -14,6 +14,12 @@ export 'package:speech/speech.dart' show SpeechError, SpeechErrorKind;
 /// language's model will come with its name.
 const englishSpeechModel = 'english_18m_2026-10';
 
+/// The rerouting sound needs only the native library, even with the system voice.
+Future<(int, Float32List)> loadReroutingEarcon() async {
+  await native.initSpeech();
+  return native.reroutingEarcon();
+}
+
 /// What opens a [SpeechEngine] on the model Kyutai calls `model` (such as
 /// [englishSpeechModel]), from `weights` (a speech release's model file) and `tokenizer`:
 /// [RustSpeechEngine.open] on the device, a fake's in tests. Fails with a [SpeechError].

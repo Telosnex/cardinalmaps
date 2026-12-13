@@ -1049,6 +1049,8 @@ for key in ("tile_dir", "traffic_extract", "admin", "timezone", "landmarks", "de
     mjolnir[key] = ""
 config["additional_data"]["elevation"] = ""
 config.setdefault("meili", {}).setdefault("grid", {})["cache_size"] = 200
+# Match the device's reroute search. Planning still asks for three alternates.
+config.setdefault("service_limits", {})["max_alternates"] = 10
 with open(sys.argv[2], "w") as f:
     json.dump(config, f, indent=2)
     f.write("\n")

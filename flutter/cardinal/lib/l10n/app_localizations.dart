@@ -94,12 +94,6 @@ abstract class AppLocalizations {
   /// A list of this localizations delegate's supported locales.
   static const List<Locale> supportedLocales = <Locale>[Locale('en')];
 
-  /// Spoken by turn-by-turn navigation, once, when you leave the route and a new one is about to be found.
-  ///
-  /// In en, this message translates to:
-  /// **'Rerouting'**
-  String get rerouting;
-
   /// How long is left of a trip, in whole hours and minutes, shown while navigating in a narrow space: short forms of hour and minute, the same as the directions sheet's.
   ///
   /// In en, this message translates to:

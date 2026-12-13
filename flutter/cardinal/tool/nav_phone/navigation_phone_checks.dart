@@ -17,7 +17,7 @@
 //   `NavigationSession.updateLocation` takes per fix along the route, with its matches.
 // - `voice`: a simulated trip (the build needs `CARDINAL_SIMULATE_NAVIGATION=true`)
 //   through the app's own navigation controller and speaker, on the navigation screen,
-//   then a second simulated trip on a controller of its own, with a `PlatformSpeaker`,
+//   then a second simulated trip on a controller of its own, with the system voice,
 //   whose fixes leave the route 150 m to one side while an announcement is being said,
 //   so it reroutes. The speech engine's events, engines and voices are logged.
 // - `screenoff`: a walking trip from the phone's own position on the real location
@@ -51,6 +51,7 @@ import 'package:cardinal/navigation/speech.dart';
 import 'package:cardinal/offline/offline_area.dart';
 import 'package:cardinal/offline/offline_scope.dart';
 import 'package:cardinal/routes.dart';
+import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' hide NavigationMode;
@@ -465,14 +466,20 @@ Future<void> _voice(BuildContext context) async {
   final second = NavigationController(
     routes: routes,
     location: SharedFixes(deviating),
-    speaker: PlatformSpeaker(),
+    speaker: PocketSpeaker(
+      platform: PlatformSpeaker(),
+      downloads: Future.value(null),
+      settings: StoreScope.of(context).settings,
+      userVoicePath: (_) async => null,
+      canUseUserVoices: () => false,
+    ),
     screen: _NoScreen(),
     matcher: OfflineRoadMatcher(() async => offline),
     settings: StoreScope.of(context).settings,
   );
   final secondLog = _logTrip('reroute trip', second, at);
   // Off the route as a long announcement on it comes due, so it's still being said when
-  // the trip finds it's off: the speech should be cut off, and "Rerouting" said.
+  // the trip finds it's off: speech should stop and the reroute should play the earcon.
   String? lastDue;
   void leaveDuringAnnouncement() {
     final spoken = second.update?.spokenInstruction;

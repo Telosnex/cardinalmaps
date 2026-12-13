@@ -63,6 +63,7 @@ class Harness {
       canUseUserVoices: () => premium.value,
       userVoicesAllowance: premium,
       player: player,
+      earcon: () async => (24000, Float32List.fromList([0, .25, 0])),
       open: _open,
       focus: shared.share(),
       focusTimeout: focusTimeout,
@@ -593,7 +594,7 @@ void main() {
       });
     });
 
-    test('a reroute holds focus through "Rerouting", which synthesis says', () {
+    test('a reroute cuts off synthesis and holds focus through the earcon', () {
       fakeAsync((async) {
         final h = Harness()..ready();
         h.player.playsInstantly = false;
@@ -601,20 +602,60 @@ void main() {
         h.engine.stalls = true;
         h.say(async, 'In 2 km, take exit 12');
 
-        // As the controller does on leaving the route: stop, then "Rerouting",
-        // unawaited.
         unawaited(h.speaker.stop());
-        unawaited(h.speaker.speak('Rerouting'));
-        h.engine.stalls = false;
+        h.speaker.playRerouting();
         async.flushMicrotasks();
-        expect(h.said, [
-          'pocket alba: In 2 km, take exit 12',
-          'pocket alba: Rerouting',
-        ]);
+        expect(h.said, ['pocket alba: In 2 km, take exit 12']);
+        expect(h.player.utterances.last, [0, .25, 0]);
         expect(h.focus.log, ['request']);
 
         h.player.played();
         async.flushMicrotasks();
+        expect(h.focus.log, ['request', 'abandon']);
+      });
+    });
+
+    test('without speech data, the system voice waits for the earcon', () {
+      fakeAsync((async) {
+        final h = Harness();
+        h.prepare(async, 'de-DE');
+        h.player.playsInstantly = false;
+        h.speaker.playRerouting();
+        h.say(async, 'Links abbiegen');
+        expect(h.said, isEmpty);
+        expect(h.engines, isEmpty);
+        expect(h.player.log, ['prepare', 'start 24000', 'write 3', 'finish']);
+        expect(h.focus.log, ['request']);
+        h.player.played();
+        async.flushMicrotasks();
+        expect(h.said, ['platform: Links abbiegen']);
+        expect(h.focus.log, ['request', 'abandon']);
+      });
+    });
+
+    test('stop cuts off the earcon and drops the following guidance', () {
+      fakeAsync((async) {
+        final h = Harness();
+        h.prepare(async);
+        h.player.playsInstantly = false;
+        h.speaker.playRerouting();
+        h.say(async, 'Turn left');
+        expect(h.player.active, isTrue);
+        h.stop(async);
+        expect(h.player.active, isFalse);
+        expect(h.said, isEmpty);
+        expect(h.focus.log, ['request', 'abandon']);
+      });
+    });
+
+    test('a failed earcon has no spoken fallback and guidance continues', () {
+      fakeAsync((async) {
+        final h = Harness();
+        h.prepare(async);
+        h.player.starts = false;
+        h.speaker.playRerouting();
+        h.say(async, 'Turn right');
+        expect(h.said, ['platform: Turn right']);
         expect(h.focus.log, ['request', 'abandon']);
       });
     });
@@ -648,8 +689,8 @@ void main() {
         h.say(async, 'Turn left');
         h.stop(async);
         h.player.starts = true;
-        h.say(async, 'Rerouting');
-        expect(h.said, ['platform: Turn left', 'pocket alba: Rerouting']);
+        h.say(async, 'Turn right');
+        expect(h.said, ['platform: Turn left', 'pocket alba: Turn right']);
       });
     });
 
@@ -826,7 +867,7 @@ void main() {
         h.stop(async);
         expect(h.player.utterances.single, isEmpty);
         expect(h.player.log.last, 'stop');
-        h.say(async, 'Rerouting');
+        h.say(async, 'Turn right');
         h.engine.utterances.last.say(Float32List(1920));
         async.flushMicrotasks();
         expect(h.player.log.last, 'write 1920');
@@ -1384,10 +1425,10 @@ void main() {
         h.say(async, 'Turn left');
         h.stop(async);
         h.settings.beforeRead = null;
-        h.say(async, 'Rerouting');
+        h.say(async, 'Turn right');
         async.elapse(speechStallTimeout);
         expect(h.log.where((e) => e.startsWith('speak ')), [
-          'speak $_dir/voices/alba.safetensors Rerouting (speed $defaultVoiceSpeed, pitch 0.0)',
+          'speak $_dir/voices/alba.safetensors Turn right (speed $defaultVoiceSpeed, pitch 0.0)',
         ]);
       });
     });

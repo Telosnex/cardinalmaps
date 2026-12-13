@@ -17,7 +17,7 @@ abstract class TripSession {
   );
 
   /// Where a new route would start from now: the latest fix's matched position, or the
-  /// fix as it came.
+  /// fix as it came if unmatched or still matched to the route we left.
   NavLocation rerouteOrigin();
 
   /// The request for a new route from [rerouteOrigin] through the stops not yet passed,
