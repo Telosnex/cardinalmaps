@@ -1005,8 +1005,13 @@ class NavigationController extends ChangeNotifier {
     _interval = Timer(minRerouteInterval, _intervalEnded);
     notifyListeners();
     try {
-      final origin = LngLat(from.lng, from.lat);
-      if (!_mode!.allowsLongTrips && isLongTrip(origin, _destination!)) {
+      final snapshot = RerouteContext(
+        previous: _route!.navigable,
+        geometryIndex: _update!.geometryIndex,
+        origin: from,
+        fixes: _window.fixes,
+      );
+      if (!_mode!.allowsLongTrips && isLongTrip(snapshot.from, _destination!)) {
         throw const DirectionsError(
           kind: DirectionsErrorKind.noRoute,
           message: 'Beyond the distance limit for walking and cycling',
@@ -1015,7 +1020,7 @@ class NavigationController extends ChangeNotifier {
       final route = await _routes.reroute(
         mode: _mode!,
         wheelchair: _wheelchair,
-        from: origin,
+        context: snapshot,
         to: _destination!,
         request: (adapter) =>
             _call(() async => session.rerouteRequest(adapter)),

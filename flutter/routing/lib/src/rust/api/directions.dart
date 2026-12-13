@@ -31,6 +31,16 @@ abstract class DirectionsAdapter implements RustOpaqueInterface {
   /// can tell them apart.
   Future<List<DirectionsRoute>> parse({required List<int> body});
 
+  /// Choose a fresh route using the trip at request time. Only the winner and
+  /// its instructions cross the bridge, even on a large alternate search.
+  Future<DirectionsRoute> parseReroute({
+    required List<int> body,
+    required NavigableRoute previous,
+    required int geometryIndex,
+    required NavLocation origin,
+    required List<NavLocation> fixes,
+  });
+
   /// The request for routes from `from` to `to`.
   DirectionsRequest request({
     required DirectionsPoint from,

@@ -5,7 +5,8 @@
 //! can hand the same body to [`super::router::OfflineRouter::route`]; either way the answer's
 //! bytes come back here.
 
-use super::navigation::{ManeuverModifier, ManeuverType};
+use super::navigation::{ManeuverModifier, ManeuverType, NavLocation};
+use crate::reroute::{self, Choices};
 use crate::route_details::{
     LegElevation, LegTraffic, ProfileIntersection, ProfileLeg, RoadClasses, RouterLeg, RouterRun,
     StepRoad, WayShares, polyline_points, road_name, route_elevation, route_names, router_profile,
@@ -762,6 +763,8 @@ fn route_details(body: &[u8]) -> Vec<RouteDetails> {
 #[derive(Clone, Debug)]
 pub struct NavigableRoute {
     pub(crate) route: Route,
+    /// Other shapes from this answer. Logs only need the route actually navigated.
+    pub(crate) choices: Choices,
     /// The locale its instructions are in, as [`valhalla_language`] resolved the one asked
     /// for: what the announcements are spoken in.
     pub(crate) language: &'static str,
@@ -852,6 +855,7 @@ impl NavigableRoute {
         Ok(NavigableRoute {
             route,
             language: resolved,
+            choices: Choices::default(),
             signs,
         })
     }
@@ -970,6 +974,7 @@ impl DirectionsRoute {
             congestion: details.congestion,
             navigable: NavigableRoute {
                 route,
+                choices: Choices::default(),
                 language,
                 signs,
             },
@@ -1194,13 +1199,45 @@ impl DirectionsAdapter {
     pub fn parse(&self, body: Vec<u8>) -> Result<Vec<DirectionsRoute>, DirectionsError> {
         let details = route_details(&body);
         let routes = self.adapter.parse_response(body)?;
+        let choices = Choices::planning(&routes);
         let mut details = details.into_iter();
         Ok(routes
             .into_iter()
-            .map(|route| {
-                DirectionsRoute::new(route, self.language, details.next().unwrap_or_default())
+            .zip(choices)
+            .map(|(route, choices)| {
+                let mut result =
+                    DirectionsRoute::new(route, self.language, details.next().unwrap_or_default());
+                result.navigable.choices = choices;
+                result
             })
             .collect())
+    }
+
+    /// Choose a fresh route using the trip at request time. Only the winner and
+    /// its instructions cross the bridge, even on a large alternate search.
+    pub fn parse_reroute(
+        &self,
+        body: Vec<u8>,
+        previous: &NavigableRoute,
+        geometry_index: u32,
+        origin: NavLocation,
+        fixes: Vec<NavLocation>,
+    ) -> Result<DirectionsRoute, DirectionsError> {
+        let details = route_details(&body);
+        let mut routes = self.adapter.parse_response(body)?;
+        if routes.is_empty() {
+            return Err(DirectionsError::failed(
+                "the router answered with no routes",
+            ));
+        }
+        let index = reroute::choose(previous, geometry_index as usize, origin, &fixes, &routes);
+        let mut result = DirectionsRoute::new(
+            routes.swap_remove(index),
+            self.language,
+            details.into_iter().nth(index).unwrap_or_default(),
+        );
+        result.navigable.choices = Choices::rerouted(origin, routes);
+        Ok(result)
     }
 }
 

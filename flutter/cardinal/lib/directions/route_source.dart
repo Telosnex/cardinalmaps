@@ -84,6 +84,33 @@ class NoOfflineArea implements Exception {
   const NoOfflineArea();
 }
 
+/// Snapshot of the trip when we asked. Fixes can keep arriving while
+/// the router works, or a different trip can begin.
+class RerouteContext {
+  const RerouteContext({
+    required this.previous,
+    required this.geometryIndex,
+    required this.origin,
+    required this.fixes,
+  });
+
+  final NavigableRoute previous;
+  final int geometryIndex;
+  final NavLocation origin;
+  final List<NavLocation> fixes;
+
+  LngLat get from => LngLat(origin.lng, origin.lat);
+
+  Future<DirectionsRoute> choose(DirectionsAdapter adapter, List<int> body) =>
+      adapter.parseReroute(
+        body: body,
+        previous: previous,
+        geometryIndex: geometryIndex,
+        origin: origin,
+        fixes: fixes,
+      );
+}
+
 /// Where routes come from, behind what the app needs of it, so tests can fake it.
 abstract class RouteSource {
   /// The routes [from] to [to], the best first, by wheelchair if [mode] is walking and
@@ -99,8 +126,8 @@ abstract class RouteSource {
   });
 
   /// A new route for a trip under way, traveling by [mode] (by wheelchair if [mode] is
-  /// walking and [wheelchair] is set, as the trip's first route was), from [from] (where
-  /// you are, off the old route) to [to] (where the trip ends).
+  /// walking and [wheelchair] is set, as the trip's first route was), from the origin in
+  /// [context] to [to] (where the trip ends), chosen against the remaining route.
   ///
   /// [request] makes what to ask the router, given the adapter for [mode]: the navigation
   /// session knows the stops not yet passed and which way you're heading, so it writes the
@@ -112,7 +139,7 @@ abstract class RouteSource {
   Future<DirectionsRoute> reroute({
     required TravelMode mode,
     required bool wheelchair,
-    required LngLat from,
+    required RerouteContext context,
     required LngLat to,
     required Future<DirectionsRequest> Function(DirectionsAdapter adapter)
     request,
@@ -471,12 +498,8 @@ class OfflineRouteSource implements RouteSource {
       from: directionsPoint(from),
       to: directionsPoint(to),
     );
-    final routes = await _route(
-      area,
-      adapter,
-      made,
-      'street route ${mode.name}',
-    );
+    final body = await _route(area, made, 'street route ${mode.name}');
+    final routes = await adapter.parse(body: body);
     if (routes.isNotEmpty) used?.call(routes.first.geometry);
     return routes;
   }
@@ -485,35 +508,27 @@ class OfflineRouteSource implements RouteSource {
   Future<DirectionsRoute> reroute({
     required TravelMode mode,
     required bool wheelchair,
-    required LngLat from,
+    required RerouteContext context,
     required LngLat to,
     required Future<DirectionsRequest> Function(DirectionsAdapter adapter)
     request,
   }) async {
     final area = await needOfflineArea(_area);
-    await _checkCovers(area, from, to);
+    await _checkCovers(area, context.from, to);
     final adapter = await _adapters.of(
       mode,
       ValhallaAdapters.rerouteAlternates,
       wheelchair: mode.byWheelchair(wheelchair: wheelchair),
     );
     final made = await request(adapter);
-    final routes = await _route(area, adapter, made, 'reroute ${mode.name}');
-    if (routes.isEmpty) {
-      throw const DirectionsError(
-        kind: DirectionsErrorKind.failed,
-        message: 'the router answered with no routes',
-      );
-    }
-    used?.call(routes.first.geometry);
-    return routes.first;
+    final body = await _route(area, made, 'reroute ${mode.name}');
+    final route = await context.choose(adapter, body);
+    used?.call(route.geometry);
+    return route;
   }
 
-  /// The routes the offline router answers [made] with, read by [adapter], timed in the
-  /// log as [what].
-  Future<List<DirectionsRoute>> _route(
+  Future<List<int>> _route(
     OfflineArea area,
-    DirectionsAdapter adapter,
     DirectionsRequest made,
     String what,
   ) async {
@@ -525,7 +540,7 @@ class OfflineRouteSource implements RouteSource {
       'cardinal-timing: $what '
       '${watch.elapsedMilliseconds} ms (${response.status})',
     );
-    return adapter.parse(body: response.body);
+    return response.body;
   }
 }
 

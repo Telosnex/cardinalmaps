@@ -325,6 +325,30 @@ void main() {
       });
     });
 
+    test('chooses against the route and fixes at request time', () {
+      fakeAsync((async, h) {
+        h.onRoute(async);
+        final original = h.controller.route!;
+        final departure = fakeFix(42.49, 1.50);
+        h.session.next = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          geometryIndex: 3,
+        );
+        h.fix(async, departure);
+        async.elapse(offRouteHold);
+        final context = h.routes.rerouted.single.context;
+        h.session.next = fakeUpdate(
+          deviation: NavDeviation.offRoute,
+          geometryIndex: 4,
+        );
+        h.fix(async, fakeFix(42.48, 1.49));
+        expect(context.previous, same(original.navigable));
+        expect(context.geometryIndex, 3);
+        expect(context.origin, departure);
+        expect(context.fixes.last, departure);
+      });
+    });
+
     test('rerouting to on route, along the new route from the latest fix', () {
       fakeAsync((async, h) {
         h.rerouting(async);

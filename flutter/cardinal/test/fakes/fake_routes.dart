@@ -19,11 +19,18 @@ class RouteQuestion {
 
 /// A new route [FakeRoutes] was asked for, waiting to be answered.
 class RerouteQuestion {
-  RerouteQuestion(this.mode, this.wheelchair, this.from, this.to, this.request);
+  RerouteQuestion(
+    this.mode,
+    this.wheelchair,
+    this.context,
+    this.to,
+    this.request,
+  );
 
   final TravelMode mode;
   final bool wheelchair;
-  final LngLat from;
+  final RerouteContext context;
+  LngLat get from => context.from;
   final LngLat to;
 
   /// What the navigation session would have asked the router.
@@ -46,13 +53,13 @@ class FakeRoutes implements RouteSource {
   Future<DirectionsRoute> reroute({
     required TravelMode mode,
     required bool wheelchair,
-    required LngLat from,
+    required RerouteContext context,
     required LngLat to,
     required Future<DirectionsRequest> Function(DirectionsAdapter adapter)
     request,
   }) async {
     final made = await request(FakeDirectionsAdapter());
-    final question = RerouteQuestion(mode, wheelchair, from, to, made);
+    final question = RerouteQuestion(mode, wheelchair, context, to, made);
     rerouted.add(question);
     return question.answer.future;
   }
@@ -106,6 +113,15 @@ class FakeDirectionsAdapter implements DirectionsAdapter {
   @override
   Future<List<DirectionsRoute>> parse({required List<int> body}) =>
       throw UnimplementedError();
+
+  @override
+  Future<DirectionsRoute> parseReroute({
+    required List<int> body,
+    required NavigableRoute previous,
+    required int geometryIndex,
+    required NavLocation origin,
+    required List<NavLocation> fixes,
+  }) => throw UnimplementedError();
 
   @override
   void dispose() {}
