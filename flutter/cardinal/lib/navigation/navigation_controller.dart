@@ -127,13 +127,15 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// | [NavigationState.offRoute] | on route | the session says you're back on the line (and, if that update also completes the trip, on to arrived) |
 /// | | rerouting | still off after [offRouteHold], or at once if experimental off-route detection put you off ([NavUpdate.decidedByEstimate]); either way, only once [minRerouteInterval] has passed since the last new route was asked for |
 /// | | idle | [end] |
-/// | [NavigationState.rerouting] | on route | a new route came, and the session follows it |
+/// | [NavigationState.rerouting] | on route | a new route came, or two consecutive updates put you back on the original route |
+/// | | arrived | the original route completed while waiting |
 /// | | off route | no new route came: tried again after a backoff, from [rerouteBackoff] doubling to [maxRerouteBackoff], with [rerouteFailure] saying why |
 /// | | idle | [end] |
 /// | [NavigationState.arrived] | idle | [end], when you say you're done or Android's unattended arrival timer expires |
 ///
 /// While rerouting, fixes still go to the old route, so the banner and progress keep
-/// up; the new route replaces it when it comes.
+/// up. Rejoining it or arriving supersedes the answer, even if the router
+/// or a context lookup is still working.
 ///
 /// Leaving the route cuts off whatever is being said. Off the route and while rerouting,
 /// the old route's announcements aren't spoken, and aren't spoken late either; speaking
@@ -430,9 +432,9 @@ class NavigationController extends ChangeNotifier {
   /// Running from when a new route is asked for until [minRerouteInterval] after.
   Timer? _interval;
 
-  /// Whether a hold ended while [_interval] was running, so a new route is asked for when
-  /// it ends.
-  bool _waitingForInterval = false;
+  /// A rejoin can resume guidance while the request is still outstanding.
+  bool _rerouteInFlight = false;
+  bool _waitingToReroute = false;
   Duration _backoff = rerouteBackoff;
 
   /// The last of the session calls made so far, which the next waits for.
@@ -798,6 +800,7 @@ class NavigationController extends ChangeNotifier {
   }
 
   void _apply(NavUpdate update) {
+    final previous = _update;
     _update = update;
     switch (_state) {
       case NavigationState.onRoute:
@@ -818,11 +821,18 @@ class NavigationController extends ChangeNotifier {
           _hold!.cancel();
           _holdEnded();
         }
-      case NavigationState.rerouting ||
-          NavigationState.acquiring ||
+      case NavigationState.rerouting:
+        // A single match on the old road can be a transient snap during a turn.
+        if (update.status == TripStatus.complete) {
+          _backOn();
+          _arrive();
+        } else if (update.deviation != NavDeviation.offRoute &&
+            previous?.deviation != NavDeviation.offRoute) {
+          _backOn();
+        }
+      case NavigationState.acquiring ||
           NavigationState.arrived ||
           NavigationState.idle:
-        // Rerouting waits for its answer whatever the old route says.
         break;
     }
     // After the state moves, so the update that takes you off the route is held to the
@@ -956,7 +966,7 @@ class NavigationController extends ChangeNotifier {
     _setState(NavigationState.onRoute);
     _hold?.cancel();
     _hold = null;
-    _waitingForInterval = false;
+    _waitingToReroute = false;
     _rerouteFailure = null;
     _rerouteError = null;
     _backoff = rerouteBackoff;
@@ -967,27 +977,25 @@ class NavigationController extends ChangeNotifier {
     _finishMeasuring();
     _hold?.cancel();
     _hold = null;
-    _waitingForInterval = false;
+    _waitingToReroute = false;
   }
 
   void _holdEnded() {
     _hold = null;
     if (_state != NavigationState.offRoute) return;
-    if (_interval != null) {
-      _waitingForInterval = true;
-      return;
-    }
+    _waitingToReroute = true;
+    _tryReroute();
+  }
+
+  void _tryReroute() {
+    if (!_waitingToReroute || _interval != null || _rerouteInFlight) return;
+    _waitingToReroute = false;
     unawaited(_reroute(_trip));
   }
 
-  void _intervalEnded() {
-    _interval = null;
-    if (!_waitingForInterval) return;
-    _waitingForInterval = false;
-    _holdEnded();
-  }
-
   Future<void> _reroute(int trip) async {
+    _rerouteInFlight = true;
+    bool pending() => trip == _trip && _state == NavigationState.rerouting;
     final session = _session!;
     final from = session.rerouteOrigin();
     // Wait for the hold and minimum interval, just as the request does. A
@@ -1002,7 +1010,10 @@ class NavigationController extends ChangeNotifier {
     }
     _recording?.rerouteRequest(from);
     _setState(NavigationState.rerouting);
-    _interval = Timer(minRerouteInterval, _intervalEnded);
+    _interval = Timer(minRerouteInterval, () {
+      _interval = null;
+      _tryReroute();
+    });
     notifyListeners();
     try {
       final snapshot = RerouteContext(
@@ -1022,12 +1033,14 @@ class NavigationController extends ChangeNotifier {
         wheelchair: _wheelchair,
         context: snapshot,
         to: _destination!,
-        request: (adapter) =>
-            _call(() async => session.rerouteRequest(adapter)),
+        request: (adapter) => _call(() async {
+          if (!pending()) throw StateError('reroute superseded');
+          return session.rerouteRequest(adapter);
+        }),
       );
-      if (trip != _trip) return;
+      if (!pending()) return;
       final context = await _routeContext(route.navigable, trip);
-      if (trip != _trip) {
+      if (!pending()) {
         context?.dispose();
         return;
       }
@@ -1040,7 +1053,7 @@ class NavigationController extends ChangeNotifier {
       final update = await _call(
         () => session.replaceRoute(route.navigable, at, context),
       );
-      if (trip != _trip) return;
+      if (!pending()) return;
       _route = route;
       _steps = route.navigable.steps();
       // The same as the old route's, unless the device's language changed on the way.
@@ -1052,7 +1065,7 @@ class NavigationController extends ChangeNotifier {
       _backOn();
       _apply(update);
     } on Object catch (e) {
-      if (trip != _trip) return;
+      if (!pending()) return;
       debugPrint('navigation: reroute: $e');
       _rerouteFailure = RerouteFailure.of(e);
       _rerouteError = e;
@@ -1065,6 +1078,11 @@ class NavigationController extends ChangeNotifier {
         ),
       );
       notifyListeners();
+    } finally {
+      if (trip == _trip) {
+        _rerouteInFlight = false;
+        _tryReroute();
+      }
     }
   }
 
@@ -1077,7 +1095,8 @@ class NavigationController extends ChangeNotifier {
     _hold = null;
     _interval?.cancel();
     _interval = null;
-    _waitingForInterval = false;
+    _rerouteInFlight = false;
+    _waitingToReroute = false;
     _backoff = rerouteBackoff;
     _pending = null;
     _handling = false;

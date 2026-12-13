@@ -464,6 +464,67 @@ void main() {
   });
 
   group('rerouting', () {
+    test(
+      'rejoining supersedes a pending answer, even during context lookup',
+      () {
+        fakeAsync((async, h) {
+          h.rerouting(async);
+          final context = FakeRouteContext();
+          h.matcher.context = context;
+          h.matcher.contextHold = Completer();
+          h.routes.rerouted.single.answer.complete(newRoute());
+          async.flushMicrotasks();
+          h.session.next = fakeUpdate();
+          h.fix(async);
+          expect(h.state, NavigationState.rerouting);
+          h.session.next = fakeUpdate(spoken: fakeSpoken('back', 'Turn left'));
+          h.fix(async);
+          expect(h.state, NavigationState.onRoute);
+          expect(h.speaker.said, ['Turn left']);
+          h.matcher.contextHold!.complete();
+          async.flushMicrotasks();
+          expect(context.isDisposed, isTrue);
+          expect(h.session.replaced, isEmpty);
+          expect(h.controller.route, same(h.route));
+        });
+      },
+    );
+
+    test('a second departure waits for an obsolete request to finish', () {
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        h.session.next = fakeUpdate();
+        h.fix(async);
+        h.fix(async);
+        h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+        h.fix(async);
+        async.elapse(minRerouteInterval + offRouteHold);
+        expect(h.routes.rerouted, hasLength(1));
+        expect(h.state, NavigationState.offRoute);
+        final latest = fakeFix(42.48, 1.49);
+        h.fix(async, latest);
+        h.routes.rerouted.single.answer.completeError(const NoOfflineArea());
+        async.flushMicrotasks();
+        expect(h.routes.rerouted, hasLength(2));
+        expect(h.routes.rerouted.last.context.origin, latest);
+        expect(h.state, NavigationState.rerouting);
+        expect(h.controller.rerouteFailure, isNull);
+      });
+    });
+
+    test('arrival during rerouting wins over a late response', () {
+      fakeAsync((async, h) {
+        h.rerouting(async);
+        h.session.next = fakeUpdate(status: TripStatus.complete);
+        h.fix(async);
+        expect(h.state, NavigationState.arrived);
+        h.routes.rerouted.single.answer.complete(newRoute());
+        async.flushMicrotasks();
+        expect(h.session.replaced, isEmpty);
+        expect(h.state, NavigationState.arrived);
+      });
+    });
+
     test('waits the least time between reroutes', () {
       fakeAsync((async, h) {
         h.rerouting(async);
