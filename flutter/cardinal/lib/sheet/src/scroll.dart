@@ -94,7 +94,9 @@ class _SheetScrollPosition extends ScrollPositionWithSingleContext {
       // A positive velocity is the content moving up, as the sheet does when raised.
       if (!sheet.isAtMax || (_atTop && velocity < 0)) {
         sheet.release(velocity, holder: this, carryOn: _carryOn);
-        goIdle();
+        // The sheet takes the fling, but a drag that caught the iOS bounce
+        // can leave the content past its edge. Let it spring back on its own.
+        super.goBallistic(0);
         return;
       }
       if (SheetLog.enabled && velocity != 0) {
