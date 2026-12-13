@@ -61,16 +61,31 @@ SheetController _sheet(WidgetTester tester) =>
     SheetScaffold.controllerOf(tester.element(find.byType(AppNavigationBar)));
 
 /// Flings the sheet down from its handle, hard enough to collapse it.
-Future<void> _collapse(WidgetTester tester) async {
+Future<void> _flingDown(WidgetTester tester) async {
   final sheet = _sheet(tester);
   await tester.flingFrom(
     Offset(appScreen.width / 2, appScreen.height - sheet.extent + 12),
     const Offset(0, 60),
     3000,
   );
+}
+
+Future<void> _collapse(WidgetTester tester) async {
+  final sheet = _sheet(tester);
+  await _flingDown(tester);
   await tester.pumpAndSettle();
   expect(sheet.extent, 0);
   expect(sheet.isCollapsed, isTrue);
+}
+
+/// Search must stay unselected even while the router is returning home.
+Future<void> _settleWithoutSelectingSearch(WidgetTester tester) async {
+  for (var i = 0; i < 120; i++) {
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(_selected(tester), isNot(contains('Search')), reason: 'frame $i');
+    if (!tester.binding.hasScheduledFrame) return;
+  }
+  fail('Sheet did not settle');
 }
 
 void main() {
@@ -259,7 +274,8 @@ void main() {
       await tester.tap(_tab(tab));
       await tester.pumpAndSettle();
       final first = _sheet(tester).extent;
-      await _collapse(tester);
+      await _flingDown(tester);
+      await _settleWithoutSelectingSearch(tester);
       expect(router.state.uri.path, '/');
       expect(_sheet(tester).isCollapsed, isTrue);
       expect(_sheet(tester).extent, 0);
@@ -335,7 +351,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(router.state.uri.path, placeLocation('poi:1'));
     sheet.animateTo(const SheetAnchor.collapsed());
-    await tester.pumpAndSettle();
+    await _settleWithoutSelectingSearch(tester);
     expect(router.state.uri.path, '/');
     expect(sheet.isCollapsed, isTrue);
     expect(sheet.extent, 0);
