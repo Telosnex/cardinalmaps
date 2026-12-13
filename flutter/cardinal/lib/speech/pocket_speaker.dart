@@ -164,6 +164,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     Listenable? userVoicesAllowance,
     PcmPlayer? player,
     OpenSpeechEngine? open,
+    this._earcon = loadReroutingEarcon,
     SpeechFocus? focus,
     this.focusTimeout = speechFocusTimeout,
     this.stallTimeout = speechStallTimeout,
@@ -195,6 +196,8 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
 
   final PcmPlayer _player;
   final OpenSpeechEngine _open;
+  final Future<(int, Float32List)> Function() _earcon;
+  (int, Float32List)? _rerouting;
   final SpeechFocus? _focus;
 
   /// How long focus is held with no word of progress: [speechFocusTimeout].
@@ -569,6 +572,13 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     unawaited(_work());
   }
 
+  @override
+  void playRerouting() {
+    _queue.add(_Announcement.rerouting(_stops));
+    _batch.add();
+    unawaited(_work());
+  }
+
   /// Says [text] as an announcement in [choice] would be said, for [language]: with the
   /// trip's engine, voice cache, player and focus, the engine opened (and kept) if it
   /// isn't, the voice loaded if it isn't, or by the platform's voice where synthesis
@@ -709,7 +719,10 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
         } on Object catch (e, s) {
           // A mistake here; the announcement is still said, unless some of it was.
           debugPrint('speech: $e\n$s');
-          if (a.written == 0 && !_stale(a) && a.preview == null) {
+          if (a.text != null &&
+              a.written == 0 &&
+              !_stale(a) &&
+              a.preview == null) {
             await _platformSays(a);
           }
         }
@@ -731,6 +744,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     // Never over the platform's voice, saying what came before.
     await _platformIdle();
     if (_stale(a)) return;
+    if (a.text == null) return _playRerouting(a);
     // A sample is said in its own voice; an announcement in the trip's.
     final voice = a.sample;
     if ((voice == null ? _ready : voice.voice) case final ready?) {
@@ -740,6 +754,24 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     // A preview is of the voice just made: in the platform's, it would mislead.
     if (a.preview != null) return;
     await _platformSays(a);
+  }
+
+  Future<void> _playRerouting(_Announcement a) async {
+    // With the system voice this may be the first use of the PCM player.
+    _rerouting ??= await _earcon().timeout(stallTimeout);
+    final (rate, samples) = _rerouting!;
+    if (_stale(a)) return;
+    await _guard(_player.prepare(), null);
+    if (_stale(a)) return;
+    final started = await _guard(_player.start(rate), false);
+    if (_stale(a)) return;
+    if (!started) {
+      await _guard(_player.stop(), null);
+      return;
+    }
+    a.written = samples.length;
+    _write(samples);
+    await _finish(a, rate);
   }
 
   /// Says [a] with synthesis; whether the platform's voice should say it instead, as
@@ -787,10 +819,14 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
       // What was made is played; the rest isn't said again.
       debugPrint('speech: $what, part way; not said again');
     }
+    await _finish(a, ready.engine.sampleRate);
+    return false;
+  }
+
+  Future<void> _finish(_Announcement a, int rate) async {
     _batch.wait();
     final audio = Duration(
-      microseconds:
-          a.written * Duration.microsecondsPerSecond ~/ ready.engine.sampleRate,
+      microseconds: a.written * Duration.microsecondsPerSecond ~/ rate,
     );
     try {
       await _player.finish().timeout(
@@ -804,7 +840,6 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     } on Object catch (e) {
       debugPrint('speech: player: $e');
     }
-    return false;
   }
 
   /// Read both settings under one stall deadline so a slow store can't block
@@ -860,7 +895,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
       chunks = ready.engine
           .speak(
             ready.voice,
-            a.text,
+            a.text!,
             speed: delivery.speed,
             pitch: delivery.pitch,
           )
@@ -921,7 +956,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   Future<void> _platformSays(_Announcement a) {
     // The platform counts this synchronously. Its method call can hang even
     // after stop or a timeout has released the batch.
-    unawaited(_speakOnPlatform(a.text));
+    unawaited(_speakOnPlatform(a.text!));
     return _platformIdle();
   }
 
@@ -959,8 +994,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
         _platformStop(),
       ]);
     } finally {
-      // Unless something was queued since, as "Rerouting" is right after the stop on a
-      // reroute: then focus stays held for it.
+      // Keep focus for an earcon queued immediately after stopping speech.
       if (_batch.queued == 0) _batch.letGo();
     }
   }
@@ -1032,11 +1066,16 @@ class _Engine {
   Future<void>? encoder;
 }
 
-/// An announcement queued, or a sample of a voice, or a preview of one just made.
+/// Queued speech, a voice sample or preview, or the rerouting earcon.
 class _Announcement {
-  _Announcement(this.text, this.stop, {this.sample, this.preview});
+  _Announcement(String this.text, this.stop, {this.sample, this.preview});
+  _Announcement.rerouting(this.stop)
+    : text = null,
+      sample = null,
+      preview = null;
 
-  final String text;
+  /// Null only for the rerouting earcon, which has no spoken fallback.
+  final String? text;
 
   /// [PocketSpeaker._stops] as it was queued: a stop since cuts it off.
   final int stop;

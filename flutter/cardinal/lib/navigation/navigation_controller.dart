@@ -6,7 +6,6 @@ import 'package:routing/routing.dart';
 
 import '../developer/developer_mode.dart';
 import '../directions/route_source.dart';
-import '../l10n/lookup.dart';
 import '../store/store.dart';
 import 'location_activity.dart';
 import 'road_matcher.dart';
@@ -139,7 +138,8 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// Leaving the route cuts off whatever is being said. Off the route and while rerouting,
 /// the old route's announcements aren't spoken, and aren't spoken late either; speaking
 /// picks up with the new route, or with the old one's next announcement once you're back
-/// on it.
+/// on it. The rerouting earcon plays when the first request goes out, after any
+/// hold and minimum interval. A failed request retries silently.
 ///
 /// There's no state for having lost your location: [lastFixAt] says how stale it is,
 /// and when fixes stop because location was turned off, permission was taken away or the
@@ -152,9 +152,8 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// them, and the service that keeps them coming with the screen off runs on while go
 /// mode holds it.
 ///
-/// [muted] silences navigation: whatever is being said stops, and nothing more is said,
-/// "Rerouting" included, until it's unmuted. It's here rather than in the screen's
-/// button so that every screen showing the trip, a car's included, shares it. It's the
+/// [muted] stops both speech and the rerouting earcon until navigation is unmuted.
+/// Every screen showing the trip, a car's included, shares it. It's the
 /// app's [navigationMuted] setting, so it lasts across trips and restarts: someone who
 /// muted wants quiet until they say otherwise, not a voice at the next trip's start.
 ///
@@ -166,8 +165,7 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// [MatchWindow] before it, and the session is given both: it follows the match where
 /// the match is plausible, which lets it tell a parallel road from the route, and the fix
 /// where it isn't (see `NavigationSession.updateLocation` in the routing library). A new
-/// route starts from the session's [TripSession.rerouteOrigin], the latest match when
-/// there was one.
+/// route starts from the session's [TripSession.rerouteOrigin].
 ///
 /// ## Free drive
 ///
@@ -860,14 +858,6 @@ class NavigationController extends ChangeNotifier {
     // Whatever is being said, or waiting to be, is about the route you just left: cut it
     // off rather than let it run on while you're heading somewhere else.
     unawaited(_speaker.stop());
-    // Said once as you leave, not on each try for a new route, so a reroute that keeps
-    // failing doesn't keep repeating it. Only in the route's own language: with no
-    // translation for it, staying quiet beats another language in this voice.
-    final rerouting = localizationsFor(_language!)?.rerouting;
-    if (rerouting != null && !_muted) {
-      _recording?.spoken(rerouting);
-      unawaited(_speaker.speak(rerouting));
-    }
     _hold?.cancel();
     if (atOnce) {
       _hold = null;
@@ -915,6 +905,16 @@ class NavigationController extends ChangeNotifier {
   Future<void> _reroute(int trip) async {
     final session = _session!;
     final from = session.rerouteOrigin();
+    // Wait for the hold and minimum interval, just as the request does. A
+    // brief departure can clear before then. Retries stay quiet.
+    if (!_muted && _rerouteFailure == null) {
+      _recording?.text(
+        SessionLogLevel.info,
+        SessionLogSource.dart,
+        'navigation: rerouting earcon',
+      );
+      _speaker.playRerouting();
+    }
     _recording?.rerouteRequest(from);
     _setState(NavigationState.rerouting);
     _interval = Timer(minRerouteInterval, _intervalEnded);

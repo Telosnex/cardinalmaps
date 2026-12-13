@@ -6,6 +6,7 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/earcon.dart';
 import 'api/synthesizer.dart';
 
 import 'dart:async';
@@ -134,6 +135,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SpeechError? dco_decode_opt_box_autoadd_speech_error(dynamic raw);
 
   @protected
+  (int, Float32List) dco_decode_record_u_32_list_prim_f_32_strict(dynamic raw);
+
+  @protected
   SpeechError dco_decode_speech_error(dynamic raw);
 
   @protected
@@ -248,6 +252,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SpeechError? sse_decode_opt_box_autoadd_speech_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (int, Float32List) sse_decode_record_u_32_list_prim_f_32_strict(
     SseDeserializer deserializer,
   );
 
@@ -392,6 +401,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_speech_error(
     SpeechError? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_u_32_list_prim_f_32_strict(
+    (int, Float32List) self,
     SseSerializer serializer,
   );
 

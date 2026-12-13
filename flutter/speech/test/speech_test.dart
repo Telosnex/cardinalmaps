@@ -92,6 +92,22 @@ void main() {
     await initSpeech();
   });
 
+  test(
+    'Skip plays without a model and matches the two preview knocks',
+    () async {
+      final (rate, pcm) = await reroutingEarcon();
+      expect(rate, 24000);
+      expect(pcm, hasLength(8808));
+      expect(pcm.first, 0);
+      expect(pcm.last, 0);
+      expect(pcm.every((value) => value.abs() < 1), isTrue);
+      // Samples from the Python preview, including the overlap at 157.5 ms.
+      expect(pcm[100], closeTo(0.15567316, 1e-6));
+      expect(pcm[3780], closeTo(0.19814610, 1e-6));
+      expect(pcm[6300], closeTo(0.07323396, 1e-6));
+    },
+  );
+
   test('a model that is not there says which file', () async {
     final dir = await Directory.systemTemp.createTemp('speech_test');
     addTearDown(() => dir.delete(recursive: true));

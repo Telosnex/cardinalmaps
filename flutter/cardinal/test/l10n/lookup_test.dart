@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('falls back from a regional tag to its language', () {
     for (final tag in ['en', 'en-US', 'en-GB', 'en_AU', 'EN-gb']) {
-      expect(localizationsFor(tag)?.rerouting, 'Rerouting', reason: tag);
+      expect(localizationsFor(tag)?.localeName, 'en', reason: tag);
     }
   });
 

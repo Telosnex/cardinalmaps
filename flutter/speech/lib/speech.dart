@@ -17,6 +17,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 
 import 'src/rust/frb_generated.dart';
 
+export 'src/rust/api/earcon.dart' show reroutingEarcon;
 export 'src/rust/api/synthesizer.dart'
     show
         SpeechError,
