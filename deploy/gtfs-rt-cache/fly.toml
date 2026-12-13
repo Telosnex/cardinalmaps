@@ -8,6 +8,9 @@ image = "ghcr.io/OWNER/cardinal-gtfs-rt-cache:sha-COMMIT"
 BUCKET_NAME = "cardinal-carto-public"
 AWS_ENDPOINT_URL_S3 = "https://t3.storage.dev"
 AWS_REGION = "auto"
+# Set GTFS_RT_UPLOAD_TOKEN on both Fly apps. Keep both destinations through cutover.
+GTFS_RT_UPLOAD_URL = "https://cardinal-public-origin.fly.dev"
+GTFS_RT_UPLOAD_TIGRIS = "true"
 
 [deploy]
 strategy = "immediate"

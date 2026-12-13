@@ -8,9 +8,9 @@ If a manifest request fails, the previous list stays in use.
 
 Each URL has its own refresh schedule. Healthy feeds are due again
 `GTFS_RT_INTERVAL` seconds (default 120, at least 60) after dispatch, without waiting for
-other feeds. Every upload is a billed storage write, so the interval trades
-freshness for cost; keep it well under the 300-second client expiry below,
-leaving room for a failed refresh or two. Overdue feeds get the next
+other feeds. While writing to Tigris, each upload is billed. Keep the interval
+well under the 300-second client expiry below, leaving room for a failed
+refresh or two. Overdue feeds get the next
 available worker in oldest-deadline order; failures retry independently with
 exponential backoff from 15 seconds to 5 minutes. No URL has overlapping
 refreshes, and manifest requests run separately from feed workers.
@@ -23,9 +23,26 @@ deadline queue is a heap, so dispatching another feed does not repeatedly sort
 the entire manifest.
 
 The updater downloads chunks to a disk-backed temporary file, validates the
-protobuf, then streams the original bytes to Tigris with a seekable request body
-and a known content length. Failed downloads and failed uploads leave the
-preceding object in place, to expire.
+protobuf, then streams the original bytes to each configured destination from
+that same file. Each copy carries the same upstream fetch time. Failed
+downloads leave the preceding objects in place to expire.
+
+| Updater environment | Writes |
+| --- | --- |
+| No `GTFS_RT_UPLOAD_URL` and default settings | Tigris only |
+| `GTFS_RT_UPLOAD_URL` and `GTFS_RT_UPLOAD_TOKEN` with `GTFS_RT_UPLOAD_TIGRIS=true` (default) | Public origin and Tigris |
+| Same URL and token with `GTFS_RT_UPLOAD_TIGRIS=false` | Public origin only, no S3 client or AWS credentials required |
+
+The URL is the HTTPS origin without `/gtfs-rt`. A missing token with a URL,
+a non-boolean switch, or disabling both destinations fails startup.
+The [public origin rollout guide](../public-origin/README.md) covers the
+shared secret, comparison probes, hostname cutover, and rollback.
+
+A failed write logs the destination, and the other destination still gets
+its own attempt. A partial upload counts as `partial_upload` and keeps
+the normal cadence so a mirror failure doesn't multiply billed writes.
+If all uploads fail, the scheduler backs off. A withdrawal retries only
+outstanding deletes. A subsequent PUT resets that tracking.
 
 A feed that downloads but shouldn't be published is withdrawn: its object is
 deleted, so clients get a 404 and drop what they hold for it at once. That is a
@@ -42,10 +59,10 @@ disk space for up to 32 MiB per worker (2 GiB at 64 workers); use a disk-backed
 `TMPDIR`, not a memory-backed filesystem. Validate CPU, memory, disk, and network
 headroom before scaling the worker count further.
 
-Each object is public-read at:
+After the hostname cutover, each public feed is available at
 
 ```
-https://cardinal-carto-public.t3.tigrisfiles.io/gtfs-rt/<sha256 of exact manifest URL>.pb
+https://public.cardinalmaps.co/gtfs-rt/<sha256 of exact manifest URL>.pb
 ```
 
 The `x-amz-meta-fetched-at` response header is the Unix timestamp (seconds) of
@@ -90,8 +107,8 @@ number of active, withdrawn, running, overdue, and never-refreshed feeds; age an
 interval percentiles; counts at or beyond 120 and 300 seconds of age; outcomes by
 stage, process CPU time, and peak RSS. Withdrawn feeds are left out of the
 ages, and `outcomes` counts them by reason (`empty`, `stale`, `invalid`). These
-ages describe successful uploads since this process started, not independent reads of public objects. Use the
-probe above to confirm what clients actually receive.
+ages measure time since the last successful upload to either destination
+in this process. Use the probe above to confirm what clients actually receive.
 
 Targets for healthy feeds at the default interval: p95 cache age under 180
 seconds, p99 under 240 seconds, and no sustained expiry at 300 seconds. If queue delay is high,
@@ -104,7 +121,10 @@ scheduler cannot guarantee freshness when offered work exceeds available capacit
 The Images workflow publishes `cardinal-gtfs-rt-cache` to GHCR with both `main`
 and `sha-<short commit>` tags. It does not deploy. Set the image in `fly.toml`
 to the desired immutable tag, create the application, and configure write
-credentials for the existing `cardinal-carto-public` Tigris bucket:
+credentials for the existing `cardinal-carto-public` Tigris bucket.
+The checked-in Fly template enables dual writes. Follow the
+[origin setup](../public-origin/README.md) before deploying it, or remove
+`GTFS_RT_UPLOAD_URL` to run with Tigris alone.
 
 ```sh
 fly apps create cardinal-gtfs-rt-cache
@@ -115,13 +135,13 @@ fly scale count 1 -a cardinal-gtfs-rt-cache
 
 There is no listening service or HTTP traffic-based stopping; the machine must
 stay running, and only one instance should run. Use a bucket-scoped credential
-with permission to put objects under `gtfs-rt/`. The bucket already allows
+with permission to put and delete objects under `gtfs-rt/`. The bucket already allows
 public reads. No credentials are needed on clients.
 
 For another environment, `RELEASES_URL`, `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`,
 and `AWS_REGION` override the defaults.
 Configure clients with `CARDINAL_REALTIME_CACHE_URL` in their Dart defines,
-set to `https://cardinal-carto-public.t3.tigrisfiles.io/gtfs-rt` for production.
+set to `https://public.cardinalmaps.co/gtfs-rt` for the hostname cutover.
 An unset value disables real-time downloads.
 To run mocked tests locally, install `requirements.txt` and run
 `python -m unittest discover` from this directory.

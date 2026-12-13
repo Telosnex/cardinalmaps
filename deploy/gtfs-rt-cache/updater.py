@@ -110,6 +110,10 @@ class RefreshResult:
     failed_stage: str | None = None
     # Why the feed now has no public object ('empty', 'stale', or 'invalid'), if so.
     withdrawn: str | None = None
+    # None means no write was attempted. A PUT invalidates previous deletes
+    # even if the reply was lost and we cannot tell whether it committed.
+    deleted: frozenset[str] | None = None
+    partial_upload: bool = False
 
     @property
     def succeeded(self):
@@ -136,12 +140,89 @@ def validate(body, now):
     return timestamp, None
 
 
-def refresh(s3, http, url, validators, due_at, withdrawn=False):
-    """Download one feed and publish it, or withdraw it if it's empty, stale, or invalid.
+class Tigris:
+    def __init__(self, s3):
+        self.s3 = s3
 
-    Withdrawing deletes the public object, so clients get a 404; with withdrawn (this
-    process already deleted it) there is nothing more to do.
-    """
+    def put(self, key, body, size, fetched_at):
+        self.s3.put_object(Bucket=BUCKET, Key=key, Body=body, ContentLength=size,
+                           ContentType='application/x-protobuf', CacheControl='no-cache',
+                           Metadata={'fetched-at': str(fetched_at)})
+
+    def delete(self, key):
+        self.s3.delete_object(Bucket=BUCKET, Key=key)
+
+
+class Origin:
+    def __init__(self, url, token):
+        self.url = url.rstrip('/')
+        parsed = urlsplit(self.url)
+        local = parsed.scheme == 'http' and parsed.hostname in ('127.0.0.1', 'localhost', '::1')
+        if (not parsed.hostname or parsed.username is not None or parsed.path or parsed.query
+                or parsed.fragment or (parsed.scheme != 'https' and not local)):
+            raise ValueError('GTFS_RT_UPLOAD_URL must be an HTTPS origin')
+        if not token.strip():
+            raise ValueError('GTFS_RT_UPLOAD_TOKEN is required')
+        self.token = token
+        # Separate from the upstream pool. Never follow a redirect with a write.
+        self.http = urllib3.PoolManager(maxsize=WORKERS, ssl_context=ssl.create_default_context(
+            cafile=certifi.where()))
+
+    def put(self, key, body, size, fetched_at):
+        self._request('PUT', key, body, {
+            'Content-Length': str(size), 'Content-Type': 'application/x-protobuf',
+            'X-Amz-Meta-Fetched-At': str(fetched_at),
+        })
+
+    def delete(self, key):
+        self._request('DELETE', key, None, {})
+
+    def _request(self, method, key, body, headers):
+        headers['Authorization'] = f'Bearer {self.token}'
+        response = self.http.request(method, f'{self.url}/{key}', body=body, headers=headers,
+                                     redirect=False, retries=False, preload_content=False,
+                                     timeout=urllib3.Timeout(connect=3, read=10))
+        try:
+            if response.status != 204:
+                raise HTTPStatusError(response.status)
+            response.read()
+        finally:
+            response.close()
+            response.release_conn()
+
+
+def destinations():
+    stores = {}
+    enabled = os.environ.get('GTFS_RT_UPLOAD_TIGRIS', 'true').lower()
+    if enabled not in ('true', 'false'):
+        raise ValueError('GTFS_RT_UPLOAD_TIGRIS must be true or false')
+    url = os.environ.get('GTFS_RT_UPLOAD_URL')
+    if url:
+        stores['origin'] = Origin(url, os.environ.get('GTFS_RT_UPLOAD_TOKEN', ''))
+    if enabled == 'true':
+        stores['tigris'] = Tigris(boto3.client(
+            's3', endpoint_url=os.environ.get('AWS_ENDPOINT_URL_S3',
+                                              os.environ.get('AWS_ENDPOINT_URL', 'https://t3.storage.dev')),
+            region_name=os.environ.get('AWS_REGION', 'auto'),
+            config=Config(max_pool_connections=WORKERS, connect_timeout=5, read_timeout=15,
+                          retries={'total_max_attempts': 2})))
+    if not stores:
+        raise ValueError('GTFS_RT_UPLOAD_URL is required when Tigris uploads are disabled')
+    return stores
+
+
+def error_details(error):
+    # Never log upstream URLs (which may contain credentials) or request headers.
+    response = getattr(error, 'response', None)
+    status = (error.status if isinstance(error, HTTPStatusError) else
+              response.get('ResponseMetadata', {}).get('HTTPStatusCode')
+              if isinstance(response, dict) else None)
+    reason = error.reason if isinstance(error, urllib3.exceptions.MaxRetryError) else error
+    return type(reason).__name__, status
+
+
+def refresh(stores, http, url, validators, due_at, deleted=frozenset()):
+    """Validate once, then publish or withdraw independently at each destination."""
     key = object_key(url)
     start = time.monotonic()
     cpu_start = time.thread_time()
@@ -178,42 +259,51 @@ def refresh(s3, http, url, validators, due_at, withdrawn=False):
                     invalid, reason = error, 'invalid'
             validated = time.monotonic()
             validated_cpu = time.thread_time()
-            if reason is not None:
-                if not withdrawn:
-                    stage = 'delete'
-                    s3.delete_object(Bucket=BUCKET, Key=key)
+            stage = 'delete' if reason else 'upload'
+            completed = set(deleted) if reason else set()
+            for name, store in stores.items():
+                if name in completed:
+                    continue
+                try:
+                    if reason:
+                        store.delete(key)
+                    else:
+                        body.seek(0)
+                        store.put(key, body, size, fetched_at)
+                    completed.add(name)
+                except Exception as error:
+                    LOG.warning('write failed for %s: destination=%s stage=%s error=%s http_status=%s',
+                                key, name, stage, *error_details(error))
+            if reason:
+                if len(completed) != len(stores):
+                    return RefreshResult(failed_stage='delete', deleted=frozenset(completed))
                 if invalid is not None:
-                    LOG.warning('withdrew %s: %s stage=validation deleted=%s queue_s=%.2f',
-                                key, type(invalid).__name__, not withdrawn, max(0, start - due_at))
-                elif not withdrawn:
+                    LOG.warning('withdrew %s: %s stage=validation queue_s=%.2f',
+                                key, type(invalid).__name__, max(0, start - due_at))
+                elif len(deleted) < len(stores):
                     LOG.info('withdrew %s reason=%s header_timestamp=%s fetched_at=%d',
                              key, reason, header_timestamp, fetched_at)
-                return RefreshResult(fetched_at=fetched_at, withdrawn=reason,
+                return RefreshResult(fetched_at=fetched_at, withdrawn=reason, deleted=frozenset(completed),
                                      failed_stage='validation' if invalid is not None else None)
-            stage = 'upload'
-            body.seek(0)
-            s3.put_object(Bucket=BUCKET, Key=key, Body=body, ContentLength=size,
-                          ContentType='application/x-protobuf', CacheControl='no-cache',
-                          Metadata={'fetched-at': str(fetched_at)})
+            if not completed:
+                return RefreshResult(failed_stage='upload', deleted=frozenset())
             finished = time.monotonic()
             finished_cpu = time.thread_time()
-        LOG.info('refreshed %s (%d bytes) fetched_at=%d header_timestamp=%s '
+        LOG.info('refreshed %s (%d bytes) destinations=%s fetched_at=%d header_timestamp=%s '
                  'queue_s=%.2f download_s=%.2f validation_wait_s=%.2f validation_s=%.2f upload_s=%.2f '
                  'download_cpu_ms=%.3f validation_cpu_ms=%.3f upload_cpu_ms=%.3f',
-                 key, size, fetched_at, header_timestamp, max(0, start - due_at),
+                 key, size, ','.join(sorted(completed)), fetched_at, header_timestamp, max(0, start - due_at),
                  downloaded - start, validating - downloaded, validated - validating,
                  finished - validated, 1000 * (downloaded_cpu - cpu_start),
                  1000 * (validated_cpu - validating_cpu), 1000 * (finished_cpu - validated_cpu))
-        return RefreshResult(fetched_at=fetched_at)
+        # If one copy succeeded, keep its usual cadence. A mirror outage
+        # must not multiply billed PUTs or back off the healthy destination.
+        return RefreshResult(fetched_at=fetched_at, deleted=frozenset(),
+                             partial_upload=len(completed) < len(stores))
     except Exception as error:
-        # Never log upstream URLs (which may contain credentials) or overwrite good bytes.
-        response = getattr(error, 'response', None)
-        status = (error.status if isinstance(error, HTTPStatusError) else
-                  response.get('ResponseMetadata', {}).get('HTTPStatusCode')
-                  if isinstance(response, dict) else None)
-        reason = error.reason if isinstance(error, urllib3.exceptions.MaxRetryError) else error
+        reason, status = error_details(error)
         LOG.warning('refresh failed for %s: %s stage=%s http_status=%s queue_s=%.2f elapsed_s=%.2f cpu_ms=%.3f',
-                    key, type(reason).__name__, stage, status, max(0, start - due_at),
+                    key, reason, stage, status, max(0, start - due_at),
                     time.monotonic() - start, 1000 * (time.thread_time() - cpu_start))
         return RefreshResult(failed_stage=stage)
 
@@ -225,8 +315,8 @@ class FeedSchedule:
     failures: int = 0
     last_success: int | None = None
     interval: int | None = None
-    # Whether this process deleted the public object; None until it publishes or deletes.
-    withdrawn: bool | None = None
+    withdrawn: bool = False
+    deleted: frozenset[str] = frozenset()
 
 
 class Scheduler:
@@ -262,11 +352,15 @@ class Scheduler:
     def complete(self, url, result, now):
         self.running.remove(url)
         outcome = result.withdrawn or ('success' if result.succeeded else result.failed_stage or 'unknown')
+        if result.partial_upload:
+            outcome = 'partial_upload'
         self.outcomes[outcome] = self.outcomes.get(outcome, 0) + 1
         if url not in self.active:
             del self.feeds[url]
             return
         feed = self.feeds[url]
+        if result.deleted is not None:
+            feed.deleted = result.deleted
         # Ages and intervals describe public objects, so only uploads count.
         if result.withdrawn:
             feed.withdrawn = True
@@ -317,7 +411,7 @@ class Scheduler:
         self.outcomes.clear()
 
 
-def run(s3):
+def run(stores):
     scheduler = Scheduler()
     validators = BoundedSemaphore(VALIDATORS)
     pending = {}
@@ -347,8 +441,8 @@ def run(s3):
             if manifest is None and now >= next_manifest:
                 manifest = manifests.submit(sources, http)
             for due_at, url in scheduler.ready(now, WORKERS - len(pending)):
-                pending[pool.submit(refresh, s3, http, url, validators, due_at,
-                                    scheduler.withdrawn(url))] = url
+                pending[pool.submit(refresh, stores, http, url, validators, due_at,
+                                    scheduler.feeds[url].deleted)] = url
             if now >= next_report:
                 cpu = time.process_time()
                 scheduler.report(now, int(time.time()), cpu - last_cpu)
@@ -373,13 +467,9 @@ def main():
         raise ValueError('worker and validator counts must be positive')
     if INTERVAL < MIN_INTERVAL:
         raise ValueError(f'GTFS_RT_INTERVAL must be at least {MIN_INTERVAL} seconds')
-    s3 = boto3.client('s3', endpoint_url=os.environ.get('AWS_ENDPOINT_URL_S3',
-                      os.environ.get('AWS_ENDPOINT_URL', 'https://t3.storage.dev')),
-                      region_name=os.environ.get('AWS_REGION', 'auto'),
-                      config=Config(max_pool_connections=WORKERS,
-                                    connect_timeout=5, read_timeout=15,
-                                    retries={'total_max_attempts': 2}))
-    run(s3)
+    stores = destinations()
+    LOG.info('upload destinations=%s', ','.join(stores))
+    run(stores)
 
 
 if __name__ == '__main__':

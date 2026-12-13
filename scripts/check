@@ -43,21 +43,25 @@ check() (
         python:format) ;; # No established Python formatter yet.
         python:test)
             (cd publish && uv run --locked pytest)
+            (
+                cd deploy/gtfs-rt-cache
+                uv run --no-project --with-requirements requirements.txt python -B -m unittest discover
+            )
             for directory in deploy/geocoder deploy/wof_service valinor/pipeline/transit; do
                 (cd "$directory" && python3 -B -m unittest discover)
             done
             ;;
         go:format)
-            cd data_pipeline
-            unformatted=$(git ls-files -z -- '*.go' ':!:**/*.gen.go' ':!:*.gen.go' | xargs -0 gofmt -l)
+            unformatted=$(git ls-files -z -- 'data_pipeline/*.go' 'deploy/public-origin/*.go' \
+                ':!:**/*.gen.go' ':!:*.gen.go' | xargs -0 gofmt -l)
             if [[ -n "$unformatted" ]]; then
                 printf 'Go files need formatting:\n%s\n' "$unformatted" >&2
                 exit 1
             fi
             ;;
         go:test)
-            cd data_pipeline
-            go test ./...
+            go -C deploy/public-origin test ./...
+            go -C data_pipeline test ./...
             ;;
         java:format)
             cd planetiler-openmaptiles

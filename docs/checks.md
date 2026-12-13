@@ -20,7 +20,7 @@ scripts/check valinor flutter
 | `airmail`, `crates`, `poi_service`, `topo_pipeline`, `wof_service`, `valinor` | Rustfmt check and locked Cargo workspace tests (including doctests) |
 | `flutter` | Authored Dart formatting, package tests, and host Rust bridge tests |
 | `python` | Publish pytest suite and deployment/transit unittest suites |
-| `go` | gofmt for authored pipeline code and `go test ./...` |
+| `go` | gofmt and `go test ./...` for the data pipeline and public origin |
 | `java` | Spotless formatting and Maven tests for Planetiler |
 
 Install Rust 1.98 with rustfmt, Flutter 3.47.9, Python 3.12,
