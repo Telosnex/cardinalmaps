@@ -8,6 +8,8 @@ PODS:
     - Flutter
   - sparkle (0.0.1):
     - Flutter
+  - speech (0.0.1):
+    - Flutter
 
 DEPENDENCIES:
   - Flutter (from `Flutter`)
@@ -15,6 +17,7 @@ DEPENDENCIES:
   - geocoder (from `.symlinks/plugins/geocoder/ios`)
   - routing (from `.symlinks/plugins/routing/ios`)
   - sparkle (from `.symlinks/plugins/sparkle/ios`)
+  - speech (from `.symlinks/plugins/speech/ios`)
 
 EXTERNAL SOURCES:
   Flutter:
@@ -27,6 +30,8 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/routing/ios"
   sparkle:
     :path: ".symlinks/plugins/sparkle/ios"
+  speech:
+    :path: ".symlinks/plugins/speech/ios"
 
 SPEC CHECKSUMS:
   Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
@@ -34,6 +39,7 @@ SPEC CHECKSUMS:
   geocoder: 49e0fb74cf5109688e818b5c5ae389f2171b14e6
   routing: c31b6eca0ae02da5da0c0447667df56e33c5958c
   sparkle: ae32c261186b294fd9ed55136f162c6dfee20a12
+  speech: f03b0f6f4c2cf7a9446a6d5bb907f997b316fbe9
 
 PODFILE CHECKSUM: 3ba3a73b1b12adcf321a227a745625fe0888cc82
 
