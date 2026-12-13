@@ -1,8 +1,5 @@
-# Publishes the images k8s/cardinal runs, tagged sha-<short commit> and main, and the images
-# of the same commit set up for fly.io: cardinal-airmail-flyio (deploy/geocoder) and
-# cardinal-wof-service-flyio (deploy/wof_service), and cardinal-gtfs-rt-cache
-# (deploy/gtfs-rt-cache). Pin a sha- tag in k8s/cardinal/kustomization.yaml,
-# or the appropriate deploy/*/fly.toml to deploy it.
+# Publish main and sha-<short commit> images for Kubernetes and Fly.
+# To deploy, pin a sha- tag in k8s/cardinal/kustomization.yaml or the app's deploy/*/fly.toml.
 name: Images
 
 on:
@@ -16,6 +13,7 @@ on:
       - valinor/**
       - wof_service/**
       - deploy/gtfs-rt-cache/**
+      - deploy/public-origin/**
       - deploy/geocoder/**
       - deploy/wof_service/**
   workflow_dispatch:
@@ -41,6 +39,9 @@ jobs:
           - image: cardinal-valinor
             context: valinor
             file: valinor/Containerfile
+          - image: cardinal-public-origin
+            context: deploy/public-origin
+            file: deploy/public-origin/Dockerfile
           - image: cardinal-gtfs-rt-cache
             context: deploy/gtfs-rt-cache
             file: deploy/gtfs-rt-cache/Dockerfile

@@ -30,6 +30,11 @@ def feed_message(entities=1, timestamp=None, alerts=False):
     return message.SerializeToString()
 
 
+def refresh_tigris(s3, http, url, validators, due_at, withdrawn=False):
+    return updater.refresh({'tigris': updater.Tigris(s3)}, http, url, validators, due_at,
+                           frozenset({'tigris'}) if withdrawn else frozenset())
+
+
 class UpdaterTests(unittest.TestCase):
     def test_http_connection_reuse_gzip_and_cross_origin_redirect(self):
         body = gzip.compress(b'valid protobuf bytes')
@@ -168,7 +173,7 @@ class UpdaterTests(unittest.TestCase):
         s3.put_object.side_effect = put_object
         http = self.http(body)
         with patch.object(updater.time, 'time', return_value=1000):
-            result = updater.refresh(s3, http, 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
+            result = refresh_tigris(s3, http, 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
         self.assertTrue(result.succeeded)
         self.assertEqual(uploads, [(dict(
             Bucket=updater.BUCKET, Key=updater.object_key('https://example.org/trip.pb'),
@@ -182,8 +187,8 @@ class UpdaterTests(unittest.TestCase):
         for body in (b'', b'<html>error</html>', b'\xff'):
             for withdrawn in (False, True):
                 s3 = Mock()
-                result = updater.refresh(s3, self.http(body), 'https://example.org/trip.pb',
-                                         BoundedSemaphore(1), 0, withdrawn)
+                result = refresh_tigris(s3, self.http(body), 'https://example.org/trip.pb',
+                                        BoundedSemaphore(1), 0, withdrawn)
                 s3.put_object.assert_not_called()
                 self.assertEqual(s3.delete_object.call_args_list,
                                  [] if withdrawn else [((), {'Bucket': updater.BUCKET, 'Key': key})])
@@ -205,8 +210,8 @@ class UpdaterTests(unittest.TestCase):
             for withdrawn in (False, True):
                 s3 = Mock()
                 with patch.object(updater.time, 'time', return_value=now):
-                    result = updater.refresh(s3, self.http(body), 'https://example.org/trip.pb',
-                                             BoundedSemaphore(1), 0, withdrawn)
+                    result = refresh_tigris(s3, self.http(body), 'https://example.org/trip.pb',
+                                            BoundedSemaphore(1), 0, withdrawn)
                 self.assertTrue(result.succeeded)
                 self.assertEqual(result.withdrawn, reason)
                 self.assertEqual(s3.put_object.called, reason is None)
@@ -215,8 +220,8 @@ class UpdaterTests(unittest.TestCase):
     def test_local_validation_failure_keeps_the_object(self):
         s3 = Mock()
         with patch.object(updater, 'validate', side_effect=MemoryError):
-            result = updater.refresh(s3, self.http(feed_message()), 'https://example.org/trip.pb',
-                                     BoundedSemaphore(1), 0)
+            result = refresh_tigris(s3, self.http(feed_message()), 'https://example.org/trip.pb',
+                                    BoundedSemaphore(1), 0)
         s3.delete_object.assert_not_called()
         s3.put_object.assert_not_called()
         self.assertEqual((result.failed_stage, result.withdrawn), ('validation', None))
@@ -224,15 +229,15 @@ class UpdaterTests(unittest.TestCase):
     def test_delete_failure_is_retried(self):
         s3 = Mock()
         s3.delete_object.side_effect = TimeoutError
-        result = updater.refresh(s3, self.http(feed_message(entities=0)), 'https://example.org/trip.pb',
-                                 BoundedSemaphore(1), 0)
+        result = refresh_tigris(s3, self.http(feed_message(entities=0)), 'https://example.org/trip.pb',
+                                BoundedSemaphore(1), 0)
         self.assertEqual((result.failed_stage, result.withdrawn), ('delete', None))
 
     def test_download_failure_leaves_previous_object(self):
         s3 = Mock()
         http = Mock()
         http.request.side_effect = TimeoutError
-        result = updater.refresh(s3, http, 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
+        result = refresh_tigris(s3, http, 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
         s3.put_object.assert_not_called()
         s3.delete_object.assert_not_called()
         self.assertEqual(result.failed_stage, 'download')
@@ -240,8 +245,8 @@ class UpdaterTests(unittest.TestCase):
     def test_upload_failure_is_distinguished_from_download_failure(self):
         s3 = Mock()
         s3.put_object.side_effect = TimeoutError
-        result = updater.refresh(s3, self.http(feed_message()),
-                                 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
+        result = refresh_tigris(s3, self.http(feed_message()),
+                                'https://example.org/trip.pb', BoundedSemaphore(1), 0)
         self.assertEqual(result.failed_stage, 'upload')
         self.assertFalse(result.succeeded)
 
@@ -249,7 +254,7 @@ class UpdaterTests(unittest.TestCase):
         s3 = Mock()
         http = self.http(b'123')
         with patch.object(updater, 'MAX_BYTES', 2):
-            result = updater.refresh(s3, http, 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
+            result = refresh_tigris(s3, http, 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
         self.assertEqual(result.failed_stage, 'download')
         s3.put_object.assert_not_called()
         http.request.return_value.close.assert_called_once()
@@ -281,7 +286,7 @@ class UpdaterTests(unittest.TestCase):
 
         with patch.object(s3._endpoint.http_session, 'send', side_effect=send), \
                 patch('botocore.endpoint.time.sleep'):
-            result = updater.refresh(s3, http, 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
+            result = refresh_tigris(s3, http, 'https://example.org/trip.pb', BoundedSemaphore(1), 0)
         self.assertTrue(result.succeeded)
         self.assertEqual(len(attempts), 2)
         self.assertEqual(attempts[0], attempts[1])
@@ -303,6 +308,119 @@ class UpdaterTests(unittest.TestCase):
         context.__enter__ = Mock(return_value=response)
         context.__exit__ = Mock(return_value=False)
         return context
+
+
+class DestinationTests(unittest.TestCase):
+    url = 'https://example.org/trip.pb'
+    config = {'GTFS_RT_UPLOAD_URL': 'https://upload.example.org/', 'GTFS_RT_UPLOAD_TOKEN': 'test-token'}
+
+    def test_configuration(self):
+        with patch.object(updater.boto3, 'client') as client:
+            with patch.dict('os.environ', {}, clear=True):
+                self.assertEqual(set(updater.destinations()), {'tigris'})
+            with patch.dict('os.environ', self.config, clear=True):
+                self.assertEqual(set(updater.destinations()), {'tigris', 'origin'})
+            client.reset_mock()
+            with patch.dict('os.environ', dict(self.config, GTFS_RT_UPLOAD_TIGRIS='false'), clear=True):
+                self.assertEqual(set(updater.destinations()), {'origin'})
+            for env in ({'GTFS_RT_UPLOAD_TIGRIS': 'false'}, {'GTFS_RT_UPLOAD_TIGRIS': 'typo'},
+                        {'GTFS_RT_UPLOAD_URL': 'https://upload.example.org'},
+                        dict(self.config, GTFS_RT_UPLOAD_URL='http://upload.example.org'),
+                        dict(self.config, GTFS_RT_UPLOAD_URL='https://example.org/?foo')):
+                with self.subTest(env=env), patch.dict('os.environ', env, clear=True):
+                    with self.assertRaises(ValueError):
+                        updater.destinations()
+            client.assert_not_called()
+
+    def test_dual_upload_streams_identical_bytes_and_time(self):
+        body = feed_message()
+        copies = {}
+        key = updater.object_key(self.url)
+
+        def put_object(**kwargs):
+            copies['tigris'] = (kwargs['Body'].read(), kwargs['Metadata']['fetched-at'])
+
+        def send(method, url, **kwargs):
+            self.assertEqual((method, url), ('PUT', 'https://upload.example.org/' + key))
+            self.assertFalse(kwargs['redirect'])
+            headers = kwargs['headers']
+            self.assertEqual(headers['Authorization'], 'Bearer test-token')
+            self.assertEqual(headers['Content-Length'], str(len(body)))
+            copies['origin'] = (kwargs['body'].read(), headers['X-Amz-Meta-Fetched-At'])
+            return Mock(status=204)
+
+        with patch.dict('os.environ', self.config, clear=True), patch.object(updater.boto3, 'client') as client:
+            stores = updater.destinations()
+        client.return_value.put_object.side_effect = put_object
+        stores['origin'].http = Mock()
+        stores['origin'].http.request.side_effect = send
+        http = UpdaterTests.http(body)
+        result = updater.refresh(stores, http, self.url, BoundedSemaphore(1), 0)
+        self.assertTrue(result.succeeded)
+        self.assertFalse(result.partial_upload)
+        self.assertEqual(copies, {name: (body, str(result.fetched_at)) for name in stores})
+        http.request.assert_called_once()
+
+    def test_origin_only_put_and_withdrawal_reject_redirects(self):
+        origin = updater.Origin('https://upload.example.org', 'test-token')
+        origin.http = Mock()
+        for body, method, stage in ((feed_message(), 'PUT', 'upload'), (b'bad', 'DELETE', 'delete')):
+            response = Mock(status=307)
+            origin.http.request.return_value = response
+            with self.assertLogs(updater.LOG, 'WARNING') as logs:
+                result = updater.refresh({'origin': origin}, UpdaterTests.http(body),
+                                         self.url, BoundedSemaphore(1), 0)
+            self.assertEqual(result.failed_stage, stage)
+            args, kwargs = origin.http.request.call_args
+            self.assertEqual(args, (method, 'https://upload.example.org/' + updater.object_key(self.url)))
+            self.assertFalse(kwargs['redirect'])
+            self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-token')
+            response.close.assert_called_once()
+            response.release_conn.assert_called_once()
+            self.assertNotIn('test-token', str(logs.output))
+            self.assertIn('http_status=307', str(logs.output))
+
+    def test_one_failed_destination_keeps_normal_cadence(self):
+        for failing in ('origin', 'tigris'):
+            stores = {'origin': Mock(), 'tigris': Mock()}
+            stores[failing].put.side_effect = TimeoutError
+            scheduler = updater.Scheduler()
+            scheduler.reconcile({self.url}, 0)
+            scheduler.ready(0, 1)
+            result = updater.refresh(stores, UpdaterTests.http(feed_message()),
+                                     self.url, BoundedSemaphore(1), 0)
+            scheduler.complete(self.url, result, 1)
+            for store in stores.values():
+                store.put.assert_called_once()
+            self.assertEqual(scheduler.next_due(), updater.INTERVAL)
+            self.assertEqual(scheduler.outcomes, {'partial_upload': 1})
+
+    def test_partial_withdrawal_retries_only_failed_delete_until_next_put(self):
+        stores = {'origin': Mock(), 'tigris': Mock()}
+        stores['origin'].delete.side_effect = [TimeoutError, None, None]
+        scheduler = updater.Scheduler()
+        scheduler.reconcile({self.url}, 0)
+
+        def cycle(body):
+            now = scheduler.next_due()
+            scheduler.ready(now, 1)
+            result = updater.refresh(stores, UpdaterTests.http(body), self.url,
+                                     BoundedSemaphore(1), now, scheduler.feeds[self.url].deleted)
+            scheduler.complete(self.url, result, now)
+            return result
+
+        empty = feed_message(entities=0)
+        self.assertEqual(cycle(empty).failed_stage, 'delete')
+        self.assertEqual(scheduler.next_due(), updater.RETRY_INTERVAL)
+        self.assertEqual(cycle(empty).withdrawn, 'empty')
+        self.assertEqual(cycle(b'bad').withdrawn, 'invalid')
+        self.assertEqual(stores['origin'].delete.call_count, 2)
+        self.assertEqual(stores['tigris'].delete.call_count, 1)
+        stores['origin'].put.side_effect = TimeoutError
+        self.assertTrue(cycle(feed_message()).partial_upload)
+        self.assertEqual(cycle(empty).withdrawn, 'empty')
+        self.assertEqual(stores['origin'].delete.call_count, 3)
+        self.assertEqual(stores['tigris'].delete.call_count, 2)
 
 
 class SchedulerTests(unittest.TestCase):
@@ -327,7 +445,7 @@ class SchedulerTests(unittest.TestCase):
                 if url == 'slow':
                     raise Finished
 
-        def refresh(s3, http, url, validators, due_at, withdrawn):
+        def refresh(stores, http, url, validators, due_at, deleted):
             nonlocal fast_calls
             if url == 'slow':
                 slow_started.set()
