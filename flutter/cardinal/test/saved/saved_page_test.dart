@@ -7,6 +7,7 @@ import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoIcons, CupertinoMenuItem;
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1139,6 +1140,42 @@ void main() {
       expect((await tree()).shownPlaces.single.id, 'poi:1');
     });
 
+    testWidgets('Saved refreshes behind Manage when a place moves', (
+      tester,
+    ) async {
+      store = Store(CardinalDatabase(NativeDatabase.memory()));
+      await tester.runAsync(() async {
+        await saveCafe();
+        final food = await store.saved.createList('Food');
+        await store.saved.move([(await tree()).placesIn(null).single], food);
+      });
+      await open(tester);
+      await tapAndSettle(tester, text('Food'));
+      await tapAndSettle(tester, text('Cafe'));
+      await tapAndSettle(tester, find.widgetWithText(FilledButton, 'Manage'));
+      await tapAndSettle(tester, text('Saved in'));
+      await tapAndSettle(tester, find.widgetWithText(ListTile, 'Saved'));
+      await tapAndSettle(tester, text('Select'));
+      await tester.enterText(find.byType(TextField).first, 'Brunch');
+      await tester.enterText(find.byType(TextField).at(1), 'Quiet');
+      await tapAndSettle(tester, text('🍕'));
+      await tapAndSettle(tester, text('Save'));
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(text('No saved places yet'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, '0'), findsOneWidget);
+      expect(text('Brunch'), findsOneWidget);
+      expect(text('Quiet'), findsOneWidget);
+      expect(text('🍕'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(Duration.zero);
+      await store.close();
+    });
+
     testWidgets('Manage edits the single copy and moves it on Save', (
       tester,
     ) async {
@@ -1172,6 +1209,10 @@ void main() {
       expect(after.customName, 'Brunch');
       expect(after.note, 'Quiet');
       expect(after.emoji, '🍕');
+      expect(
+        tester.getCenter(text('Undo')).dy,
+        greaterThan(appScreen.height - appNavigationBar - appBarHeight - 56),
+      );
       await tapAndSettle(tester, text('Undo'));
       final restored = (await tree()).copiesOf('poi:1').single;
       expect(restored.parent, isNull);

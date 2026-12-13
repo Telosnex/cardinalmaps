@@ -469,7 +469,13 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     final saved = StoreScope.of(context).saved;
     await saved.savePlace(widget.id);
     if (!mounted) return;
-    showSheetMessage(context, 'Saved', action: 'Move…', onAction: _moveSaved);
+    showSheetMessage(
+      context,
+      'Saved',
+      aboveSheet: false,
+      action: 'Move…',
+      onAction: _moveSaved,
+    );
   }
 
   /// Moves the copy just saved at the top level.
@@ -520,6 +526,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       fields.remove
           ? 'Removed from Saved'
           : 'Moved to ${destinationName(_savedTree!, fields.list)}',
+      aboveSheet: false,
       action: 'Undo',
       onAction: () => unawaited(saved.restore(undo)),
     );
@@ -545,6 +552,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
         ([], [final one]) => 'Removed from ${destinationName(tree, one)}',
         _ => 'Updated where it\'s saved',
       },
+      aboveSheet: false,
       action: 'Undo',
       onAction: () => unawaited(saved.restore(undo)),
     );
