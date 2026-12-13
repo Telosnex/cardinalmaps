@@ -763,7 +763,7 @@ fn route_details(body: &[u8]) -> Vec<RouteDetails> {
 #[derive(Clone, Debug)]
 pub struct NavigableRoute {
     pub(crate) route: Route,
-    /// Other shapes from this answer. Logs only need the route actually navigated.
+    /// Alternate shapes seen so far. Logs only need the route actually navigated.
     pub(crate) choices: Choices,
     /// The locale its instructions are in, as [`valhalla_language`] resolved the one asked
     /// for: what the announcements are spoken in.
@@ -1232,11 +1232,12 @@ impl DirectionsAdapter {
         }
         let index = reroute::choose(previous, geometry_index as usize, origin, &fixes, &routes);
         let mut result = DirectionsRoute::new(
-            routes.swap_remove(index),
+            // Keep the server's order among the remaining alternatives.
+            routes.remove(index),
             self.language,
             details.into_iter().nth(index).unwrap_or_default(),
         );
-        result.navigable.choices = Choices::rerouted(origin, routes);
+        result.navigable.choices = previous.choices.rerouted(origin, routes);
         Ok(result)
     }
 }

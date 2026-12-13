@@ -7,9 +7,13 @@ use ferrostar::models::{GeographicCoordinate, Route};
 use rstar::{PointDistance, RTree, primitives::Line};
 use std::sync::Arc;
 
+// Space for four full alternate searches.
+const MAX_SHAPES: usize = 40;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Choices {
-    // Only the last successful answer, with no links back to earlier routes.
+    // Oldest answer first, then server rank within each answer. Share just
+    // the shapes, without keeping earlier navigation sessions or instructions.
     others: Vec<Arc<[GeographicCoordinate]>>,
     rerouted_at: Option<i64>,
 }
@@ -35,9 +39,36 @@ impl Choices {
             .collect()
     }
 
-    pub fn rerouted(origin: NavLocation, others: Vec<Route>) -> Self {
+    pub fn rerouted(&self, origin: NavLocation, routes: Vec<Route>) -> Self {
+        let mut others = self.others.clone();
+        for route in routes {
+            // A repeated offer keeps its original place in the history.
+            if !others
+                .iter()
+                .any(|shape| shape.as_ref() == route.geometry.as_slice())
+            {
+                others.push(route.geometry.into());
+            }
+        }
+
+        // Retire distant shapes first so repeated searches on the same
+        // road preserve the oldest evidence of the traveler's intent.
+        let mut excess = others.len().saturating_sub(MAX_SHAPES);
+        if excess > 0 {
+            let frame = Frame::at(origin.lat, origin.lng);
+            others.retain(|shape| {
+                if excess == 0
+                    || project(&frame, shape).any(|s| s.distance_2(&[0., 0.]) <= 100.0_f64.powi(2))
+                {
+                    return true;
+                }
+                excess -= 1;
+                false
+            });
+            others.truncate(MAX_SHAPES);
+        }
         Self {
-            others: others.into_iter().map(|r| r.geometry.into()).collect(),
+            others,
             rerouted_at: Some(origin.timestamp_ms),
         }
     }
@@ -50,13 +81,12 @@ const GAP_CAP: f64 = 100.;
 const REPEAT_MS: i64 = 60_000;
 const LOOKAHEAD: f64 = 200.;
 
-fn project(frame: &Frame, shape: &[GeographicCoordinate]) -> Vec<Segment> {
-    let point = |p: &GeographicCoordinate| -> Point { frame.xy(p.lat, p.lng).into() };
+fn project(frame: &Frame, shape: &[GeographicCoordinate]) -> impl Iterator<Item = Segment> {
+    let point = move |p: &GeographicCoordinate| -> Point { frame.xy(p.lat, p.lng).into() };
     shape
         .windows(2)
-        .map(|p| Line::new(point(&p[0]), point(&p[1])))
+        .map(move |p| Line::new(point(&p[0]), point(&p[1])))
         .filter(|s| s.length_2().is_finite() && s.length_2() > 0.0)
-        .collect()
 }
 
 fn distance(index: &RTree<Segment>, point: Point) -> f64 {
@@ -128,8 +158,7 @@ fn movement(frame: &Frame, origin: NavLocation, fixes: &[NavLocation]) -> Option
 
 // Project the recent fixes (newest first) onto the alternate. They must be
 // close and advance along it. Trim it at the latest fix for shape comparison.
-fn following(mut segments: Vec<Segment>, track: &[Point]) -> Option<(f64, Vec<Segment>)> {
-    let mut error = 0.0;
+fn following(mut segments: Vec<Segment>, track: &[Point]) -> Option<Vec<Segment>> {
     let mut along = 0.0;
     let mut end = 0.0;
     let mut latest = 0;
@@ -142,7 +171,6 @@ fn following(mut segments: Vec<Segment>, track: &[Point]) -> Option<(f64, Vec<Se
         if gap > 15.0_f64.powi(2) {
             return None;
         }
-        error += gap;
         let prior = along;
         along = segments[..index]
             .iter()
@@ -165,7 +193,7 @@ fn following(mut segments: Vec<Segment>, track: &[Point]) -> Option<(f64, Vec<Se
     let mut remaining = segments.split_off(latest);
     remaining[0].from = remaining[0].nearest_point(&track[0]);
     remaining.retain(|s| s.length_2() > 0.0);
-    (!remaining.is_empty()).then_some((error, remaining))
+    (!remaining.is_empty()).then_some(remaining)
 }
 
 // If a second departure doesn't follow any known alternate, prefer a route
@@ -202,7 +230,7 @@ pub(crate) fn choose(
     }
     let frame = Frame::at(origin.lat, origin.lng);
     let active = previous.route.geometry.get(index..).unwrap_or_default();
-    let mut reference = RTree::bulk_load(project(&frame, active));
+    let mut reference = RTree::bulk_load(project(&frame, active).collect());
     if reference.size() == 0 {
         return 0;
     }
@@ -212,12 +240,13 @@ pub(crate) fn choose(
     if let Some(track) = movement(&frame, origin, fixes)
         && distance(&reference, track[0]) >= 20.0
     {
+        // Movement qualifies a shape. A slightly closer GPS fit on a
+        // shared road says nothing about which later fork was intended.
         let alternate = choices
             .others
             .iter()
-            .filter_map(|shape| following(project(&frame, shape), &track))
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, remaining)) = alternate {
+            .find_map(|shape| following(project(&frame, shape).collect(), &track));
+        if let Some(remaining) = alternate {
             reference = RTree::bulk_load(remaining);
         } else if choices
             .rerouted_at
@@ -236,7 +265,7 @@ pub(crate) fn choose(
         if duration(route) > best + (best * 0.25).max(90.0) {
             continue;
         }
-        let segments = project(&frame, &route.geometry);
+        let segments: Vec<_> = project(&frame, &route.geometry).collect();
         if segments.is_empty() {
             continue;
         }
@@ -353,7 +382,7 @@ mod tests {
     fn a_second_departure_can_overrule_a_return_even_without_a_known_alternate() {
         let (mut old, fixes, routes) = departure();
         assert_eq!(choose(&old, 1, fixes[2], &fixes, &routes), 0);
-        old.choices = Choices::rerouted(fix(-120, 0), vec![]);
+        old.choices = old.choices.rerouted(fix(-120, 0), vec![]);
         assert_eq!(choose(&old, 1, fixes[2], &fixes, &routes), 1);
         old.choices.rerouted_at = Some(-90_000);
         assert_eq!(choose(&old, 1, fixes[2], &fixes, &routes), 0);
@@ -369,7 +398,7 @@ mod tests {
         let routes = [back, other, ahead];
         for choices in [
             planned.remove(0),
-            Choices::rerouted(fix(-120, -90_000), vec![north]),
+            Choices::default().rerouted(fix(-120, -90_000), vec![north]),
         ] {
             old.choices = choices;
             assert_eq!(choose(&old, 1, fixes[2], &fixes, &routes), 2);
@@ -379,9 +408,56 @@ mod tests {
     }
 
     #[test]
+    fn oldest_matching_answer_then_server_rank_beats_a_closer_gps_fit() {
+        let (mut old, fixes, routes) = departure();
+        // Both options fit the fixes. The return route fits exactly, but
+        // branches off almost immediately to take the missed turn.
+        let north = route(&[(8, -120), (8, 240), (400, 240), (400, 0)]);
+        let back = route(&[
+            (0, -120),
+            (0, 20),
+            (40, 20),
+            (40, -50),
+            (400, -50),
+            (400, 0),
+        ]);
+        let unrelated = route(&[(-80, -120), (-80, 240), (400, 0)]);
+        let first = Choices::default().rerouted(fix(-120, 0), vec![unrelated, north.clone()]);
+        // An answer with no alternatives must not clear the history. Even
+        // a new first-ranked result loses to the earlier second-ranked one.
+        old.choices = first
+            .rerouted(fix(-90, 1000), vec![])
+            .rerouted(fix(-60, 2000), vec![back.clone(), north.clone()]);
+        assert_eq!(choose(&old, 1, fixes[2], &fixes, &routes), 1);
+
+        // Within a response, either route can win by rank alone.
+        for (ordered, expected) in [
+            (vec![north.clone(), back.clone()], 1),
+            (vec![back, north], 0),
+        ] {
+            old.choices = Choices::default().rerouted(fix(-120, 0), ordered);
+            assert_eq!(choose(&old, 1, fixes[2], &fixes, &routes), expected);
+        }
+    }
+
+    #[test]
+    fn a_long_run_of_reroutes_keeps_the_earliest_nearby_shape() {
+        let (mut old, fixes, routes) = departure();
+        let north = route(&[(0, -120), (0, 240), (400, 240), (400, 0)]);
+        old.choices = Choices::planning(&[old.route.clone(), north]).remove(0);
+        for i in 0..60 {
+            let far = route(&[(200 + i, -120), (400, 0)]);
+            old.choices = old.choices.rerouted(fix(0, i.into()), vec![far]);
+        }
+        assert_eq!(old.choices.others.len(), MAX_SHAPES);
+        assert_eq!(choose(&old, 1, fixes[2], &fixes, &routes), 1);
+        assert_eq!(old.choices.others[0][0], point((0, -120)));
+    }
+
+    #[test]
     fn jitter_gaps_and_future_fixes_dont_establish_a_change_of_direction() {
         let (mut old, fixes, routes) = departure();
-        old.choices = Choices::rerouted(fix(-120, 0), vec![]);
+        old.choices = old.choices.rerouted(fix(-120, 0), vec![]);
         for track in [
             [fix(-4, 8000), fix(4, 9000), fixes[2]],
             [fix(-36, 1000), fixes[1], fixes[2]],
@@ -401,9 +477,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn keeps_the_winners_own_details_and_only_one_generation_of_alternates() {
-        let adapter = DirectionsAdapter::valhalla(
+    fn adapter() -> DirectionsAdapter {
+        DirectionsAdapter::valhalla(
             "offline:route".into(),
             "auto".into(),
             10,
@@ -411,7 +486,30 @@ mod tests {
             DistanceUnits::Miles,
             false,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn taking_the_first_result_keeps_the_second_ahead_of_the_third() {
+        let adapter = adapter();
+        let body = include_bytes!("../fixtures/seattle_auto_alternates_details.json");
+        let routes = adapter.parse(body.to_vec()).unwrap();
+        let mut previous = routes[0].navigable.clone();
+        // Start with no cached alternates so the reroute has to supply both.
+        previous.choices = Choices::default();
+        let result = adapter
+            .parse_reroute(body.to_vec(), &previous, 0, fix(0, 0), vec![])
+            .unwrap();
+        assert_eq!(result.geometry, routes[0].geometry);
+        let others = &result.navigable.choices.others;
+        assert_eq!(others.len(), 2);
+        assert_eq!(&*others[0], routes[1].navigable.route.geometry);
+        assert_eq!(&*others[1], routes[2].navigable.route.geometry);
+    }
+
+    #[test]
+    fn keeps_the_winners_own_details_and_deduplicates_repeated_offers() {
+        let adapter = adapter();
         let body = include_bytes!("../fixtures/synthetic_osrm_congestion.json");
         let routes = adapter.parse(body.to_vec()).unwrap();
         let selected = &routes[1];

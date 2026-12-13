@@ -655,11 +655,20 @@ express the difference in meters. Routes within 25 m of the best score stay
 in router order. The chooser skips alternatives that add more than 25% or
 90 seconds to the first result, whichever allowance is larger.
 
-The winning route becomes the reference for the next departure. It carries
-the other shapes from the same answer, so the chooser can recognize a
-traveler following one of them. That takes at least three recent fixes
-spanning 30 m, away from the active route, within 15 m of the other line
-and advancing along it. Only the remaining part of that alternate matters.
+The winning route becomes the reference for the next departure. The chooser
+also remembers alternates from planning and earlier reroutes. Recognizing
+one takes at least three recent fixes spanning 30 m, away from the active
+route, within 15 m of the other line and advancing along it.
+
+When several alternates qualify, the oldest answer wins. Within that answer
+the router's highest-ranked qualifying alternate wins. A newer route may
+follow the same road briefly before turning back. A slightly closer GPS
+match along the shared stretch tells us little about that later turn.
+The chooser compares fresh candidates to the winner's remaining shape.
+
+Identical shapes keep their first place in the history. The trip retains
+up to 40 shapes. When it runs out of space, it drops shapes more than
+100 m from the reroute origin first, then keeps the oldest nearby shapes.
 
 If the traveler leaves again within a minute and the movement fits none
 of those shapes, the chooser favors continuing ahead over circling back.
