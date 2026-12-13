@@ -393,6 +393,19 @@ class SavedStore {
     }
   }
 
+  /// Saves a place's details and move together, with one Undo for both.
+  Future<SavedSnapshot> editAndMove(
+    SavedPlace place, {
+    required int? to,
+    required String name,
+    String? note,
+    String? emoji,
+  }) => _db.transaction(() async {
+    final undo = await move([place], to);
+    await edit(place, name: name, note: note, emoji: emoji);
+    return undo;
+  });
+
   /// Pins or unpins the copies [entryIds].
   Future<void> setPinned(Iterable<int> entryIds, bool pinned) =>
       (_db.update(_db.savedPlaces)..where((p) => p.id.isIn(entryIds))).write(

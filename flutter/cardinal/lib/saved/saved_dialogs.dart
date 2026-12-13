@@ -2,22 +2,12 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoButton, CupertinoTextField;
 import 'package:material_ui/material_ui.dart';
 
+import '../geocoder/address.dart';
+import '../store/store.dart';
 import '../ui/adaptive.dart';
-import '../ui/name_dialog.dart';
-
+import 'destination_picker.dart';
 import 'emoji.dart';
-
-/// Asks for a new list's name, returning it, or null if cancelled.
-class NewListDialog extends StatelessWidget {
-  const NewListDialog({super.key});
-
-  @override
-  Widget build(BuildContext context) => const NameDialog(
-    title: 'New list',
-    cupertinoTitle: 'New List',
-    action: 'Create',
-  );
-}
+import 'saved_names.dart';
 
 /// Emoji offered without opening the keyboard: what places on a map tend to be.
 const commonEmoji = [
@@ -25,37 +15,57 @@ const commonEmoji = [
   '⛰️', '🏕️', '🏖️', '🏛️', '🛒', '⛽', '🍦', '🍣', //
 ];
 
-/// Edits an item's [name] and [note], and for a place its [emoji], returning them, or
-/// null if cancelled. [hint] is what a blank name falls back on, if it's allowed to be
-/// blank.
-class EditItemDialog extends StatefulWidget {
-  const EditItemDialog({
-    super.key,
-    required this.title,
-    required this.name,
-    required this.note,
-    this.hint,
-    this.editsEmoji = false,
-    this.emoji,
-  });
+typedef ItemEdit = ({
+  String name,
+  String note,
+  String? emoji,
+  int? list,
+  bool remove,
+});
 
-  final String title;
-  final String name;
-  final String? note;
-  final String? hint;
-
-  /// Whether it offers an emoji: places have them, lists don't.
-  final bool editsEmoji;
-  final String? emoji;
-
-  @override
-  State<EditItemDialog> createState() => _EditItemDialogState();
+/// The place card supplies [destinations] for a single saved copy. In Saved
+/// Places, Move and Delete are separate actions.
+Future<ItemEdit?> showEditItem(
+  BuildContext context,
+  SavedItem item, {
+  SavedTree? destinations,
+}) {
+  final form = _EditItemDialog(item: item, destinations: destinations);
+  return isCupertinoOf(context)
+      ? showAppSheet<ItemEdit>(context: context, builder: (_) => form)
+      : showDialog<ItemEdit>(context: context, builder: (_) => form);
 }
 
-class _EditItemDialogState extends State<EditItemDialog> {
-  late final _name = TextEditingController(text: widget.name);
-  late final _note = TextEditingController(text: widget.note);
-  late String? _emoji = widget.emoji;
+class _EditItemDialog extends StatefulWidget {
+  const _EditItemDialog({required this.item, this.destinations});
+
+  final SavedItem item;
+  final SavedTree? destinations;
+
+  @override
+  State<_EditItemDialog> createState() => _EditItemDialogState();
+}
+
+class _EditItemDialogState extends State<_EditItemDialog> {
+  late final _name = TextEditingController(
+    text: switch (widget.item) {
+      SavedList(:final name) => name,
+      SavedPlace(:final customName) => customName,
+    },
+  );
+  late final _note = TextEditingController(text: widget.item.note);
+  late String? _emoji = switch (widget.item) {
+    SavedList() => null,
+    SavedPlace(:final emoji) => emoji,
+  };
+  late int? _list = widget.item.parent;
+  late SavedTree? _tree = widget.destinations;
+
+  String get _title => widget.item is SavedList ? 'Edit list' : 'Edit place';
+  String? get _hint => switch (widget.item) {
+    SavedList() => null,
+    SavedPlace(:final place) => placeTitle(place),
+  };
 
   /// Shows the emoji if the grid doesn't.
   late final _typed = TextEditingController(
@@ -160,11 +170,47 @@ class _EditItemDialogState extends State<EditItemDialog> {
   }
 
   /// Whether what's entered can be saved: a name, unless a blank one is allowed.
-  bool get _canSave => widget.hint != null || _name.text.trim().isNotEmpty;
+  bool get _canSave => _hint != null || _name.text.trim().isNotEmpty;
 
-  void _save() =>
-      Navigator.of(context)
-          .pop((name: _name.text, note: _note.text, emoji: _emoji));
+  void _save({bool remove = false}) => Navigator.of(context).pop((
+    name: _name.text,
+    note: _note.text,
+    emoji: _emoji,
+    list: _list,
+    remove: remove,
+  ));
+
+  Future<void> _chooseList() async {
+    FocusScope.of(context).unfocus();
+    final picked = await showListPicker(context, _list);
+    if (picked == null || !mounted) return;
+    setState(() {
+      _tree = picked.tree;
+      _list = picked.list;
+    });
+  }
+
+  Widget _destination(SavedTree tree) => AppListTile(
+    padding: isCupertinoOf(context) ? null : EdgeInsets.zero,
+    title: const Text('Saved in'),
+    subtitle: Text(
+      locationPath(tree, _list),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    ),
+    chevron: true,
+    onTap: _chooseList,
+  );
+
+  Widget _remove(BuildContext context) {
+    final label = Text(
+      'Remove from Saved',
+      style: TextStyle(color: Theme.of(context).colorScheme.error),
+    );
+    return isCupertinoOf(context)
+        ? CupertinoButton(onPressed: () => _save(remove: true), child: label)
+        : TextButton(onPressed: () => _save(remove: true), child: label);
+  }
 
   /// iOS's form sheet: the fields grouped, Cancel and Save in the bar at the top.
   Widget _cupertinoForm(BuildContext context) {
@@ -181,7 +227,7 @@ class _EditItemDialogState extends State<EditItemDialog> {
             ListenableBuilder(
               listenable: _name,
               builder: (context, _) => AppSheetBar(
-                title: widget.title,
+                title: _title,
                 onCancel: () => Navigator.of(context).pop(),
                 done: 'Save',
                 onDone: _canSave ? _save : null,
@@ -196,9 +242,9 @@ class _EditItemDialogState extends State<EditItemDialog> {
                         field(
                           CupertinoTextField.borderless(
                             controller: _name,
-                            autofocus: true,
+                            autofocus: _tree == null,
                             padding: EdgeInsets.zero,
-                            placeholder: widget.hint ?? 'Name',
+                            placeholder: _hint ?? 'Name',
                           ),
                         ),
                         field(
@@ -211,13 +257,16 @@ class _EditItemDialogState extends State<EditItemDialog> {
                         ),
                       ],
                     ),
-                    if (widget.editsEmoji)
+                    if (_tree case final tree?)
+                      AppListSection(children: [_destination(tree)]),
+                    if (widget.item is SavedPlace)
                       AppListSection(
                         header: 'Emoji',
                         children: [
                           field(_emojiField(context, cupertino: true)),
                         ],
                       ),
+                    if (_tree != null) _remove(context),
                   ],
                 ),
               ),
@@ -231,19 +280,21 @@ class _EditItemDialogState extends State<EditItemDialog> {
   @override
   Widget build(BuildContext context) {
     if (isCupertinoOf(context)) return _cupertinoForm(context);
-    final blankAllowed = widget.hint != null;
     return AlertDialog(
       scrollable: true,
-      title: Text(widget.title),
+      title: Text(_title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
             controller: _name,
-            autofocus: true,
+            autofocus: _tree == null,
             decoration: InputDecoration(
               labelText: 'Name',
-              hintText: widget.hint,
+              hintText: _hint,
+              floatingLabelBehavior: _tree == null
+                  ? null
+                  : FloatingLabelBehavior.always,
             ),
           ),
           TextField(
@@ -251,7 +302,9 @@ class _EditItemDialogState extends State<EditItemDialog> {
             decoration: const InputDecoration(labelText: 'Note'),
             maxLines: null,
           ),
-          if (widget.editsEmoji) _emojiField(context),
+          if (_tree case final tree?) _destination(tree),
+          if (widget.item is SavedPlace) _emojiField(context),
+          if (_tree != null) _remove(context),
         ],
       ),
       actions: [
@@ -262,9 +315,7 @@ class _EditItemDialogState extends State<EditItemDialog> {
         ListenableBuilder(
           listenable: _name,
           builder: (context, _) => TextButton(
-            onPressed: !blankAllowed && _name.text.trim().isEmpty
-                ? null
-                : _save,
+            onPressed: _canSave ? _save : null,
             child: const Text('Save'),
           ),
         ),
@@ -272,10 +323,3 @@ class _EditItemDialogState extends State<EditItemDialog> {
     );
   }
 }
-
-/// Shows [form], an [EditItemDialog] say: on iOS a sheet, as iOS asks for more than an
-/// alert holds; elsewhere a dialog.
-Future<T?> showFormDialog<T>(BuildContext context, Widget form) =>
-    isCupertinoOf(context)
-    ? showAppSheet<T>(context: context, builder: (_) => form)
-    : showDialog<T>(context: context, builder: (_) => form);

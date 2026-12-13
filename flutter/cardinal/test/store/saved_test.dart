@@ -64,6 +64,37 @@ void main() {
   });
 
   test(
+    'editing and moving keeps the pinned copy and undoes both changes',
+    () async {
+      await saveAll(['poi:1']);
+      final food = await saved.createList('Food');
+      final place = (await tree()).placesIn(null).single;
+      await saved.setPinned([place.entryId], true);
+      await saved.edit(place, name: 'Home', note: 'Old note', emoji: '🏠');
+      final undo = await saved.editAndMove(
+        place,
+        to: food,
+        name: ' Cafe ',
+        note: 'New note',
+        emoji: '☕',
+      );
+      final moved = (await tree()).copiesOf(place.id).single;
+      expect(moved.parent, food);
+      expect(moved.entryId, place.entryId);
+      expect(moved.pinned, isTrue);
+      expect(moved.customName, 'Cafe');
+      expect(moved.note, 'New note');
+      expect(moved.emoji, '☕');
+      await saved.restore(undo);
+      final restored = (await tree()).copiesOf(place.id).single;
+      expect(restored.parent, isNull);
+      expect(restored.customName, 'Home');
+      expect(restored.note, 'Old note');
+      expect(restored.emoji, '🏠');
+    },
+  );
+
+  test(
     'moving goes to the end of the destination, keeping its order',
     () async {
       final food = await saved.createList('Food');

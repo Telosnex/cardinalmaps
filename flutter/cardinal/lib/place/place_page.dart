@@ -12,6 +12,7 @@ import '../navigation/navigation_scope.dart';
 import '../offline/offline_mode.dart';
 import '../saved/destination_picker.dart';
 import '../saved/manage_saved.dart';
+import '../saved/saved_dialogs.dart';
 import '../saved/saved_feedback.dart';
 import '../saved/saved_names.dart';
 import '../routes.dart';
@@ -485,8 +486,47 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     await saved.move([item], picked.list);
   }
 
-  /// Asks which lists the place should be in, and puts it there, with Undo.
+  /// Each copy has its own details. Only edit them here when there is just one.
   Future<void> _manage() async {
+    final copies = _copies;
+    if (copies.isEmpty) return;
+    if (copies.length > 1) return _manageLists();
+
+    final saved = StoreScope.of(context).saved;
+    final place = copies.single;
+    final fields = await showEditItem(context, place, destinations: _savedTree);
+    if (fields == null || !mounted) return;
+    if (!fields.remove && fields.list == place.parent) {
+      await saved.edit(
+        place,
+        name: fields.name,
+        note: fields.note,
+        emoji: fields.emoji,
+      );
+      return;
+    }
+    final undo = fields.remove
+        ? await saved.delete([place])
+        : await saved.editAndMove(
+            place,
+            to: fields.list,
+            name: fields.name,
+            note: fields.note,
+            emoji: fields.emoji,
+          );
+    if (!mounted) return;
+    showSheetMessage(
+      context,
+      fields.remove
+          ? 'Removed from Saved'
+          : 'Moved to ${destinationName(_savedTree!, fields.list)}',
+      action: 'Undo',
+      onAction: () => unawaited(saved.restore(undo)),
+    );
+  }
+
+  /// Asks which lists the place should be in, and puts it there, with Undo.
+  Future<void> _manageLists() async {
     final saved = StoreScope.of(context).saved;
     final before = {for (final copy in _copies) copy.parent};
     final after = await showManageSaved(context, placeId: widget.id);

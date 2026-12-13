@@ -113,6 +113,19 @@ class FakeSavedStore implements SavedStore {
   }
 
   @override
+  Future<SavedSnapshot> editAndMove(
+    SavedPlace place, {
+    required int? to,
+    required String name,
+    String? note,
+    String? emoji,
+  }) async {
+    final undo = await move([place], to);
+    await edit(place, name: name, note: note, emoji: emoji);
+    return undo;
+  }
+
+  @override
   Future<void> setPinned(Iterable<int> entryIds, bool pinned) async {
     for (final (i, row) in _places.indexed) {
       if (entryIds.contains(row.id)) _places[i] = row.copyWith(pinned: pinned);
