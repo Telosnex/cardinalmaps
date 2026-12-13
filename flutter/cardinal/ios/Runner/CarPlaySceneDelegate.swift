@@ -325,6 +325,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       guard key != buttonsKey else { return }
       buttonsKey = key
       template.mapButtons = []
+      template.trailingNavigationBarButtons = []
       template.leadingNavigationBarButtons =
         title.map { title in
           [CPBarButton(title: title) { [weak self] _ in self?.openPlaces() }]
@@ -338,7 +339,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     guard key != buttonsKey else { return }
     buttonsKey = key
 
-    template.leadingNavigationBarButtons = [
+    template.leadingNavigationBarButtons = []
+    template.trailingNavigationBarButtons = [
       CPBarButton(title: end) { [weak self] _ in self?.bridge.endTrip() }
     ]
 
