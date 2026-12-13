@@ -75,7 +75,9 @@ abstract class NavigationSession implements RustOpaqueInterface {
 
   /// Where a new route would start from now: the latest fix's matched position, with the
   /// road's heading as its course and [`REROUTE_MATCHED_ACCURACY`], or the fix as it came
-  /// where it wasn't matched.
+  /// where it wasn't matched or the match is still on the route the detector
+  /// says we left. In a turn the match can lag by a fix, giving the router
+  /// both the wrong road and its heading.
   NavLocation rerouteOrigin();
 
   /// The request for a new route from [`Self::reroute_origin`] through the stops not yet
