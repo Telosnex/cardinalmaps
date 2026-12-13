@@ -390,7 +390,10 @@ class NavigationController extends ChangeNotifier {
     if (_state != NavigationState.idle) {
       _recording?.command(muted ? SessionCommand.mute : SessionCommand.unmute);
     }
-    if (muted) unawaited(_speaker.stop());
+    if (muted) {
+      _roundabout = null;
+      unawaited(_speaker.stop());
+    }
     notifyListeners();
   }
 
@@ -416,6 +419,10 @@ class NavigationController extends ChangeNotifier {
   /// The utterances said, or passed over off the route, on this trip, by ID, so each is
   /// said at most once.
   final _spoken = <String>{};
+
+  /// The last step for the queued roundabout instructions and whether
+  /// the approach and its repeat were combined into one short prompt.
+  ({int through, bool combined})? _roundabout;
 
   /// What [offRouteHold] or the backoff after a failure is timed with.
   Timer? _hold;
@@ -820,7 +827,7 @@ class NavigationController extends ChangeNotifier {
     }
     // After the state moves, so the update that takes you off the route is held to the
     // off-route rule, and the one that brings you back on is spoken.
-    _speak(update.spokenInstruction);
+    _speak(update);
     // Keep the arrival announcement, then stop all capture even if the arrival
     // screen stays open and keeps receiving fixes.
     if (_state == NavigationState.arrived) {
@@ -830,19 +837,30 @@ class NavigationController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Says [spoken] if it hasn't been said on this trip, and only while on the route or
+  /// Says the instruction due if it hasn't been said, and only while on the route or
   /// arriving, and not [muted].
   ///
   /// Off the route, and while rerouting, the old route's announcements are about turns
   /// you're no longer heading for, so they're dropped rather than said. They're marked as
   /// said all the same, so one that came due while you were off isn't said late if you
   /// come back onto the line: by then it's about a point you may already be past.
-  void _speak(NavSpokenInstruction? spoken) {
+  void _speak(NavUpdate update) {
+    // Clear any backlog before queuing the next turn, even if no instruction
+    // is due on the fix that takes us out of the roundabout.
+    final through = _roundabout?.through;
+    if (through != null &&
+        (update.stepIndex > through || _state == NavigationState.arrived)) {
+      _roundabout = null;
+      unawaited(_speaker.stop());
+    }
+    final spoken = update.spokenInstruction;
     if (spoken == null || !_spoken.add(spoken.utteranceId) || _muted) return;
     switch (_state) {
       case NavigationState.onRoute || NavigationState.arrived:
-        _recording?.spoken(spoken.text);
-        unawaited(_speaker.speak(spoken.text));
+        final text = _roundaboutGuidance(update, spoken);
+        if (text == null) return;
+        _recording?.spoken(text);
+        unawaited(_speaker.speak(text));
       case NavigationState.offRoute ||
           NavigationState.rerouting ||
           NavigationState.acquiring ||
@@ -851,10 +869,77 @@ class NavigationController extends ChangeNotifier {
     }
   }
 
+  /// At a small roundabout the approach, repeat and exit can all fall
+  /// within one sentence. Keep the exit choice and let the next turn be
+  /// heard. Other maneuvers keep the router's wording and timing.
+  String? _roundaboutGuidance(NavUpdate update, NavSpokenInstruction spoken) {
+    final i = update.stepIndex;
+    if (i >= _steps.length || _state == NavigationState.arrived) {
+      return spoken.text;
+    }
+    final step = _steps[i];
+    final type =
+        update.visualInstruction?.primary.maneuverType ??
+        step.visualInstructions.lastOrNull?.primary.maneuverType;
+    final entering =
+        type == ManeuverType.roundabout ||
+        type == ManeuverType.rotary ||
+        type == ManeuverType.roundaboutTurn;
+    if (!entering && !_isRoundaboutExit(type)) return spoken.text;
+
+    // Allow about three seconds for a short exit prompt, twice that for
+    // the full entry instruction. Use the current speed where possible:
+    // a recorded 11 m circle took 2 s despite a route estimate of 9 s.
+    const exitSeconds = 3;
+    final speed = update.location?.speed;
+    final progress = update.progress;
+    final seconds = speed != null && speed > 0 && progress != null
+        ? progress.distanceToNextManeuver / speed
+        : progress?.durationToNextManeuver ?? step.duration;
+    if (!entering) {
+      // Only omit a quick follow-up to a combined prompt. A standalone
+      // exit instruction can also give the next turn.
+      final circle = _roundabout;
+      if (circle != null &&
+          circle.through == i &&
+          circle.combined &&
+          seconds < exitSeconds) {
+        return null;
+      }
+      _roundabout = (through: i, combined: false);
+      return spoken.text;
+    }
+
+    final next = _steps.elementAtOrNull(i + 1);
+    final exit = next?.visualInstructions.lastOrNull?.primary.maneuverType;
+    final through = _isRoundaboutExit(exit) ? i + 1 : i;
+    // A reroute just before the circle can give a departure sentence
+    // followed by the entire final prompt, then repeat it seconds later.
+    // Use the router's own words and ID, in any language.
+    if (seconds <= 2 * exitSeconds) {
+      for (final prompt in step.spokenInstructions) {
+        if (prompt.triggerDistanceBeforeManeuver <
+                spoken.triggerDistanceBeforeManeuver &&
+            prompt.text.isNotEmpty &&
+            spoken.text.endsWith(prompt.text)) {
+          if (!_spoken.add(prompt.utteranceId)) return null;
+          _roundabout = (through: through, combined: true);
+          return prompt.text;
+        }
+      }
+    }
+    _roundabout = (through: through, combined: false);
+    return spoken.text;
+  }
+
+  static bool _isRoundaboutExit(ManeuverType? type) =>
+      type == ManeuverType.exitRoundabout || type == ManeuverType.exitRotary;
+
   /// Off the route, a new route is asked for after [offRouteHold], or [atOnce], each
   /// subject to [minRerouteInterval].
   void _leave({required bool atOnce}) {
     _setState(NavigationState.offRoute);
+    _roundabout = null;
     // Whatever is being said, or waiting to be, is about the route you just left: cut it
     // off rather than let it run on while you're heading somewhere else.
     unawaited(_speaker.stop());
@@ -1013,6 +1098,7 @@ class NavigationController extends ChangeNotifier {
     _rerouteError = null;
     _destination = null;
     _spoken.clear();
+    _roundabout = null;
     _recording?.end();
     return Future.wait([
       if (fixes != null) fixes.cancel(),

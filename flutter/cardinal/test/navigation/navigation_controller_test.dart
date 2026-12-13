@@ -585,6 +585,141 @@ void main() {
       });
     });
 
+    group('roundabouts', () {
+      const entry = NavSpokenInstruction(
+        utteranceId: 'enter',
+        text: 'Take the second exit.',
+        triggerDistanceBeforeManeuver: 5,
+      );
+      const combined = NavSpokenInstruction(
+        utteranceId: 'start',
+        text: 'Drive north. Then Take the second exit.',
+        triggerDistanceBeforeManeuver: 21,
+      );
+
+      void approach(FakeAsync async, Harness h, {double meters = 21}) {
+        h.rerouting(async);
+        h.speaker.log.clear();
+        h.session.next = fakeUpdate(
+          spoken: combined,
+          toManeuver: meters,
+          location: fakeFix(42.5, 1.52, speed: 6),
+        );
+        h.routes.rerouted.single.answer.complete(
+          fakeRoute(
+            [
+              [1.60, 42.60],
+              [1.53, 42.51],
+            ],
+            navigationSteps: [
+              NavStep(
+                instruction: 'Drive north.',
+                distance: meters,
+                duration: meters / 6,
+                exits: const [],
+                visualInstructions: [
+                  fakeVisual(
+                    fakeContent('Enter', type: ManeuverType.roundabout),
+                  ),
+                ],
+                spokenInstructions: const [combined, entry],
+                geometry: const [],
+                geometryStart: 0,
+              ),
+              fakeManeuverStep('Exit', type: ManeuverType.exitRoundabout),
+              fakeManeuverStep('Turn right', type: ManeuverType.turn),
+            ],
+          ),
+        );
+        async.flushMicrotasks();
+      }
+
+      test('a short approach, repeat and quick exit give one instruction', () {
+        fakeAsync((async, h) {
+          // A recorded reroute started 21 m before an 11 m roundabout.
+          approach(async, h);
+          expect(h.speaker.said, [entry.text]);
+          h.session.next = fakeUpdate(spoken: entry, toManeuver: 5);
+          h.fix(async);
+          h.session.next = fakeUpdate(
+            stepIndex: 1,
+            spoken: fakeSpoken('exit'),
+            location: fakeFix(42.5, 1.52, speed: 5.8),
+            toManeuver: 11,
+          );
+          h.fix(async);
+          expect(h.speaker.said, [entry.text]);
+
+          // No announcement due yet, but stop any remaining audio now.
+          h.session.next = fakeUpdate(stepIndex: 2);
+          h.fix(async);
+          h.session.next = fakeUpdate(stepIndex: 2, spoken: fakeSpoken('turn'));
+          h.fix(async);
+          expect(h.speaker.log, [entry.text, '(stop)', 'say turn']);
+        });
+      });
+
+      test('a standalone exit can also give the next turn', () {
+        fakeAsync((async, h) {
+          approach(async, h, meters: 120);
+          h.session.next = fakeUpdate(
+            stepIndex: 1,
+            spoken: fakeSpoken('exit', 'Exit, then keep right.'),
+            toManeuver: 10,
+          );
+          h.fix(async);
+          expect(h.speaker.said.last, 'Exit, then keep right.');
+        });
+      });
+
+      test('a longer approach and circle keep reminders until the exit', () {
+        fakeAsync((async, h) {
+          approach(async, h, meters: 120);
+          h.session.next = fakeUpdate(spoken: entry, toManeuver: 5);
+          h.fix(async);
+          h.session.next = fakeUpdate(
+            stepIndex: 1,
+            spoken: fakeSpoken('exit'),
+            toManeuver: 80,
+          );
+          h.fix(async);
+          h.session.next = fakeUpdate(stepIndex: 2, spoken: fakeSpoken('turn'));
+          h.fix(async);
+          expect(h.speaker.log, [
+            combined.text,
+            entry.text,
+            'say exit',
+            '(stop)',
+            'say turn',
+          ]);
+        });
+      });
+
+      test(
+        'a departure discards the old circle without stopping the earcon',
+        () {
+          fakeAsync((async, h) {
+            approach(async, h);
+            h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+            h.fix(async);
+            async.elapse(minRerouteInterval);
+            h.session.next = fakeUpdate(
+              stepIndex: 2,
+              spoken: fakeSpoken('turn'),
+            );
+            h.routes.rerouted.last.answer.complete(newRoute());
+            async.flushMicrotasks();
+            expect(h.speaker.log, [
+              entry.text,
+              '(stop)',
+              '(earcon)',
+              'say turn',
+            ]);
+          });
+        },
+      );
+    });
+
     test('leaving the route cuts off what is being said, once', () {
       fakeAsync((async, h) {
         h.sessions.start = fakeUpdate(spoken: fakeSpoken('a', 'Turn left'));
