@@ -58,6 +58,36 @@ void main() {
     expect(sheet.extent, greaterThan(before));
   });
 
+  testWidgets(
+    'lowering the sheet during a bounce leaves the content at its top',
+    (tester) async {
+      final sheet = await _pump(tester, draggable: true);
+      final top = _rowTop(tester);
+      sheet.animateTo(_high);
+      await tester.pumpAndSettle();
+      final position = Scrollable.of(tester.element(find.text('row 0')))
+          .position;
+      position.jumpTo(160);
+      await tester.pump();
+
+      // Let the fling carry the list past its top, then catch it mid-bounce.
+      await tester.flingFrom(
+        const Offset(200, 350),
+        const Offset(0, 100),
+        1500,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(position.pixels, lessThan(0));
+
+      await tester.dragFrom(const Offset(200, 350), const Offset(0, 320));
+      await tester.pumpAndSettle();
+      expect(sheet.restingAt, _low);
+      expect(_rowTop(tester), moreOrLessEquals(top));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   for (final (name, delta) in [
     ('up', const Offset(0, -100)),
     ('down', const Offset(0, 100)),
