@@ -81,19 +81,33 @@ void main() {
       );
     });
 
-    testWidgets('has glass at 40%, and none at full height', (tester) async {
-      final router = await pumpFakeApp(tester, platform: _ios);
+    testWidgets('Saved shows the sheet glass through its header until solid', (
+      tester,
+    ) async {
+      final router = await pumpFakeApp(
+        tester,
+        platform: _ios,
+        brightness: Brightness.dark,
+      );
       expect(find.byKey(sheetGlassKey), findsOneWidget);
       router.go('/saved');
       await tester.pumpAndSettle();
-      // Glass while it's at 40%...
+      final header = find
+          .descendant(
+            of: find.byType(PinnedHeaderSliver),
+            matching: find.byType(ColoredBox),
+          )
+          .first;
+      // At 40% the sheet already tints the glass behind the title.
       expect(find.byKey(sheetGlassKey), findsOneWidget);
+      expect(tester.widget<ColoredBox>(header).color.a, 0);
       SheetScaffold.controllerOf(
         tester.element(find.text('Saved places').first),
       ).animateTo(const SheetAnchor.full());
       await tester.pumpAndSettle();
-      // ...and none once it's full.
+      // At full height the header covers rows that scroll under it.
       expect(find.byKey(sheetGlassKey), findsNothing);
+      expect(tester.widget<ColoredBox>(header).color.a, 1);
     });
 
     testWidgets('is solid on Android, with no glass at all', (tester) async {

@@ -433,10 +433,15 @@ class _SavedPageState extends State<SavedPage> {
               slivers: [
                 PinnedHeaderSliver(
                   child: SheetBuilder(
-                    // Clear over glass while the sheet's low; the sheet's color once
-                    // rows scroll under it.
-                    builder: (context, sheet, child) =>
-                        ColoredBox(color: sheet.surfaceColor, child: child),
+                    // The sheet already tints the glass. By the time rows can
+                    // scroll under the header, the sheet is solid.
+                    builder: (context, sheet, child) {
+                      final color = sheet.surfaceColor;
+                      return ColoredBox(
+                        color: color.a < 1 ? Colors.transparent : color,
+                        child: child,
+                      );
+                    },
                     child: _editing
                         ? _EditingHeader(
                             count: selection.length,
