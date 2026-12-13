@@ -148,10 +148,9 @@ class OnlineRouteSource implements RouteSource {
     required Future<DirectionsRequest> Function(DirectionsAdapter adapter)
     request,
   }) async {
-    // Only the best, as on the device.
     final adapter = await _adapters.of(
       mode,
-      0,
+      ValhallaAdapters.rerouteAlternates,
       wheelchair: mode.byWheelchair(wheelchair: wheelchair),
       costing: onlineCosting(mode),
     );

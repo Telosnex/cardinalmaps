@@ -258,6 +258,9 @@ impl From<valinor_router::HttpResponse> for RouterResponse {
 fn device_config() -> RouterConfig {
     let mut loki = LokiConfig::default();
     loki.service_defaults.minimum_reachability = MIN_REACHABILITY;
+    // Reroutes ask for more choices than the directions sheet shows. Keep
+    // the same ceiling as the hosted router's generated configuration.
+    loki.service_limits.max_alternates = 10;
     // A request that names its own reachability is capped by this; keep it from being
     // capped below the default.
     loki.service_limits.max_reachability =

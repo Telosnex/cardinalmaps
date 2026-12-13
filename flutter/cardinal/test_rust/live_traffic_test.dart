@@ -135,7 +135,7 @@ void main() {
       expectDepartsNow(sent);
       expect(sent.first['costing_options'], isNull);
       expect(sent.first['alternates'], ValhallaAdapters.alternates);
-      expect(sent.last['alternates'], 0);
+      expect(sent.last['alternates'], 10);
     });
 
     test('walks, cycles and rolls as before', () async {
@@ -213,6 +213,9 @@ void main() {
       );
     }
     expect(sentOnline, isEmpty);
+    expect(router.sent.map((body) => body['alternates']), [
+      for (var i = 0; i < 4; i++) ...[3, 10],
+    ]);
     expect(router.sent.map((body) => body['costing']), [
       'auto',
       'auto',

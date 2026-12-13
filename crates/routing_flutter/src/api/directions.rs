@@ -1366,7 +1366,7 @@ mod tests {
             ("pedestrian", false),
             ("pedestrian", true),
         ] {
-            for alternates in [0, 3] {
+            for alternates in [0, 3, 10] {
                 let adapter = DirectionsAdapter::valhalla(
                     "http://router/route".into(),
                     costing.into(),

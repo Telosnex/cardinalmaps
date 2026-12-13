@@ -368,6 +368,9 @@ class ValhallaAdapters {
   /// How many routes to ask for besides the best, when planning a trip.
   static const alternates = 3;
 
+  /// A wider search for routes that preserve the traveler's choice after a turn.
+  static const rerouteAlternates = 10;
+
   /// Ferrostar's adapters, by mode, costing, how many alternates, language, units and
   /// whether it's by wheelchair.
   final _adapters =
@@ -489,11 +492,9 @@ class OfflineRouteSource implements RouteSource {
   }) async {
     final area = await needOfflineArea(_area);
     await _checkCovers(area, from, to);
-    // Only the best: there's no time to choose while under way, and alternates take the
-    // router longer.
     final adapter = await _adapters.of(
       mode,
-      0,
+      ValhallaAdapters.rerouteAlternates,
       wheelchair: mode.byWheelchair(wheelchair: wheelchair),
     );
     final made = await request(adapter);
