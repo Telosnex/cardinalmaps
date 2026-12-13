@@ -47,6 +47,9 @@ NavigationController
 5. A simulated trip (`CARDINAL_SIMULATE_NAVIGATION=true`) shows on both screens: the
    maneuver and its icon, distances counting down in the banner's steps, a reroute, the
    arrival, End from either screen, mute from either.
+   Keep the phone dark and connect with CarPlay in day mode. Check that the map and
+   maneuver panel both start light. Switch CarPlay to night and back during the trip.
+   Both should switch each time, with the route still visible and the phone unchanged.
 6. **Lock the phone mid-trip: the car's map must keep moving.** Flutter stops drawing when
    it thinks the app is in the background, and whether it counts a CarPlay scene as
    foreground is the least certain thing here. A trip's fixes allow background updates

@@ -109,14 +109,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     bridge.attachScreen(messenger: engine.binaryMessenger)
     controller.follow(templateApplicationScene)
     bridge.onDrawn = { [weak controller] in controller?.drawn() }
-    window.rootViewController = controller
     self.engine = engine
 
     let template = CPMapTemplate()
     template.automaticallyHidesNavigationBar = false
     var style = UIUserInterfaceStyle.dark
     if #available(iOS 15.4, *) { style = templateApplicationScene.contentStyle }
-    template.guidanceBackgroundColor = Self.guidanceColor(style)
+    Self.applyContentStyle(style, to: controller, template: template)
+    window.rootViewController = controller
     self.template = template
     interfaceController.setRootTemplate(template, animated: false, completion: nil)
 
@@ -128,14 +128,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     bridge.setConnected(true)
   }
 
-  /// The maneuver panel's color, light or dark as the car is, as the phone's maneuver
-  /// banner is: with none set, CarPlay picks one of its own, a pure red, glaring at
-  /// night. Light, it's what CarPlay's own glass (End, the trip's estimates) shows over
-  /// the light driving style's background (`cardinal-driving.json`, rgb 241 239 231),
-  /// sampled from the car's screen. CarPlay picks the text's color, and the icon's
-  /// variant, for it.
-  private static func guidanceColor(_ style: UIUserInterfaceStyle) -> UIColor {
-    style == .light
+  /// Flutter reports its controller's appearance as platform brightness to CarScreen.
+  /// The window can stay dark even when CarPlay asks for light content. Use the same
+  /// style for the map and maneuver panel, falling back to dark when unspecified.
+  static func applyContentStyle(
+    _ style: UIUserInterfaceStyle, to map: UIViewController, template: CPMapTemplate
+  ) {
+    let light = style == .light
+    map.overrideUserInterfaceStyle = light ? .light : .dark
+    // CarPlay's default panel is glaring red at night. The light color matches its
+    // glass over the light driving map, sampled from the car's screen.
+    template.guidanceBackgroundColor = light
       ? UIColor(red: 245 / 255, green: 243 / 255, blue: 236 / 255, alpha: 1)
       : UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
   }
@@ -143,7 +146,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// The car went light or dark, as by the time of day or its headlights.
   @available(iOS 15.4, *)
   func contentStyleDidChange(_ contentStyle: UIUserInterfaceStyle) {
-    template?.guidanceBackgroundColor = Self.guidanceColor(contentStyle)
+    guard let controller = window?.rootViewController, let template else { return }
+    Self.applyContentStyle(contentStyle, to: controller, template: template)
   }
 
   func templateApplicationScene(
