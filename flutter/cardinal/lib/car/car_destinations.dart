@@ -295,7 +295,10 @@ class CarDestinations {
   /// or the directions being found end. A place that isn't offered, as one sent before
   /// the places changed, can't be got to, and the car is told so: it shows its loading
   /// indicator until it's told something.
-  Future<void> go(Object? id) async {
+  Future<void> go(
+    Object? id, {
+    Future<bool?> Function()? confirmLongTrip,
+  }) async {
     if (_finding != null || controller.state != NavigationState.idle) return;
     final place = _offered[id];
     if (place == null) {
@@ -308,7 +311,15 @@ class CarDestinations {
     try {
       final words = _words();
       final (:at, :problem) = await _whereYouAre();
-      if (run != _run) return;
+      if (run != _run || controller.state != NavigationState.idle) return;
+      if (at != null && isLongTrip(at, place.at)) {
+        final proceed = await confirmLongTrip?.call();
+        if (proceed != true ||
+            run != _run ||
+            controller.state != NavigationState.idle) {
+          return;
+        }
+      }
       final String? status = at == null
           ? _locationWords(problem ?? LocationProblem.failed, words)
           : await _navigate(at, place, finding.future, words);

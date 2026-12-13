@@ -13,6 +13,7 @@ import androidx.car.app.model.Distance
 import androidx.car.app.model.Header
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
+import androidx.car.app.model.MessageTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.NavigationManager
@@ -112,6 +113,17 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
             show(trip)
         }
         CarBridge.onPlaces.add(placesChanged)
+        CarBridge.onConfirmDirections = { words, answer ->
+            // Saved lists can already be at the screen limit.
+            screenManager.popToRoot()
+            screenManager.pushForResult(ConfirmDirectionsScreen(carContext, words)) { result ->
+                if (result != true) {
+                    chosen = null
+                    invalidate()
+                }
+                answer(result == true)
+            }
+        }
         CarBridge.onDirections = { directions ->
             val status = directions?.get("status") as? String
             if (!status.isNullOrEmpty()) {
@@ -131,6 +143,7 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
         CarBridge.onTrip = null
         CarBridge.onPlaces.remove(placesChanged)
         CarBridge.onDirections = null
+        CarBridge.onConfirmDirections = null
         end()
         try {
             navigation.clearNavigationManagerCallback()
@@ -433,4 +446,21 @@ class CarTripScreen(carContext: CarContext) : Screen(carContext) {
          * scales them to what each screen shows. */
         const val GLYPH_SIZE = 128
     }
+}
+
+/** Back dismisses the screen without approving the request. */
+private class ConfirmDirectionsScreen(carContext: CarContext, private val words: Map<*, *>) :
+    Screen(carContext) {
+    override fun onGetTemplate(): Template =
+        MessageTemplate.Builder(words["status"] as String)
+            .setHeader(Header.Builder().setStartHeaderAction(Action.BACK).build())
+            .addAction(action("cancel", false))
+            .addAction(action("proceed", true))
+            .build()
+
+    private fun action(key: String, proceed: Boolean): Action =
+        Action.Builder().setTitle(words[key] as String).setOnClickListener {
+            setResult(proceed)
+            finish()
+        }.build()
 }

@@ -26,6 +26,7 @@ import '../fakes/fake_saved_store.dart';
 class FakeCarChannel implements CarChannel {
   /// Whether a car was connected before the phone's engine asked.
   bool connected = false;
+  final confirmation = Completer<bool>();
   final sent = <(String, Object?)>[];
   void Function(String method, Object? arguments)? call;
 
@@ -33,6 +34,7 @@ class FakeCarChannel implements CarChannel {
   Future<T?> invoke<T>(String method, [Object? arguments]) async {
     if (method == 'hello') return connected as T;
     sent.add((method, arguments));
+    if (method == 'confirmDirections') return await confirmation.future as T;
     return null;
   }
 
@@ -484,6 +486,39 @@ void main() {
       expect(h.channel.of('trip').last, isNotNull);
     });
   });
+
+  for (final answer in ['continue', 'cancel', 'disconnect']) {
+    test('a long trip chosen in the car waits for confirmation ($answer)', () {
+      run((async, h) {
+        unawaited(
+          h.recents.record(
+            const Place(
+              id: 'far',
+              name: 'Far away',
+              kind: 'poi',
+              center: LngLat(10, 42.5),
+            ),
+          ),
+        );
+        h.car(async, 'connected');
+        h.car(async, 'go', 'recent/far');
+        expect(h.channel.of('confirmDirections').single, {
+          'status': words.longTripMessage,
+          'cancel': words.longTripCancel,
+          'proceed': words.longTripContinue,
+        });
+        expect(h.routes.asked, isEmpty);
+        if (answer == 'disconnect') h.car(async, 'disconnected');
+        h.channel.confirmation.complete(answer != 'cancel');
+        async.flushMicrotasks();
+        if (answer == 'continue') {
+          expect(h.routes.asked.single.mode, TravelMode.driving);
+        } else {
+          expect(h.routes.asked, isEmpty);
+        }
+      });
+    });
+  }
 
   test('places stop with the car', () {
     run((async, h) {

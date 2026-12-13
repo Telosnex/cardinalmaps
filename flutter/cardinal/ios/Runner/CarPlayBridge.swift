@@ -54,6 +54,8 @@ final class CarPlayBridge {
   /// once that's past.
   var onDirections: (([String: Any]?) -> Void)?
 
+  var onConfirmDirections: (([String: String], @escaping (Bool) -> Void) -> Void)?
+
   /// Called as the car's map says it drew frames, at most every second.
   var onDrawn: (() -> Void)?
 
@@ -89,6 +91,11 @@ final class CarPlayBridge {
         self.places = call.arguments as? [String: Any]
         self.onPlaces?(self.places)
         result(nil)
+      case "confirmDirections":
+        guard let confirm = self.onConfirmDirections,
+          let words = call.arguments as? [String: String]
+        else { return result(false) }
+        confirm(words) { result($0) }
       case "directions":
         self.onDirections?(call.arguments as? [String: Any])
         result(nil)

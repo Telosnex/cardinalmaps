@@ -90,7 +90,7 @@ class GoDirections {
         : index == legs.length - 1
         ? go.destination
         : null;
-    if (from == null || to == null) return false;
+    if (from == null || to == null || isLongTrip(from, to)) return false;
     final mode = leg.mode == 'cycling'
         ? TravelMode.cycling
         : TravelMode.walking;

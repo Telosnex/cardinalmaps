@@ -817,6 +817,20 @@ void main() {
       },
     );
 
+    testWidgets('a distant fix cannot start a walk over the limit', (
+      tester,
+    ) async {
+      final screen = GoScreen();
+      walkRoute(screen);
+      await screen.open(tester, goTrip(), from: startPoint);
+      await screen.send(tester, (startPoint.$1 + 4, startPoint.$2));
+      expect(screen.state, GoState.transferring);
+      final directions = GoScope.of(tester.element(goPage)).directions;
+      expect(await directions.start(0), isFalse);
+      expect(screen.routes.asked, isEmpty);
+      await screen.finish(tester);
+    });
+
     testWidgets("isn't started for a leg the rider isn't on", (tester) async {
       final screen = GoScreen();
       walkRoute(screen);

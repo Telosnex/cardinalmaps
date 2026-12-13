@@ -78,7 +78,8 @@ class PlatformCarChannel implements CarChannel {
 ///
 /// With [destinations], the car is offered places to get directions to
 /// ([CarDestinations]): it's sent `places` and `directions`, and says which it chose
-/// with `go`.
+/// with `go`. For a long trip, `confirmDirections` asks the car for approval
+/// before routing. Only a true answer starts the request.
 ///
 /// Nothing is sent with no car connected, so the phone alone does no more work than
 /// before. The car's code says when one connects (`connected`), which sends it all
@@ -230,13 +231,26 @@ class CarLink {
           _carGone = Timer(carGoneGrace, _carStayedGone);
         }
       case 'go':
-        unawaited(destinations?.go(arguments));
+        unawaited(
+          destinations?.go(arguments, confirmLongTrip: _confirmLongTrip),
+        );
       case 'end':
         debugPrint('car: asked to end the trip (${controller.state.name})');
         unawaited(controller.end());
       case 'setMuted':
         if (arguments case final bool muted) controller.setMuted(muted);
     }
+  }
+
+  Future<bool?> _confirmLongTrip() {
+    final words = _words();
+    return _quietly(
+      () => _channel.invoke<bool>('confirmDirections', {
+        CarKeys.status: words.longTripMessage,
+        CarKeys.cancel: words.longTripCancel,
+        CarKeys.proceed: words.longTripContinue,
+      }),
+    );
   }
 
   void _carStayedGone() {

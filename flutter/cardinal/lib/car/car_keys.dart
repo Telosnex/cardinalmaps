@@ -34,6 +34,8 @@ abstract final class CarKeys {
   static const line = 'line';
 
   /// Of what the car offers to get directions to (`car_destinations.dart`).
+  static const cancel = 'cancel';
+  static const proceed = 'proceed';
   static const saved = 'saved';
   static const recent = 'recent';
   static const title = 'title';

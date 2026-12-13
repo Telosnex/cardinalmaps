@@ -43,6 +43,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../directions/transit_plan.dart';
+import '../map/distance.dart';
 import '../store/store.dart';
 import '../transit/nearby_transit.dart';
 
@@ -607,16 +608,3 @@ List<String> _split(String? value) => [
     for (final part in value.split(';'))
       if (part.trim().isNotEmpty) part.trim(),
 ];
-
-/// Meters between [a] and [b] on the earth's surface.
-double metersBetween(LngLat a, LngLat b) {
-  const r = 6371008.8;
-  double rad(double deg) => deg * math.pi / 180;
-  final dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
-  final h =
-      math.pow(math.sin(dLat / 2), 2) +
-      math.cos(rad(a.lat)) *
-          math.cos(rad(b.lat)) *
-          math.pow(math.sin(dLon / 2), 2);
-  return 2 * r * math.asin(math.sqrt(h));
-}

@@ -735,6 +735,36 @@ abstract class AppLocalizations {
   /// **'Traffic data courtesy of ODOT'**
   String get mapCreditsTraffic;
 
+  /// Title of a confirmation before calculating directions for a long trip.
+  ///
+  /// In en, this message translates to:
+  /// **'Get long-distance directions?'**
+  String get longTripTitle;
+
+  /// Explains why we ask before routing a long trip. Keep short for car screens.
+  ///
+  /// In en, this message translates to:
+  /// **'Trips this long take a lot of computing power to plan.'**
+  String get longTripMessage;
+
+  /// The limit is a distance with units, such as 300 km.
+  ///
+  /// In en, this message translates to:
+  /// **'Beyond {limit}, only driving and transit directions are available.'**
+  String longTripModes(String limit);
+
+  /// Calculate long-distance directions.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue'**
+  String get longTripContinue;
+
+  /// Return to the place without calculating directions.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get longTripCancel;
+
   /// On a car's screen (Android Auto), with no trip under way: the title of the panel beside the map whose first row opens your saved places, followed by your recent searches; choosing any place gets directions there.
   ///
   /// In en, this message translates to:

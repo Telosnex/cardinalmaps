@@ -20,6 +20,7 @@ import 'package:sparkle/sparkle.dart';
 
 import '../geocoder/address.dart';
 import '../geocoder/geocoder.dart' hide Viewport;
+import '../l10n/app_localizations.dart';
 import '../map/location.dart';
 import '../map/map.dart';
 import '../map/map_cover.dart';
@@ -117,7 +118,8 @@ const structureSettle = Duration(milliseconds: 400);
 /// options as rows, with the routes on the map. The buttons pinned under the rows act
 /// on the selected one: Steps and Start on a route, Trip details on a transit journey.
 ///
-/// Every way is asked for as soon as the trip has two ends, and each tab and list
+/// Trips over [longTripMeters] need confirmation and offer only driving and
+/// transit. Otherwise every way is asked as soon as the trip has two ends. Each tab
 /// fills in when its answer comes. The selected row is held in view wherever the sheet
 /// is: it stops above the buttons as the rest of the sheet passes behind it.
 ///
@@ -785,6 +787,7 @@ class _DirectionsPageState extends State<DirectionsPage>
         !_covered &&
         _editing == null &&
         directions.mode == TravelMode.transit &&
+        !directions.needsConfirmation &&
         directions.from != null &&
         directions.to != null;
   }
@@ -1443,6 +1446,45 @@ class _DirectionsPageState extends State<DirectionsPage>
     }
   }
 
+  bool _confirming = false;
+
+  void _close() => context.canPop() ? context.pop() : context.go('/');
+
+  Future<void> _confirmLongTrip(Directions directions) async {
+    if (!mounted ||
+        _confirming ||
+        !directions.needsConfirmation ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    _confirming = true;
+    final from = directions.from, to = directions.to;
+    final words = AppLocalizations.of(context);
+    final limit = formatDistance(longTripMeters, units: _units.onDevice);
+    final proceed = await showAppDialog<bool>(
+      context: context,
+      title: words.longTripTitle,
+      message: '${words.longTripMessage} ${words.longTripModes(limit)}',
+      actions: [
+        AppDialogAction(label: words.longTripCancel, value: false),
+        AppDialogAction(label: words.longTripContinue, value: true),
+      ],
+    );
+    if (!mounted) return;
+    _confirming = false;
+    // A request from another app may have replaced this trip under the dialog.
+    if (directions.from != from || directions.to != to) {
+      setState(() {});
+      return;
+    }
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    if (proceed == true) {
+      directions.confirmLongTrip();
+    } else {
+      _close();
+    }
+  }
+
   /// Fades the search for an end in as the trip fades out.
   late final Animation<double> _searching = ReverseAnimation(_chrome);
 
@@ -1450,6 +1492,15 @@ class _DirectionsPageState extends State<DirectionsPage>
   Widget build(BuildContext context) {
     final directions = _directions!;
     final editing = _editing;
+    if (_ready &&
+        editing == null &&
+        directions.needsConfirmation &&
+        !_confirming &&
+        ModalRoute.isCurrentOf(context) == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_confirmLongTrip(directions));
+      });
+    }
     // The trip outlasts itself by as long as it takes to fade when an end is edited.
     final trip = editing == null || !_chrome.isDismissed
         ? _trip(directions)
@@ -1678,7 +1729,8 @@ class _DirectionsPageState extends State<DirectionsPage>
 
   /// Whether the trip's start is still being found, before there's a question to
   /// ask: rows wait as they do for an answer.
-  bool _waiting(Directions directions) => !_resumed || directions.locating;
+  bool _waiting(Directions directions) =>
+      !_resumed || directions.locating || directions.needsConfirmation;
 
   /// The time a way's tab shows: how long its best option takes, a dash if it has
   /// none, and nothing while that's not known.
@@ -1704,7 +1756,7 @@ class _DirectionsPageState extends State<DirectionsPage>
           from: directions.from,
           to: directions.to,
           onEdit: _edit,
-          onClose: () => context.canPop() ? context.pop() : context.go('/'),
+          onClose: _close,
           onSwap: directions.from != null && directions.to != null
               ? directions.swap
               : null,
@@ -1713,6 +1765,7 @@ class _DirectionsPageState extends State<DirectionsPage>
           // The tab last chosen is selected from the first it shows, not moved to.
           key: ValueKey(_ready),
           selected: directions.mode,
+          available: directions.available,
           wheelchair: directions.wheelchair,
           times: {
             for (final mode in TravelMode.values)

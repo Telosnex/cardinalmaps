@@ -495,6 +495,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mapCreditsTraffic => 'Traffic data courtesy of ODOT';
 
   @override
+  String get longTripTitle => 'Get long-distance directions?';
+
+  @override
+  String get longTripMessage =>
+      'Trips this long take a lot of computing power to plan.';
+
+  @override
+  String longTripModes(String limit) {
+    return 'Beyond $limit, only driving and transit directions are available.';
+  }
+
+  @override
+  String get longTripContinue => 'Continue';
+
+  @override
+  String get longTripCancel => 'Cancel';
+
+  @override
   String get carDestinations => 'Destinations';
 
   @override
