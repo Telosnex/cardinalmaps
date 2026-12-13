@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cardinal/directions/directions.dart';
 import 'package:cardinal/directions/route_source.dart';
@@ -20,7 +21,7 @@ Place place(String id, double lon, double lat) =>
 
 final a = RouteEndpoint.place(place('a', 1, 1));
 final b = RouteEndpoint.place(place('b', 2, 2));
-final c = RouteEndpoint.place(place('c', 3, 3));
+final c = RouteEndpoint.place(place('c', 3, 2));
 
 final one = fakeRoute([
   [0, 0],
@@ -70,6 +71,57 @@ void main() {
       ..setEndpoint(RouteField.from, a)
       ..setEndpoint(RouteField.to, b);
   }
+
+  test(
+    'long trips wait for confirmation and never ask for walking or cycling',
+    () async {
+      directions
+        ..setMode(TravelMode.walking)
+        ..setEndpoint(RouteField.from, a)
+        ..setEndpoint(RouteField.to, RouteEndpoint.place(place('far', 4, 1)))
+        ..setWheelchair(true)
+        ..setTransitAccess(TransitAccess.wheelchair);
+      await directions.refreshTransit();
+      expect(directions.needsConfirmation, isTrue);
+      expect(routes.asked, isEmpty);
+      expect(transit.asked, isEmpty);
+
+      directions
+        ..confirmLongTrip()
+        ..confirmLongTrip()
+        ..setMode(TravelMode.cycling)
+        ..setWheelchair(false)
+        ..askAgainForProblems();
+      expect(directions.needsConfirmation, isFalse);
+      expect(directions.mode, TravelMode.driving);
+      expect(routes.asked.single.mode, TravelMode.driving);
+      expect(transit.asked, hasLength(1));
+      expect(directions.available(TravelMode.walking), isFalse);
+      expect(directions.available(TravelMode.cycling), isFalse);
+
+      directions.swap();
+      expect(directions.needsConfirmation, isTrue);
+      expect(routes.asked, hasLength(1));
+      expect(transit.asked, hasLength(1));
+      expect(directions.loading, isFalse);
+      directions.setEndpoint(RouteField.from, b);
+      expect(directions.needsConfirmation, isFalse);
+      expect(asked(TravelMode.walking), hasLength(1));
+      expect(asked(TravelMode.cycling), hasLength(1));
+    },
+  );
+
+  test('the limit uses ground distance, including across the date line', () {
+    const origin = LngLat(0, 0);
+    // On a meridian the central angle is the distance divided by Earth's radius.
+    LngLat north(double meters) =>
+        LngLat(0, meters / 6371008.8 * 180 / math.pi);
+    expect(isLongTrip(origin, north(299999)), isFalse);
+    expect(isLongTrip(origin, north(300000)), isFalse);
+    expect(isLongTrip(origin, north(300001)), isTrue);
+    expect(isLongTrip(const LngLat(179, 0), const LngLat(-179, 0)), isFalse);
+    expect(isLongTrip(origin, const LngLat(180, 0)), isTrue);
+  });
 
   test('with an end missing there is nothing to ask', () {
     directions.setEndpoint(RouteField.to, b);

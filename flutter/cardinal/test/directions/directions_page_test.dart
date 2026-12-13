@@ -167,6 +167,119 @@ void main() {
       row.selected,
   ];
 
+  const far = Fix(lng: 1, lat: 0, accuracy: 3);
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('confirm long directions on ${platform.name}', (tester) async {
+      await store.settings.set(lastTravelMode, TravelMode.cycling);
+      await open(
+        tester,
+        platform: platform,
+        location: FakeLocation(now: far),
+      );
+      expect(find.textContaining('computing power'), findsOneWidget);
+      expect(routes.asked, isEmpty);
+      expect(transit.asked, isEmpty);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(shownMode(tester), TravelMode.driving);
+      expect(await store.settings.get(lastTravelMode), TravelMode.cycling);
+      expect(routes.asked.single.mode, TravelMode.driving);
+      expect(transit.asked, hasLength(1));
+      await tester.tap(find.byIcon(TravelMode.walking.icon));
+      await tester.pumpAndSettle();
+      expect(shownMode(tester), TravelMode.driving);
+      await tester.tap(find.byIcon(TravelMode.transit.icon));
+      await tester.pumpAndSettle();
+      expect(shownMode(tester), TravelMode.transit);
+      expect(routes.asked, hasLength(1));
+      expect(transit.asked, hasLength(1));
+    });
+  }
+
+  for (final back in [true, false]) {
+    testWidgets('return to the place via ${back ? "back" : "Cancel"}', (
+      tester,
+    ) async {
+      await store.settings.set(lastTravelMode, TravelMode.transit);
+      await open(tester, location: FakeLocation(now: far));
+      expect(find.textContaining('computing power'), findsOneWidget);
+      if (back) {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(find.text('Cancel'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(PlacePage), findsOneWidget);
+      expect(find.byType(DirectionsPage), findsNothing);
+      expect(routes.asked, isEmpty);
+      expect(transit.asked, isEmpty);
+    });
+  }
+
+  testWidgets(
+    'an external transit request waits before using its supplied start',
+    (tester) async {
+      const start = Place(
+        id: 'poi:2',
+        name: 'Station',
+        kind: 'poi',
+        center: LngLat(1, 0),
+      );
+      await store.places.put(start);
+      await store.settings.set(unitSystem, UnitSystem.metric);
+      await pumpFakeApp(
+        tester,
+        store: store,
+        routes: routes,
+        transit: transit,
+        map: map,
+        locationSource: FakeLocation(now: here),
+        location: directionsLocation(
+          destination.id,
+          from: start.id,
+          mode: TravelMode.transit,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('300 km'), findsOneWidget);
+      expect(routes.asked, isEmpty);
+      expect(transit.asked, isEmpty);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(shownMode(tester), TravelMode.transit);
+      expect(transit.asked.single.from, start.center);
+      expect(routes.asked.single.mode, TravelMode.driving);
+    },
+  );
+
+  testWidgets('changing an endpoint to a distant place waits again', (
+    tester,
+  ) async {
+    const saved = Place(
+      id: 'poi:2',
+      name: 'Library',
+      kind: 'poi',
+      center: LngLat(1, 10),
+    );
+    await store.places.put(saved);
+    await store.saved.savePlace(saved.id);
+    await open(tester, location: FakeLocation(now: far));
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(InkWell, 'From'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('computing power'), findsOneWidget);
+    expect(routes.asked, hasLength(1));
+    expect(transit.asked, hasLength(1));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlacePage), findsOneWidget);
+    expect(find.byType(DirectionsPage), findsNothing);
+  });
+
   testWidgets('routes from where you are to the place, as rows', (
     tester,
   ) async {

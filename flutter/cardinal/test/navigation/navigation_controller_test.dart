@@ -286,6 +286,20 @@ void main() {
       });
     });
 
+    for (final mode in [TravelMode.walking, TravelMode.cycling]) {
+      test('no long-distance reroute for ${mode.label}', () {
+        fakeAsync((async, h) {
+          h.start(async, mode: mode);
+          h.fix(async);
+          h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+          h.fix(async, fakeFix(46, 1.52));
+          async.elapse(offRouteHold);
+          expect(h.routes.rerouted, isEmpty);
+          expect(h.controller.rerouteFailure, RerouteFailure.noRoute);
+        });
+      });
+    }
+
     test('wheelchair means nothing to a trip that is not walked', () {
       fakeAsync((async, h) {
         h.start(async, wheelchair: true);

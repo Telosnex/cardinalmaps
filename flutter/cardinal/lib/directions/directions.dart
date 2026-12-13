@@ -110,10 +110,13 @@ class ModeOptions {
   );
 }
 
+enum _Distance { local, awaitingConfirmation, confirmed }
+
 /// A trip being planned: its ends, and what every way of traveling has for it, with
 /// the way that's showing ([mode]).
 ///
-/// Every way is asked at once, each on its own, and each answer lands when it comes:
+/// For trips over [longTripMeters], wait for [confirmLongTrip] before asking
+/// for driving and transit only. Otherwise ask every way at once:
 ///
 /// | In | When | Then |
 /// |---|---|---|
@@ -164,6 +167,20 @@ class Directions extends ChangeNotifier {
 
   RouteEndpoint? get to => _to;
   RouteEndpoint? _to;
+
+  _Distance _distance = _Distance.local;
+
+  bool get needsConfirmation => _distance == _Distance.awaitingConfirmation;
+
+  bool available(TravelMode mode) =>
+      mode.available && (_distance == _Distance.local || mode.allowsLongTrips);
+
+  /// Approval covers these endpoints, including refreshes of the same trip.
+  void confirmLongTrip() {
+    if (!needsConfirmation) return;
+    _distance = _Distance.confirmed;
+    _askAll();
+  }
 
   /// The way of traveling that's showing.
   TravelMode get mode => _mode;
@@ -231,7 +248,7 @@ class Directions extends ChangeNotifier {
       case RouteField.to:
         _to = endpoint;
     }
-    _askAll();
+    _endpointsChanged();
   }
 
   /// Swaps the two ends of the trip.
@@ -240,13 +257,13 @@ class Directions extends ChangeNotifier {
     _from = _to;
     _to = from;
     _startChosen = true;
-    _askAll();
+    _endpointsChanged();
   }
 
   /// Shows another way of traveling, if it can be routed. Its answer is already here
   /// or on its way.
   void setMode(TravelMode mode) {
-    if (!mode.available || mode == _mode) return;
+    if (!available(mode) || mode == _mode) return;
     _mode = mode;
     if (mode == TravelMode.transit) _transit.prepare();
     notifyListeners();
@@ -308,7 +325,7 @@ class Directions extends ChangeNotifier {
     final point = await _allowedPosition();
     if (_disposed || point == null || _startChosen) return;
     _from = RouteEndpoint.myLocation(point);
-    _askAll();
+    _endpointsChanged();
   }
 
   Future<LngLat?> _allowedPosition() async {
@@ -441,7 +458,17 @@ class Directions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Asks every way of traveling for the trip as it is now.
+  void _endpointsChanged() {
+    final from = _from, to = _to;
+    _distance = from != null && to != null && isLongTrip(from.point, to.point)
+        ? _Distance.awaitingConfirmation
+        : _Distance.local;
+    if (!available(_mode)) _mode = TravelMode.driving;
+    // Invalidate outstanding answers even when the new trip is on hold.
+    _askAll();
+  }
+
+  /// Asks every available way of traveling for the trip as it is now.
   void _askAll() {
     for (final mode in TravelMode.values) {
       _ask(mode);
@@ -460,7 +487,7 @@ class Directions extends ChangeNotifier {
     }
     final question = _asked[mode] = (_asked[mode] ?? 0) + 1;
     final from = _from, to = _to;
-    if (from == null || to == null || !mode.available) {
+    if (from == null || to == null || needsConfirmation || !available(mode)) {
       _options.remove(mode);
       return;
     }

@@ -63,6 +63,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   /// row's spinner.
   private var finding: (id: String, done: () -> Void)?
 
+  private var confirmation: ((Bool) -> Void)?
+
   /// Whether the lists changed while directions were being found: they're filled again
   /// once they're found, or not.
   private var listsChanged = false
@@ -122,6 +124,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     bridge.onTrip = { [weak self] trip in self?.show(trip) }
     bridge.onPlaces = { [weak self] _ in self?.placesChanged() }
+    bridge.onConfirmDirections = { [weak self] words, answer in
+      guard let self else { return answer(false) }
+      self.confirmDirections(words, answer: answer)
+    }
     bridge.onDirections = { [weak self] directions in
       self?.directionsFailed(directions?["status"] as? String)
     }
@@ -159,6 +165,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     bridge.onDrawn = nil
     bridge.onPlaces = nil
     bridge.onDirections = nil
+    bridge.onConfirmDirections = nil
+    finishConfirmation(false)
     listsChanged = false
     pushing = false
     stopFinding()
@@ -207,6 +215,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     if session == nil {
       // Started from Destinations, or on the phone while it was open: back to the
       // map to show it.
+      if confirmation != nil {
+        interface?.dismissTemplate(animated: false, completion: nil)
+        finishConfirmation(false)
+      }
       stopFinding()
       chosen = nil
       failed = nil
@@ -490,6 +502,34 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     finding = (id, done)
     if wasFailed { listsChanged = true }
     bridge.go(id)
+  }
+
+  private func confirmDirections(_ words: [String: String], answer: @escaping (Bool) -> Void) {
+    guard let interface, finding != nil, let message = words["status"],
+      let cancel = words["cancel"], let proceed = words["proceed"]
+    else {
+      stopFinding()
+      return answer(false)
+    }
+    confirmation = answer
+    let alert = CPAlertTemplate(titleVariants: [message], actions: [
+      CPAlertAction(title: cancel, style: .cancel) { [weak self] _ in
+        self?.finishConfirmation(false)
+      },
+      CPAlertAction(title: proceed, style: .default) { [weak self] _ in
+        self?.finishConfirmation(true)
+      },
+    ])
+    interface.presentTemplate(alert, animated: true) { [weak self] shown, _ in
+      if !shown { self?.finishConfirmation(false) }
+    }
+  }
+
+  private func finishConfirmation(_ proceed: Bool) {
+    guard let answer = confirmation else { return }
+    confirmation = nil
+    if !proceed { stopFinding() }
+    answer(proceed)
   }
 
   private func stopFinding() {

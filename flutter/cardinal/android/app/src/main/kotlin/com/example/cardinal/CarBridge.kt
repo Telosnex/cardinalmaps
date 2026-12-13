@@ -66,6 +66,8 @@ object CarBridge {
     /** Called with [directions] as it changes. */
     var onDirections: ((Map<*, *>?) -> Unit)? = null
 
+    var onConfirmDirections: ((Map<*, *>, (Boolean) -> Unit) -> Unit)? = null
+
     /** Listens to the phone's engine, from when it's made. */
     fun attachPhone(messenger: BinaryMessenger) {
         val channel = MethodChannel(messenger, "cardinal/car")
@@ -95,6 +97,15 @@ object CarBridge {
                     places = call.arguments as? Map<*, *>
                     onPlaces.toList().forEach { it() }
                     result.success(null)
+                }
+                "confirmDirections" -> {
+                    val confirm = onConfirmDirections
+                    val words = call.arguments as? Map<*, *>
+                    if (connected && confirm != null && words != null) {
+                        confirm(words) { result.success(it) }
+                    } else {
+                        result.success(false)
+                    }
                 }
                 "directions" -> {
                     setDirections(call.arguments as? Map<*, *>)

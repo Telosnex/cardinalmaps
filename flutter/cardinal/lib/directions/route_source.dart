@@ -5,12 +5,19 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart';
 
+import '../map/distance.dart';
 import '../map/location.dart';
 import '../offline/offline_area.dart';
 import '../offline/realtime.dart';
 import '../store/store.dart';
 import '../units.dart';
 import 'transit_plan.dart';
+
+/// Check the endpoints before asking any router to compute a route.
+const longTripMeters = 300000.0;
+
+bool isLongTrip(LngLat from, LngLat to) =>
+    metersBetween(from, to) > longTripMeters;
 
 /// A way of traveling, in the order the sheet's tabs show them.
 enum TravelMode {
@@ -29,6 +36,8 @@ enum TravelMode {
   final IconData icon;
 
   bool get available => true;
+
+  bool get allowsLongTrips => this == driving || this == transit;
 
   /// Whether it's walking by wheelchair, when walking is by [wheelchair].
   bool byWheelchair({required bool wheelchair}) =>

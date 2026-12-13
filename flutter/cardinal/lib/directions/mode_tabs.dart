@@ -45,6 +45,7 @@ class ModeTabs extends StatelessWidget {
     required this.wheelchair,
     required this.times,
     required this.onChanged,
+    required this.available,
   });
 
   final TravelMode selected;
@@ -55,6 +56,7 @@ class ModeTabs extends StatelessWidget {
   /// What each tab says under its icon: how long, or [noTimeDash].
   final Map<TravelMode, String?> times;
   final ValueChanged<TravelMode> onChanged;
+  final bool Function(TravelMode) available;
 
   /// How tall the tabs are at [context]'s text size, whatever they say.
   static double heightOf(BuildContext context) {
@@ -68,7 +70,7 @@ class ModeTabs extends StatelessWidget {
   }
 
   void _change(TravelMode mode) {
-    if (!mode.available || mode == selected) return;
+    if (!available(mode) || mode == selected) return;
     Haptics.selection();
     onChanged(mode);
   }
@@ -112,13 +114,13 @@ class ModeTabs extends StatelessWidget {
                       message: _label(mode),
                       child: Semantics(
                         button: true,
-                        enabled: mode.available,
+                        enabled: available(mode),
                         selected: mode == selected,
                         label: _label(mode),
                         excludeSemantics: true,
-                        onTap: mode.available ? () => _change(mode) : null,
+                        onTap: available(mode) ? () => _change(mode) : null,
                         child: InkWell(
-                          onTap: mode.available ? () => _change(mode) : null,
+                          onTap: available(mode) ? () => _change(mode) : null,
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
                               vertical: _tabPadding,
@@ -126,7 +128,9 @@ class ModeTabs extends StatelessWidget {
                             child: _TabLabel(
                               icon: mode.iconFor(wheelchair: wheelchair),
                               time: times[mode],
-                              color: mode == selected
+                              color: !available(mode)
+                                  ? Theme.of(context).disabledColor
+                                  : mode == selected
                                   ? scheme.primary
                                   : scheme.onSurfaceVariant,
                               emphasized: mode == selected,
@@ -168,7 +172,7 @@ class ModeTabs extends StatelessWidget {
       groupValue: selected,
       disabledChildren: {
         for (final mode in TravelMode.values)
-          if (!mode.available) mode,
+          if (!available(mode)) mode,
       },
       children: {
         for (final mode in TravelMode.values)
