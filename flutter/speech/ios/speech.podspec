@@ -41,6 +41,13 @@ A new Flutter FFI plugin project.
     'DEFINES_MODULE' => 'YES',
     # Flutter.framework does not contain a i386 slice.
     'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386',
-    'OTHER_LDFLAGS' => '-force_load ${PODS_CONFIGURATION_BUILD_DIR}/speech_flutter/libspeech_flutter.a',
+    # xn-gemm compiles Apple AMX microkernels on every aarch64 target and only gates
+    # their use behind its (off) `experimental-apple-amx` feature, and App Store Connect
+    # rejects AMX's undocumented opcodes (ITMS-90755). They're unreferenced, but a Rust
+    # staticlib exports every symbol, and the linker never strips an exported one. So hide
+    # the Rust-mangled symbols (_R…, _ZN…) and dead-strip: the C-ABI entry points Dart
+    # looks up (frb*, frbgen_*, Dart_*_DL, store_dart_post_cobject…) stay exported.
+    'OTHER_LDFLAGS' => '-force_load ${PODS_CONFIGURATION_BUILD_DIR}/speech_flutter/libspeech_flutter.a -Wl,-unexported_symbol,__R* -Wl,-unexported_symbol,__ZN*',
+    'DEAD_CODE_STRIPPING' => 'YES',
   }
 end
