@@ -252,16 +252,27 @@ class SavedStore {
   Stream<SavedTree> watch() {
     late final StreamController<SavedTree> controller;
     StreamSubscription<void>? updates;
+    var revision = 0;
     Future<void> send() async {
+      // An earlier read can still be in flight when a move and edit commit.
+      final requested = ++revision;
       final tree = await _load();
-      if (!controller.isClosed) controller.add(tree);
+      if (!controller.isClosed && requested == revision) controller.add(tree);
     }
 
     controller = StreamController(
       onListen: () {
         updates = _db
             .tableUpdates(
-              TableUpdateQuery.onAllTables([_db.savedLists, _db.savedPlaces]),
+              TableUpdateQuery.allOf([
+                TableUpdateQuery.onAllTables([_db.savedLists, _db.savedPlaces]),
+                // PlaceStore.put fills in the joined place via an upsert.
+                // Ignore updates that only touch its last access time.
+                TableUpdateQuery.onTable(
+                  _db.places,
+                  limitUpdateKind: UpdateKind.insert,
+                ),
+              ]),
             )
             .listen((_) => send());
         unawaited(send());
