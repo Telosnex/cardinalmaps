@@ -131,7 +131,7 @@ final navigationMuted = Setting.flag('navigation.muted', false);
 /// | [NavigationState.rerouting] | on route | a new route came, and the session follows it |
 /// | | off route | no new route came: tried again after a backoff, from [rerouteBackoff] doubling to [maxRerouteBackoff], with [rerouteFailure] saying why |
 /// | | idle | [end] |
-/// | [NavigationState.arrived] | idle | [end], when you say you're done; never by itself |
+/// | [NavigationState.arrived] | idle | [end], when you say you're done or Android's unattended arrival timer expires |
 ///
 /// While rerouting, fixes still go to the old route, so the banner and progress keep
 /// up; the new route replaces it when it comes.

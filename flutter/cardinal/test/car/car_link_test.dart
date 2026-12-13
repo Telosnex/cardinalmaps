@@ -4,6 +4,7 @@ import 'package:cardinal/navigation/location_activity.dart';
 import 'package:cardinal/car/car_destinations.dart';
 import 'package:cardinal/car/car_link.dart';
 import 'package:cardinal/directions/route_source.dart';
+import 'package:cardinal/go/go_controller.dart' show arrivedTimeout;
 import 'package:cardinal/l10n/app_localizations.dart';
 import 'package:cardinal/map/location.dart' show Fix;
 import 'package:cardinal/map/viewport.dart';
@@ -11,7 +12,7 @@ import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:fake_async/fake_async.dart';
-import 'package:flutter/material.dart' show Locale;
+import 'package:flutter/material.dart' show AppLifecycleState, Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:routing/routing.dart';
 
@@ -54,6 +55,7 @@ class Harness {
     bool freeDrive = false,
     bool freeDriveInBackground = false,
     bool endTripCarLeaves = false,
+    bool android = false,
   }) {
     channel.connected = connected;
     link = CarLink(
@@ -61,7 +63,8 @@ class Harness {
       freeDrive: freeDrive,
       freeDriveInBackground: freeDriveInBackground,
       endTripCarLeaves: endTripCarLeaves,
-      phoneShown: () => phoneShown,
+      unattendedArrivalTimeout: android ? arrivedTimeout : null,
+      phoneShown: android ? null : () => phoneShown,
       destinations: CarDestinations(
         controller: controller,
         saved: FakeSavedStore(FakePlaceStore()),
@@ -125,6 +128,14 @@ class Harness {
     async.flushMicrotasks();
   }
 
+  void arrive(FakeAsync async) {
+    fix(async, 10);
+    sessions.last.next = fakeUpdate(status: TripStatus.complete);
+    location.send(fakeFix(42.51, 1.53));
+    async.flushMicrotasks();
+    expect(controller.state, NavigationState.arrived);
+  }
+
   void car(FakeAsync async, String method, [Object? arguments]) {
     channel.call!(method, arguments);
     async.flushMicrotasks();
@@ -137,10 +148,12 @@ void run(
   bool freeDrive = false,
   bool freeDriveInBackground = false,
   bool endTripCarLeaves = false,
+  bool android = false,
 }) {
   FakeAsync().run((async) {
     final h = Harness(
       connected: connected,
+      android: android,
       freeDrive: freeDrive,
       freeDriveInBackground: freeDriveInBackground,
       endTripCarLeaves: endTripCarLeaves,
@@ -368,6 +381,73 @@ void main() {
       h.phoneShown = true;
       async.elapse(CarLink.carGoneGrace);
       expect(h.controller.state, isNot(NavigationState.idle));
+    });
+  });
+
+  group('Android unattended arrival', () {
+    final lifecycle =
+        TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged;
+
+    void detach() {
+      lifecycle(AppLifecycleState.inactive);
+      lifecycle(AppLifecycleState.hidden);
+      lifecycle(AppLifecycleState.paused);
+      lifecycle(AppLifecycleState.detached);
+    }
+
+    setUp(() => lifecycle(AppLifecycleState.resumed));
+    tearDown(() => lifecycle(AppLifecycleState.resumed));
+
+    test('only arrival times out, even as fixes keep coming', () {
+      run(android: true, (async, h) {
+        h.start(async);
+        detach();
+        async.elapse(const Duration(hours: 1));
+        expect(h.location.background, isTrue);
+        h.arrive(async);
+        async.elapse(arrivedTimeout - const Duration(seconds: 1));
+        h.location.send(fakeFix(42.51, 1.53));
+        async.flushMicrotasks();
+        expect(h.controller.state, NavigationState.arrived);
+        async.elapse(const Duration(seconds: 1));
+        expect(h.controller.state, NavigationState.idle);
+        expect(h.location.listening, isFalse);
+        expect(h.location.background, isFalse);
+      });
+    });
+
+    test('showing the phone or connecting a car resets the timeout', () {
+      run(android: true, (async, h) {
+        h.start(async);
+        h.arrive(async);
+        async.elapse(arrivedTimeout);
+        expect(h.controller.state, NavigationState.arrived);
+        detach();
+        async.elapse(const Duration(minutes: 4));
+        lifecycle(AppLifecycleState.resumed);
+        async.elapse(arrivedTimeout);
+        expect(h.controller.state, NavigationState.arrived);
+        detach();
+        async.elapse(const Duration(minutes: 4));
+        h.car(async, 'connected');
+        async.elapse(arrivedTimeout);
+        expect(h.controller.state, NavigationState.arrived);
+        h.car(async, 'disconnected');
+        async.elapse(arrivedTimeout);
+        expect(h.controller.state, NavigationState.idle);
+      });
+    });
+
+    test('the timer cannot end a later trip', () {
+      run(android: true, (async, h) {
+        h.start(async);
+        h.arrive(async);
+        detach();
+        unawaited(h.controller.end());
+        h.start(async);
+        async.elapse(arrivedTimeout);
+        expect(h.controller.state, NavigationState.acquiring);
+      });
     });
   });
 

@@ -109,11 +109,18 @@ and it lasts while any of these holds:
 | --- | --- | --- |
 | The phone's screen | `MainActivity` is created | it's destroyed |
 | A car | Android Auto opens the app | the car lets go of it |
-| A trip the car left behind | the car goes mid-trip with the phone's screen closed (a loose cable) | the trip ends, or the phone's screen takes it over |
+| A trip | turn-by-turn or Go starts | the last trip ends |
 
-With the phone alone nothing changes: the engine starts and ends with the activity, and
-swiping the app away mid-trip ends the trip. With a car connected, swiping the app away
-leaves the trip running on the car, and opening the app again shows it as it was.
+Swiping the app away or losing the activity in the background leaves the trip running,
+with or without a car. Opening the app again shows the same trip. The notification's
+End stops both turn-by-turn and Go. Denying notification permission hides the
+notification but leaves the trip running.
+
+After arrival, turn-by-turn ends after five continuous minutes with the phone app
+hidden and no car connected. Showing the app or connecting a car cancels that timer.
+Go has its own arrival timer and keeps the service running if it still needs fixes.
+When the last trip ends with no activity or car, the engine shuts down. A new engine
+waits for the next activity's restoration data even if the process survived.
 
 Started for a car, the engine has no view. `main` runs, which is all the car needs. The
 widgets don't build until the first activity comes: the engine waits for restoration
@@ -181,7 +188,11 @@ there is (`crates/sparkle/src/sprite.rs`).
    connected: it shows the trip as it was, without rebuilding
    (`MainActivity.shouldRestoreAndSaveState`).
 4. After the car left a trip behind: End from the notification ends the engine too.
-5. With no car, swiping the app away mid-trip ends the trip, as before.
+5. With no car, start turn-by-turn or Go, swipe the app away and reopen it. Verify
+   the trip continued. Repeat with "Don't keep activities" and Home. Check Back
+   ends turn-by-turn and Nearby resumes refreshing during Go. With the phone app
+   closed after arrival, check the service stops after five minutes, including
+   with notification permission denied.
 6. Starting navigation in another app while a trip is under way ends Cardinal's.
 7. The camera as the panels come and go (the visible area changes), and the dashboard
    (split-screen) layout.

@@ -36,6 +36,7 @@ import '../settings/accessibility.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
+import '../ui/app_visibility.dart';
 import '../units.dart';
 import 'callouts.dart';
 import 'connections.dart';
@@ -292,19 +293,10 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// where it was.
   double _tripScrolled = 0;
 
-  /// Whether the app is in front.
-  bool _appShown = true;
-  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
-    onShow: () {
-      _appShown = true;
-      _scheduleRefresh();
-      _retime();
-    },
-    onHide: () {
-      _appShown = false;
-      _scheduleRefresh();
-    },
-  );
+  late final AppLifecycleListener _lifecycle = watchAppVisibility(() {
+    _scheduleRefresh();
+    if (appVisible) _retime();
+  });
 
   /// Plans transit again when it runs out.
   Timer? _refreshTimer;
@@ -516,12 +508,6 @@ class _DirectionsPageState extends State<DirectionsPage>
       if (units != _units) setState(() => _units = units);
     });
     _taps = routeTaps.stream.listen(directions.select);
-    _appShown = switch (WidgetsBinding.instance.lifecycleState) {
-      AppLifecycleState.hidden ||
-      AppLifecycleState.paused ||
-      AppLifecycleState.detached => false,
-      _ => true,
-    };
     _lifecycle;
     WidgetsBinding.instance.pointerRouter.addGlobalRoute(_pointer);
     _clock = Timer.periodic(_tick, (_) {
@@ -795,7 +781,7 @@ class _DirectionsPageState extends State<DirectionsPage>
   bool get _transitShowing {
     final directions = _directions!;
     return _ready &&
-        _appShown &&
+        appVisible &&
         !_covered &&
         _editing == null &&
         directions.mode == TravelMode.transit &&

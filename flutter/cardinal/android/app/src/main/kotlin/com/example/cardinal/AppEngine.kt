@@ -13,18 +13,19 @@ import io.flutter.plugin.common.MethodChannel
  * phone's screen shows.
  *
  * It belongs to the app rather than to [MainActivity], because a car's screen needs it
- * too: Android Auto can open the app in the car with the phone's screen never opened,
- * and a trip the car is showing shouldn't end because the app was swiped away on the
- * phone. Whoever needs it first starts it, and it lasts while anyone has a use for it:
+ * too: Android Auto can open the app in the car with the phone's screen never opened.
+ * And a trip under way, turn-by-turn in any mode or go mode, shouldn't end because the
+ * phone's screen went: swiped away, backed out of, or destroyed by the system in the
+ * background. Whoever needs it first starts it, and it lasts while anyone has a use for
+ * it:
  *
  * - the phone's screen, while [MainActivity] exists ([attach], [detach]);
  * - a car, while one is connected ([carConnected], [carDisconnected]);
- * - a trip the car left behind: if the car goes mid-trip with the phone's screen
- *   closed, as when its cable comes loose, the engine stays until the trip ends
- *   ([tripEnded]) or the phone's screen takes it over.
+ * - a trip, while its notification shows ([NavigationService.showing]): if the phone's
+ *   screen or the car goes mid-trip, the engine stays until the trip ends
+ *   ([tripEnded], as from the notification's End) or the phone's screen takes it over.
  *
- * With the phone alone, nothing changes: the engine starts with the activity and ends
- * with it, and a trip under way ends with them.
+ * With none of them, the engine ends.
  *
  * Started for a car, the engine has no view. `main` still runs, which is all the car
  * needs; the app's widgets wait, unbuilt, for the state the first activity restores
@@ -93,14 +94,14 @@ object AppEngine {
         restored = true
     }
 
-    /** [activity] is gone. Without a car, the engine and its trip go with it. */
+    /** [activity] is gone. Without a car or a trip, the engine goes with it. */
     fun detach(activity: Activity) {
         if (!activities.remove(activity)) return
         navigation?.let { if (it.activity === activity) it.activity = activities.firstOrNull() }
         // With navigation moved on to another activity, if any: a question asked through
         // this one is answered now.
         voiceRecorder?.activityGone(activity)
-        if (activities.isEmpty() && !car) destroy()
+        if (activities.isEmpty() && !car && !NavigationService.showing) destroy()
     }
 
     /** A car connected: the engine starts, if the phone's screen hadn't started it. */
@@ -126,6 +127,11 @@ object AppEngine {
     private fun destroy() {
         val engine = engine ?: return
         this.engine = null
+        // The next engine is new and waits for an activity's state: one that took this
+        // one's as given (`MainActivity.shouldRestoreAndSaveState`) would leave it
+        // waiting for ever, the app on its launch screen, as when the system destroys the
+        // activity in the background and the process lives on.
+        restored = false
         // The trip goes with the engine: nothing is left to update the notification,
         // or to end the trip from it.
         navigation?.dispose()
