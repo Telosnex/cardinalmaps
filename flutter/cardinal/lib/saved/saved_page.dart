@@ -16,7 +16,6 @@ import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../geocoder/address.dart';
 import '../routes.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
@@ -205,11 +204,11 @@ class _SavedPageState extends State<SavedPage> {
       unavailable: {widget.listId},
     );
     if (picked == null || !mounted) return;
-    final tree = _tree;
     final undo = await _store.move(items, picked.list);
-    if (tree != null) {
-      _message('Moved to ${destinationName(tree, picked.list)}', undo: undo);
-    }
+    _message(
+      'Moved to ${destinationName(picked.tree, picked.list)}',
+      undo: undo,
+    );
   }
 
   /// Copies [these], or else the selection, all places, to a list the picker asks
@@ -223,11 +222,11 @@ class _SavedPageState extends State<SavedPage> {
       verb: 'Copy',
     );
     if (picked == null || !mounted) return;
-    final tree = _tree;
     final undo = await _store.copy(items, picked.list);
-    if (tree != null) {
-      _message('Copied to ${destinationName(tree, picked.list)}', undo: undo);
-    }
+    _message(
+      'Copied to ${destinationName(picked.tree, picked.list)}',
+      undo: undo,
+    );
   }
 
   Future<void> _togglePinned(SavedPlace place) =>
@@ -306,24 +305,7 @@ class _SavedPageState extends State<SavedPage> {
   );
 
   Future<void> _editDetails(SavedItem item) async {
-    final fields =
-        await showFormDialog<({String name, String note, String? emoji})>(
-          context,
-          EditItemDialog(
-            title: item is SavedList ? 'Edit list' : 'Edit place',
-            name: switch (item) {
-              SavedList(:final name) => name,
-              SavedPlace(:final customName) => customName ?? '',
-            },
-            note: item.note,
-            hint: switch (item) {
-              SavedList() => null,
-              SavedPlace(:final place) => placeTitle(place),
-            },
-            editsEmoji: item is SavedPlace,
-            emoji: item is SavedPlace ? item.emoji : null,
-          ),
-        );
+    final fields = await showEditItem(context, item);
     if (fields != null) {
       await _store.edit(
         item,

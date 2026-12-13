@@ -4,6 +4,7 @@ import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/map/layers.dart';
 import 'package:cardinal/map/location.dart';
 import 'package:cardinal/routes.dart';
+import 'package:cardinal/saved/destination_picker.dart';
 import 'package:cardinal/saved/saved_dialogs.dart';
 import 'package:cardinal/settings/accessibility.dart';
 import 'package:cardinal/sheet/sheet.dart';
@@ -344,22 +345,15 @@ void main() {
     testWidgets('an item is edited in a form sheet, saved from its bar', (
       tester,
     ) async {
-      ({String name, String note, String? emoji})? edited;
+      ItemEdit? edited;
       await pump(
         tester,
         Builder(
           builder: (context) => TextButton(
-            onPressed: () async => edited =
-                await showFormDialog<
-                  ({String name, String note, String? emoji})
-                >(
-                  context,
-                  const EditItemDialog(
-                    title: 'Edit list',
-                    name: 'Cafés',
-                    note: null,
-                  ),
-                ),
+            onPressed: () async => edited = await showEditItem(
+              context,
+              const SavedList(id: 1, parent: null, name: 'Cafés'),
+            ),
             child: const Text('Open'),
           ),
         ),

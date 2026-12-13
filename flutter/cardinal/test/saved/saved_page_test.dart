@@ -1139,16 +1139,61 @@ void main() {
       expect((await tree()).shownPlaces.single.id, 'poi:1');
     });
 
-    testWidgets('Manage shows only where it is, and adds through the picker', (
+    testWidgets('Manage edits the single copy and moves it on Save', (
+      tester,
+    ) async {
+      await saveCafe();
+      final cafe = (await tree()).copiesOf('poi:1').single;
+      await store.saved.edit(cafe, name: 'Lunch', note: 'Patio', emoji: '☕');
+      await store.saved.setPinned([cafe.entryId], true);
+      final food = await store.saved.createList('Food');
+      await openManage(tester);
+      expect(text('Edit place'), findsOneWidget);
+      expect(text('Add to list…'), findsNothing);
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(text('Lunch'), findsOneWidget);
+      expect(text('Patio'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'Brunch');
+      await tester.enterText(find.byType(TextField).at(1), 'Quiet');
+      await tapAndSettle(tester, text('🍕'));
+      await tapAndSettle(tester, text('Saved in'));
+      await tapAndSettle(tester, text('Food'));
+      await tapAndSettle(tester, text('Select'));
+      expect(text('Saved › Food'), findsOneWidget);
+      final before = (await tree()).copiesOf('poi:1').single;
+      expect(before.parent, isNull);
+      expect(before.customName, 'Lunch');
+
+      await tapAndSettle(tester, text('Save'));
+      final after = (await tree()).copiesOf('poi:1').single;
+      expect(after.entryId, cafe.entryId);
+      expect(after.parent, food);
+      expect(after.pinned, isTrue);
+      expect(after.customName, 'Brunch');
+      expect(after.note, 'Quiet');
+      expect(after.emoji, '🍕');
+      await tapAndSettle(tester, text('Undo'));
+      final restored = (await tree()).copiesOf('poi:1').single;
+      expect(restored.parent, isNull);
+      expect(restored.customName, 'Lunch');
+      expect(restored.note, 'Patio');
+      expect(restored.emoji, '☕');
+    });
+
+    testWidgets('multiple copies keep the checklist and Add to list', (
       tester,
     ) async {
       await saveCafe();
       final food = await store.saved.createList('Food');
-      await store.saved.createList('Bars');
+      final bars = await store.saved.createList('Bars');
+      await store.saved.copy([(await tree()).copiesOf('poi:1').single], bars);
       await openManage(tester);
       expect(tester.widget<CheckboxListTile>(row('Saved')).value, isTrue);
-      expect(row('Food'), findsNothing);
-      expect(row('Bars'), findsNothing);
+      expect(
+        tester.widget<CheckboxListTile>(row('Saved › Bars')).value,
+        isTrue,
+      );
+      expect(row('Saved › Food'), findsNothing);
 
       await tapAndSettle(tester, text('Add to list…'));
       await tapAndSettle(tester, find.widgetWithText(ListTile, 'Food').last);
@@ -1157,17 +1202,19 @@ void main() {
         tester.widget<CheckboxListTile>(row('Saved › Food')).value,
         isTrue,
       );
-      // Nothing happens until Done.
-      expect((await tree()).copiesOf('poi:1'), hasLength(1));
+      expect((await tree()).copiesOf('poi:1'), hasLength(2));
 
       await tapAndSettle(tester, text('Done'));
       expect(
         (await tree()).copiesOf('poi:1').map((c) => c.parent),
-        unorderedEquals([null, food]),
+        unorderedEquals([null, food, bars]),
       );
       expect(text('Added to Food'), findsOneWidget);
       await tapAndSettle(tester, text('Undo'));
-      expect((await tree()).copiesOf('poi:1').single.parent, isNull);
+      expect(
+        (await tree()).copiesOf('poi:1').map((c) => c.parent),
+        unorderedEquals([null, bars]),
+      );
     });
 
     testWidgets('where it already is can\'t be added again', (tester) async {
@@ -1199,38 +1246,123 @@ void main() {
       expect((await tree()).placesIn(food), hasLength(1));
     });
 
-    testWidgets('unticking everything unsaves it', (tester) async {
+    testWidgets('removing every copy requires Done and can be undone', (
+      tester,
+    ) async {
       await saveCafe();
+      final food = await store.saved.createList('Food');
+      await store.saved.copy([(await tree()).copiesOf('poi:1').single], food);
       await openManage(tester);
       await tapAndSettle(tester, row('Saved'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect((await tree()).copiesOf('poi:1'), hasLength(2));
+      await tapAndSettle(tester, text('Manage'));
+      await tapAndSettle(tester, row('Saved'));
+      await tapAndSettle(tester, row('Saved › Food'));
       await tapAndSettle(tester, text('Done'));
+      expect((await tree()).copiesOf('poi:1'), isEmpty);
+      await tapAndSettle(tester, text('Undo'));
+      expect((await tree()).copiesOf('poi:1'), hasLength(2));
+    });
+
+    testWidgets('Remove from Saved unsaves the single copy with Undo', (
+      tester,
+    ) async {
+      await saveCafe();
+      await openManage(tester);
+      await tapAndSettle(tester, text('Remove from Saved'));
       expect((await tree()).copiesOf('poi:1'), isEmpty);
       expect(find.widgetWithText(FilledButton, 'Save'), findsOneWidget);
       expect(text('Removed from Saved'), findsOneWidget);
+      await tapAndSettle(tester, text('Undo'));
+      expect((await tree()).copiesOf('poi:1').single.parent, isNull);
+      expect(find.widgetWithText(FilledButton, 'Manage'), findsOneWidget);
     });
 
-    testWidgets('a new list from the picker is added', (tester) async {
+    testWidgets('a new list from the picker can be the destination', (
+      tester,
+    ) async {
       await saveCafe();
       await openManage(tester);
-      await tapAndSettle(tester, text('Add to list…'));
+      await tapAndSettle(tester, text('Saved in'));
       await tapAndSettle(tester, text('New list here'));
       await tester.enterText(find.byType(TextField).last, 'Coffee');
       await tester.pump();
       await tapAndSettle(tester, text('Create'));
-      await tapAndSettle(tester, text('Add here'));
-      await tapAndSettle(tester, text('Done'));
+      await tapAndSettle(tester, text('Select'));
+      expect(text('Saved › Coffee'), findsOneWidget);
+      await tapAndSettle(tester, text('Save'));
       final t = await tree();
-      expect(t.placesIn(t.listsIn(null).single.id), hasLength(1));
+      expect(t.copiesOf('poi:1').single.parent, t.listsIn(null).single.id);
     });
 
-    testWidgets('dismissing changes nothing', (tester) async {
+    testWidgets('Cancel discards details and the move out of a nested list', (
+      tester,
+    ) async {
       await saveCafe();
+      final food = await store.saved.createList('Food');
+      final cafes = await store.saved.createList('Cafes', parent: food);
+      await store.saved.move([(await tree()).copiesOf('poi:1').single], cafes);
       await openManage(tester);
-      await tester.tap(row('Saved'));
-      await tester.pumpAndSettle();
-      await tester.tapAt(const Offset(200, 50));
-      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Lunch');
+      await tapAndSettle(tester, text('Saved › Food › Cafes'));
+      await tapAndSettle(tester, find.widgetWithText(ListTile, 'Saved'));
+      await tapAndSettle(tester, text('Select'));
+      await tapAndSettle(tester, text('Cancel'));
+      final cafe = (await tree()).copiesOf('poi:1').single;
+      expect(cafe.parent, cafes);
+      expect(cafe.customName, isNull);
+    });
+
+    testWidgets('a second choice can move the place back to the top level', (
+      tester,
+    ) async {
+      await saveCafe();
+      final food = await store.saved.createList('Food');
+      await store.saved.createList('Trips');
+      await store.saved.move([(await tree()).copiesOf('poi:1').single], food);
+      await openManage(tester);
+      await tapAndSettle(tester, text('Saved in'));
+      await tapAndSettle(tester, text('Trips'));
+      await tapAndSettle(tester, text('Select'));
+      await tapAndSettle(tester, text('Saved › Trips'));
+      expect(
+        tester.widget<ListTile>(find.widgetWithText(ListTile, 'Food')).enabled,
+        isTrue,
+      );
+      await tapAndSettle(tester, find.widgetWithText(ListTile, 'Saved'));
+      await tapAndSettle(tester, text('Select'));
+      await tapAndSettle(tester, text('Save'));
       expect((await tree()).copiesOf('poi:1').single.parent, isNull);
+    });
+
+    testWidgets('after removing a copy, Manage edits the one left on iOS', (
+      tester,
+    ) async {
+      await saveCafe();
+      final food = await store.saved.createList('Food');
+      await store.saved.copy([(await tree()).copiesOf('poi:1').single], food);
+      final router = await pumpFakeApp(
+        tester,
+        store: store,
+        platform: TargetPlatform.iOS,
+      );
+      router.push(placeLocation('poi:1')).ignore();
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, text('Manage'));
+      expect(text('Add to list…'), findsOneWidget);
+      await tapAndSettle(tester, text('Saved'));
+      await tapAndSettle(tester, text('Done'));
+      await tapAndSettle(tester, text('Manage'));
+      expect(text('Add to list…'), findsNothing);
+      expect(text('Edit place'), findsOneWidget);
+      expect(text('Saved › Food'), findsOneWidget);
+      await tester.enterText(find.byType(EditableText).first, 'Lunch');
+      await tapAndSettle(tester, text('Save'));
+      final cafe = (await tree()).copiesOf('poi:1').single;
+      expect(cafe.parent, food);
+      expect(cafe.customName, 'Lunch');
     });
   });
 

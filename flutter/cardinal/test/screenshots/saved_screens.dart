@@ -65,6 +65,23 @@ void main() {
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     final os = platform == TargetPlatform.iOS ? 'ios' : 'android';
 
+    _screens('$os manage place', (tester) async {
+      await pumpFakeApp(
+        tester,
+        store: await _saved(),
+        platform: platform,
+        location: '/saved',
+      );
+      _sheet(tester).animateTo(const SheetAnchor.full());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cafe Allegro'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Manage'));
+      await screenshot(tester, 'saved-$os-edit-place');
+      await tester.tap(find.text('Saved in'));
+      await screenshot(tester, 'saved-$os-save-in');
+    });
+
     _screens('$os browsing', (tester) async {
       await pumpFakeApp(
         tester,

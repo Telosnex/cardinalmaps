@@ -7,8 +7,36 @@ import 'package:material_ui/material_ui.dart';
 
 import '../store/store.dart';
 import '../ui/adaptive.dart';
-import 'saved_dialogs.dart';
+import '../ui/name_dialog.dart';
 import 'saved_names.dart';
+
+/// Asks for a new list's name, returning it, or null if cancelled.
+class NewListDialog extends StatelessWidget {
+  const NewListDialog({super.key});
+
+  @override
+  Widget build(BuildContext context) => const NameDialog(
+    title: 'New list',
+    cupertinoTitle: 'New List',
+    action: 'Create',
+  );
+}
+
+/// The picker may have created a list. Use its tree to show the new path.
+typedef PickedList = ({int? list, SavedTree tree});
+
+/// Chooses one destination for the edit form. The place stays where it is
+/// until the form is saved, so its original list is still a valid choice.
+Future<PickedList?> showListPicker(BuildContext context, int? current) =>
+    showAppSheet<PickedList>(
+      context: context,
+      builder: (_) => _DestinationPicker(
+        items: const [],
+        unavailable: const {},
+        verb: 'Select',
+        initial: (list: current),
+      ),
+    );
 
 /// Asks where to [verb] (Move, Copy or Add) [items], from Saved's lists. Returns the
 /// chosen list, null within the record for the top level, or null if cancelled.
@@ -17,12 +45,12 @@ import 'saved_names.dart';
 /// anything in [unavailable]; typing in the filter shows every list that matches
 /// instead, by its path. Disabled are [unavailable], a list being moved and what's in
 /// it, and anywhere all the [items] already are.
-Future<({int? list})?> showDestinationPicker(
+Future<PickedList?> showDestinationPicker(
   BuildContext context, {
   required List<SavedItem> items,
   required Set<int?> unavailable,
   String verb = 'Move',
-}) => showAppSheet<({int? list})>(
+}) => showAppSheet<PickedList>(
   context: context,
   builder: (context) =>
       _DestinationPicker(items: items, unavailable: unavailable, verb: verb),
@@ -36,11 +64,15 @@ class _DestinationPicker extends StatefulWidget {
     required this.items,
     required this.unavailable,
     required this.verb,
+    this.initial,
   });
 
   final List<SavedItem> items;
   final Set<int?> unavailable;
   final String verb;
+
+  /// Only the edit form starts with a selection. It has no items to move yet.
+  final ({int? list})? initial;
 
   @override
   State<_DestinationPicker> createState() => _DestinationPickerState();
@@ -56,7 +88,7 @@ class _DestinationPickerState extends State<_DestinationPicker> {
 
   /// The picked destination, null within the record for the top level. It stays picked
   /// while hidden, but only counts while it shows.
-  ({int? list})? _picked;
+  late ({int? list})? _picked = widget.initial;
   SavedTree? _tree;
   StreamSubscription<SavedTree>? _watch;
 
@@ -76,7 +108,10 @@ class _DestinationPickerState extends State<_DestinationPicker> {
       setState(() {
         _tree = tree;
         _expanded ??= {
-          for (final list in widget.unavailable.nonNulls)
+          for (final list in {
+            ...widget.unavailable,
+            ?widget.initial?.list,
+          }.nonNulls)
             ...tree.ancestors(list).map((ancestor) => ancestor.id),
         };
       });
@@ -170,9 +205,9 @@ class _DestinationPickerState extends State<_DestinationPicker> {
           };
     final picked = _pickedIn(rows);
     final cupertino = isCupertinoOf(context);
-    final done = picked == null
+    final done = picked == null || tree == null
         ? null
-        : () => Navigator.of(context).pop(picked);
+        : () => Navigator.of(context).pop((list: picked.list, tree: tree));
     return Padding(
       padding: EdgeInsets.only(bottom: keyboard),
       child: SafeArea(
@@ -182,8 +217,9 @@ class _DestinationPickerState extends State<_DestinationPicker> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               AppSheetBar(
-                title:
-                    '${widget.verb} $count ${count == 1 ? 'item' : 'items'} to',
+                title: widget.initial != null
+                    ? 'Save in'
+                    : '${widget.verb} $count ${count == 1 ? 'item' : 'items'} to',
                 onCancel: () => Navigator.of(context).pop(),
                 done: widget.verb,
                 onDone: done,
@@ -220,7 +256,7 @@ class _DestinationPickerState extends State<_DestinationPicker> {
                             disabled:
                                 widget.unavailable.contains(id) ||
                                 disabled.contains(id) ||
-                                _allThere(tree, id),
+                                (widget.initial == null && _allThere(tree, id)),
                           );
                         },
                       ),
@@ -250,7 +286,11 @@ class _DestinationPickerState extends State<_DestinationPicker> {
                       // On iOS, the action is in the bar at the top.
                       FilledButton(
                         onPressed: done,
-                        child: Text('${widget.verb} here'),
+                        child: Text(
+                          widget.initial != null
+                              ? widget.verb
+                              : '${widget.verb} here',
+                        ),
                       ),
                     ],
                   ],
