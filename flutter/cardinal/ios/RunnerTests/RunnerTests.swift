@@ -1,13 +1,26 @@
-import Flutter
+import CarPlay
 import Testing
 import UIKit
+@testable import Runner
 
 struct RunnerTests {
 
-  func testExample() {
-    // If you add code to the Runner application, consider adding tests here.
-    // See https://developer.apple.com/xcode/swift-testing/ for more information about using
-    // Swift Testing.
+  @Test @MainActor
+  func carPlayMapAndGuidanceChangeTogether() {
+    let map = UIViewController()
+    let template = CPMapTemplate()
+
+    CarPlaySceneDelegate.applyContentStyle(.dark, to: map, template: template)
+    #expect(map.overrideUserInterfaceStyle == .dark)
+    let night = template.guidanceBackgroundColor
+
+    CarPlaySceneDelegate.applyContentStyle(.light, to: map, template: template)
+    #expect(map.overrideUserInterfaceStyle == .light)
+    #expect(template.guidanceBackgroundColor != night)
+
+    CarPlaySceneDelegate.applyContentStyle(.unspecified, to: map, template: template)
+    #expect(map.overrideUserInterfaceStyle == .dark)
+    #expect(template.guidanceBackgroundColor == night)
   }
 
 }
