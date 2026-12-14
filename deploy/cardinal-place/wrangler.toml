@@ -1,0 +1,11 @@
+name = "cardinal-place"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+routes = [{ pattern = "cardinal.place", custom_domain = true }]
+
+[assets]
+directory = "./public"
+
+[build]
+command = "npm run build"

@@ -23,7 +23,15 @@ class MainActivity : FlutterActivity() {
         creating = false
         AppEngine.markRestored()
         // Not when recreated, whose intent was taken the first time.
-        if (savedInstanceState == null) takeOpen(intent)
+        if (savedInstanceState == null) {
+            takeOpen(intent)
+            // AppEngine starts Dart itself, so FlutterActivity doesn't set an initial
+            // route. Deliver the first link as Flutter does for onNewIntent below.
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+                intent.data?.takeIf { it.scheme == "https" && it.host == "cardinal.place" }
+                    ?.let { flutterEngine?.navigationChannel?.pushRouteInformation(it.toString()) }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

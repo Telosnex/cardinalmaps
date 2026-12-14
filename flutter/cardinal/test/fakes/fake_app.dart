@@ -34,6 +34,7 @@ import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/settings/settings_button.dart';
+import 'package:cardinal/share_links.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/speech/speech_download.dart';
 import 'package:cardinal/store/store.dart';
@@ -219,6 +220,9 @@ Future<GoRouter> pumpFakeApp(
   );
   addTearDown(router.dispose);
   // Ahead of the router, as `main.dart` adds it.
+  final shares = ShareLinkObserver(router);
+  WidgetsBinding.instance.addObserver(shares);
+  addTearDown(() => WidgetsBinding.instance.removeObserver(shares));
   final link = GoLinkObserver(router: router, go: goController);
   WidgetsBinding.instance.addObserver(link);
   addTearDown(() => WidgetsBinding.instance.removeObserver(link));
