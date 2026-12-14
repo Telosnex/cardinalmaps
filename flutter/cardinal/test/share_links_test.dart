@@ -181,7 +181,7 @@ void main() {
     final router = await pumpFakeApp(tester);
     final path = "https://cardinal.place/voice/${'0' * 32}";
     await _open(tester, "$path#${'A' * 43}");
-    expect(find.text('Voice preview and installation'), findsOneWidget);
+    expect(find.textContaining('Ride with \u2068a friend'), findsOneWidget);
     expect(router.state.uri.toString(), '/');
     Navigator.of(tester.element(find.text('Shared voice'))).pop();
     await tester.pumpAndSettle();

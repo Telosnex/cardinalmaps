@@ -1171,10 +1171,20 @@ void main() {
         final link = _Link();
         await page.pump(tester, home: SharedVoicePage(link: link));
         expect(link.downloaded, isFalse);
-        await tester.tap(find.text('Preview voice'));
+        expect(find.textContaining('Ride with \u2068Alex'), findsOneWidget);
+        expect(find.textContaining('Cardinal Maps Premium'), findsNothing);
+        await tester.tap(find.text('Play preview'));
         await tester.pumpAndSettle();
         expect(link.downloaded, isTrue);
         expect(page.said.single, startsWith('pocket shared: '));
+        final first = page.said.single;
+        expect(
+          find.text('“${first.substring('pocket shared: '.length)}”'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Play another'));
+        await tester.pumpAndSettle();
+        expect(page.said.last, isNot(first));
         expect(await page.voices.list(), isEmpty);
         await tester.tap(find.text('Install voice'));
         await tester.pumpAndSettle();
@@ -1182,14 +1192,78 @@ void main() {
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
           'Alex',
         );
+        expect(tester.widget<AppSwitch>(find.byType(AppSwitch)).value, isTrue);
+        await tester.tap(find.text('Install'));
         await tester.pumpAndSettle();
+        final saved = (await page.voices.list()).single;
+        expect(saved.name, 'Alex');
+        expect(
+          find.textContaining('is your new navigation voice'),
+          findsOneWidget,
+        );
+        expect(await page.choice, userVoice(saved.id));
+      },
+    );
+
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets('install without changing navigation on $platform', (
+        tester,
+      ) async {
+        final page = _Page(entitlements: await activeEntitlements())..ready();
+        await page.settings.set(navigationVoice, systemVoice);
+        await page.pump(
+          tester,
+          platform: platform,
+          home: SharedVoicePage(link: _Link()),
+        );
+        await tester.tap(find.text('Install voice'));
+        await tester.pumpAndSettle();
+        expect(find.text('Use for navigation'), findsOneWidget);
+        await tester.tap(find.byType(AppSwitch));
+        await tester.pumpAndSettle();
+        expect(tester.widget<AppSwitch>(find.byType(AppSwitch)).value, isFalse);
         await tester.tap(find.text('Install'));
         await tester.pumpAndSettle();
         expect((await page.voices.list()).single.name, 'Alex');
-        expect(find.textContaining('“Alex” is installed'), findsOneWidget);
-        expect(await page.choice, isNull);
-      },
-    );
+        expect(find.textContaining('is in My voices'), findsOneWidget);
+        expect(await page.choice, systemVoice);
+      });
+    }
+
+    testWidgets('a selection failure leaves one installed copy', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester, home: SharedVoicePage(link: _Link()));
+      page.settings.beforeWrite = (key) {
+        if (key == navigationVoice.key) throw StateError('write failed');
+        return null;
+      };
+      await tester.tap(find.text('Install voice'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Install'));
+      await tester.pumpAndSettle();
+      expect((await page.voices.list()).single.name, 'Alex');
+      expect(find.textContaining('Couldn’t switch voices'), findsOneWidget);
+      expect(find.text('Install voice'), findsNothing);
+      expect(await page.choice, isNull);
+    });
+
+    testWidgets('free preview precedes the Premium install gate', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await fakeEntitlements())..ready();
+      await page.pump(tester, home: SharedVoicePage(link: _Link()));
+      expect(find.textContaining('Cardinal Maps Premium'), findsOneWidget);
+      await tester.tap(find.text('Play preview'));
+      await tester.pumpAndSettle();
+      expect(page.said.single, startsWith('pocket shared: '));
+      await tester.tap(find.text('Install voice'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PaywallSheet), findsOneWidget);
+      expect(await page.voices.list(), isEmpty);
+      expect(await page.choice, isNull);
+    });
 
     testWidgets('offline mode blocks the download before playback', (
       tester,
@@ -1204,7 +1278,7 @@ void main() {
         offline: OfflineMode.fixed(true),
       );
       expect(find.textContaining('Turn off offline mode'), findsOneWidget);
-      expect(find.text('Preview voice'), findsNothing);
+      expect(find.text('Play preview'), findsNothing);
     });
 
     testWidgets('a received voice follows speech availability and retries', (
@@ -1225,7 +1299,7 @@ void main() {
       expect(find.text('Retry download'), findsOneWidget);
       page.ready();
       await tester.pumpAndSettle();
-      expect(find.text('Preview voice'), findsOneWidget);
+      expect(find.text('Play preview'), findsOneWidget);
       expect(find.text('Install voice'), findsOneWidget);
     });
   });
