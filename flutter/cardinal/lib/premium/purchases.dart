@@ -23,6 +23,9 @@ enum PremiumFeature {
   /// Transit from your location is free.
   nearbyElsewhere('Unlock Nearby Transit anywhere, not just where you are.'),
 
+  /// Historical traffic is free outside offline mode.
+  offlineHistoricalTraffic('Unlock historical traffic in offline mode.'),
+
   /// Voices of the user's own for navigation, made from recordings: adding one, and
   /// navigation speaking in one already made. The built-in voices and the system voice
   /// are free.

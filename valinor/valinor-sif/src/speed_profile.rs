@@ -325,6 +325,8 @@ pub use grid::{
     GridProblem, MAX_DEPTH, PeriodValues, Values, ValuesProblem,
 };
 use grid_index::{GridFill, GridIndex};
+#[cfg(feature = "packed-profiles")]
+pub use packed::read_packed_profile;
 pub use pointer::{
     DocumentError, MAX_POINTER_FILE_BYTES, POINTER_FORMAT, POINTER_VERSION, PointerError,
     SpeedProfileDocument, SpeedProfilePointer,
@@ -337,6 +339,8 @@ pub use regional::{
 
 mod grid;
 mod grid_index;
+#[cfg(feature = "packed-profiles")]
+mod packed;
 mod pointer;
 mod regional;
 
@@ -1357,6 +1361,12 @@ impl SpeedProfile {
     ///
     /// Fails if the JSON doesn't parse or isn't a valid profile (see [`SpeedProfileError`]).
     pub fn from_json(json: &str) -> Result<Self, SpeedProfileError> {
+        let (version, contents) = Self::parse(json)?;
+        Ok(Self::from_contents(version, contents))
+    }
+
+    // Regional images can check each part without building a dense index for every rim.
+    fn parse(json: &str) -> Result<(u32, Contents), SpeedProfileError> {
         let value: serde_json::Value = serde_json::from_str(json)?;
         let header = RawHeader::deserialize(&value)?;
         if header.format != FORMAT {
@@ -1369,7 +1379,7 @@ impl SpeedProfile {
             4 => contents_v4(value)?,
             v => return Err(SpeedProfileError::Version(v)),
         };
-        Ok(Self::from_contents(header.version, contents))
+        Ok((header.version, contents))
     }
 
     /// A version 4 profile of a grid alone, as the nightly job makes one.

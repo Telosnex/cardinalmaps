@@ -57,9 +57,9 @@ releases/
     routing.sqfs, transit.sqfs      a server image of a published routing or transit release, on its own
     release.json                    the release it was packed from, the fields images pair by, size, SHA-256
   schedule-priors/DATE/
-    priors.sqfs                     traffic priors from transit schedules: one file per 4° region and a manifest, for servers
+    priors.sqfs                     traffic priors from transit schedules: one file per 4° region and a manifest, for servers and phones
     release.json                    the image's size and SHA-256, its formats, reference date, feed set, and checks
-  schedule-priors/latest.json       a speed profile pointer to the image servers load: {"format", "version", "file": "DATE/priors.sqfs"}
+  schedule-priors/latest.json       a speed profile pointer to the image servers and phones load: {"format", "version", "file": "DATE/priors.sqfs"}
   poi/SEQ/                          a POI identity checkpoint, by OSM replication sequence
     delta.bin.zst                   that diff's changes (none for the planet's checkpoint)
     release.json                    checkpoint, checksum, origin, files, and the snapshot it restores from
@@ -400,8 +400,9 @@ A routing server is given the pointer's URL and loads the image it names when
 it starts (`valinor-server --speed-profile URL`), so a rollout is moving the
 pointer and restarting the servers, and a rollback is the same with the earlier
 date. In the Kubernetes example the restart is `k8s/release.sh priors DATE` (see
-"Traffic priors" in `k8s/README.md`). Phones never download priors, so the
-releases' `latest.json` doesn't name them.
+"Traffic priors" in `k8s/README.md`). Cardinal clients follow this same pointer
+independently of the top-level `latest.json`. They check the dated release's
+size and SHA-256 before installing the image for offline driving.
 
 ### POI identities
 

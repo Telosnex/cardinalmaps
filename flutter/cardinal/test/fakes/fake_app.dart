@@ -25,6 +25,8 @@ import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_page.dart';
 import 'package:cardinal/navigation/navigation_scope.dart';
 import 'package:cardinal/offline/downloads/engine.dart';
+import 'package:cardinal/offline/historical_traffic.dart';
+import 'package:cardinal/offline/traffic_controls.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/offline/offline_scope.dart';
 import 'package:cardinal/place/wikimedia.dart';
@@ -127,6 +129,7 @@ Future<GoRouter> pumpFakeApp(
   MapOverlays? overlays,
   MapDrawing? drawing,
   Future<OfflineDownloads?>? downloads,
+  HistoricalTraffic? traffic,
   Future<SearchIndex?>? search,
   Future<int> Function()? freeBytes,
   TargetPlatform? platform,
@@ -190,6 +193,7 @@ Future<GoRouter> pumpFakeApp(
                       // The map's credits, as the app has them, if the test wants
                       // them.
                       if (attribution) const MapAttribution(),
+                      if (traffic != null) const TrafficDownloadPrompt(),
                     ],
                   ),
                 ),
@@ -250,6 +254,7 @@ Future<GoRouter> pumpFakeApp(
                 child: OfflineScope(
                   // A build without downloads, unless the test gives some.
                   downloads: downloads ?? Future.value(),
+                  traffic: traffic,
                   search: search,
                   freeBytes: freeBytes ?? () async => 64 * 1000 * 1000 * 1000,
                   child: NavigationScope(

@@ -3,7 +3,13 @@
 How the Cardinal app calls the router offline, through flutter_rust_bridge.
 It is built: `crates/routing_flutter` (the bindings over `valinor-router`)
 and the `flutter/routing` plugin, whose test routes a Ferrostar body over the Andorra fixture.
-The app doesn't use it yet.
+Historical speeds are free outside offline mode. Offline mode requires Premium for them.
+`TrafficPriors::open` checks the image hash and reads
+the [schedule priors](traffic-priors-from-schedules.md) on a bridge worker thread.
+`OfflineRouter::set_traffic` and `clear_traffic` swap Thor's shared profile.
+A route keeps the profile its search started with, even through a subscription change.
+The device asks for `auto` and uses the departure time for historical speeds.
+Only the hosted router has live speeds and closures.
 
 ## How Ferrostar asks for routes
 
@@ -28,8 +34,8 @@ Ferrostar uses the same generator to reroute.
 
 Offline, the app takes the body the same generator produces,
 hands it to the router on the device, and gives the response bytes to the same parser.
-The device then sees exactly what the server would have returned,
-and online and offline routing differ only in transport.
+Both routers use the same response format.
+Their routes can differ with tile coverage, traffic data, and the routing release.
 
 ```rust
 /// Opaque to Dart. Thread-safe: concurrent requests are fine.

@@ -8,7 +8,11 @@ edition.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+packed-profiles = ["dep:backhand"]
+
 [dependencies]
+backhand = { workspace = true, optional = true }
 enumset = { workspace = true }
 # Timed restrictions need the IANA time zone rules; see `src/datetime.rs`.
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cardinal/offline/offline_area.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:routing/routing.dart';
 
@@ -17,6 +18,28 @@ void main() {
       '2026-11-11',
     );
   });
+
+  test(
+    'open and replacement routers follow the current traffic profile',
+    () async {
+      final traffic = ValueNotifier<TrafficPriors?>(null);
+      final area = OfflineArea(
+        routing: '/test',
+        traffic: traffic,
+        openRouter: () async => _FakeRouter(),
+      );
+      final first = await area.router as _FakeRouter;
+      final profile = _Priors();
+      traffic.value = profile;
+      expect(first.profile, same(profile));
+      await area.offlineChanged(feedsChanged: false, filesRemoved: true);
+      final next = await area.router as _FakeRouter;
+      expect(next.profile, same(profile));
+      traffic.value = null;
+      expect(next.profile, isNull);
+      expect(first.isDisposed, isTrue);
+    },
+  );
 
   group('after downloads remove files', () {
     late List<_FakeRouter> opened;
@@ -132,6 +155,14 @@ class _FakeRouter implements OfflineRouter {
   final routes = <Completer<RouterResponse>>[];
   var refreshed = 0;
 
+  TrafficPriors? profile;
+
+  @override
+  void setTraffic({required TrafficPriors priors}) => profile = priors;
+
+  @override
+  void clearTraffic() => profile = null;
+
   @override
   bool isDisposed = false;
 
@@ -172,3 +203,5 @@ class _FakeRouter implements OfflineRouter {
     required bool wheelchair,
   }) => throw UnimplementedError();
 }
+
+class _Priors extends Fake implements TrafficPriors {}

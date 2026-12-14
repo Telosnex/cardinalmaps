@@ -291,8 +291,8 @@ class DirectionsRoute {
 
   /// How heavy the traffic is along it, one for each segment of [`geometry`], segment
   /// `k` running from point `k` to point `k + 1`; from a router that knows the traffic.
-  /// Empty without traffic data, which is no data, not light traffic: every route from
-  /// the device's router, and one whose congestion doesn't line up with its line.
+  /// Empty without traffic data, which is no data, not light traffic: a route from a
+  /// router that doesn't say, and one whose congestion doesn't line up with its line.
   ///
   /// [`geometry`]: DirectionsRoute::geometry
   final List<DirectionsCongestion> congestion;
@@ -388,7 +388,9 @@ class DirectionsRun {
   /// How heavy the traffic is on it, from a router that knows the traffic: moderate,
   /// heavy or severe all along it, or else [`Low`] if it's light all along it and
   /// [`Unknown`] if it's light or not known. None for every run of a route without
-  /// traffic data, which is every route from the device's router.
+  /// traffic data. A drive from Valinor, the device's router included, has the router's
+  /// own estimate where nothing is measured: what it expects signals, stop signs and the
+  /// hour to cost.
   ///
   /// [`Low`]: DirectionsCongestion::Low
   /// [`Unknown`]: DirectionsCongestion::Unknown

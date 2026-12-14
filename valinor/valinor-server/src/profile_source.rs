@@ -31,16 +31,14 @@
 use core::fmt;
 use core::str::FromStr;
 use core::time::Duration;
-use std::collections::BTreeMap;
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
-use backhand::{FilesystemReader, InnerNode};
 use ureq::http::Uri;
 use valinor_sif::SpeedProfile;
 use valinor_sif::speed_profile::{
-    Image, ImageError, MANIFEST_FILE, SpeedProfileDocument, read_image_with,
+    Image, ImageError, MANIFEST_FILE, SpeedProfileDocument, read_image_with, read_packed_profile,
 };
 
 /// How long connecting to a URL may take.
@@ -170,61 +168,6 @@ impl Fetcher {
 /// The bytes a squashfs image starts with (little-endian, as `mksquashfs` writes it).
 const SQUASHFS_MAGIC: &[u8] = b"hsqs";
 
-/// Reads a packed image, in memory: the manifest and the files it lists, which may together
-/// unpack to at most `max_bytes`.
-///
-/// # Errors
-///
-/// Fails if the bytes aren't a squashfs image this build reads (version 4, compressed with
-/// zstd or not at all); if the manifest or a file it lists isn't in it as a plain file,
-/// doesn't unpack, isn't UTF-8, or takes the unpacked size over the limit; or as
-/// `read_image_with`.
-fn read_packed(bytes: Vec<u8>, max_bytes: u64) -> anyhow::Result<Image> {
-    let filesystem = FilesystemReader::from_reader(Cursor::new(bytes))
-        .map_err(|e| anyhow!("it isn't a SquashFS image this build reads: {e}"))?;
-    // Plain files by their path in the image, without the root's `/`.
-    let files: BTreeMap<&str, _> = filesystem
-        .files()
-        .filter_map(|node| {
-            let InnerNode::File(file) = &node.inner else {
-                return None;
-            };
-            let name = node.fullpath.strip_prefix("/").ok()?.to_str()?;
-            Some((name, file))
-        })
-        .collect();
-    let mut left = max_bytes;
-    let image = read_image_with(|name| {
-        let unfit = |problem: String| ImageError::File {
-            file: name.to_owned(),
-            problem,
-        };
-        let file = files
-            .get(name)
-            .ok_or_else(|| unfit("it isn't in the image, as a plain file".to_owned()))?;
-        let length = file.file_len() as u64;
-        if length > left {
-            return Err(unfit(format!(
-                "with it, the image unpacks to more than the limit of {max_bytes} bytes"
-            )));
-        }
-        left -= length;
-        let mut unpacked = Vec::new();
-        // One byte past its size tells a file of its size from one that unpacks to more.
-        filesystem
-            .file(file)
-            .reader()
-            .take(length.saturating_add(1))
-            .read_to_end(&mut unpacked)
-            .map_err(|e| unfit(format!("it doesn't unpack: {e}")))?;
-        if unpacked.len() as u64 != length {
-            return Err(unfit("it doesn't unpack to its size".to_owned()));
-        }
-        String::from_utf8(unpacked).map_err(|_| unfit(NOT_UTF8.to_owned()))
-    })?;
-    Ok(image)
-}
-
 /// Reads an image's directory: the manifest and the files it lists, which may together be at
 /// most `max_bytes`.
 ///
@@ -304,9 +247,11 @@ fn read(location: &Location, fetcher: &Fetcher) -> anyhow::Result<Found> {
     }
     let bytes = fetcher.read(location)?;
     if bytes.starts_with(SQUASHFS_MAGIC) {
-        return Ok(image(
-            read_packed(bytes, fetcher.max_bytes)
-                .with_context(|| format!("read the image {location}"))?,
+        let (manifest, profile) = read_packed_profile(bytes, fetcher.max_bytes)
+            .with_context(|| format!("read the image {location}"))?;
+        return Ok(Found::Profile(
+            Box::new(profile),
+            Some(manifest.regions().len()),
         ));
     }
     let text = String::from_utf8(bytes).map_err(|_| {
@@ -385,7 +330,7 @@ pub(crate) fn describe(profile: &SpeedProfile) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::{BufRead, BufReader, Cursor, Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 

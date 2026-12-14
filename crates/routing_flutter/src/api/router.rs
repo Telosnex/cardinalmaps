@@ -2,8 +2,8 @@
 //! router, route Ferrostar's request bodies with it, and map match traces
 //! (`trace_route` and `trace_attributes`, as the server serves them).
 //!
-//! No function here is `#[frb(sync)]`: flutter_rust_bridge runs them on its worker pool,
-//! off the UI isolate's thread, and concurrent calls are fine.
+//! Opening files and routing run on flutter_rust_bridge's worker pool.
+//! Only swapping the router's current profile is synchronous.
 
 use super::directions::NavigableRoute;
 use super::matching::{self, MatchedPosition};
@@ -11,10 +11,15 @@ use super::navigation::{NavLocation, NavigationMode};
 use super::route_context::{self, RouteContext};
 use core::num::NonZeroUsize;
 use flutter_rust_bridge::frb;
+use sha2::{Digest, Sha256};
+use std::io::Read;
+use std::sync::Arc;
 use valhalla_graphtile::graph_tile::BuildId;
 use valinor_loki::LokiConfig;
 use valinor_router::{Router, RouterConfig};
-use valinor_thor::{Retention, ThorConfig};
+use valinor_sif::SpeedProfile;
+use valinor_sif::speed_profile::read_packed_profile;
+use valinor_thor::{Retention, SharedSpeedProfile, ThorConfig};
 
 /// How many routes run at once on a device; more calls wait for one to finish.
 ///
@@ -58,6 +63,43 @@ const GRID_CACHE_BINS: usize = 16;
 #[frb(opaque)]
 pub struct OfflineRouter {
     router: Router,
+    traffic: SharedSpeedProfile,
+}
+
+/// A checked historical traffic image, reusable across offline area changes.
+#[frb(opaque)]
+pub struct TrafficPriors {
+    profile: Arc<SpeedProfile>,
+}
+
+/// Why a historical traffic image couldn't be used.
+pub struct TrafficPriorsError {
+    pub message: String,
+}
+
+impl TrafficPriors {
+    /// Verify the published SHA-256 before parsing the image, even on a cache hit.
+    /// The planet image is currently under 500 KiB packed and 6 MiB unpacked.
+    pub fn open(path: String, sha256: String) -> Result<TrafficPriors, TrafficPriorsError> {
+        const MAX_PACKED: u64 = 4 << 20;
+        const MAX_UNPACKED: u64 = 32 << 20;
+        let error = |message: String| TrafficPriorsError { message };
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_PACKED + 1).read_to_end(&mut bytes))
+            .map_err(|e| error(e.to_string()))?;
+        if bytes.len() as u64 > MAX_PACKED {
+            return Err(error("traffic image too large".into()));
+        }
+        if super::offline::hex_digest(&Sha256::digest(&bytes)) != sha256 {
+            return Err(error("traffic image checksum mismatch".into()));
+        }
+        let (_, profile) =
+            read_packed_profile(bytes, MAX_UNPACKED).map_err(|e| error(e.to_string()))?;
+        Ok(Self {
+            profile: Arc::new(profile),
+        })
+    }
 }
 
 /// A response, as the server would have sent it.
@@ -152,13 +194,24 @@ impl OfflineRouter {
         tile_sets: Vec<String>,
         expected_build_id: Option<u32>,
     ) -> Result<OfflineRouter, OpenError> {
+        let config = device_config();
         Ok(Self {
-            router: Router::open_for_build(
-                device_config(),
-                &tile_sets,
-                street_build(expected_build_id)?,
-            )?,
+            traffic: config.thor.speed_profile.clone(),
+            router: Router::open_for_build(config, &tile_sets, street_build(expected_build_id)?)?,
         })
+    }
+
+    /// Installs historical traffic for subsequent requests.
+    /// Thor snapshots the profile, so a running search and its trip keep the same speeds.
+    #[frb(sync)]
+    pub fn set_traffic(&self, priors: &TrafficPriors) {
+        self.traffic.store(Some(Arc::clone(&priors.profile)));
+    }
+
+    /// Returns subsequent requests to the default speeds.
+    #[frb(sync)]
+    pub fn clear_traffic(&self) {
+        self.traffic.store(None);
     }
 
     /// Makes tiles that arrived in the tile directories since the router was opened (or last
@@ -287,6 +340,7 @@ mod tests {
     use crate::api::directions::{
         DirectionsAdapter, DirectionsPoint, DistanceUnits, SpeedLimitSign, SpeedLimitUnit,
     };
+    use crate::api::offline::sha256_file;
     use ferrostar::models::RouteStep;
     use ferrostar::routing_adapters::{RouteAdapter, WellKnownRouteProvider};
     use std::path::PathBuf;
@@ -484,6 +538,62 @@ mod tests {
             .join("../../valinor/valhalla-graphtile/fixtures/andorra-tiles.tar")
             .to_string_lossy()
             .into_owned()
+    }
+
+    fn priors_path() -> String {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../valinor/valinor-server/fixtures/priors-two-regions.sqfs")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn checks_the_traffic_image_before_installation() {
+        let path = priors_path();
+        let hash = sha256_file(path.clone()).ok().unwrap();
+        assert!(TrafficPriors::open(path.clone(), "0".repeat(64)).is_err());
+        let priors = TrafficPriors::open(path, hash).ok().unwrap();
+        assert!(priors.profile.grid().is_some());
+        let broken = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(broken.path(), b"hsqs").unwrap();
+        let path = broken.path().to_string_lossy().into_owned();
+        let hash = sha256_file(path.clone()).ok().unwrap();
+        assert!(TrafficPriors::open(path, hash).is_err());
+
+        let router = OfflineRouter::open(vec![tiles()], None).ok().unwrap();
+        assert!(router.traffic.load().is_none());
+        router.set_traffic(&priors);
+        let running = router.traffic.load().unwrap();
+        router.clear_traffic();
+        assert!(router.traffic.load().is_none());
+        assert!(Arc::ptr_eq(&running, &priors.profile));
+    }
+
+    #[test]
+    #[ignore = "needs CARDINAL_SEATTLE_TILES"]
+    fn offline_traffic_changes_a_timed_drive_on_the_same_router() {
+        let tiles = std::env::var("CARDINAL_SEATTLE_TILES").unwrap();
+        let router = OfflineRouter::open(vec![tiles], None).ok().unwrap();
+        let path = std::env::var("CARDINAL_TRAFFIC_IMAGE").unwrap_or_else(|_| priors_path());
+        let hash = sha256_file(path.clone()).ok().unwrap();
+        let priors = TrafficPriors::open(path, hash).ok().unwrap();
+        let duration = || {
+            let body = br#"{"format":"osrm","costing":"auto","prioritize_bidirectional":true,
+                "date_time":{"type":1,"value":"2026-12-09T17:30"},
+                "locations":[{"lat":47.6114,"lon":-122.3375},{"lat":47.6687,"lon":-122.3861}]}"#;
+            let response = router.route(body.to_vec());
+            assert_eq!(response.status, 200);
+            let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            json["routes"][0]["duration"].as_f64().unwrap()
+        };
+        let before = duration();
+        router.set_traffic(&priors);
+        let during = duration();
+        router.clear_traffic();
+        let after = duration();
+        eprintln!("Seattle drive, seconds: {before} before, {during} with priors, {after} after");
+        assert!(during > before);
+        assert_eq!(after, before);
     }
 
     #[test]

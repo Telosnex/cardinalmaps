@@ -2009,6 +2009,13 @@ class _ContextRouter implements OfflineRouter {
     required List<NavLocation> fixes,
   }) async => null;
 
+  @override
+  void setTraffic({required TrafficPriors priors}) =>
+      throw UnimplementedError();
+
+  @override
+  void clearTraffic() => throw UnimplementedError();
+
   // Navigation only matches and reads routes.
   @override
   Future<void> refreshTiles() => throw UnimplementedError();

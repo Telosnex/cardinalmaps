@@ -46,7 +46,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -430568657;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -106661023;
 
 // Section: executor
 
@@ -1395,6 +1395,54 @@ fn wire__crate__api__navigation__NavigationSession_update_location_impl(
         },
     )
 }
+fn wire__crate__api__router__OfflineRouter_clear_traffic_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "OfflineRouter_clear_traffic",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<OfflineRouter>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>({
+                    crate::api::router::OfflineRouter::clear_traffic(&*api_that_guard);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__router__OfflineRouter_match_position_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1656,6 +1704,68 @@ fn wire__crate__api__router__OfflineRouter_route_context_impl(
                     std::result::Result::Ok(output_ok)
                 })())
             }
+        },
+    )
+}
+fn wire__crate__api__router__OfflineRouter_set_traffic_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "OfflineRouter_set_traffic",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<OfflineRouter>,
+            >>::sse_decode(&mut deserializer);
+            let api_priors = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let mut api_priors_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_priors,
+                            1,
+                            false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        1 => api_priors_guard = Some(api_priors.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let api_priors_guard = api_priors_guard.unwrap();
+                let output_ok = Ok::<_, ()>({
+                    crate::api::router::OfflineRouter::set_traffic(
+                        &*api_that_guard,
+                        &*api_priors_guard,
+                    );
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -2600,6 +2710,41 @@ fn wire__crate__api__trace_report__TraceMeasurement_start_impl(
         },
     )
 }
+fn wire__crate__api__router__TrafficPriors_open_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "TrafficPriors_open",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            let api_sha256 = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::router::TrafficPriorsError>((move || {
+                    let output_ok = crate::api::router::TrafficPriors::open(api_path, api_sha256)?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
 fn wire__crate__api__transit__TransitCancel_cancel_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -3374,6 +3519,9 @@ flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TraceMeasurement>
 );
 flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
+    flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>
+);
+flutter_rust_bridge::frb_generated_moi_arc_impl_value!(
     flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TransitCancel>
 );
 
@@ -3464,6 +3612,16 @@ impl SseDecode for TraceMeasurement {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <RustOpaqueMoi<
             flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TraceMeasurement>,
+        >>::sse_decode(deserializer);
+        return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
+    }
+}
+
+impl SseDecode for TrafficPriors {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <RustOpaqueMoi<
+            flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>,
         >>::sse_decode(deserializer);
         return flutter_rust_bridge::for_generated::rust_auto_opaque_decode_owned(inner);
     }
@@ -3569,6 +3727,16 @@ impl SseDecode
 
 impl SseDecode
     for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TraceMeasurement>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <usize>::sse_decode(deserializer);
+        return decode_rust_opaque_moi(inner);
+    }
+}
+
+impl SseDecode
+    for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>>
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5056,6 +5224,16 @@ impl SseDecode for crate::api::trace_report::TraceReportError {
     }
 }
 
+impl SseDecode for crate::api::router::TrafficPriorsError {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_message = <String>::sse_decode(deserializer);
+        return crate::api::router::TrafficPriorsError {
+            message: var_message,
+        };
+    }
+}
+
 impl SseDecode for crate::api::transit::TransitFeed {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5221,107 +5399,108 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__router__OfflineRouter_match_position_impl(
+        28 => wire__crate__api__router__OfflineRouter_match_position_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__api__router__OfflineRouter_open_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__router__OfflineRouter_refresh_tiles_impl(
+        29 => wire__crate__api__router__OfflineRouter_open_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__router__OfflineRouter_refresh_tiles_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__router__OfflineRouter_route_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__router__OfflineRouter_route_context_impl(
+        31 => wire__crate__api__router__OfflineRouter_route_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__router__OfflineRouter_route_context_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__router__OfflineRouter_trace_attributes_impl(
+        34 => wire__crate__api__router__OfflineRouter_trace_attributes_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__router__OfflineRouter_trace_route_impl(
+        35 => wire__crate__api__router__OfflineRouter_trace_route_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__transit__OfflineTransit_departures_impl(
+        36 => wire__crate__api__transit__OfflineTransit_departures_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => {
+        37 => {
             wire__crate__api__transit__OfflineTransit_nearby_impl(port, ptr, rust_vec_len, data_len)
         }
-        36 => {
+        38 => {
             wire__crate__api__transit__OfflineTransit_open_impl(port, ptr, rust_vec_len, data_len)
         }
-        37 => {
+        39 => {
             wire__crate__api__transit__OfflineTransit_plan_impl(port, ptr, rust_vec_len, data_len)
         }
-        38 => wire__crate__api__transit__OfflineTransit_refresh_tiles_impl(
+        40 => wire__crate__api__transit__OfflineTransit_refresh_tiles_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => {
+        41 => {
             wire__crate__api__transit__OfflineTransit_ride_impl(port, ptr, rust_vec_len, data_len)
         }
-        40 => {
+        42 => {
             wire__crate__api__transit__OfflineTransit_route_impl(port, ptr, rust_vec_len, data_len)
         }
-        41 => wire__crate__api__transit__OfflineTransit_stop_departures_impl(
+        43 => wire__crate__api__transit__OfflineTransit_stop_departures_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__transit__OfflineTransit_vehicle_impl(
+        44 => wire__crate__api__transit__OfflineTransit_vehicle_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        44 => wire__crate__api__trace_report__TraceMeasurement_finish_impl(
+        46 => wire__crate__api__trace_report__TraceMeasurement_finish_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        46 => wire__crate__api__trace_report__TraceMeasurement_match_position_impl(
+        48 => wire__crate__api__trace_report__TraceMeasurement_match_position_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        49 => {
+        50 => wire__crate__api__router__TrafficPriors_open_impl(port, ptr, rust_vec_len, data_len),
+        52 => {
             wire__crate__api__transit__TransitCancel_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        54 => {
+        57 => {
             wire__crate__api__offline__check_transfer_tile_impl(port, ptr, rust_vec_len, data_len)
         }
-        55 => wire__crate__api__storage__free_bytes_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__session_log__session_log_finished_impl(
+        58 => wire__crate__api__storage__free_bytes_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__session_log__session_log_finished_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => {
+        65 => {
             wire__crate__api__session_log__session_log_prune_impl(port, ptr, rust_vec_len, data_len)
         }
-        68 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
-        69 => {
+        71 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
+        72 => {
             wire__crate__api__offline__unpack_transfer_range_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -5395,44 +5574,48 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        43 => wire__crate__api__route_context__RouteContext_edge_count_impl(
+        27 => {
+            wire__crate__api__router__OfflineRouter_clear_traffic_impl(ptr, rust_vec_len, data_len)
+        }
+        33 => wire__crate__api__router__OfflineRouter_set_traffic_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__route_context__RouteContext_edge_count_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        45 => wire__crate__api__trace_report__TraceMeasurement_is_measuring_impl(
+        47 => wire__crate__api__trace_report__TraceMeasurement_is_measuring_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => {
+        49 => {
             wire__crate__api__trace_report__TraceMeasurement_start_impl(ptr, rust_vec_len, data_len)
         }
-        48 => wire__crate__api__transit__TransitCancel_cancel_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__transit__TransitCancel_new_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__offline__archive_first_fetch_impl(ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__offline__archive_gap_bytes_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__offline__archive_max_range_bytes_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__session_log__session_log_command_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__session_log__session_log_end_impl(ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__session_log__session_log_fix_impl(ptr, rust_vec_len, data_len),
-        60 => {
+        51 => wire__crate__api__transit__TransitCancel_cancel_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__transit__TransitCancel_new_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__offline__archive_first_fetch_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__offline__archive_gap_bytes_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__offline__archive_max_range_bytes_impl(ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__session_log__session_log_command_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__session_log__session_log_end_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__session_log__session_log_fix_impl(ptr, rust_vec_len, data_len),
+        63 => {
             wire__crate__api__session_log__session_log_generation_impl(ptr, rust_vec_len, data_len)
         }
-        61 => wire__crate__api__session_log__session_log_location_problem_impl(
+        64 => wire__crate__api__session_log__session_log_location_problem_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        63 => wire__crate__api__session_log__session_log_reroute_request_impl(
+        66 => wire__crate__api__session_log__session_log_reroute_request_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__session_log__session_log_spoken_impl(ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__session_log__session_log_start_impl(ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__session_log__session_log_state_impl(ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__session_log__session_log_text_impl(ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__session_log__session_log_spoken_impl(ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__session_log__session_log_start_impl(ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__session_log__session_log_state_impl(ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__session_log__session_log_text_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5573,6 +5756,21 @@ impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<
 
 impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<TraceMeasurement>> for TraceMeasurement {
     fn into_into_dart(self) -> FrbWrapper<TraceMeasurement> {
+        self.into()
+    }
+}
+
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<TrafficPriors> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self.0)
+            .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<TrafficPriors> {}
+
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<TrafficPriors>> for TrafficPriors {
+    fn into_into_dart(self) -> FrbWrapper<TrafficPriors> {
         self.into()
     }
 }
@@ -6774,6 +6972,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::trace_report::TraceReportErro
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::router::TrafficPriorsError {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.message.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::router::TrafficPriorsError
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::router::TrafficPriorsError>
+    for crate::api::router::TrafficPriorsError
+{
+    fn into_into_dart(self) -> crate::api::router::TrafficPriorsError {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::transit::TransitFeed {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -6944,6 +7159,13 @@ impl SseEncode for TraceMeasurement {
     }
 }
 
+impl SseEncode for TrafficPriors {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>>>::sse_encode(flutter_rust_bridge::for_generated::rust_auto_opaque_encode::<_, MoiArc<_>>(self), serializer);
+    }
+}
+
 impl SseEncode for TransitCancel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -7048,6 +7270,17 @@ impl SseEncode
 
 impl SseEncode
     for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TraceMeasurement>>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        let (ptr, size) = self.sse_encode_raw();
+        <usize>::sse_encode(ptr, serializer);
+        <i32>::sse_encode(size, serializer);
+    }
+}
+
+impl SseEncode
+    for RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>>
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8292,6 +8525,13 @@ impl SseEncode for crate::api::trace_report::TraceReportError {
     }
 }
 
+impl SseEncode for crate::api::router::TrafficPriorsError {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.message, serializer);
+    }
+}
+
 impl SseEncode for crate::api::transit::TransitFeed {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8548,6 +8788,20 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_routing_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTrafficPriors(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>>::increment_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_routing_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTrafficPriors(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>>::decrement_strong_count(ptr as _);
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_routing_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransitCancel(
         ptr: *const std::ffi::c_void,
     ) {
@@ -8716,6 +8970,20 @@ mod web {
         ptr: *const std::ffi::c_void,
     ) {
         MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TraceMeasurement>>::decrement_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTrafficPriors(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>>::increment_strong_count(ptr as _);
+    }
+
+    #[wasm_bindgen]
+    pub fn rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTrafficPriors(
+        ptr: *const std::ffi::c_void,
+    ) {
+        MoiArc::<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>>::decrement_strong_count(ptr as _);
     }
 
     #[wasm_bindgen]

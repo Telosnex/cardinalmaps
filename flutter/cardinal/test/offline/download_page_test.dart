@@ -10,7 +10,10 @@ import 'package:cardinal/offline/downloads/geometry.dart';
 import 'package:cardinal/offline/downloads/plan.dart';
 import 'package:cardinal/offline/drawing/area_layer.dart';
 import 'package:cardinal/offline/geocoder_models.dart';
+import 'package:cardinal/offline/historical_traffic.dart';
+import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/offline/offline_page.dart';
+import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/store/store.dart' show Store;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -21,6 +24,7 @@ import 'package:sparkle/sparkle.dart';
 import '../fakes/fake_app.dart';
 import '../fakes/fake_downloads.dart';
 import '../fakes/fake_map.dart';
+import '../fakes/fake_purchases.dart';
 
 const _gb = 1000 * 1000 * 1000;
 const _mb = 1000 * 1000;
@@ -143,6 +147,33 @@ Finder _button(String label) => find.widgetWithText(FilledButton, label);
 bool _enabled(WidgetTester tester, String label) =>
     tester.widget<FilledButton>(_button(label)).onPressed != null;
 
+class _Traffic extends Fake with ChangeNotifier implements HistoricalTraffic {
+  @override
+  bool needsConsent = false;
+  @override
+  bool enabled = false;
+  final answers = <bool>[];
+
+  @override
+  Future<void> areaStarted() async {
+    needsConsent = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> answerConsent(bool download) async {
+    answers.add(download);
+    needsConsent = false;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setEnabled(bool on) async {
+    enabled = on;
+    notifyListeners();
+  }
+}
+
 void main() {
   late FakeOfflineDownloads downloads;
   late FakeMap map;
@@ -155,6 +186,7 @@ void main() {
     int free = 64 * _gb,
     TargetPlatform? platform,
     bool models = false,
+    HistoricalTraffic? traffic,
     Store? store,
   }) async {
     // The search models came with an earlier area, unless a test brings them.
@@ -169,6 +201,8 @@ void main() {
       drawing: drawing,
       downloads: Future.value(downloads),
       freeBytes: () async => free,
+      traffic: traffic,
+      offlineMode: traffic == null ? null : OfflineMode.fixed(true),
       platform: platform,
       store: store,
     );
@@ -504,6 +538,78 @@ void main() {
     expect(find.textContaining('0 KB', findRichText: true), findsNothing);
     expect(_enabled(tester, 'Download'), isTrue);
   });
+
+  testWidgets('a free area starts even when the traffic prompt is declined', (
+    tester,
+  ) async {
+    final traffic = _Traffic();
+    await startDrawing(tester, traffic: traffic);
+    await _lasso(tester);
+    await tester.pumpAndSettle();
+    expect(traffic.needsConsent, isFalse);
+    await tester.tap(_button('Download'));
+    await tester.pumpAndSettle();
+    expect(downloads.started, hasLength(1));
+    expect(router.state.uri.path, '/offline');
+    expect(find.text('Download historical traffic?'), findsOneWidget);
+    expect(traffic.answers, isEmpty);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(traffic.answers, [false]);
+    expect(downloads.started, hasLength(1));
+    expect(find.text('Download historical traffic?'), findsNothing);
+  });
+
+  testWidgets(
+    'the historical traffic switch opens its paywall and toggles after purchase',
+    (tester) async {
+      final traffic = _Traffic();
+      final purchases = FakePurchases();
+      final entitlements = await fakeEntitlements(purchases);
+      await pumpFakeApp(
+        tester,
+        location: '/offline',
+        downloads: Future.value(FakeOfflineDownloads()),
+        traffic: traffic,
+        entitlements: entitlements,
+        offlineMode: OfflineMode.fixed(true),
+      );
+      final label = find.text('Historical traffic');
+      final control = find.byType(Switch).at(1);
+      expect(
+        tester.getCenter(label).dy,
+        greaterThan(tester.getCenter(find.text('Offline mode')).dy),
+      );
+      expect(
+        tester.getCenter(label).dy,
+        lessThan(
+          tester.getCenter(find.text('Live transit in offline mode')).dy,
+        ),
+      );
+      expect(find.textContaining('in supported areas'), findsOneWidget);
+      expect(tester.widget<Switch>(control).value, isFalse);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(PremiumFeature.offlineHistoricalTraffic.pitch),
+        findsOneWidget,
+      );
+      expect(traffic.enabled, isFalse);
+      await tester.tap(find.text('Start free trial'));
+      await tester.pump();
+      purchases.purchaseSucceeds();
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(control).value, isTrue);
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(control).value, isFalse);
+      await traffic.areaStarted();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Download').hitTestable());
+      await tester.pumpAndSettle();
+      expect(traffic.answers, [true]);
+    },
+  );
 
   testWidgets('with no transit to choose, Download starts the area with its '
       'name, and the Offline tab shows it', (tester) async {

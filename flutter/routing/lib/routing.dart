@@ -75,7 +75,13 @@ export 'src/rust/api/offline.dart'
         unpackTransferRange;
 export 'src/rust/api/route_context.dart' show RouteContext;
 export 'src/rust/api/router.dart'
-    show OfflineRouter, OpenError, OpenErrorKind, RouterResponse;
+    show
+        OfflineRouter,
+        OpenError,
+        OpenErrorKind,
+        RouterResponse,
+        TrafficPriors,
+        TrafficPriorsError;
 export 'src/rust/api/session_log.dart'
     show
         SessionCommand,

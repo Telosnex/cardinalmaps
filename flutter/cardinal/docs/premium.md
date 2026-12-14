@@ -87,6 +87,9 @@ nothing in the sheet moves when the offer, an error or a spinner arrives.
 | Map style at launch, stored Topo or Satellite | Streets, stored | waits for the first answer before the map starts (up to 2 s; usually RevenueCat's cache, in milliseconds); still `loading` → kept this session | Streets, stored | kept |
 | Map style at launch, stored Satellite, build without it | Streets, stored, without waiting for the store | same | same | same |
 | Map style mid-session | never changed by entitlement changes | — | — | — |
+| Historical traffic outside offline mode | free | free | free | free |
+| Historical traffic switch in the Offline tab | off, badge, tap opens unavailable paywall | off, badge hidden, tap opens paywall | off, badge, tap opens paywall | controls offline use and offers a download if needed |
+| Driving directions and reroutes in offline mode | default speeds | default speeds | default speeds | [historical traffic](offline-mode.md#historical-traffic) when enabled in supported areas |
 | Nearby Transit from elsewhere (stub; GPS stays free) | `unlockPremium` opens paywall | same | same | allowed |
 | Navigation voice page: a voice of mine, and Clone a voice | badge; tap opens paywall (unavailable) | badge slot reserved, badge hidden; tap opens paywall, which closes itself if the answer is `active` | badge; tap opens paywall; buying chooses the voice (or opens Clone a voice) | no badge (slot kept); tap chooses the voice (or opens Clone a voice) |
 | Navigation voice page: deleting a voice of mine | allowed | allowed | allowed | allowed |

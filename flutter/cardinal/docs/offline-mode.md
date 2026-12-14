@@ -16,6 +16,7 @@ RevenueCat's checks.
 | Key | Stored | Reads as |
 | --- | --- | --- |
 | `offlineMode` | `true` / `false` once set (by the switch, or by the migration) | `false` until then |
+| `offlineMode.historicalTraffic` | Whether to use the shared image with Premium | enabled by default, subject to [download consent](#historical-traffic) |
 | `offlineMode.liveTransit` | `true` / `false` once its switch is used | `false` until then |
 | `search.online` (old) | never written again | read once, by the migration |
 | `search.onlineFallback` (old) | never written again | not read: the remembered Always/Never is dropped |
@@ -43,9 +44,10 @@ tiles already being fetched finish.
 
 ## Live transit in offline mode
 
-A second switch, "Live transit in offline mode", sits right under offline mode's, on the
-Offline tab and on the Settings page. It's off by default. While it and offline mode are
-both on, the device's planner still plans every trip, but the area's GTFS-RT messages
+The "Live transit in offline mode" switch sits below Historical traffic on the
+Offline tab and below Offline mode on the Settings page. It's off by default.
+While it and offline mode are both on, the device's planner still plans every trip,
+but the area's GTFS-RT messages
 are fetched as they are without offline mode: from the public real-time cache, at most
 once a minute per feed, only when a transit question asks. That keeps the privacy of
 planning on the device (the cache sees the IP address and which feeds, so roughly
@@ -79,14 +81,12 @@ always.
 
 ### Offline mode on
 
-Every combination of premium and network is the same:
-
 | Surface | Does |
 | --- | --- |
 | Search | On the device only. When it finds nothing, the results say "Nothing offline. Try online?" with Search online, which searches that text online once (and, with the network down, fails as an online search does today: "Search failed: …"). The next text goes to the device again. |
 | Place details | From the device. |
 | Map tiles | Downloaded MBTiles, then tiles the HTTP tile cache already holds, never revalidated. Nothing is fetched, so a place in neither is blank exactly as an unreachable tile server leaves it today (the coarser tile stretched over it, or the background), with no error logged per tile. The TileJSON is read from the cache. |
-| Directions | The device's router, over the downloaded areas, driving by `auto`: no live traffic; outside them, "This trip is outside the offline area", and with none, "Download an offline area to get directions offline". |
+| Directions | The device's router, over the downloaded areas, using `auto` for driving. Premium subscribers can use [historical traffic](#historical-traffic) in supported areas. Live traffic is unavailable. Outside downloaded areas, "This trip is outside the offline area", and with none, "Download an offline area to get directions offline". |
 | Transit | On the device. With live transit off, timetables only: no GTFS-RT fetch, and messages already received are used until they expire, as when a fetch fails. With live transit on, the area's GTFS-RT is fetched from the public cache as it is without offline mode; with the network down, plans fall back to timetables as when a fetch fails. |
 | Satellite | Its row in the style picker is disabled, "Needs internet", in every entitlement state, and its gate (`unlockPremium`) answers false without the paywall. If Satellite is the map's style, the map shows Streets until offline mode is off, then Satellite again; the stored choice stays Satellite (`MapLayers.offline`, `shownStyle`). |
 | Speech synthesis's data | Not offered: the startup prompt (`lib/speech/speech_download.dart`) neither measures the download nor opens, and stays unasked, so it opens on the first launch with offline mode off. The encoder that cloning a voice needs isn't measured either (`speechEncoderToDownload` answers null without asking the network). A download already started runs on, as downloads the user starts do. |
@@ -102,6 +102,41 @@ Every combination of premium and network is the same:
 | Transit | The hosted router, with its real-time data | Fails as directions do |
 | Satellite | As `docs/premium.md`: active allows, else the paywall. Imagery comes straight from the provider as the view needs it, cached only as long as its HTTP headers allow | Imagery in the tile cache and not yet expired shows; the rest is the dark ground, retried quietly (one log line, not one per tile); roads and labels, from the vector tiles, stay |
 | Speech synthesis's data | Offered once at startup, if the release has a model for the device's language: measured first, then the prompt opens with its size | Its size can't be read, so the prompt doesn't open; the next launch tries again |
+
+## Historical traffic
+
+Historical traffic is free outside offline mode. In offline mode it requires Premium.
+It supplies typical speeds by road class, location, and local time of week,
+derived from transit schedules. The hosted router also provides live traffic
+for everyone. A build with no hosted router uses the local image for everyone
+while offline mode is off.
+
+The Offline tab shows **Historical traffic** directly below **Offline mode**.
+Tapping the row or switch opens the paywall when locked. With Premium the
+switch controls use of typical driving speeds in supported areas. Turning it
+off stops offline use immediately, remembers the choice and keeps the file.
+A build without a release URL omits the feature.
+
+Each new area starts a background check for the shared image, even for a
+free account, unless the user turned it off. This runs independently of the
+area download. A subscription or restore can use a saved image immediately.
+While offline mode is off, Cardinal checks
+`CARDINAL_RELEASES_URL/schedule-priors/latest.json` for updates on area
+download and, for subscribers, on activation, launch, resume and leaving
+offline mode. Only a missing or changed image needs a download.
+
+In offline mode a valid local image needs no network request. If it is
+missing or damaged, Cardinal asks before checking even the release pointer.
+Download allows one attempt for all areas and leaves offline mode on.
+Not now or dismissing the dialog skips traffic for that area on a free
+account. For a subscriber it leaves the switch off until they enable it again.
+
+The app verifies the size and SHA-256 from the release's `release.json`, then
+Valinor checks the image before it replaces the previous one. The limits are
+4 MiB packed and 32 MiB unpacked. Routes use the last checked profile available
+when the search starts, or the usual speeds while none is ready. Losing access
+clears the local profile for subsequent requests and keeps the file for a restore.
+The bucket is public and the app enforces the entitlement.
 
 ## Satellite
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../geocoder/search_index.dart';
 import 'downloads/engine.dart';
+import 'historical_traffic.dart';
 
 /// Provides offline downloads to the pages below it: the Offline tab and drawing an
 /// area to download.
@@ -11,6 +12,7 @@ class OfflineScope extends InheritedWidget {
     required this.downloads,
     required this.freeBytes,
     this.search,
+    this.traffic,
     required super.child,
   });
 
@@ -20,6 +22,9 @@ class OfflineScope extends InheritedWidget {
   /// Offline search's index, to show which areas it's still being made for; null if
   /// there's none (or no [search] at all).
   final Future<SearchIndex?>? search;
+
+  /// One historical speed image shared by all downloaded areas.
+  final HistoricalTraffic? traffic;
 
   /// How many bytes downloads may still write where they go.
   final Future<int> Function() freeBytes;
@@ -31,5 +36,6 @@ class OfflineScope extends InheritedWidget {
   bool updateShouldNotify(OfflineScope oldWidget) =>
       downloads != oldWidget.downloads ||
       freeBytes != oldWidget.freeBytes ||
-      search != oldWidget.search;
+      search != oldWidget.search ||
+      traffic != oldWidget.traffic;
 }

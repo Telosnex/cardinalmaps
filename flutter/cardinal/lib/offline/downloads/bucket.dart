@@ -62,10 +62,19 @@ class Bucket {
     }
   }
 
-  Future<Uint8List> _body(String key, HttpClientResponse response) async {
+  Future<Uint8List> _body(
+    String key,
+    HttpClientResponse response, {
+    int? maxBytes,
+  }) async {
     try {
       final builder = BytesBuilder(copy: false);
-      await response.timeout(_timeout).forEach(builder.add);
+      await for (final chunk in response.timeout(_timeout)) {
+        if (maxBytes != null && builder.length + chunk.length > maxBytes) {
+          throw BucketError(key, null, 'larger than $maxBytes bytes');
+        }
+        builder.add(chunk);
+      }
       return builder.takeBytes();
     } on TimeoutException {
       throw BucketError(key, null, 'timed out');
@@ -74,17 +83,23 @@ class Bucket {
     }
   }
 
-  /// A JSON object, inflated if the bucket stored it gzipped.
-  Future<Object?> json(String key) async {
+  /// A small object, bounded as it arrives even without a Content-Length.
+  Future<Uint8List> bytes(String key, {int? maxBytes}) async {
     final response = await _send(key);
-    final body = await _body(key, response);
+    final body = await _body(key, response, maxBytes: maxBytes);
     if (response.statusCode != HttpStatus.ok) {
       throw BucketError(key, response.statusCode);
     }
+    return body;
+  }
+
+  /// A JSON object, inflated if the bucket stored it gzipped.
+  Future<Object?> json(String key, {int? maxBytes}) async {
+    final body = await bytes(key, maxBytes: maxBytes);
     try {
       return jsonDecode(utf8.decode(body));
     } on FormatException catch (e) {
-      throw BucketError(key, response.statusCode, 'not JSON: $e');
+      throw BucketError(key, HttpStatus.ok, 'not JSON: $e');
     }
   }
 

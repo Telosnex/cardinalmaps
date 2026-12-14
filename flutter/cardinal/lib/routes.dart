@@ -22,6 +22,7 @@ import 'map/overlays.dart';
 import 'navigation/navigation_page.dart';
 import 'offline/download_page.dart';
 import 'offline/offline_page.dart';
+import 'offline/traffic_controls.dart';
 import 'place/all_tags_page.dart';
 import 'place/facts_page.dart';
 import 'place/place_page.dart';
@@ -181,6 +182,7 @@ GoRouter appRouter(SparkleMapController map) => GoRouter(
                           ),
                         ),
                         MapAttribution(),
+                        TrafficDownloadPrompt(),
                       ],
                     ),
                   ),

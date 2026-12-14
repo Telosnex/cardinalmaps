@@ -683,8 +683,10 @@ The hosted router's `auto_traffic` costing is `auto` with live speeds and road c
 `OnlineRouteSource` (`lib/directions/online_routing.dart`) asks for it for every
 driving request, reroutes included (`onlineCosting`), in every entitlement state: it
 isn't premium. The device's router (offline mode on, or a build with
-`CARDINAL_ROUTING_URL` empty) is always asked for `auto`: it has no live traffic. Map
-matching (`trace_attributes`, on the device) stays `auto`.
+`CARDINAL_ROUTING_URL` empty) uses `auto`. [Historical speeds](offline-mode.md#historical-traffic)
+are free outside offline mode and available to Premium subscribers in offline
+mode in supported areas when enabled and downloaded. The device has no live traffic. Map matching
+(`trace_attributes`, on the device) stays `auto`.
 
 Every street route request, of either router and any costing, departs now
 (`"date_time": {"type": 0}`, the moment the router gets it) with
