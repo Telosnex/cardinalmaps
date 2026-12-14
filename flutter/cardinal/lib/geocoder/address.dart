@@ -35,7 +35,16 @@ List<String> addressLines(Place place) {
     fallbackCountryCode: place.countryCode,
     appendCountry: false,
   );
-  return formatted.split('\n').where((l) => l.isNotEmpty).toList();
+  final lines = formatted.split('\n').where((l) => l.isNotEmpty).toList();
+  // Make the unit visible before someone shares this address.
+  final unit = address.unit?.trim();
+  if (place.kind == 'address' &&
+      lines.isNotEmpty &&
+      unit != null &&
+      unit.isNotEmpty) {
+    lines.first = '${lines.first}, Unit $unit';
+  }
+  return lines;
 }
 
 /// The first line of a place's search result or card: its name; for a POI without
@@ -65,6 +74,10 @@ String? _kindTitle(Place place) =>
 /// titled by its first line); else for an administrative area the areas containing
 /// it, and for anything else its city and region, also by its country's conventions.
 String? placeSubtitle(Place place) {
+  if (place.isSharedAddress) {
+    final point = place.center;
+    return 'Shared address · ${point.lat.toStringAsFixed(6)}, ${point.lon.toStringAsFixed(6)}';
+  }
   final lines = addressLines(place);
   // Titled by its name or kind, all its address goes here.
   final named =

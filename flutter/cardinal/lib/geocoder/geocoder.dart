@@ -42,10 +42,9 @@ abstract interface class Geocoder {
   Future<Place?> place(String id, {String? lang, Future<void>? abort});
 }
 
-/// Whether [id] is a `local:<n>` ID, which only the device's index gives (to a street
-/// joined from map tiles, or a POI with neither a stable nor an OSM ID) and only it can
-/// find. It's a hash of what the index stored, so after the index is rebuilt it finds
-/// the same place or nothing, never another.
+/// Whether [id] is local to the device. The offline index gives `local:<n>`
+/// to a street joined from map tiles or a POI with neither a stable nor an
+/// OSM ID. Shared addresses use `local:address:<digest>` in the place store.
 bool isLocalPlaceId(String id) => id.startsWith('local:');
 
 /// Cardinal's geocoder server (airmail's `/v1` API; see `airmail_service/openapi.yaml`).

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/share_links.dart';
@@ -19,6 +21,34 @@ const _poi = Place(
 );
 const _url = 'https://cardinal.place/poi/28349';
 
+// Also exercised by deploy/cardinal-place/worker.test.js.
+const _addressUrl =
+    'https://cardinal.place/address/'
+    'eyJhZGRyZXNzIjoiQmFobmhvZnN0cmFzc2UgNCwgVW5pdCAzLCA4MDAxIFrDvHJpY2giLCJsYXQiOjQ3LjM3LCJsb24iOjguNTR9';
+const _address = Place(
+  id: 'osm:way/42',
+  kind: 'address',
+  center: LngLat(8.54, 47.37),
+  countryCode: 'CH',
+  address: Address(
+    street: 'Bahnhofstrasse',
+    housenumber: '4',
+    unit: '3',
+    postcode: '8001',
+  ),
+  admins: [AdminRef(id: 'wof:1', placetype: 'locality', name: 'Zürich')],
+  tags: {'note': 'private'},
+);
+
+String _addressLink(Object? value) =>
+    'https://cardinal.place/address/${base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '')}';
+
+class _NoLookup extends FakeGeocoder {
+  @override
+  Future<Place?> place(String id, {String? lang, Future<void>? abort}) =>
+      fail('Unexpected lookup of $id');
+}
+
 Future<void> _open(WidgetTester tester, String link) async {
   await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
     'flutter/navigation',
@@ -31,6 +61,96 @@ Future<void> _open(WidgetTester tester, String link) async {
 }
 
 void main() {
+  testWidgets(
+    'addresses share the formatted address and pin and open offline',
+    (tester) async {
+      expect(sharePlaceLink(_address).toString(), _addressUrl);
+      final store = fakeStore();
+      await store.places.put(_address);
+      final pin = pointPlace(_address.center, name: 'My pin');
+      await store.places.put(pin);
+      final geocoder = _NoLookup();
+      final router = await pumpFakeApp(
+        tester,
+        store: store,
+        location: placeLocation(_address.id),
+        online: geocoder,
+        offline: geocoder,
+      );
+      expect(find.byTooltip('Share place'), findsOneWidget);
+      expect(find.text('Bahnhofstrasse 4, Unit 3'), findsOneWidget);
+      await _open(tester, _addressUrl);
+      final id = router.state.pathParameters['id']!;
+      final received = store.places.cached(id)!;
+      expect(received.center, _address.center);
+      expect(received.name, 'Bahnhofstrasse 4, Unit 3, 8001 Zürich');
+      expect(find.text(received.name!), findsOneWidget);
+      expect(find.textContaining('Shared address'), findsOneWidget);
+      expect(sharePlaceLink(received).toString(), _addressUrl);
+      expect(router.state.uri.toString(), placeLocation(id));
+      expect(id, isNot(contains(Uri.parse(_addressUrl).pathSegments.last)));
+      final other = _addressLink({
+        'address': 'Bahnhofstrasse 4, Unit 5',
+        'lat': 47.37,
+        'lon': 8.54,
+      });
+      await _open(
+        tester,
+        other.replaceFirst('cardinal.place', 'open.cardinal.place'),
+      );
+      expect(find.text('Bahnhofstrasse 4, Unit 5'), findsOneWidget);
+      expect(store.places.cached(id), received);
+      expect(store.places.cached(pin.id), pin);
+      expect(geocoder.asked, isEmpty);
+    },
+  );
+
+  testWidgets('invalid addresses do not open cards', (tester) async {
+    final router = await pumpFakeApp(tester);
+    const valid = {'address': '4 Main St', 'lat': 0, 'lon': 0};
+    for (final link in [
+      'https://cardinal.place/address/!bad',
+      'https://cardinal.place/address/_w',
+      'https://cardinal.place/address/${'A' * 1537}',
+      '$_addressUrl/extra',
+      _addressLink(null),
+      _addressLink({'address': '4 Main St'}),
+      _addressLink({...valid, 'address': 123}),
+      _addressLink({...valid, 'address': ' '}),
+      _addressLink({...valid, 'address': 'A' * 321}),
+      _addressLink({...valid, 'address': 'A\nB'}),
+      _addressLink({...valid, 'address': 'A\u202eB'}),
+      _addressLink({...valid, 'lat': '1'}),
+      _addressLink({...valid, 'lat': -91}),
+      _addressLink({...valid, 'lon': 181}),
+    ]) {
+      await _open(tester, link);
+      expect(router.state.uri.path, '/');
+    }
+  });
+
+  test('addresses need display text and valid coordinates to share', () {
+    for (final point in [const LngLat(0, double.nan), const LngLat(-181, 1)]) {
+      expect(
+        sharePlaceLink(
+          Place(
+            id: 'local:1',
+            kind: 'address',
+            address: _address.address,
+            center: point,
+          ),
+        ),
+        isNull,
+      );
+    }
+    expect(
+      sharePlaceLink(
+        Place(id: 'local:2', kind: 'address', center: _address.center),
+      ),
+      isNull,
+    );
+  });
+
   test('a POI needs a stable POI ID to share', () {
     expect(sharePlaceLink(_poi).toString(), _url);
     for (final id in [

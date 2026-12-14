@@ -8,6 +8,23 @@ native apps use the normal place store, including the offline setting.
 The Cloudflare Worker renders the address, basic details and Open Graph
 preview from Airmail's `/v1/place`. Only the map needs JavaScript.
 
+## Address sharing
+
+`https://cardinal.place/address/<payload>` carries the formatted address
+and its pin. The payload is unpadded base64url of UTF-8 JSON, for example
+`{"address":"1530 Post Alley, Seattle, WA 98101","lat":47.6095,"lon":-122.3414}`.
+The app and Worker accept up to 1536 encoded characters, a nonblank address
+of up to 320 UTF-16 code units without control characters or line breaks,
+and coordinates in degrees. Both open the supplied pin without a lookup.
+The app stores each address and pin under a local digest, so units in the
+same building can be saved separately.
+
+Anyone with the link can read or change the address and coordinates.
+The path reaches the Worker and can appear in logs and link previews.
+The app includes the unit when present and omits saved names and notes.
+
+## Map preview
+
 MapLibre GL JS runs in the browser. The Worker adapts Cardinal's Headway
 style to the current map release. The build copies the sprites, launcher
 icon and MapLibre distribution into the static assets. The map uses the

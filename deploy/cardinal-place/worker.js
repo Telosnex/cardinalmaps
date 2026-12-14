@@ -1,4 +1,5 @@
 import { escape, placeCard } from "./card.js";
+import { sharedAddress } from "./public/address.js";
 import { modelFile, voices } from "./voices.js";
 import { mapStyle } from "./style.js";
 
@@ -36,7 +37,7 @@ const apple = {
   applinks: {
     details: [{
       appIDs: ["7P2GL6KX8U.com.cardinalcarto.cardinal"],
-      components: [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/voice/*" }],
+      components: [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/address/*" }, { "/": "/voice/*" }],
     }],
   },
 };
@@ -125,7 +126,8 @@ export default {
     // browser preserves the original fragment without the Worker seeing it.
     if (url.hostname === "open.cardinal.place") {
       if (url.pathname === "/.well-known/apple-app-site-association") return Response.json(apple);
-      if (/^\/(?:voice\/[0-9a-f]{32}|(?:poi|wof)\/[1-9]\d{0,19})$/.test(url.pathname)) {
+      if (/^\/(?:voice\/[0-9a-f]{32}|(?:poi|wof)\/[1-9]\d{0,19})$/.test(url.pathname) ||
+          sharedAddress(url.pathname)) {
         return Response.redirect("https://cardinal.place" + url.pathname + "?open=1", 302);
       }
       return new Response(null, { status: 404 });
@@ -162,6 +164,17 @@ export default {
         title: "Ride with a friend",
         description: "Hear turn-by-turn directions in a familiar voice. Try a free preview in your browser.",
         voice: true,
+      });
+    }
+
+    if (url.pathname.startsWith("/address/")) {
+      const pin = sharedAddress(url.pathname);
+      if (!pin) return missing();
+      const { address, lat, lon } = pin;
+      return page(200, {
+        title: address,
+        description: `Shared address · ${lat.toFixed(6)}, ${lon.toFixed(6)}`,
+        map: { center: [lon, lat], color: "#5F6368" },
       });
     }
 

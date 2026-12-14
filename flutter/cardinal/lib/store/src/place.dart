@@ -197,6 +197,9 @@ class Place {
   /// with a `local:` ID still shows after the device's index is rebuilt without it.
   final String id;
 
+  /// A sender's address and pin, stored locally by a digest of both.
+  bool get isSharedAddress => id.startsWith('local:address:');
+
   /// `poi`, `address` or `admin`, as the geocoder says, or [pointPlaceKind]. Open:
   /// others may appear.
   final String kind;
@@ -205,7 +208,8 @@ class Place {
   /// belongs to one element, so a higher version is fresher data.
   final int? version;
 
-  /// The display name. Null for addresses, and if unknown.
+  /// The display name. Shared addresses keep their formatted text here.
+  /// Null for geocoded addresses and if unknown.
   final String? name;
 
   /// The country it's in, as an ISO 3166-1 alpha-2 code such as `US`.
