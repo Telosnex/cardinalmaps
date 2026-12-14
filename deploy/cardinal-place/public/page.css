@@ -1,0 +1,151 @@
+:root {
+  font: 100%/1.5 system-ui, sans-serif;
+  color: #261c20;
+  background: #fcfaf7;
+}
+body, h1, p { margin: 0 }
+main {
+  max-width: 52rem;
+  margin: auto;
+  padding: clamp(1rem, 4vw, 2.5rem) 1.25rem 1rem;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  margin-bottom: clamp(1.25rem, 4vw, 2.5rem);
+  font-weight: 740;
+  letter-spacing: -.035em;
+  font-size: 1.25rem;
+}
+header img { border-radius: 22% }
+h1 {
+  font-size: clamp(2rem, 6vw, 3.25rem);
+  line-height: 1.12;
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+h1, p { overflow-wrap: anywhere }
+p { color: #665b5c; margin-top: .5rem }
+#map {
+  height: clamp(15rem, 44svh, 28rem);
+  margin: 1.5rem 0;
+  background: #efece5;
+  border-radius: 1.25rem;
+  box-shadow: 0 0 0 1px #261c2014;
+}
+#map.unavailable { display: grid; place-items: center }
+footer { text-align: center; margin: 0 auto }
+.install {
+  display: inline-block;
+  padding: .95rem 1.5rem;
+  border-radius: 1rem;
+  color: white;
+  background: #bc1828;
+  font-weight: 700;
+  text-decoration: none;
+}
+.install:hover { background: #a01424 }
+footer p, .source { font-size: .875rem }
+.source { display: block; width: fit-content; margin: auto; color: #665b5c }
+.kind { color: #9e1623; font-weight: 650 }
+.kind + p { margin-top: .2rem }
+section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  align-items: start;
+  margin: 1.5rem 0;
+}
+section > div { flex: 1 1 21rem; min-width: 0 }
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .5rem 1rem;
+  font-size: .94rem;
+  margin: 0 0 1rem;
+}
+dt { color: #665b5c }
+dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere }
+a { color: #971a29; text-underline-offset: .18em }
+.fix { font-size: .9rem }
+@media (max-width: 44rem) {
+  footer { order: -1; width: 100% }
+  .install { display: block; padding-inline: .6rem }
+  #map { height: clamp(14rem, 37svh, 23rem); margin: 1rem 0 }
+  section { margin: 1rem 0 }
+}
+#open-app {
+  margin-left: auto;
+  white-space: nowrap;
+  text-decoration: none;
+  font-size: .91rem;
+  letter-spacing: -.01em;
+  padding: .62rem .96rem;
+  border-radius: 2rem;
+  color: white;
+  background: #bc1828;
+}
+#open-app:hover { background: #a01424 }
+#open-help { margin: 0 0 1rem; color: #971a29; text-align: center }
+.voice { max-width: 38rem; text-align: center }
+.voice header { margin-bottom: 1.3rem }
+.drive {
+  background: url("/drive.svg") bottom center / 100% auto no-repeat,
+    linear-gradient(#ffebcd, #ffdfb6);
+  padding: 1.6rem 1.1rem 29%;
+  border-radius: 1.5rem 1.5rem 0 0;
+}
+.drive h1 { font-size: clamp(2.1rem, 8vw, 3.25rem); letter-spacing: -.05em }
+#voice-name { color: #a31425 }
+.drive p { color: #5f3a30; text-wrap: balance; margin: .6rem 0 .3rem }
+.preview {
+  background: #fff;
+  border-radius: 0 0 1.5rem 1.5rem;
+  padding: 1.25rem 1.3rem;
+  box-shadow: 0 6px 20px #59240d0d, inset 0 -1px 0 #261c2010;
+}
+.preview blockquote {
+  font-size: clamp(1.2rem, 3.5vw, 1.45rem);
+  line-height: 1.3;
+  font-weight: 620;
+  text-wrap: balance;
+  margin: 0;
+}
+.preview button, #install-voice:not([hidden]) {
+  display: flex;
+  box-sizing: border-box;
+  width: min(100%, 16rem);
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  margin: 1rem auto 0;
+  background: #261c20;
+  color: white;
+  font: inherit;
+  font-weight: 650;
+  border: none;
+  border-radius: 2rem;
+  padding: .8rem 1.4rem;
+  cursor: pointer;
+}
+#install-voice:not([hidden]) { background: #bc1828; text-decoration: none }
+#install-voice:hover:not([hidden]) { background: #a01424 }
+.preview button::before {
+  content: "";
+  width: .8rem;
+  height: .9rem;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.preview button.playing::before { clip-path: none; height: .8rem }
+.preview button:disabled { opacity: .6; cursor: default }
+#status { font-size: .85rem; margin: .75rem auto 0; text-wrap: balance }
+.premium { margin: 1.5rem auto 0; color: #422f32; text-wrap: balance }
+.voice section { margin-top: .9rem }
+@media (max-width: 26rem) {
+  main { padding-inline: .9rem }
+  header { font-size: 1.07rem; gap: .45rem; flex-wrap: wrap }
+  header img { width: 34px; height: 34px }
+  #open-app { font-size: .85rem; padding-inline: .8rem }
+}

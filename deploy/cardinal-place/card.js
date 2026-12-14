@@ -1,0 +1,96 @@
+export function escape(text) {
+  return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+const join = (parts, separator = " ") => parts.filter(Boolean).join(separator);
+
+function addressLine({ address, admins = [] }, tags) {
+  const area = type => admins.find(a => a.placetype === type);
+  const city = area("locality") ?? area("localadmin") ?? area("county");
+  const region = area("region");
+  const street = join([address?.housenumber, address?.street]);
+  const state = tags["addr:state"] || region?.abbreviation || region?.name;
+  return join([
+    tags["addr:full"] || street,
+    address?.unit && `Unit ${address.unit}`,
+    tags["addr:city"] || city?.name,
+    join([state, address?.postcode]),
+    area("country")?.name,
+  ], ", ");
+}
+
+// Tag priority and light-theme pin colors from the app's place/kinds.dart.
+const pinColors = {
+  healthcare: "#C62828", emergency: "#C62828",
+  railway: "#1A65B8", highway: "#1A65B8", public_transport: "#1A65B8",
+  aeroway: "#1A65B8", aerialway: "#1A65B8",
+  amenity: "#C2461B", shop: "#B02A6B", tourism: "#7F4BB0",
+  leisure: "#2E7D32", historic: "#85582A", natural: "#2E7D32",
+  craft: "#4E6878", office: "#4E6878", man_made: "#4E6878", barrier: "#4E6878",
+};
+
+function label(value) {
+  if (!value) return "";
+  return value[0].toUpperCase() + value.slice(1).replaceAll("_", " ").replaceAll(";", ", ");
+}
+
+function website(value) {
+  if (!value) return;
+  const url = URL.parse(value.includes(":") ? value : `https://${value}`);
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
+  return url;
+}
+
+function details(tags) {
+  const site = website(tags.website || tags["contact:website"]);
+  const phone = (tags.phone || tags["contact:phone"] || tags["contact:mobile"])?.split(";")[0].trim();
+  const number = phone?.replace(/[ ().-]/g, "");
+  const rows = [];
+  function row(name, value, href) {
+    if (!value) return;
+    const text = escape(value);
+    const content = href ? `<a href="${escape(href)}">${text}</a>` : text;
+    rows.push(`<dt>${name}</dt><dd dir="auto">${content}</dd>`);
+  }
+  row("Hours", tags.opening_hours?.replaceAll("; ", "\n"));
+  row("Phone", phone, /^\+?\d+$/.test(number) ? `tel:${number}` : null);
+  row("Website", site?.hostname.replace(/^www\./, ""), site);
+  row("Wheelchair access", label(tags.wheelchair));
+  return rows.length ? `<dl>${rows.join("")}</dl>` : "";
+}
+
+export function placeCard(result) {
+  const { name, center, feature, osm } = result;
+  if (result.kind === "admin") {
+    const geometry = feature?.geometry;
+    const polygon = ["Polygon", "MultiPolygon"].includes(geometry?.type);
+    return {
+      title: name || "Shared area",
+      description: join((result.admins ?? []).map(area => area.name), ", ") ||
+        label(result.wof?.placetype),
+      map: { center, bbox: feature?.bbox, boundary: polygon ? geometry : undefined, color: "#5F6368" },
+      details: `<a class="fix" href="https://whosonfirst.org/">Area data from Who’s On First</a>`,
+    };
+  }
+  const tags = osm?.tags ?? {};
+  const key = Object.keys(pinColors).find(key => {
+    const value = tags[key];
+    return value && value !== "yes" && value !== "no" &&
+      !(key === "tourism" && value === "attraction");
+  }) ?? (tags.tourism === "attraction" ? "tourism" : null);
+  const kind = key ? label(tags[key]) : "";
+  const [lon, lat] = center;
+  // The same "Fix something" destination as the app. Leave a note at the
+  // pin if the geocoder has no OSM element to point to.
+  const fix = ["node", "way", "relation"].includes(osm?.type) && Number.isSafeInteger(osm.id)
+    ? `https://www.openstreetmap.org/${osm.type}/${osm.id}`
+    : `https://www.openstreetmap.org/note/new#map=19/${lat.toFixed(6)}/${lon.toFixed(6)}`;
+  return {
+    title: name || kind || "Shared place",
+    subtitle: join([name && kind, label(tags.cuisine)], " · "),
+    description: addressLine(result, tags) || `${lat}, ${lon}`,
+    map: { center, bbox: feature?.bbox, color: pinColors[key] ?? "#5F6368" },
+    details: `${details(tags)}<a class="fix" href="${fix}">Fix something on OpenStreetMap ↗</a>`,
+  };
+}

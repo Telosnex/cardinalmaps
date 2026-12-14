@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.JSONMethodCodec
+import io.flutter.plugin.common.MethodChannel
 
 /**
  * The app on the phone's screen. It shows the app's one engine ([AppEngine]), which a
@@ -16,20 +18,50 @@ class MainActivity : FlutterActivity() {
     private var creating = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val voice = takeVoice(intent)
         creating = true
         // Before Flutter reads the intent for a page to open. Not when recreated.
         if (savedInstanceState == null) RedemptionLinks.take(this, intent)
         super.onCreate(savedInstanceState)
         creating = false
         AppEngine.markRestored()
+        AppEngine.voiceFilePicker?.activityCreated(this, savedInstanceState)
         // Not when recreated, whose intent was taken the first time.
-        if (savedInstanceState == null) takeOpen(intent)
+        if (savedInstanceState == null) {
+            takeOpen(intent)
+            // AppEngine starts Dart itself, so FlutterActivity doesn't set an initial
+            // route. Deliver the first link as Flutter does for onNewIntent below.
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+                voice?.let { deliverVoice(it) }
+                intent.data?.takeIf { it.scheme == "https" && it.host == "cardinal.place" }
+                    ?.let { flutterEngine?.navigationChannel?.pushRouteInformation(it.toString()) }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
+        val voice = takeVoice(intent)
         RedemptionLinks.take(this, intent)
         super.onNewIntent(intent)
+        voice?.let { deliverVoice(it) }
         takeOpen(intent)
+    }
+
+    // NavigationChannel.pushRouteInformation logs the complete location at verbose
+    // level. Take the link before FlutterActivity sees it and use the same wire
+    // format directly, so the key never goes through that logger.
+    private fun takeVoice(intent: Intent): String? {
+        val uri = intent.data ?: return null
+        if (uri.scheme != "https" || uri.host != "cardinal.place" ||
+            uri.path?.startsWith("/voice/") != true) return null
+        intent.data = null
+        return uri.toString()
+    }
+
+    private fun deliverVoice(link: String) {
+        val messenger = flutterEngine?.dartExecutor?.binaryMessenger ?: return
+        MethodChannel(messenger, "flutter/navigation", JSONMethodCodec.INSTANCE)
+            .invokeMethod("pushRouteInformation", mapOf("location" to link))
     }
 
     /**
@@ -56,10 +88,23 @@ class MainActivity : FlutterActivity() {
     override fun shouldRestoreAndSaveState(): Boolean =
         !(creating && alreadyRestored) && super.shouldRestoreAndSaveState()
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        AppEngine.voiceFilePicker?.saveRequest(this, outState)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         // After the activity has let go of the engine, which this may end.
         AppEngine.detach(this)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == VoiceFilePicker.REQUEST) {
+            AppEngine.voiceFilePicker?.picked(this, resultCode, data?.data)
+        } else {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     override fun onRequestPermissionsResult(

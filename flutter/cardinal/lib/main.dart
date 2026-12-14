@@ -64,6 +64,7 @@ import 'premium/redemption.dart';
 import 'premium/revenuecat.dart';
 import 'premium/sideload.dart';
 import 'routes.dart';
+import 'share_links.dart';
 import 'speech/navigation_voice_page.dart';
 import 'speech/pocket_speaker.dart';
 import 'speech/speech_licenses.dart';
@@ -365,6 +366,7 @@ void main() {
   );
   // What Wikipedia and Wikidata say of places, kept for the session.
   final wikimedia = HttpWikimedia();
+  WidgetsBinding.instance.addObserver(ShareLinkObserver(router));
   // A tap on go mode's iOS Live Activity, which opens the app with go mode's link.
   WidgetsBinding.instance.addObserver(GoLinkObserver(router: router, go: go));
   // A tap on the approach alert posted in the Live Activity's place, without one.

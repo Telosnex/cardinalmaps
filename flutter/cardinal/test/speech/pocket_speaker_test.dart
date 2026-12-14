@@ -171,6 +171,35 @@ List<Float32List> _threeFrames() => [
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final enhanced in [false, true]) {
+    test(
+      'shared voice uses the selected engine without the encoder (enhanced $enhanced)',
+      () async {
+        final h = Harness()..ready();
+        h.premium.value = false;
+        if (enhanced) {
+          h.downloads.enhanced(RegionState.ready);
+          await h.settings.set(enhancedVoiceCheck, (
+            installation: '202',
+            result: VoiceCheck.enabled,
+          ));
+        }
+        final voice = await h.speaker.loadSharedVoice(
+          '/tmp/shared.safetensors',
+        );
+        await h.speaker.previewSharedVoice(voice);
+        await pumpEventQueue();
+        final model = enhanced
+            ? enhancedEnglishSpeechModel
+            : englishSpeechModel;
+        expect(h.log, contains(startsWith('open $model ')));
+        expect(h.log, contains('loadVoice /tmp/shared.safetensors'));
+        expect(h.log, contains(startsWith('speak /tmp/shared.safetensors ')));
+        h.speaker.discard(voice);
+      },
+    );
+  }
+
   group('enhanced voices', () {
     test('a failed settings write releases the tested engine and leaves standard selected', () async {
       final h = Harness()..ready();

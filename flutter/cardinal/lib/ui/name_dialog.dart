@@ -7,7 +7,7 @@ import 'adaptive.dart';
 
 /// Asks for a name in the platform's small dialog, as a new list's or a voice's: a
 /// field holding [initial], selected, then Cancel and [action]. [action] is disabled
-/// while the name, trimmed, is empty or still [initial]. Returns the name, trimmed, or
+/// while the name, trimmed, is empty or still [initial] unless [allowInitial]. Returns the name, trimmed, or
 /// null if cancelled. Show it with `showAdaptiveDialog`.
 class NameDialog extends StatefulWidget {
   const NameDialog({
@@ -16,6 +16,7 @@ class NameDialog extends StatefulWidget {
     required this.cupertinoTitle,
     required this.action,
     this.initial = '',
+    this.allowInitial = false,
     this.maxLength,
   });
 
@@ -30,6 +31,9 @@ class NameDialog extends StatefulWidget {
 
   /// The name the field starts with.
   final String initial;
+
+  /// A suggested name may be accepted unchanged.
+  final bool allowInitial;
 
   /// The most characters the name may have, cut as it's typed; no limit if null.
   final int? maxLength;
@@ -53,7 +57,8 @@ class _NameDialogState extends State<NameDialog> {
 
   bool get _ready {
     final name = _name.text.trim();
-    return name.isNotEmpty && name != widget.initial.trim();
+    return name.isNotEmpty &&
+        (widget.allowInitial || name != widget.initial.trim());
   }
 
   void _done() {

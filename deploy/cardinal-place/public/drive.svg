@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 178" fill="none">
+  <defs>
+    <path id="fir" d="M0 0 10 24H6l9 17H9l11 21H3v12h-6V62h-17l11-21h-6l9-17h-4Z"/>
+    <path id="cloud" d="M0 16Q4 5 17 8C20-5 44-4 46 10Q57 6 61 16Z"/>
+  </defs>
+  <circle cx="435" cy="73" r="57" fill="#ffa548"/>
+  <g fill="#fffaf0">
+    <use href="#cloud" transform="translate(86 30) scale(1.3)"/>
+    <use href="#cloud" transform="translate(483 35)"/>
+    <use href="#cloud" transform="translate(275 50) scale(.7)"/>
+  </g>
+  <path fill="#e99365" d="M0 92 97 67l75 20 44-26 33 15 35-6 46 16 62-37 21 18 18-11 51 31 64-40 94 48v83H0Z"/>
+  <path fill="#fff0d2" d="m366 65 26-16 21 18-17-6-3 6-6-8Z"/>
+  <path fill="#85aa91" d="M0 80Q83 55 183 85T362 96Q421 79 487 84T640 51v127H0Z"/>
+  <path fill="#508878" d="M0 65Q116 67 205 103T385 102C472 72 522 110 640 68v110H0Z"/>
+  <g fill="#508878">
+    <use href="#fir" transform="translate(560 52) scale(.6)"/>
+    <use href="#fir" transform="translate(580 35) scale(.85)"/>
+    <use href="#fir" transform="translate(99 51) scale(.6)"/>
+  </g>
+  <path fill="#c1cc79" d="M0 122C138 144 188 107 316 102S550 84 640 121v57H0Z"/>
+  <path fill="#fff5d4" d="M362 99c-37 4-37 7 39 14 108 10 122 34 5 65H181c81-26 219-25 239-40 23-18-171-24-66-39Z"/>
+  <path fill="#59717a" d="M361 99c-39 4-50 9 32 16 97 10 105 32-7 63H204c72-22 209-23 224-40 16-18-169-22-72-39Z"/>
+  <path d="M349 101q-40 8 35 15t64 23q-3 8-59 18l-91 21" stroke="#ffe1a1" stroke-width="3" stroke-dasharray="15 13"/>
+  <path fill="#75a661" d="M0 101q99-3 195 24l119 26q-91 6-154 27H0Zm640 10q-94 0-162 31-5 20-57 36h219Z"/>
+  <path fill="#245c50" d="M0 130q65-1 179 48H0Zm640-14q-38 38-151 62h151Z"/>
+  <g fill="#245c50">
+    <use href="#fir" transform="translate(52 33) scale(1.6)"/>
+    <use href="#fir" transform="translate(92 79) scale(1.1)"/>
+    <use href="#fir" transform="translate(597 66) scale(1.2)"/>
+    <use href="#fir" transform="translate(560 98) scale(.85)"/>
+  </g>
+  <g transform="translate(417 112) rotate(-7)">
+    <ellipse cx="1" cy="37" rx="33" ry="6" fill="#314551"/>
+    <rect x="-23" y="27" width="10" height="13" rx="3" fill="#242c32"/>
+    <rect x="14" y="27" width="10" height="13" rx="3" fill="#242c32"/>
+    <path fill="#a81b26" d="M-28 30v-9l8-17q1-4 9-4h22q8 0 9 4l8 17v9q0 5-6 5h-44q-6 0-6-5"/>
+    <path fill="#f94132" d="m-27 19 9-15h36l9 15v12h-54Z"/>
+    <path fill="#203f49" d="m-18 16 5-10h26l5 10Z"/>
+    <path fill="#fff7d5" d="M-25 22h10v5h-10Zm40 0h10v5H15Zm-21 5H6v4H-6Z"/>
+  </g>
+  <g stroke="#3c524e" stroke-linecap="round" stroke-width="2.7">
+    <path d="M202 33q6-2 11 4 4-7 11-7m-2-13q6-2 10 3 3-6 10-6"/>
+  </g>
+</svg>

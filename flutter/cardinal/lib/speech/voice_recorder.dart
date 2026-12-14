@@ -1,5 +1,5 @@
 /// Recording a voice for navigation's spoken directions to speak in: a short clip from
-/// the microphone, kept in memory, through the app's native code.
+/// the microphone or a file, kept in memory, through the app's native code.
 library;
 
 import 'dart:async';
@@ -29,7 +29,7 @@ enum RecordStart {
   unavailable,
 }
 
-/// A recording, as [VoiceRecorder.stop] gives it.
+/// A recording from [VoiceRecorder.stop] or [pickVoiceFile].
 class VoiceRecording {
   const VoiceRecording({
     required this.samples,
@@ -40,8 +40,7 @@ class VoiceRecording {
   /// Mono samples, from -1 to 1.
   final Float32List samples;
 
-  /// Samples per second: 24000 on Android (or the first the device takes of 48000,
-  /// 44100 and 16000), the microphone's own on iOS, usually 48000.
+  /// The file's decoded rate or the microphone's recording rate in Hz.
   final int sampleRate;
 
   /// Whether it was cut short, by a call or another app taking the microphone: the
@@ -58,6 +57,22 @@ class VoiceRecording {
 /// the square of the recording's length, so the Rust side takes at most 8 s too: more
 /// would only be cut off there.
 const defaultMaxRecording = Duration(seconds: 8);
+
+/// Opens the system picker. Only the decoded mono clip crosses into Dart.
+/// A cancelled picker returns null. Unreadable files throw.
+Future<VoiceRecording?> pickVoiceFile() async {
+  const channel = MethodChannel('cardinal/speech/audio_file');
+  final clip = await channel.invokeMapMethod<String, Object?>('pick');
+  if (clip == null) return null;
+  final rate = clip['sampleRate'] as int;
+  final samples = clip['samples'] as Float32List;
+  if (rate <= 0) throw const FormatException('Invalid sample rate');
+  final end = math.min(samples.length, rate * defaultMaxRecording.inSeconds);
+  return VoiceRecording(
+    samples: Float32List.sublistView(samples, 0, end),
+    sampleRate: rate,
+  );
+}
 
 /// What records a voice: [start] it, show its [levels], then [stop] it for the samples,
 /// or [cancel] it. One recording at a time; nothing is written to disk.

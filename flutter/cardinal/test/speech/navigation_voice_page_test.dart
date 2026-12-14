@@ -31,13 +31,18 @@ import 'package:cardinal/speech/navigation_voice_page.dart';
 import 'package:cardinal/speech/navigation_voice_samples.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_download.dart';
+import 'package:cardinal/speech/shared_voice_page.dart';
+import 'package:cardinal/speech/voice_share.dart';
 import 'package:cardinal/speech/user_voices.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/ui/adaptive.dart' show AppSwitch;
 import 'package:cardinal/ui/theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show
+        CupertinoActionSheet,
+        CupertinoActionSheetAction,
         CupertinoAlertDialog,
+        CupertinoButton,
         CupertinoColors,
         CupertinoDialogAction,
         CupertinoIcons,
@@ -78,6 +83,20 @@ class _Engine extends FakeSpeechEngine {
 }
 
 const _speechId = 200;
+
+class _Link implements VoiceLink {
+  @override
+  String? get name => 'Alex';
+
+  @override
+  bool downloaded = false;
+
+  @override
+  Future<T> withFile<T>(Future<T> Function(String path) load) {
+    downloaded = true;
+    return load('/tmp/shared.safetensors');
+  }
+}
 
 class _Downloads extends FakeOfflineDownloads {
   bool failRead = false;
@@ -177,6 +196,7 @@ class _Page {
     GoController? go,
     Future<OfflineDownloads?>? opening,
     bool settle = true,
+    Widget? home,
   }) async {
     tester.view
       ..physicalSize = appScreen * 2
@@ -186,7 +206,9 @@ class _Page {
       theme: platform == null
           ? null
           : appTheme(Brightness.light, platform: platform),
-      home: NavigationVoicePage(openCloneVoice: (context) async => adds++),
+      home:
+          home ??
+          NavigationVoicePage(openCloneVoice: (context) async => adds++),
     );
     if (navigation != null) {
       app = NavigationScope(
@@ -1090,7 +1112,7 @@ void main() {
       )..ready();
       await page.settings.set(navigationVoice, userVoice('me'));
       await page.pump(tester, platform: TargetPlatform.iOS);
-      expect(find.byTooltip('More options'), findsNothing);
+      expect(find.byIcon(CupertinoIcons.ellipsis_circle), findsOneWidget);
       await tester.drag(find.text('Mum'), const Offset(-120, 0));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete'));
@@ -1114,29 +1136,104 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('on iOS, swiped all the way, asked first; Cancel puts it '
-        'back', (tester) async {
-      final page = _Page(
-        entitlements: await activeEntitlements(),
-        voices: {'me': 'Mum'},
-      )..ready();
-      await page.pump(tester, platform: TargetPlatform.iOS);
-      await swipeAway(tester);
-      expect(find.text('Delete “Mum”?'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      expect(page.voices.deleted, isEmpty);
-      expect(find.text('Mum'), findsOneWidget);
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      testWidgets(
+        'on $platform, swiped all the way, asked first; Cancel puts it '
+        'back',
+        (tester) async {
+          final page = _Page(
+            entitlements: await activeEntitlements(),
+            voices: {'me': 'Mum'},
+          )..ready();
+          await page.pump(tester, platform: platform);
+          await swipeAway(tester);
+          expect(find.text('Delete “Mum”?'), findsOneWidget);
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          expect(page.voices.deleted, isEmpty);
+          expect(find.text('Mum'), findsOneWidget);
 
-      await swipeAway(tester);
-      await tester.tap(find.text('Delete').last);
+          await swipeAway(tester);
+          await tester.tap(find.text('Delete').last);
+          await tester.pumpAndSettle();
+          expect(page.voices.deleted, ['me']);
+          expect(find.text('Mum'), findsNothing);
+        },
+      );
+    }
+  });
+
+  group('shared voices', () {
+    testWidgets(
+      'playing a sample leaves no entry until installation is confirmed',
+      (tester) async {
+        final page = _Page(entitlements: await activeEntitlements())..ready();
+        final link = _Link();
+        await page.pump(tester, home: SharedVoicePage(link: link));
+        expect(link.downloaded, isFalse);
+        await tester.tap(find.text('Preview voice'));
+        await tester.pumpAndSettle();
+        expect(link.downloaded, isTrue);
+        expect(page.said.single, startsWith('pocket shared: '));
+        expect(await page.voices.list(), isEmpty);
+        await tester.tap(find.text('Install voice'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'Alex',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Install'));
+        await tester.pumpAndSettle();
+        expect((await page.voices.list()).single.name, 'Alex');
+        expect(find.textContaining('“Alex” is installed'), findsOneWidget);
+        expect(await page.choice, isNull);
+      },
+    );
+
+    testWidgets('offline mode blocks the download before playback', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      final link = VoiceLink.parse(
+        Uri.parse('https://cardinal.place/voice/${'0' * 32}#${'A' * 43}'),
+      );
+      await page.pump(
+        tester,
+        home: SharedVoicePage(link: link),
+        offline: OfflineMode.fixed(true),
+      );
+      expect(find.textContaining('Turn off offline mode'), findsOneWidget);
+      expect(find.text('Preview voice'), findsNothing);
+    });
+
+    testWidgets('a received voice follows speech availability and retries', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements());
+      final link = VoiceLink.parse(
+        Uri.parse('https://cardinal.place/voice/${'0' * 32}#${'A' * 43}'),
+      );
+      await page.pump(tester, home: SharedVoicePage(link: link));
+      expect(find.text('Get English speech'), findsOneWidget);
+      page.region(RegionState.downloading, bytesDone: 1024);
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Downloading speech'), findsOneWidget);
+      page.region(RegionState.failed);
       await tester.pumpAndSettle();
-      expect(page.voices.deleted, ['me']);
-      expect(find.text('Mum'), findsNothing);
+      expect(find.text('Retry download'), findsOneWidget);
+      page.ready();
+      await tester.pumpAndSettle();
+      expect(find.text('Preview voice'), findsOneWidget);
+      expect(find.text('Install voice'), findsOneWidget);
     });
   });
 
-  group('renaming a voice of mine', () {
+  group('sharing and renaming a voice of mine', () {
+    Finder shareButton(String name) =>
+        find.descendant(of: _row(name), matching: find.byTooltip('Share'));
+
     Future<void> openMenu(WidgetTester tester, String name) async {
       await tester.tap(
         find.descendant(
@@ -1172,6 +1269,185 @@ void main() {
       tester.getRect(_row('System voice')),
     ];
 
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets(
+        'a narrow $platform row keeps room for the voice name at large text sizes',
+        (tester) async {
+          const name = 'A voice with a long name';
+          final page = _Page(
+            entitlements: await fakeEntitlements(),
+            voices: {'me': name},
+          )..ready();
+          await page.pump(tester, platform: platform);
+          tester.view.physicalSize = const Size(320, 640) * 2;
+          tester.platformDispatcher.textScaleFactorTestValue = 2;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpAndSettle();
+          expect(tester.getSize(find.text(name)).width, greaterThan(60));
+          expect(
+            find.descendant(of: _row(name), matching: find.text('Premium')),
+            findsNothing,
+          );
+          expect(find.bySemanticsLabel(RegExp('Premium')), findsWidgets);
+        },
+      );
+    }
+
+    testWidgets('Share sits beside More at the end of each Android row', (
+      tester,
+    ) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum', 'dad': 'Dad'},
+      )..ready();
+      await page.settings.set(navigationVoice, userVoice('me'));
+      await page.pump(tester, platform: TargetPlatform.android);
+      for (final name in ['Mum', 'Dad']) {
+        final row = _row(name);
+        Rect button(IconData icon) => tester.getRect(
+          find.descendant(
+            of: row,
+            matching: find.widgetWithIcon(IconButton, icon),
+          ),
+        );
+        final share = button(Icons.share);
+        final more = button(Icons.more_vert);
+        expect(share.right, more.left);
+        expect(more.right, tester.getRect(row).right);
+        expect(share.width, greaterThanOrEqualTo(48));
+        expect(more.width, greaterThanOrEqualTo(48));
+      }
+      await tester.tap(shareButton('Dad'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('“\u2068Dad\u2069”'), findsOneWidget);
+      expect(_tickedOf(_all), ['Mum']);
+      expect(page.said, isEmpty);
+    });
+
+    testWidgets('iOS Share and More are visible without swiping', (
+      tester,
+    ) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      await page.pump(tester, platform: TargetPlatform.iOS);
+      final row = _row('Mum');
+      Finder button(IconData icon) => find.descendant(
+        of: row,
+        matching: find.widgetWithIcon(CupertinoButton, icon),
+      );
+      final share = button(CupertinoIcons.share);
+      final more = button(CupertinoIcons.ellipsis_circle);
+      expect(tester.getRect(share).right, tester.getRect(more).left);
+      expect(tester.getRect(more).right, tester.getRect(row).right);
+      expect(tester.getSize(share).width, greaterThanOrEqualTo(44));
+      expect(tester.getSize(more).width, greaterThanOrEqualTo(44));
+      await tester.tap(share);
+      await tester.pumpAndSettle();
+      expect(find.text('Share this voice?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      for (final label in ['Cancel', 'Rename', 'Delete']) {
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+        expect(find.byType(CupertinoActionSheet), findsOneWidget);
+        expect(find.text('Share'), findsNothing);
+        expect(
+          tester
+              .widget<CupertinoActionSheetAction>(
+                find.widgetWithText(CupertinoActionSheetAction, 'Delete'),
+              )
+              .isDestructiveAction,
+          isTrue,
+        );
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(find.byType(CupertinoActionSheet), findsNothing);
+        if (label == 'Cancel') continue;
+        expect(
+          find.text(label == 'Rename' ? 'Rename Voice' : 'Delete “Mum”?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+      }
+      expect(page.voices.deleted, isEmpty);
+      expect(page.said, isEmpty);
+    });
+
+    testWidgets(
+      'on Android, swipe for Rename and Delete without selecting the voice',
+      (tester) async {
+        final page = _Page(
+          entitlements: await activeEntitlements(),
+          voices: {'me': 'Mum'},
+        )..ready();
+        await page.pump(tester, platform: TargetPlatform.android);
+        for (final label in ['Rename', 'Delete']) {
+          await tester.drag(find.text('Mum'), const Offset(-120, 0));
+          await tester.pumpAndSettle();
+          expect(find.text('Rename'), findsOneWidget);
+          expect(find.text('Delete'), findsOneWidget);
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          expect(
+            find.text(label == 'Rename' ? 'Rename voice' : 'Delete “Mum”?'),
+            findsOneWidget,
+          );
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+        }
+        expect(page.voices.deleted, isEmpty);
+        expect(page.said, isEmpty);
+      },
+    );
+
+    testWidgets('sharing explains encryption and access before upload', (
+      tester,
+    ) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      await page.pump(tester);
+      await tester.tap(shareButton('Mum'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(
+          'Anyone with the link can see the voice’s name, “\u2068Mum\u2069”',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('key is in the link'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Create link'), findsNothing);
+    });
+
+    testWidgets('sharing explains when the voice name will be omitted', (
+      tester,
+    ) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Official Support'},
+      )..ready();
+      await page.pump(tester);
+      await tester.tap(shareButton('Official Support'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('leaves out this voice’s name'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Anyone with the link can listen'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('its menu has Rename above Delete', (tester) async {
       final page = _Page(
         entitlements: await activeEntitlements(),
@@ -1179,6 +1455,7 @@ void main() {
       )..ready();
       await page.pump(tester);
       await openMenu(tester, 'Mum');
+      expect(find.text('Share'), findsNothing);
       expect(
         tester.getTopLeft(find.text('Rename')).dy,
         lessThan(tester.getTopLeft(find.text('Delete')).dy),
@@ -1368,6 +1645,7 @@ void main() {
               matching: find.byType(CustomSlidableAction),
             ),
           );
+      expect(action('Share').backgroundColor, CupertinoColors.systemBlue);
       expect(action('Rename').backgroundColor, CupertinoColors.systemGrey);
       expect(action('Delete').backgroundColor, CupertinoColors.systemRed);
 

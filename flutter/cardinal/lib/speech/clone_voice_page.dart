@@ -1,5 +1,4 @@
-/// Clone a voice: navigation's voice made from a recording of the user reading a short
-/// passage aloud, opened from the navigation voice page ([openCloneVoice]).
+/// Make a navigation voice from the microphone or an audio file.
 library;
 
 import 'dart:async';
@@ -45,7 +44,7 @@ const cloneVoicePassage =
     'Ruth packed warm bread, sharp cheese and fresh plums, then drove south '
     'with Joy along the coast.';
 
-/// What the user confirms before recording, as Kyutai's terms for cloning ask.
+/// What the user confirms before recording or choosing a file.
 const voiceConsent =
     'This is my voice, or I have permission from the person whose voice it is.';
 
@@ -89,7 +88,7 @@ enum _Step {
   /// The encoder, which cloning needs, is offered for download, or downloading.
   encoder,
 
-  /// The passage to read, the consent box, and Record.
+  /// The source, consent box, and Record or Choose audio file.
   record,
 
   /// The recording is being made into a voice.
@@ -115,8 +114,11 @@ enum _EncoderState {
   deleting,
 }
 
-/// Why the record step is back where it started, said under Record.
+enum _Source { microphone, file }
+
+/// Why the record step is back where it started.
 enum _Problem {
+  unreadableFile,
   denied,
   permanentlyDenied,
   busy,
@@ -142,7 +144,8 @@ enum _Problem {
 /// | encoder | "Download failed"; Retry | its region failed | Retry retries it |
 /// | encoder | files could not be read | Retry | read the local encoder again |
 /// | encoder | — | its region is ready, with the file | record, by itself |
-/// | record | the passage, the consent box, Record disabled until it's ticked | the encoder is there | — |
+/// | record | the source, consent box, Record or Choose audio file disabled until ticked | the encoder is there | changing source clears consent |
+/// | record | Choose audio file busy | the picker is open or reading the clip | cancellation returns here |
 /// | record | Record busy | tapped: the microphone is asked for, if need be | — |
 /// | record | why, Record still there | denied, busy, unavailable | Record tries again |
 /// | record | why, and Open settings | permanently denied | the app's system settings |
@@ -198,13 +201,19 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
   bool _readFailed = false;
 
   // The record step.
+  _Source _source = _Source.microphone;
   bool _consented = false;
+  bool _picking = false;
+
+  bool get _busy => _starting || _recording || _stopping || _picking;
+  bool get _canStart =>
+      _step == _Step.record && _consented && !_busy && _canRecord;
 
   /// Whether the recorder is being started: asking for the microphone, maybe.
   bool _starting = false;
   bool _recording = false;
 
-  /// A trip can start and end before the microphone or stop request returns.
+  /// A trip can start and end before the recorder or file picker returns.
   bool _cancelled = false;
 
   /// Whether the recording is being taken from the recorder, once it's stopped.
@@ -461,9 +470,37 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
     };
   }
 
+  void _selectSource(_Source source) {
+    if (_busy || _step != _Step.record || source == _source) return;
+    setState(() {
+      _source = source;
+      _consented = false;
+      _problem = null;
+    });
+  }
+
+  Future<void> _pickFile() async {
+    if (!_canStart || _source != _Source.file) return;
+    setState(() {
+      _picking = true;
+      _cancelled = false;
+      _problem = null;
+    });
+    VoiceRecording? clip;
+    try {
+      clip = await pickVoiceFile();
+    } on Object {
+      // Platform errors may contain a private file path.
+      if (mounted && !_cancelled) _problem = _Problem.unreadableFile;
+    }
+    if (!mounted) return;
+    setState(() => _picking = false);
+    if (clip != null) _useRecording(clip);
+  }
+
   /// Starts recording, asking for the microphone if need be.
   Future<void> _record() async {
-    if (!_canRecord || _starting || _recording || _stopping) return;
+    if (!_canStart || _source != _Source.microphone) return;
     final recorder = _recorder;
     if (recorder == null) {
       setState(() => _problem = _Problem.unavailable);
@@ -538,8 +575,12 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
       debugPrint('speech: recorder: $e');
     }
     if (!mounted) return;
-    if (_cancelled || !_canRecord) {
-      setState(() => _stopping = false);
+    setState(() => _stopping = false);
+    _useRecording(recording);
+  }
+
+  void _useRecording(VoiceRecording? recording) {
+    if (_cancelled || !_canStart || ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
     final problem = switch (recording) {
@@ -550,16 +591,10 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
       _ => null,
     };
     if (recording == null || problem != null) {
-      setState(() {
-        _stopping = false;
-        _problem = problem;
-      });
+      setState(() => _problem = problem);
       return;
     }
-    setState(() {
-      _stopping = false;
-      _step = _Step.processing;
-    });
+    setState(() => _step = _Step.processing);
     unawaited(_clone(recording.samples, recording.sampleRate));
   }
 
@@ -639,6 +674,7 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
     _voice = null;
     if (voice != null) _cloning?.discard(voice);
     setState(() {
+      if (_source == _Source.file) _consented = false;
       _problem = null;
       _saveFailed = false;
       _step = _Step.record;
@@ -816,36 +852,73 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
 
   List<Widget> _recordStep(BuildContext context) {
     final theme = Theme.of(context);
-    final busy = _starting || _recording || _stopping;
+    final file = _source == _Source.file;
     final problem = _problem;
     return [
-      Text('Read this aloud in your usual voice:', style: _muted(context)),
-      const SizedBox(height: 8),
-      Text(cloneVoicePassage, style: theme.textTheme.titleLarge),
+      AbsorbPointer(
+        absorbing: _busy,
+        child: AppSegmentedControl<_Source>(
+          segments: const {
+            _Source.microphone: Text('Microphone'),
+            _Source.file: Text('Audio file'),
+          },
+          selected: _source,
+          onChanged: _selectSource,
+        ),
+      ),
+      const SizedBox(height: 16),
+      if (file) ...[
+        Text(
+          'Only the first ${defaultMaxRecording.inSeconds} seconds are used.',
+          style: theme.textTheme.titleLarge,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Choose a clip that starts with at least ${minimumVoiceRecording.inSeconds} '
+          'seconds of clear speech from one person.',
+          style: _muted(context),
+        ),
+      ] else ...[
+        Text('Read this aloud in your usual voice:', style: _muted(context)),
+        const SizedBox(height: 8),
+        Text(cloneVoicePassage, style: theme.textTheme.titleLarge),
+      ],
       const SizedBox(height: 16),
       _ConsentBox(
         value: _consented,
-        onChanged: busy ? null : (on) => setState(() => _consented = on),
+        onChanged: _busy ? null : (on) => setState(() => _consented = on),
       ),
       const SizedBox(height: 16),
-      _RecordingBar(
-        level: _level,
-        elapsed: _elapsed,
-        visible: _recording || _stopping,
-      ),
-      const SizedBox(height: 16),
-      AppButton(
-        label: _recording || _stopping ? 'Stop' : 'Record',
-        busy: _starting || _stopping,
-        onPressed: _recording
-            ? () => unawaited(_finish())
-            : _consented && !busy && _canRecord
-            ? () => unawaited(_record())
-            : null,
-      ),
+      if (file)
+        AppButton(
+          label: 'Choose audio file',
+          busy: _picking,
+          onPressed: _canStart ? () => unawaited(_pickFile()) : null,
+        )
+      else ...[
+        _RecordingBar(
+          level: _level,
+          elapsed: _elapsed,
+          visible: _recording || _stopping,
+        ),
+        const SizedBox(height: 16),
+        AppButton(
+          label: _recording || _stopping ? 'Stop' : 'Record',
+          busy: _starting || _stopping,
+          onPressed: _recording
+              ? () => unawaited(_finish())
+              : _canStart
+              ? () => unawaited(_record())
+              : null,
+        ),
+      ],
       if (_onTrip) ...[
         const SizedBox(height: 12),
-        const Text('Recording is unavailable during a trip.'),
+        Text(
+          file
+              ? 'Importing is unavailable during a trip.'
+              : 'Recording is unavailable during a trip.',
+        ),
       ] else if (problem != null) ...[
         const SizedBox(height: 12),
         _ProblemNote(
@@ -858,7 +931,15 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
     ];
   }
 
-  static String _message(_Problem problem) => switch (problem) {
+  String _message(_Problem problem) => switch (problem) {
+    _Problem.unreadableFile =>
+      "Couldn't read this audio file. Try another file.",
+    _Problem.tooShort when _source == _Source.file =>
+      'Choose an audio file at least ${minimumVoiceRecording.inSeconds} seconds long.',
+    _Problem.invalidAudio when _source == _Source.file =>
+      "Couldn't find clear speech in the first ${defaultMaxRecording.inSeconds} seconds. Try another clip.",
+    _Problem.failed when _source == _Source.file =>
+      "Couldn't make a voice from this file. Try again.",
     _Problem.denied => 'Cardinal needs the microphone to record your voice.',
     _Problem.permanentlyDenied => 'The microphone is turned off for Cardinal.',
     _Problem.busy =>
@@ -946,7 +1027,7 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
       const SizedBox(height: 4),
       AppButton(
         kind: AppButtonKind.plain,
-        label: 'Record again',
+        label: _source == _Source.file ? 'Try another file' : 'Record again',
         onPressed: saving ? null : _recordAgain,
       ),
       if (_saveFailed) ...[

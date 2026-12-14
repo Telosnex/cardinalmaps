@@ -1,0 +1,114 @@
+# cardinal.place
+
+`https://cardinal.place/poi/41525622` opens the card for `poi:41525622`
+(the Space Needle). `https://cardinal.place/wof/101730401` opens Seattle
+using its Who’s On First ID and shows the city boundary. Only the ID and
+its namespace travel in the link. The
+native apps use the normal place store, including the offline setting.
+The Cloudflare Worker renders the address, basic details and Open Graph
+preview from Airmail's `/v1/place`. Only the map needs JavaScript.
+
+MapLibre GL JS runs in the browser. The Worker adapts Cardinal's Headway
+style to the current map release. The build copies the sprites, launcher
+icon and MapLibre distribution into the static assets. The map uses the
+app's selected-place pin sprites. No Flutter build is required.
+
+## Local checks
+
+Use Node 22.12+, Wrangler 4, and the Rust toolchain for the workspace.
+The browser preview uses the same `speech` crate as the app. Run these
+commands from this directory.
+
+```sh
+rustup target add wasm32-unknown-unknown
+npm ci --ignore-scripts
+npm test
+wrangler deploy --dry-run
+wrangler dev
+```
+
+Wrangler runs `npm run build` before serving or bundling. The build uses
+the `wasm-bindgen` version pinned in `crates/speech_web/Cargo.toml`.
+If a matching CLI is unavailable, Cargo installs it under the Rust target
+directory and subsequent builds reuse it. Set `WASM_BINDGEN` to supply
+your own matching executable.
+
+Open
+`http://localhost:8787/poi/41525622` and check the address, fix link, pin
+and install button. Resize the browser. Check that scrolling on the map
+scrolls the page. Tests use fixtures. The local preview uses public data.
+
+## Release
+
+- The Worker configuration assumes the cardinal.place zone is on Cloudflare.
+  Deploy from this directory with `wrangler deploy`. This also attaches
+  `open.cardinal.place` for the iOS Open in app button. Verify that both
+  `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`
+  return 200 and JSON over HTTPS without redirects before testing on phones.
+- The Android association is for the GitHub/Obtainium APK. Check the public
+  certificate with `apksigner verify --print-certs` on a release APK. When
+  adding Google Play, add a separate entry for `com.cardinalcarto.cardinal`
+  with the Play app signing certificate from Play Console. Keep the direct
+  entry. Debug certificates are intentionally excluded.
+- Enable Associated Domains for the Runner App ID in Apple Developer and
+  refresh its provisioning profile before signing. The association uses
+  Runner's team and bundle ID. Both hosts serve the same association file.
+  Safari follows the second associated hostname to open a link from the
+  web page. If the app doesn't open, the Worker redirects to the original
+  page without receiving the fragment.
+- Test the link from a message with the app closed and with a different
+  card open. Test the web fallback on a device without the app.
+- Android's Open in app button targets the Obtainium package. To test the
+  separate `.test.direct` build, insert `?app=test` immediately before
+  the `#` in a web link (or after the ID for a place). Keep public links
+  on the default package.
+
+## Voice sharing
+
+The app creates a fresh AES-256-GCM key for each share. A link looks like
+`https://cardinal.place/voice/<32 lowercase hex digits>#<base64url key>&name=Alex`.
+The app adds the label only when the upload response includes `namedLinks: true`,
+so sharing continues to work with the previous Worker during rollout.
+Older links with just the key still work. The optional percent-encoded
+label and 32-byte key stay in the fragment. The unverified name is a
+suggestion for installation. Changing it does not affect decryption.
+Both clients drop labels that resemble instructions, contain control
+characters or fall outside the short name format. The browser inserts the
+label as plain text in the “Ride with …” heading. The browser tab title,
+Open Graph metadata and action text stay generic.
+
+Anyone who receives the full link
+can obtain a copy. Treat it as private, including in logs and test reports.
+Deleting the original from the phone does not revoke links.
+
+`POST /api/voices` takes an octet stream and returns a new random ID.
+`GET /api/voices/<id>` returns the encrypted envelope. Version 1 is a single
+byte 0x01, 12-byte nonce, ciphertext and a 16-byte tag, with UTF-8
+`cardinal.place/voice/v1` as additional authenticated data. Both directions
+are capped at 16 KiB including framing. The service cannot inspect plaintext.
+Both clients check the English speaker tensor before passing it to speech.
+The app uploads neither a recording nor a display name.
+
+Keep the Tigris bucket private. Scope the Worker key to reading and writing
+objects under `voices/v1/`. Configure these Worker secrets via interactive
+input or a secret store, never in source or the app.
+
+```sh
+wrangler secret put VOICE_BUCKET
+wrangler secret put VOICE_ACCESS_KEY_ID
+wrangler secret put VOICE_SECRET_ACCESS_KEY
+```
+
+Browser requests with an Origin must come from `https://cardinal.place`.
+Native requests without Origin are allowed. CORS does not authenticate a
+client. Anonymous uploads are rate limited by IP at the edge. Monitor costs
+and abuse. No automatic expiry or revocation is implemented here.
+
+The page waits for Download and play before fetching the voice, WASM or
+pinned public English 18M weights. Update the release in `voices.js` and
+both SHA-256 digests in `public/voice-worker.js` together. The build reads
+the app's 100 sample directions. To check playback with a test link, verify
+that a second sample uses a different direction without another download.
+Test installation with speech missing, standard and enhanced, and offline
+mode. Local Wrangler has no production bindings. Use a separate test bucket
+and ignored `.dev.vars` for local storage checks.

@@ -18,11 +18,15 @@ library;
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoActivityIndicator, CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../directions/transit_sheet.dart' show liveColor, warningColors;
 import '../geocoder/address.dart';
+import '../share_links.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
+import '../ui/symbols.dart';
+import '../ui/toast.dart';
 import 'kinds.dart';
 import 'opening_hours.dart';
 import 'place_links.dart';
@@ -106,6 +110,8 @@ class PlaceGlance extends StatelessWidget {
                 : _Header(place: place, now: now),
           ),
         ),
+        if (place != null)
+          if (sharePlaceLink(place) case final link?) _ShareButton(link: link),
         AppCloseButton(onPressed: onClose),
       ],
     );
@@ -126,6 +132,33 @@ class PlaceGlance extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Always in sight, even when the action row scrolls. The iPad popover
+/// needs the rectangle of the button that opened it.
+class _ShareButton extends StatelessWidget {
+  const _ShareButton({required this.link});
+
+  final Uri link;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Share place',
+    icon: Icon(AppSymbols.of(context).share),
+    onPressed: () async {
+      final box = context.findRenderObject()! as RenderBox;
+      try {
+        await SharePlus.instance.share(
+          ShareParams(
+            uri: link,
+            sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+          ),
+        );
+      } on Object {
+        if (context.mounted) showToast(context, "Couldn't share this place");
+      }
+    },
+  );
 }
 
 /// The title, kind line, where line and open-now line.

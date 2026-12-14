@@ -12,6 +12,7 @@ dependencies:
   background_downloader: 9.6.6
   characters: ^1.4.0
   collection: ^1.19.1
+  cryptography: ^2.7.0
   cupertino_icons: ^1.0.8
   cupertino_ui: ^1.1.4
   drift: ^2.35.3
