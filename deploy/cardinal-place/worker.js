@@ -1,7 +1,8 @@
-import { escape, placeCard } from "./card.js";
+import { escape, lookup } from "./card.js";
 import { sharedAddress } from "./public/address.js";
 import { modelFile, voices } from "./voices.js";
-import { mapStyle } from "./style.js";
+import { socialImage, socialTags } from "./preview.js";
+import { latestRelease, mapStyle } from "./style.js";
 
 const playPackage = "com.cardinalcarto.cardinal";
 const directPackage = playPackage + ".direct";
@@ -42,17 +43,15 @@ const apple = {
   },
 };
 
-function page(status, { title, description, subtitle, map, details, voice }) {
+function page(status, { title, description, subtitle, map, details, voice, path }) {
   return new Response(`<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escape(title)} · Cardinal Maps</title>
-  <meta property="og:title" content="${escape(title)}">
-  <meta property="og:description" content="${escape(description)}">
-  <meta property="og:site_name" content="Cardinal Maps">
-  <meta property="og:image" content="https://cardinal.place/vendor/icon.png">
+  ${socialTags({ title, description, path, map })}
+  <link rel="apple-touch-icon" href="/vendor/icon.png">
   <link rel="icon" type="image/png" href="/vendor/icon.png">
   ${map ? `<link rel="stylesheet" href="/vendor/maplibre-gl.css">
   <script defer src="/vendor/maplibre-gl-csp.js"></script>
@@ -115,7 +114,7 @@ function page(status, { title, description, subtitle, map, details, voice }) {
 const missing = () => page(404, { title: "Place not found", description: "This place may no longer be on the map." });
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/.well-known/assetlinks.json" &&
         (request.method === "GET" || request.method === "HEAD")) {
@@ -146,17 +145,14 @@ export default {
         return modelFile(url.pathname.split("/").pop());
       case "/style.json":
         try {
-          const response = await fetch("https://public.cardinalmaps.co/releases/latest.json");
-          if (!response.ok) throw new Error("Release unavailable");
-          const { map: release } = await response.json();
-          return Response.json(mapStyle(release), {
+          return Response.json(mapStyle(await latestRelease()), {
             headers: { "Cache-Control": "public, max-age=300" },
           });
         } catch {
           return new Response(null, { status: 502 });
         }
       case "/":
-        return page(200, { title: "Explore with Cardinal Maps", description: "Open a shared place link to see it on the map." });
+        return page(200, { path: "/", title: "Explore with Cardinal Maps", description: "Open a shared place link to see it on the map." });
     }
 
     if (/^\/voice\/[a-f0-9]{32}$/.test(url.pathname)) {
@@ -167,30 +163,12 @@ export default {
       });
     }
 
-    if (url.pathname.startsWith("/address/")) {
-      const pin = sharedAddress(url.pathname);
-      if (!pin) return missing();
-      const { address, lat, lon } = pin;
-      return page(200, {
-        title: address,
-        description: `Shared address · ${lat.toFixed(6)}, ${lon.toFixed(6)}`,
-        map: { center: [lon, lat], color: "#5F6368" },
-      });
-    }
+    const image = /^\/preview(\/(?:poi|wof|address)\/[^/]+)\.png$/.exec(url.pathname);
+    if (image) return socialImage(request, env, ctx, image[1]);
 
-    // Never forward the incoming URL, headers or query.
-    const match = /^\/(poi|wof)\/([1-9]\d{0,19})$/.exec(url.pathname);
-    if (!match || BigInt(match[2]) > 0xffffffffffffffffn) return missing();
-    const id = `${match[1]}:${match[2]}`;
-    const endpoint = new URL("https://api.cardinalmaps.co/geocoder/v1/place");
-    endpoint.searchParams.set("id", id);
     try {
-      const response = await fetch(endpoint, { signal: AbortSignal.timeout(10000) });
-      if (response.status === 404) return missing();
-      if (!response.ok) throw new Error("Lookup failed");
-      const { result } = await response.json();
-      if (result.id !== id) return missing();
-      return page(200, placeCard(result));
+      const card = await lookup(url.pathname);
+      return card ? page(200, { ...card, path: url.pathname }) : missing();
     } catch {
       return page(502, { title: "Couldn’t load this place", description: "Please try again in a moment." });
     }

@@ -41,8 +41,18 @@ for (const [part, color] of [["trim", "#FFFFFF"], ["body", ["get", "color"]]]) {
   });
 }
 
-export function mapStyle(release) {
+export async function latestRelease(signal) {
+  const response = await fetch("https://public.cardinalmaps.co/releases/latest.json", { signal });
+  if (!response.ok) throw new Error("Release unavailable");
+  return (await response.json()).map;
+}
+
+export function tileTemplate(release) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(release)) throw new Error("Invalid map release");
+  return `https://tiles.cardinalmaps.co/${release}/planet/{z}/{x}/{y}.mlt`;
+}
+
+export function mapStyle(release) {
   const { type, encoding, attribution } = base.sources.openmaptiles;
   return {
     ...base,
@@ -50,7 +60,7 @@ export function mapStyle(release) {
       selection: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
       openmaptiles: {
         type, encoding, attribution, maxzoom: 14,
-        tiles: [`https://tiles.cardinalmaps.co/${release}/planet/{z}/{x}/{y}.mlt`],
+        tiles: [tileTemplate(release)],
       },
     },
     layers,

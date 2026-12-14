@@ -6,7 +6,7 @@ using its Who’s On First ID and shows the city boundary. Only the ID and
 its namespace travel in the link. The
 native apps use the normal place store, including the offline setting.
 The Cloudflare Worker renders the address, basic details and Open Graph
-preview from Airmail's `/v1/place`. Only the map needs JavaScript.
+metadata from Airmail's `/v1/place`. Only the interactive map needs JavaScript.
 
 ## Address sharing
 
@@ -29,6 +29,29 @@ MapLibre GL JS runs in the browser. The Worker adapts Cardinal's Headway
 style to the current map release. The build copies the sprites, launcher
 icon and MapLibre distribution into the static assets. The map uses the
 app's selected-place pin sprites. No Flutter build is required.
+
+## Social previews
+
+The initial HTML includes Open Graph and X large-image card tags. A crawler
+can fetch `/preview/poi/41525622.png`, `/preview/wof/101730401.png` or
+`/preview/address/<payload>.png` without loading MapLibre or running scripts.
+The page and image share the same place lookup and address validation.
+Query parameters and fragments stay out of preview URLs. Voice links keep
+the generic icon and text.
+
+The Worker decodes the same release of Cardinal's MLT tiles as the browser.
+It draws a simplified map, selected pin or area boundary, name, address or
+parent areas, and launcher icon. Resvg renders the 1200 × 630 PNG in
+WebAssembly. The map fills the left half and the larger text and logo sit
+on the right. A square center crop keeps the pin but can cut off text.
+Long captions wrap and truncate in the image. The HTML and image alt text
+retain the full label, including scripts outside the bundled Noto Sans font.
+
+The Worker caches completed POI and area images for one day. A tile outage
+leaves the caption and selection on a plain background without caching it.
+Shared address images bypass the Worker cache and use `private, no-store`.
+The recipient's service may still fetch and retain a preview, including
+the unit number and coordinates. Avoid pasting private links into debuggers.
 
 ## Local checks
 
@@ -53,9 +76,17 @@ your own matching executable.
 Open
 `http://localhost:8787/poi/41525622` and check the address, fix link, pin
 and install button. Resize the browser. Check that scrolling on the map
-scrolls the page. Tests use fixtures. The local preview uses public data.
+scrolls the page. Open the two example PNG paths above, check the pin and
+boundary, and check a square center crop. Tests use fixtures. The local
+preview uses public data.
 
 ## Release
+
+- Keep the `ASSETS` binding for the preview font and logo. Check the Worker
+  CPU budget for uncached image requests. Measure a dense city and a large
+  area after deployment. Check a public POI and area link in Messages,
+  WhatsApp, Slack, Discord, Facebook, LinkedIn and X. Look for the correct
+  image, readable crop and a working tap through to the original link.
 
 - Deploy the Worker from this directory with `wrangler deploy` before
   releasing the Android builds. On both `cardinal.place` and
