@@ -1,4 +1,5 @@
 import { escape, placeCard } from "./card.js";
+import { modelFile, voices } from "./voices.js";
 import { mapStyle } from "./style.js";
 
 const packageName = "com.cardinalcarto.cardinal.direct";
@@ -23,12 +24,12 @@ const apple = {
   applinks: {
     details: [{
       appIDs: ["7P2GL6KX8U.com.cardinalcarto.cardinal"],
-      components: [{ "/": "/poi/*" }, { "/": "/wof/*" }],
+      components: [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/voice/*" }],
     }],
   },
 };
 
-function page(status, { title, description, subtitle, map, details }) {
+function page(status, { title, description, subtitle, map, details, voice }) {
   return new Response(`<!doctype html>
 <html lang="en">
 <head>
@@ -43,6 +44,7 @@ function page(status, { title, description, subtitle, map, details }) {
   ${map ? `<link rel="stylesheet" href="/vendor/maplibre-gl.css">
   <script defer src="/vendor/maplibre-gl-csp.js"></script>
   <script type="module" src="/map.js"></script>` : ""}
+  ${voice ? '<script type="module" src="/voice.js"></script>' : ""}
   <link rel="stylesheet" href="/page.css">
 </head>
 <body>
@@ -52,6 +54,11 @@ function page(status, { title, description, subtitle, map, details }) {
     ${subtitle ? `<p class="kind" dir="auto">${escape(subtitle)}</p>` : ""}
     <p dir="auto">${escape(description)}</p>
     ${map ? `<div id="map" aria-label="Map of ${escape(title)}" data-place="${escape(JSON.stringify(map))}"></div>` : ""}
+    ${voice ? `<div class="preview">
+      <blockquote></blockquote>
+      <p id="status" role="status">Playing this sample downloads the Pocket TTS 18M model and player (about 42 MB). The voice is decrypted and played on this device.</p>
+      <button id="play" disabled>Download and play</button>
+    </div>` : ""}
     <section>
       ${details ? `<div>${details}</div>` : ""}
       <footer>
@@ -68,7 +75,9 @@ function page(status, { title, description, subtitle, map, details }) {
       "Content-Type": "text/html; charset=utf-8",
       "Referrer-Policy": "no-referrer",
       "X-Robots-Tag": "noindex",
-      "Content-Security-Policy": "default-src 'self'; connect-src 'self' https://tiles.cardinalmaps.co; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+      "Content-Security-Policy": voice
+        ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+        : "default-src 'self'; connect-src 'self' https://tiles.cardinalmaps.co; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
     },
   });
 }
@@ -76,8 +85,11 @@ function page(status, { title, description, subtitle, map, details }) {
 const missing = () => page(404, { title: "Place not found", description: "This place may no longer be on the map." });
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/voices" || url.pathname.startsWith("/api/voices/")) {
+      return voices(request, env, url.pathname);
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
     }
@@ -86,6 +98,9 @@ export default {
         return Response.json(android);
       case "/.well-known/apple-app-site-association":
         return Response.json(apple);
+      case "/voice-model/model.gguf":
+      case "/voice-model/tokenizer.json":
+        return modelFile(url.pathname.split("/").pop());
       case "/style.json":
         try {
           const response = await fetch("https://public.cardinalmaps.co/releases/latest.json");
@@ -101,8 +116,15 @@ export default {
         return page(200, { title: "Explore with Cardinal Maps", description: "Open a shared place link to see it on the map." });
     }
 
-    // Keep other namespaces (in particular future /voice/ links) out of
-    // place lookup. Never forward the incoming URL, headers or query.
+    if (/^\/voice\/[a-f0-9]{32}$/.test(url.pathname)) {
+      return page(200, {
+        title: "Shared navigation voice",
+        description: "Preview this voice here, or open the link in Cardinal Maps to install it.",
+        voice: true,
+      });
+    }
+
+    // Never forward the incoming URL, headers or query.
     const match = /^\/(poi|wof)\/([1-9]\d{0,19})$/.exec(url.pathname);
     if (!match || BigInt(match[2]) > 0xffffffffffffffffn) return missing();
     const id = `${match[1]}:${match[2]}`;

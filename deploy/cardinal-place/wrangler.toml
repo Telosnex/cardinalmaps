@@ -9,3 +9,8 @@ directory = "./public"
 
 [build]
 command = "npm run build"
+
+[[ratelimits]]
+name = "VOICE_UPLOADS"
+namespace_id = "17031"
+simple = { limit = 10, period = 60 }

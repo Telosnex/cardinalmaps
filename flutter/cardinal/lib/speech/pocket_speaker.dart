@@ -15,6 +15,7 @@ import '../offline/downloads/engine.dart';
 import '../store/store.dart';
 import 'enhanced_voices.dart';
 import 'navigation_voice.dart';
+import 'navigation_voice_samples.dart';
 import 'pcm_player.dart';
 import 'speech_engine.dart';
 
@@ -110,6 +111,14 @@ abstract interface class VoiceCloning {
   void discard(SpeechVoice voice);
 }
 
+/// Received voices use the installed engine without needing a microphone or
+/// encoder. Only a navigation sample can play before installation.
+abstract interface class SharedVoiceSpeaker {
+  Future<SpeechVoice> loadSharedVoice(String path);
+  Future<void> previewSharedVoice(SpeechVoice voice);
+  void discard(SpeechVoice voice);
+}
+
 /// [Speaker] that speaks navigation's announcements with speech synthesis on the device,
 /// in the voice [navigationVoice] chooses, once its data is downloaded and in the trip's
 /// language; and with the platform's voice (`platform`, a [PlatformSpeaker] on the
@@ -155,7 +164,8 @@ abstract interface class VoiceCloning {
 /// It also says Settings' samples of voices ([sample]), between trips, the same way; and
 /// makes voices from recordings for Clone a voice ([cloneVoice]) with the same engine,
 /// and says their previews ([preview]) as it says samples.
-class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
+class PocketSpeaker
+    implements Speaker, VoiceSamples, VoiceCloning, SharedVoiceSpeaker {
   PocketSpeaker({
     required this._platform,
     required this._downloads,
@@ -730,9 +740,40 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   }
 
   @override
+  Future<SpeechVoice> loadSharedVoice(String path) async {
+    final downloads = await _downloads;
+    final files = await downloads?.speechFiles();
+    if (downloads == null ||
+        files == null ||
+        files.language != 'eng' ||
+        enhancedVoices.busy) {
+      throw StateError('English speech unavailable');
+    }
+    final engine = await _engineFor(downloads, files, englishSpeechModel);
+    final opened = await engine.opened;
+    _busy++;
+    try {
+      final voice = await opened.loadVoice(path);
+      _clonedIn[voice] = opened;
+      return voice;
+    } finally {
+      _busy--;
+      if (_busy == 0) _disposeRetired();
+    }
+  }
+
+  @override
+  Future<void> previewSharedVoice(SpeechVoice voice) =>
+      _preview(nextNavigationVoiceSample(), voice);
+
+  @override
   Future<void> preview(String text, SpeechVoice voice) async {
+    if (_canUseUserVoices()) await _preview(text, voice);
+  }
+
+  Future<void> _preview(String text, SpeechVoice voice) async {
     final engine = _clonedIn[voice];
-    if (engine == null || !_canUseUserVoices()) return;
+    if (engine == null) return;
     // Counted at once, as a sample is.
     final stopping = stop();
     final stops = _stops;

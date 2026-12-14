@@ -7,6 +7,7 @@
     "test": "node worker.test.js"
   },
   "dependencies": {
+    "aws4fetch": "1.0.20",
     "maplibre-gl": "5.24.2"
   },
   "devDependencies": {

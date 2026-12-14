@@ -67,6 +67,7 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="cardinal.place" android:pathPrefix="/poi/"/>
                 <data android:pathPrefix="/wof/"/>
+                <data android:pathPrefix="/voice/"/>
             </intent-filter>
         </activity>
         <!-- Keeps turn-by-turn and go mode going with the screen off, and shows their

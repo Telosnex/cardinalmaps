@@ -1,7 +1,9 @@
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import 'routes.dart';
+import 'speech/shared_voice_page.dart';
+import 'speech/voice_share.dart';
 import 'store/store.dart';
 
 const _host = 'cardinal.place';
@@ -25,8 +27,7 @@ Uri? sharePlaceLink(Place place) {
 }
 
 /// Take public links before the router can treat their paths as internal routes.
-/// Only the place ID enters navigation or restoration. A future /voice/ link
-/// with a key in its fragment will need its own handler here.
+/// Only place IDs enter router state. Never persist a voice key.
 class ShareLinkObserver with WidgetsBindingObserver {
   ShareLinkObserver(this.router);
 
@@ -39,6 +40,17 @@ class ShareLinkObserver with WidgetsBindingObserver {
     final uri = routeInformation.uri;
     if (uri.scheme != 'https' && uri.scheme != 'http') return false;
     if (uri.scheme != 'https' || uri.authority != _host) return true;
+    if (uri.path.startsWith('/voice/')) {
+      final link = VoiceLink.parse(uri);
+      final binding = WidgetsBinding.instance;
+      binding.addPostFrameCallback((_) {
+        router.routerDelegate.navigatorKey.currentState?.push(
+          MaterialPageRoute<void>(builder: (_) => SharedVoicePage(link: link)),
+        );
+      });
+      binding.ensureVisualUpdate();
+      return true;
+    }
     if (uri.path.split('/') case ['', final prefix, final digits]
         when (prefix == 'poi' || prefix == 'wof') && _valid(digits)) {
       // On cold launch the engine can receive the link before the first

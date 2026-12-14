@@ -75,3 +75,22 @@ a { color: #971a29; text-underline-offset: .18em }
   #map { height: clamp(14rem, 37svh, 23rem); margin: 1rem 0 }
   section { margin: 1rem 0 }
 }
+.preview {
+  background: #f4ede8;
+  border-radius: 1.25rem;
+  margin-top: 1.5rem;
+  padding: clamp(1rem, 4vw, 2rem);
+}
+.preview blockquote { margin: 0; font-size: 1.4rem; font-weight: 620 }
+.preview button {
+  margin-top: 1rem;
+  background: #261c20;
+  color: white;
+  font: inherit;
+  font-weight: 650;
+  border: none;
+  border-radius: 2rem;
+  padding: .8rem 1.4rem;
+  cursor: pointer;
+}
+.preview button:disabled { opacity: .6; cursor: default }

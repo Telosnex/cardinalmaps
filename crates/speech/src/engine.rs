@@ -98,6 +98,53 @@ impl Engine {
         })
     }
 
+    /// Load a preview in a Web Worker. The two English models use the
+    /// same encoder, so both kinds of clone can condition the small model.
+    #[cfg(target_arch = "wasm32")]
+    pub fn web_preview(weights: Vec<u8>, tokens: &[u8], samples: &[f32]) -> Result<(Self, Voice)> {
+        use xn::nn::VB;
+        if samples.is_empty()
+            || !samples.len().is_multiple_of(32)
+            || samples.len() > 32 * 126
+            || samples.iter().any(|v| !v.is_finite() || v.abs() > 1024.)
+        {
+            return Err(Error::Runtime("invalid speaker latents".into()));
+        }
+        let model = Model::English18m;
+        let config = config::ptts_config(model)?;
+        let tokenizer = Arc::new(Tokenizer::from_bytes(
+            tokens,
+            model,
+            Path::new("tokenizer.json"),
+        )?);
+        let vb = VB::load_gguf_with_key_map(
+            std::io::Cursor::new(weights),
+            CpuDevice,
+            model_file::remap_key,
+        )?
+        .root();
+        let tts = TTSModel::<Q>::load(
+            &vb,
+            Box::new(SharedTokenizer(tokenizer.clone())),
+            &config,
+            &HashMap::new(),
+        )?;
+        let engine = Self {
+            model,
+            config,
+            tts,
+            tokenizer,
+            encoder: None,
+        };
+        let latents = Tensor::from_vec(samples.to_vec(), (1, 32, samples.len() / 32), &CpuDevice)?;
+        let voice = Voice {
+            model,
+            state: engine.prompt_voice(&latents)?,
+            latents: None,
+        };
+        Ok((engine, voice))
+    }
+
     /// The model loaded.
     pub fn model(&self) -> Model {
         self.model
@@ -299,6 +346,22 @@ impl Engine {
 
         let stop = AtomicBool::new(false);
         let (latents_tx, latents_rx) = std::sync::mpsc::channel();
+        // In the browser one worker generates the short preview in full,
+        // then decodes it. No shared memory or cross-origin isolation.
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.generate(
+                &mut state,
+                max_frames,
+                frames_after_eos,
+                rng,
+                &latents_tx,
+                &stop,
+            )?;
+            drop(latents_tx);
+            self.decode(&latents_rx, on_audio)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::scope(|scope| {
             let (state, stop) = (&mut state, &stop);
             let generator = std::thread::Builder::new()

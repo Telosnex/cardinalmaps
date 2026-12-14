@@ -31,6 +31,8 @@ import 'package:cardinal/speech/navigation_voice_page.dart';
 import 'package:cardinal/speech/navigation_voice_samples.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_download.dart';
+import 'package:cardinal/speech/shared_voice_page.dart';
+import 'package:cardinal/speech/voice_share.dart';
 import 'package:cardinal/speech/user_voices.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/ui/adaptive.dart' show AppSwitch;
@@ -78,6 +80,17 @@ class _Engine extends FakeSpeechEngine {
 }
 
 const _speechId = 200;
+
+class _Link implements VoiceLink {
+  @override
+  bool downloaded = false;
+
+  @override
+  Future<T> withFile<T>(Future<T> Function(String path) load) {
+    downloaded = true;
+    return load('/tmp/shared.safetensors');
+  }
+}
 
 class _Downloads extends FakeOfflineDownloads {
   bool failRead = false;
@@ -177,6 +190,7 @@ class _Page {
     GoController? go,
     Future<OfflineDownloads?>? opening,
     bool settle = true,
+    Widget? home,
   }) async {
     tester.view
       ..physicalSize = appScreen * 2
@@ -186,7 +200,9 @@ class _Page {
       theme: platform == null
           ? null
           : appTheme(Brightness.light, platform: platform),
-      home: NavigationVoicePage(openCloneVoice: (context) async => adds++),
+      home:
+          home ??
+          NavigationVoicePage(openCloneVoice: (context) async => adds++),
     );
     if (navigation != null) {
       app = NavigationScope(
@@ -1136,6 +1152,70 @@ void main() {
     });
   });
 
+  group('shared voices', () {
+    testWidgets(
+      'playing a sample leaves no entry until installation is confirmed',
+      (tester) async {
+        final page = _Page(entitlements: await activeEntitlements())..ready();
+        final link = _Link();
+        await page.pump(tester, home: SharedVoicePage(link: link));
+        expect(link.downloaded, isFalse);
+        await tester.tap(find.text('Preview voice'));
+        await tester.pumpAndSettle();
+        expect(link.downloaded, isTrue);
+        expect(page.said.single, startsWith('pocket shared: '));
+        expect(await page.voices.list(), isEmpty);
+        await tester.tap(find.text('Install voice'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'Alex');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Install'));
+        await tester.pumpAndSettle();
+        expect((await page.voices.list()).single.name, 'Alex');
+        expect(find.textContaining('“Alex” is installed'), findsOneWidget);
+        expect(await page.choice, isNull);
+      },
+    );
+
+    testWidgets('offline mode blocks the download before playback', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      final link = VoiceLink.parse(
+        Uri.parse('https://cardinal.place/voice/${'0' * 32}#${'A' * 43}'),
+      );
+      await page.pump(
+        tester,
+        home: SharedVoicePage(link: link),
+        offline: OfflineMode.fixed(true),
+      );
+      expect(find.textContaining('Turn off offline mode'), findsOneWidget);
+      expect(find.text('Preview voice'), findsNothing);
+    });
+
+    testWidgets('a received voice follows speech availability and retries', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements());
+      final link = VoiceLink.parse(
+        Uri.parse('https://cardinal.place/voice/${'0' * 32}#${'A' * 43}'),
+      );
+      await page.pump(tester, home: SharedVoicePage(link: link));
+      expect(find.text('Get English speech'), findsOneWidget);
+      page.region(RegionState.downloading, bytesDone: 1024);
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Downloading speech'), findsOneWidget);
+      page.region(RegionState.failed);
+      await tester.pumpAndSettle();
+      expect(find.text('Retry download'), findsOneWidget);
+      page.ready();
+      await tester.pumpAndSettle();
+      expect(find.text('Preview voice'), findsOneWidget);
+      expect(find.text('Install voice'), findsOneWidget);
+    });
+  });
+
   group('renaming a voice of mine', () {
     Future<void> openMenu(WidgetTester tester, String name) async {
       await tester.tap(
@@ -1171,6 +1251,24 @@ void main() {
       tester.getRect(find.text('Speed')),
       tester.getRect(_row('System voice')),
     ];
+
+    testWidgets('sharing explains encryption and access before upload', (
+      tester,
+    ) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum'},
+      )..ready();
+      await page.pump(tester);
+      await openMenu(tester, 'Mum');
+      await tester.tap(find.text('Share'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Anyone with the link'), findsOneWidget);
+      expect(find.textContaining('key is in the link'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Create link'), findsNothing);
+    });
 
     testWidgets('its menu has Rename above Delete', (tester) async {
       final page = _Page(
@@ -1368,6 +1466,7 @@ void main() {
               matching: find.byType(CustomSlidableAction),
             ),
           );
+      expect(action('Share').backgroundColor, CupertinoColors.systemBlue);
       expect(action('Rename').backgroundColor, CupertinoColors.systemGrey);
       expect(action('Delete').backgroundColor, CupertinoColors.systemRed);
 

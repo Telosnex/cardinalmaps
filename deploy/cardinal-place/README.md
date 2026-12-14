@@ -15,9 +15,13 @@ app's selected-place pin sprites. No Flutter build is required.
 
 ## Local checks
 
-From this directory with Node 22.12+ and Wrangler 4:
+Use Node 22.12+, Wrangler 4, and the Rust toolchain for the workspace.
+The browser preview uses the same `speech` crate as the app. Run these
+commands from this directory.
 
 ```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --locked --version 0.2.129
 npm ci --ignore-scripts
 npm test
 wrangler deploy --dry-run
@@ -46,9 +50,42 @@ scrolls the page. Tests use fixtures. The local preview uses public data.
 - Test the link from a message with the app closed and with a different
   card open. Test the web fallback on a device without the app.
 
-## Future voice links
+## Voice sharing
 
-Reserve `/voice/<opaque-id>#<key>` for a separate handler. The fragment
-must stay client-side. Keep the key out of logs, requests, router state,
-previews and third-party scripts. Review native link delivery for logging
-before enabling that path. The app currently claims `/poi/` and `/wof/`.
+The app creates a fresh AES-256-GCM key for each share. A link looks like
+`https://cardinal.place/voice/<32 lowercase hex digits>#<base64url key>`.
+The 32-byte key stays in the fragment. Anyone who receives the full link
+can obtain a copy. Treat it as private, including in logs and test reports.
+Deleting the original from the phone does not revoke links.
+
+`POST /api/voices` takes an octet stream and returns a new random ID.
+`GET /api/voices/<id>` returns the encrypted envelope. Version 1 is a single
+byte 0x01, 12-byte nonce, ciphertext and a 16-byte tag, with UTF-8
+`cardinal.place/voice/v1` as additional authenticated data. Both directions
+are capped at 16 KiB including framing. The service cannot inspect plaintext.
+Both clients check the English speaker tensor before passing it to speech.
+The app uploads neither a recording nor a display name.
+
+Keep the Tigris bucket private. Scope the Worker key to reading and writing
+objects under `voices/v1/`. Configure these Worker secrets via interactive
+input or a secret store, never in source or the app.
+
+```sh
+wrangler secret put VOICE_BUCKET
+wrangler secret put VOICE_ACCESS_KEY_ID
+wrangler secret put VOICE_SECRET_ACCESS_KEY
+```
+
+Browser requests with an Origin must come from `https://cardinal.place`.
+Native requests without Origin are allowed. CORS does not authenticate a
+client. Anonymous uploads are rate limited by IP at the edge. Monitor costs
+and abuse. No automatic expiry or revocation is implemented here.
+
+The page waits for Download and play before fetching the voice, WASM or
+pinned public English 18M weights. Update the release in `voices.js` and
+both SHA-256 digests in `public/voice-worker.js` together. The build reads
+the app's 100 sample directions. To check playback with a test link, verify
+that a second sample uses a different direction without another download.
+Test installation with speech missing, standard and enhanced, and offline
+mode. Local Wrangler has no production bindings. Use a separate test bucket
+and ignored `.dev.vars` for local storage checks.

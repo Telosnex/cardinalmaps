@@ -16,7 +16,6 @@ pub(crate) struct Tokenizer(tokenizers::Tokenizer);
 impl Tokenizer {
     /// The token IDs must match the rows of the model's text embedding table.
     pub fn load(path: &Path, model: Model) -> Result<Self> {
-        let n_bins = model.spec().n_bins;
         let invalid = |reason: String| Error::InvalidTokenizer {
             path: path.to_path_buf(),
             reason,
@@ -28,7 +27,16 @@ impl Tokenizer {
             return Err(invalid(format!("{len} bytes is too big for a tokenizer")));
         }
         let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-        let tokenizer = tokenizers::Tokenizer::from_bytes(&bytes).map_err(|e| {
+        Self::from_bytes(&bytes, model, path)
+    }
+
+    pub(crate) fn from_bytes(bytes: &[u8], model: Model, path: &Path) -> Result<Self> {
+        let n_bins = model.spec().n_bins;
+        let invalid = |reason: String| Error::InvalidTokenizer {
+            path: path.to_path_buf(),
+            reason,
+        };
+        let tokenizer = tokenizers::Tokenizer::from_bytes(bytes).map_err(|e| {
             if bytes.first() == Some(&b'{') {
                 invalid(e.to_string())
             } else {

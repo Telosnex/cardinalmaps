@@ -141,5 +141,130 @@ test("domain verification files identify the release apps", async () => {
   assert.match(apple.headers.get("Content-Type"), /application\/json/);
   const [app] = (await apple.json()).applinks.details;
   assert.deepEqual(app.appIDs, ["7P2GL6KX8U.com.cardinalcarto.cardinal"]);
-  assert.deepEqual(app.components, [{ "/": "/poi/*" }, { "/": "/wof/*" }]);
+  assert.deepEqual(app.components, [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/voice/*" }]);
+});
+
+const origin = "https://cardinal.place";
+const env = {
+  VOICE_BUCKET: "test-voices", VOICE_ACCESS_KEY_ID: "test-id", VOICE_SECRET_ACCESS_KEY: "test-secret",
+  VOICE_UPLOADS: { limit: async () => ({ success: true }) },
+};
+const upload = (bytes, headers, bindings = env) => worker.fetch(new Request(origin + "/api/voices", {
+  method: "POST", body: bytes, headers: { "Content-Type": "application/octet-stream", ...headers },
+}), bindings);
+const envelope = (length = 512) => {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  bytes[0] = 1;
+  return bytes;
+};
+
+test("the voice page needs no credentials or requests to render", async t => {
+  const network = t.mock.method(globalThis, "fetch", () => assert.fail());
+  const page = await request("/voice/" + "1".repeat(32) + "#private");
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-security-policy"), /connect-src 'self';/);
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+  const html = await page.text();
+  assert.match(html, /Pocket TTS 18M/);
+  assert.match(html, /disabled>Download and play/);
+  assert.doesNotMatch(html, /private|maplibre|speech_web|voice-model/);
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test("signed private PUT and GET with opaque IDs and no client headers", async t => {
+  let stored;
+  const network = t.mock.method(globalThis, "fetch", async req => {
+    assert.match(req.headers.get("authorization"), /^AWS4-HMAC-SHA256 Credential=test-id\//);
+    assert.equal(req.redirect, "manual");
+    assert.equal(req.headers.has("origin"), false);
+    assert.equal(req.headers.has("cookie"), false);
+    if (req.method === "PUT") {
+      stored = new Uint8Array(await req.arrayBuffer());
+      return new Response();
+    }
+    return new Response(stored, { headers: { "Access-Control-Allow-Origin": "*", "x-amz-id": "secret" } });
+  });
+  const bytes = envelope(16384);
+  const created = await upload(bytes, { Cookie: "private" });
+  assert.equal(created.status, 201);
+  assert.deepEqual(stored, bytes);
+  const { id } = await created.json();
+  assert.match(id, /^[a-f0-9]{32}$/);
+  const download = await worker.fetch(new Request(origin + "/api/voices/" + id + "?secret#key", {
+    headers: { Origin: origin },
+  }), env);
+  assert.equal(network.mock.callCount(), 2);
+  for (const call of network.mock.calls) {
+    assert.equal(call.arguments[0].url, "https://t3.storage.dev/test-voices/voices/v1/" + id);
+  }
+  assert.equal(download.headers.get("access-control-allow-origin"), origin);
+  assert.equal(download.headers.get("x-amz-id"), null);
+  assert.match(download.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(new Uint8Array(await download.arrayBuffer()), bytes);
+});
+
+test("fail closed on size, format, origin, rate limit and missing credentials", async t => {
+  const network = t.mock.method(globalThis, "fetch", () => assert.fail());
+  assert.equal((await upload(envelope(16385))).status, 413);
+  assert.equal((await upload(envelope(16385), { "Content-Length": "512" })).status, 413);
+  assert.equal((await upload(envelope(255))).status, 400);
+  assert.equal((await upload(new Uint8Array(512))).status, 400);
+  assert.equal((await upload(envelope(), { "Content-Type": "text/plain" })).status, 415);
+  assert.equal((await upload(envelope(), {}, {})).status, 503);
+  assert.equal((await upload(envelope(), {}, {
+    ...env, VOICE_UPLOADS: { limit: async () => ({ success: false }) },
+  })).status, 429);
+  for (const from of ["null", origin + ".example.org", "http://cardinal.place"]) {
+    const headers = { Origin: from };
+    assert.equal((await upload(envelope(), headers)).status, 403);
+    const result = await worker.fetch(new Request(origin + "/api/voices/" + "a".repeat(32), { headers }), env);
+    assert.equal(result.status, 403);
+    assert.equal(result.headers.has("access-control-allow-origin"), false);
+  }
+  const preflight = await worker.fetch(new Request(origin + "/api/voices", {
+    method: "OPTIONS", headers: { Origin: origin },
+  }), env);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-methods"), "POST");
+  assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test("never reflect storage errors or large objects", async t => {
+  const get = () => worker.fetch(new Request(origin + "/api/voices/" + "a".repeat(32)), env);
+  const network = t.mock.method(globalThis, "fetch", async () => new Response(envelope(16385)));
+  assert.equal((await get()).status, 502);
+  network.mock.mockImplementation(async () => new Response("secret", { status: 404 }));
+  const missing = await get();
+  assert.equal(missing.status, 404);
+  assert.equal(await missing.text(), "");
+});
+
+test("preview accepts authenticated English latents only", async () => {
+  const { decryptVoice } = await import("./public/voice-format.js");
+  const key = crypto.getRandomValues(new Uint8Array(32));
+  const fragment = Buffer.from(key).toString("base64url");
+  const encrypt = async (model, frames = 2) => {
+    const header = JSON.stringify({
+      __metadata__: { "cardinal.speech.model": model },
+      speaker_wavs: { dtype: "F32", shape: [1, 32, frames], data_offsets: [0, 256] },
+    });
+    const size = Math.ceil(header.length / 8) * 8;
+    const plain = Buffer.alloc(8 + size + 256);
+    plain.writeBigUInt64LE(BigInt(size));
+    plain.write(header.padEnd(size), 8);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt({
+      name: "AES-GCM", iv, additionalData: new TextEncoder().encode("cardinal.place/voice/v1"),
+    }, await crypto.subtle.importKey("raw", key, "AES-GCM", false, ["encrypt"]), plain);
+    return Buffer.concat([Buffer.of(1), iv, Buffer.from(cipher)]);
+  };
+  for (const model of ["english_18m_2026-10", "english_2026-10"]) {
+    const encrypted = await encrypt(model);
+    assert.equal((await decryptVoice(encrypted, fragment)).length, 64);
+    encrypted[20] ^= 1;
+    await assert.rejects(decryptVoice(encrypted, fragment));
+  }
+  await assert.rejects(decryptVoice(await encrypt("other"), fragment));
+  await assert.rejects(decryptVoice(await encrypt("english_2026-10", 99999), fragment));
 });
