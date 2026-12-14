@@ -259,7 +259,7 @@ impl Engine {
             MAX_TOKENS_PER_CHUNK,
             &spec.text,
         )?;
-        let mut rng = NormalRng::new(spec.temperature, SEED)?;
+        let mut rng = NormalRng::new(config::TEMPERATURE, SEED)?;
         delivery::deliver(speed, pitch, &mut on_audio, |on_audio| {
             for chunk in chunks {
                 let (prompt, frames_after_eos_guess) =

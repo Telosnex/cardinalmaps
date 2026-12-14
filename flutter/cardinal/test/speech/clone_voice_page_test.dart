@@ -23,6 +23,7 @@ import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/speech/clone_voice_page.dart';
 import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/navigation_voice_page.dart';
+import 'package:cardinal/speech/navigation_voice_samples.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_engine.dart';
 import 'package:cardinal/speech/user_voices.dart';
@@ -303,6 +304,13 @@ void _startTrip(NavigationController trip) {
     wheelchair: false,
   );
 }
+
+Matcher _preview({double speed = defaultVoiceSpeed, double pitch = 0.0}) =>
+    isIn(
+      navigationVoiceSamples.map(
+        (text) => 'cloned 1 $text (speed $speed, pitch $pitch)',
+      ),
+    );
 
 void main() {
   testWidgets('a trip disables recording on the open page', (tester) async {
@@ -805,17 +813,13 @@ void main() {
       expect(_name(tester), '');
       expect(_hint(tester), 'My voice');
       // At the speed and pitch navigation speaks at, unset here.
-      expect(flow.previews, [
-        'cloned 1 $navigationVoiceSample (speed $defaultVoiceSpeed, pitch 0.0)',
-      ]);
+      expect(flow.previews, [_preview()]);
       expect(flow.player.log, contains('finish'));
 
       await tester.tap(find.text('Play again'));
       await tester.pumpAndSettle();
-      expect(flow.previews, [
-        'cloned 1 $navigationVoiceSample (speed $defaultVoiceSpeed, pitch 0.0)',
-        'cloned 1 $navigationVoiceSample (speed $defaultVoiceSpeed, pitch 0.0)',
-      ]);
+      expect(flow.previews, [_preview(), _preview()]);
+      expect(flow.previews.last, isNot(flow.previews.first));
     });
 
     testWidgets('the preview is at the speed and pitch stored', (tester) async {
@@ -825,9 +829,7 @@ void main() {
       await flow.pump(tester);
       await flow.record(tester);
       await tester.pumpAndSettle();
-      expect(flow.previews, [
-        'cloned 1 $navigationVoiceSample (speed 1.6, pitch 4.0)',
-      ]);
+      expect(flow.previews, [_preview(speed: 1.6, pitch: 4.0)]);
     });
 
     testWidgets("a recording that can't be cloned, or an error, says so, and "

@@ -37,14 +37,11 @@ import '../ui/toast.dart';
 import 'clone_voice_page.dart' show maxVoiceNameLength;
 import 'enhanced_voices.dart';
 import 'navigation_voice.dart';
+import 'navigation_voice_samples.dart';
 import 'pocket_speaker.dart';
 import 'speech_download.dart';
 import 'user_voices.dart';
 import 'voice_recorder.dart';
-
-/// What every voice says when it's tapped on the page: the same for each, so they can be
-/// compared; some three seconds of a navigation announcement.
-const navigationVoiceSample = 'Turn left ahead, then keep right at the fork.';
 
 /// What opens the flow that makes a voice from a recording, over the page: once premium
 /// allows it, as Clone a voice is tapped, and never during a trip. `openCloneVoice` in
@@ -381,11 +378,11 @@ enum _Measure {
 ///
 /// | What | When | Then |
 /// |---|---|---|
-/// | a voice | tapped | it's ticked at once, chosen (unless it's ticked only as the default), and says [navigationVoiceSample], cutting off the sample before; silently during a trip |
+/// | a voice | tapped | it's ticked at once, chosen (unless it's ticked only as the default), and says a new sample, cutting off the sample before; silently during a trip |
 /// | Speed and Pitch | the system voice ticked (chosen, no data, downloading, or no model for the language) | there, at their settings, disabled in the platform's style: nothing drags, taps or steps them, nothing is stored or said |
 /// | Speed and Pitch | a built-in voice or one of the user's ticked | there, enabled in place, at their settings (1.1× and 0 unset) |
 /// | Speed or Pitch | dragged | its value shows as it moves; nothing is stored or said |
-/// | Speed or Pitch | let go, tapped on its track (Android), or stepped by a screen reader or the keyboard | stored, then the voice ticked says [navigationVoiceSample] at both, cutting off the sample before; silently during a trip |
+/// | Speed or Pitch | let go, tapped on its track (Android), or stepped by a screen reader or the keyboard | stored, then the voice ticked says a new sample at both, cutting off the sample before; silently during a trip |
 /// | one of the user's voices | tapped without premium | the paywall; chosen as above if premium is then active |
 /// | Clone a voice | tapped, with the data | the paywall without premium; then [NavigationVoicePage.openCloneVoice] |
 /// | Clone a voice | tapped during a trip ([tripUnderWay]), before or after the paywall | a toast says it isn't available during a trip; nothing opens |
@@ -565,7 +562,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     _sample(value);
   }
 
-  /// Says [navigationVoiceSample] in [value], unless a trip is under way, whose speaker
+  /// Says a new sample in [value], unless a trip is under way, whose speaker
   /// and player it would take.
   void _sample(String value) {
     final samples = SpeechScope.maybeOf(context)?.samples;
@@ -576,7 +573,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     }
     unawaited(
       samples.sample(
-        navigationVoiceSample,
+        nextNavigationVoiceSample(),
         choice: value,
         language: WidgetsBinding.instance.platformDispatcher.locale
             .toLanguageTag(),

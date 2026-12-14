@@ -31,6 +31,7 @@ import '../store/store.dart';
 import '../ui/adaptive.dart';
 import 'navigation_voice.dart';
 import 'navigation_voice_page.dart';
+import 'navigation_voice_samples.dart';
 import 'pocket_speaker.dart';
 import 'speech_download.dart';
 import 'speech_engine.dart';
@@ -149,7 +150,7 @@ enum _Problem {
 /// | record | why | shorter than [minimumVoiceRecording], or interrupted (a call) | Record again |
 /// | processing | a spinner and one line | a recording long enough | the voice is cloned ([VoiceCloning.cloneVoice]); back discards it when it comes |
 /// | record | why | cloning failed (no voice in it, or an error) | Record again |
-/// | preview | Play again, the name's field empty with the default name as its hint ("My voice", numbered if taken: [defaultVoiceName]), Save, Record again | cloned | the preview plays once ([navigationVoiceSample]), at the speed and pitch navigation speaks at ([navigationVoiceSpeed], [navigationVoicePitch]), unless a trip has started |
+/// | preview | Play again, the name's field empty with the default name as its hint ("My voice", numbered if taken: [defaultVoiceName]), Save, Record again | cloned | a sample plays once, at the speed and pitch navigation speaks at ([navigationVoiceSpeed], [navigationVoicePitch]), unless a trip has started |
 /// | preview | Save busy | Save | the voice is added under the name typed, trimmed, or the default if that's blank (nothing, or spaces), and chosen ([navigationVoice]); back to the navigation voice page |
 /// | preview | why, under Save | saving failed | — |
 /// | record | the passage | Record again | the voice is discarded |
@@ -619,7 +620,7 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
     }
   }
 
-  /// Says [navigationVoiceSample] in the voice just made, at the stored speed and pitch
+  /// Says a new sample in the voice just made, at the stored speed and pitch
   /// as navigation would, unless a trip is under way.
   void _play() {
     final voice = _voice;
@@ -630,7 +631,7 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
-    unawaited(cloning.preview(navigationVoiceSample, voice));
+    unawaited(cloning.preview(nextNavigationVoiceSample(), voice));
   }
 
   void _recordAgain() {
