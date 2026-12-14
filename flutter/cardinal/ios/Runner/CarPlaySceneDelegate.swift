@@ -135,19 +135,24 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     bridge.setConnected(true)
   }
 
-  /// Flutter reports its controller's appearance as platform brightness to CarScreen.
-  /// The window can stay dark even when CarPlay asks for light content. Use the same
-  /// style for the map and maneuver panel, falling back to dark when unspecified.
+  /// The vehicle selects map brightness independently of CarPlay's appearance.
+  /// Let CarPlay resolve the day panel against its own glass, even when Flutter's
+  /// map controller is forced to light mode.
   static func applyContentStyle(
     _ style: UIUserInterfaceStyle, to map: UIViewController, template: CPMapTemplate
   ) {
     let light = style == .light
     map.overrideUserInterfaceStyle = light ? .light : .dark
-    // In daylight, go slightly darker than the arrival panel's gray glass for
-    // contrast with white guidance. CarPlay's default panel is bright red at night.
-    template.guidanceBackgroundColor = light
-      ? UIColor(red: 104 / 255, green: 103 / 255, blue: 106 / 255, alpha: 1)
-      : UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
+    guard light else {
+      template.guidanceBackgroundColor = UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
+      return
+    }
+    template.guidanceBackgroundColor = UIColor { traits in
+      // Lighter grays can trigger CarPlay's contrast fallback.
+      traits.userInterfaceStyle == .dark
+        ? UIColor(red: 88 / 255, green: 87 / 255, blue: 90 / 255, alpha: 1)
+        : UIColor(red: 245 / 255, green: 243 / 255, blue: 236 / 255, alpha: 1)
+    }
   }
 
   /// The car went light or dark, as by the time of day or its headlights.

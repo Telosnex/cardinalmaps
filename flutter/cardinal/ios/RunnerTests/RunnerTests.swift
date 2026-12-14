@@ -6,21 +6,32 @@ import UIKit
 struct RunnerTests {
 
   @Test @MainActor
-  func carPlayMapAndGuidanceChangeTogether() {
+  func carPlayGuidanceFollowsGlassIndependentlyOfDayMap() {
     let map = UIViewController()
     let template = CPMapTemplate()
 
-    CarPlaySceneDelegate.applyContentStyle(.dark, to: map, template: template)
-    #expect(map.overrideUserInterfaceStyle == .dark)
-    let night = template.guidanceBackgroundColor
+    func panel(_ appearance: UIUserInterfaceStyle) -> UIColor {
+      let traits = UITraitCollection(traitsFrom: [
+        UITraitCollection(userInterfaceIdiom: .carPlay),
+        UITraitCollection(userInterfaceStyle: appearance),
+      ])
+      return template.guidanceBackgroundColor.resolvedColor(with: traits)
+    }
 
     CarPlaySceneDelegate.applyContentStyle(.light, to: map, template: template)
     #expect(map.overrideUserInterfaceStyle == .light)
-    #expect(template.guidanceBackgroundColor != night)
+    let cream = UIColor(red: 245 / 255, green: 243 / 255, blue: 236 / 255, alpha: 1)
+    let gray = UIColor(red: 88 / 255, green: 87 / 255, blue: 90 / 255, alpha: 1)
+    #expect(panel(.light) == cream)
+    #expect(panel(.dark) == gray)
 
-    CarPlaySceneDelegate.applyContentStyle(.unspecified, to: map, template: template)
-    #expect(map.overrideUserInterfaceStyle == .dark)
-    #expect(template.guidanceBackgroundColor == night)
+    let night = UIColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 1)
+    for style in [UIUserInterfaceStyle.dark, .unspecified] {
+      CarPlaySceneDelegate.applyContentStyle(style, to: map, template: template)
+      #expect(map.overrideUserInterfaceStyle == .dark)
+      #expect(panel(.light) == night)
+      #expect(panel(.dark) == night)
+    }
   }
 
 }

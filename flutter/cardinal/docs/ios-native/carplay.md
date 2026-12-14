@@ -51,10 +51,11 @@ NavigationController
    moves up and confirm mute and overview stay visible. Tap the map to reveal End.
    End should stay visible on arrival, and Destinations should stay visible after
    ending the trip when there are places to offer.
-   Keep the phone dark and connect with CarPlay in day mode. Check that the map starts
-   light and the gray maneuver panel looks close to the arrival panel, with a white
-   arrow, distance and street name. Switch CarPlay to night and back during the trip.
-   Both should switch each time, with the route still visible and the phone unchanged.
+   Keep the phone dark and connect with a day map. Switch CarPlay appearance
+   from light to dark and back. The map should stay light while the maneuver panel
+   changes from cream to gray and back. Check for a white arrow and text on gray.
+   With dark appearance, switch the map to night and back. The panel should go
+   from gray to charcoal and back, with the route visible and the phone unchanged.
 6. **Lock the phone mid-trip: the car's map must keep moving.** Flutter stops drawing when
    it thinks the app is in the background, and whether it counts a CarPlay scene as
    foreground is the least certain thing here. A trip's fixes allow background updates
