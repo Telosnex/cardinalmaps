@@ -27,6 +27,7 @@ import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/speech/clone_voice_page.dart' show maxVoiceNameLength;
 import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/navigation_voice_page.dart';
+import 'package:cardinal/speech/navigation_voice_samples.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_download.dart';
 import 'package:cardinal/speech/user_voices.dart';
@@ -289,6 +290,12 @@ double _badgeOpacity(WidgetTester tester, String label) => tester
 
 final _size = formatBytes(fakeSpeechPlan().bytes);
 
+/// Match any preview line while checking the voice and delivery exactly.
+Matcher _sample(String voice, {double? speed, double pitch = 0.0}) {
+  final delivery = speed == null ? '' : ' (speed $speed, pitch $pitch)';
+  return isIn(navigationVoiceSamples.map((text) => '$voice: $text$delivery'));
+}
+
 void main() {
   group('without the data', () {
     testWidgets('my voices first, the system voice ticked, and Download '
@@ -540,9 +547,22 @@ void main() {
       expect(_tickedOf(_all), ['Bill Boerst']);
       expect(await page.choice, builtinVoice('bill_boerst'));
       await tester.pumpAndSettle();
-      expect(page.said, ['pocket bill_boerst: $navigationVoiceSample']);
+      expect(page.said, [_sample('pocket bill_boerst')]);
       expect(page.player.log, contains('finish'));
       expect(page.focus.log, ['request', 'abandon']);
+    });
+
+    testWidgets('tapping the same voice again plays a different line', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester);
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.text('Alba'));
+        await tester.pumpAndSettle();
+      }
+      expect(page.said, [_sample('pocket alba'), _sample('pocket alba')]);
+      expect(page.said.last, isNot(page.said.first));
     });
 
     testWidgets('the system voice tapped is chosen, and the platform voice '
@@ -553,7 +573,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(_tickedOf(_all), ['System voice']);
       expect(await page.choice, systemVoice);
-      expect(page.said, ['platform: $navigationVoiceSample']);
+      expect(page.said, [_sample('platform')]);
       expect(page.engine.log, isNot(contains(startsWith('open '))));
     });
 
@@ -570,10 +590,11 @@ void main() {
       await tester.tap(find.text('Peter Yearsley'));
       await tester.pumpAndSettle();
       expect(first.cancelled, isTrue);
+      expect(page.engine.utterances.last.text, isNot(first.text));
       expect(page.player.log, contains('stop'));
       expect(page.said, [
-        'pocket bill_boerst: $navigationVoiceSample',
-        'pocket peter_yearsley: $navigationVoiceSample',
+        _sample('pocket bill_boerst'),
+        _sample('pocket peter_yearsley'),
       ]);
       expect(_tickedOf(_all), ['Peter Yearsley']);
     });
@@ -645,7 +666,7 @@ void main() {
       await tester.tap(find.text('Mum'));
       await tester.pumpAndSettle();
       expect(_tickedOf(_all), ['Mum']);
-      expect(page.said, ['pocket me: $navigationVoiceSample']);
+      expect(page.said, [_sample('pocket me')]);
     });
   });
 
@@ -671,7 +692,7 @@ void main() {
       expect(find.byType(PaywallSheet), findsNothing);
       await tester.pumpAndSettle();
       expect(await page.choice, userVoice('me'));
-      expect(page.said, ['pocket me: $navigationVoiceSample']);
+      expect(page.said, [_sample('pocket me')]);
     });
 
     testWidgets('Clone a voice opens the flow that makes one', (tester) async {
@@ -807,7 +828,7 @@ void main() {
       expect(find.byType(PaywallSheet), findsNothing);
       expect(await page.choice, userVoice('me'));
       expect(_tickedOf(_all), ['Mum']);
-      expect(page.said, ['pocket me: $navigationVoiceSample']);
+      expect(page.said, [_sample('pocket me')]);
     });
 
     testWidgets('Clone a voice opens the paywall, and the flow once bought', (
@@ -1313,10 +1334,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(shown(x(1.3)), findsOneWidget);
         expect(await page.settings.get(navigationVoiceSpeed), 1.3);
-        expect(
-          page.said.last,
-          'pocket alba: $navigationVoiceSample (speed 1.3, pitch 0.0)',
-        );
+        expect(page.said.last, _sample('pocket alba', speed: 1.3));
       },
     );
 
@@ -1338,9 +1356,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.drag(pitch, const Offset(1000, 0));
       await tester.pumpAndSettle();
-      expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed 1.5, pitch 6.0)',
-      ]);
+      expect(page.said, [_sample('pocket alba', speed: 1.5, pitch: 6.0)]);
     });
 
     testWidgets('an older failed save leaves a newer pitch alone', (
@@ -1498,10 +1514,7 @@ void main() {
       expect(tester.widget<Slider>(speed).value, speedStop(maxVoiceSpeed));
       await tester.tap(find.text('Bill Boerst'));
       await tester.pumpAndSettle();
-      expect(page.said, [
-        'pocket bill_boerst: $navigationVoiceSample '
-            '(speed $maxVoiceSpeed, pitch 0.0)',
-      ]);
+      expect(page.said, [_sample('pocket bill_boerst', speed: maxVoiceSpeed)]);
     });
 
     testWidgets('dragged, the value shows as it moves and nothing is stored '
@@ -1525,9 +1538,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(await stored(page, navigationVoiceSpeed), maxVoiceSpeed);
       expect(shown(x(maxVoiceSpeed)), findsOneWidget);
-      expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed $maxVoiceSpeed, pitch 0.0)',
-      ]);
+      expect(page.said, [_sample('pocket alba', speed: maxVoiceSpeed)]);
       // The choice of voice is left as it was.
       expect(await page.choice, isNull);
 
@@ -1536,9 +1547,8 @@ void main() {
       expect(await stored(page, navigationVoicePitch), minVoicePitch);
       expect(shown('−6'), findsOneWidget);
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed $maxVoiceSpeed, pitch 0.0)',
-        'pocket alba: $navigationVoiceSample '
-            '(speed $maxVoiceSpeed, pitch $minVoicePitch)',
+        _sample('pocket alba', speed: maxVoiceSpeed),
+        _sample('pocket alba', speed: maxVoiceSpeed, pitch: minVoicePitch),
       ]);
     });
 
@@ -1558,9 +1568,8 @@ void main() {
       expect(await stored(page, navigationVoicePitch), 6.0);
       expect(shown('+6'), findsOneWidget);
       expect(page.said, [
-        'pocket bill_boerst: $navigationVoiceSample',
-        'pocket bill_boerst: $navigationVoiceSample '
-            '(speed $defaultVoiceSpeed, pitch 6.0)',
+        _sample('pocket bill_boerst'),
+        _sample('pocket bill_boerst', speed: defaultVoiceSpeed, pitch: 6.0),
       ]);
     });
 
@@ -1579,10 +1588,11 @@ void main() {
       await tester.drag(speed, const Offset(-1000, 0));
       await tester.pumpAndSettle();
       expect(first.cancelled, isTrue);
+      expect(page.engine.utterances.last.text, isNot(first.text));
       expect(page.player.log, contains('stop'));
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed $maxVoiceSpeed, pitch 0.0)',
-        'pocket alba: $navigationVoiceSample (speed $minVoiceSpeed, pitch 0.0)',
+        _sample('pocket alba', speed: maxVoiceSpeed),
+        _sample('pocket alba', speed: minVoiceSpeed),
       ]);
     });
 
@@ -1780,10 +1790,10 @@ void main() {
       expect(await stored(page, navigationVoicePitch), 1.0);
       expect(tester.getSemantics(pitchNode).value, '+1');
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed $belowTop, pitch 0.0)',
-        'pocket alba: $navigationVoiceSample (speed $belowTop, pitch -1.0)',
-        'pocket alba: $navigationVoiceSample (speed $belowTop, pitch 0.0)',
-        'pocket alba: $navigationVoiceSample (speed $belowTop, pitch 1.0)',
+        _sample('pocket alba', speed: belowTop),
+        _sample('pocket alba', speed: belowTop, pitch: -1.0),
+        _sample('pocket alba', speed: belowTop),
+        _sample('pocket alba', speed: belowTop, pitch: 1.0),
       ]);
       handle.dispose();
     });
@@ -1814,8 +1824,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(await stored(page, navigationVoiceSpeed), defaultVoiceSpeed);
       expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed $faster, pitch 0.0)',
-        'pocket alba: $navigationVoiceSample',
+        _sample('pocket alba', speed: faster),
+        _sample('pocket alba'),
       ]);
     });
 
@@ -1897,9 +1907,7 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
       expect(await stored(page, navigationVoiceSpeed), maxVoiceSpeed);
-      expect(page.said, [
-        'pocket alba: $navigationVoiceSample (speed $maxVoiceSpeed, pitch 0.0)',
-      ]);
+      expect(page.said, [_sample('pocket alba', speed: maxVoiceSpeed)]);
     });
   });
 }

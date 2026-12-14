@@ -20,9 +20,11 @@ pub(crate) const FRAME_RATE: f64 = 12.5;
 /// tokens, as some voices never end a longer one.
 pub(crate) const MAX_TOKENS_PER_CHUNK: usize = 50;
 
-/// The seed of the sampling noise. Each [`crate::Engine::synthesize`] starts from it, so a text
-/// in a voice always sounds the same, and the same as Kyutai's binary gives on its first run
-/// when built for the same CPU features.
+/// Cardinal uses the same sampling temperature for all voices and languages.
+pub(crate) const TEMPERATURE: f32 = 1.0;
+
+/// Each [`crate::Engine::synthesize`] starts from this seed, so a text in a voice
+/// always sounds the same.
 pub(crate) const SEED: u64 = 42;
 
 /// A model this crate can run.
@@ -92,8 +94,6 @@ pub(crate) struct ModelSpec {
     /// SHA-256 of the packed vocabulary in token ID order, each UTF-8 piece followed by NUL.
     pub vocab_sha256: &'static str,
     pub text: TextOptions,
-    /// `default_temperature`: the variance of the sampling noise.
-    pub temperature: f32,
     /// `model_recommended_frames_after_eos`: frames generated after the end of speech, a guess
     /// from the text's length when `None`.
     pub frames_after_eos: Option<usize>,
@@ -110,8 +110,7 @@ const DEFAULT_TEXT: TextOptions = TextOptions {
     replace_characters: &[],
 };
 
-/// Kyutai's `DEFAULT_TEMPERATURE` and `DEFAULT_EOS_THRESHOLD`, for configs that set neither.
-const DEFAULT_TEMPERATURE: f32 = 0.3;
+/// Kyutai's `DEFAULT_EOS_THRESHOLD` for configs that don't set one.
 const DEFAULT_EOS_THRESHOLD: f32 = -4.0;
 
 /// `pocket_tts/config/english_18m_2026-10.yaml`.
@@ -125,7 +124,6 @@ const ENGLISH_18M: ModelSpec = ModelSpec {
         replace_characters: &[('–', ","), ('—', ","), ('’', "'"), ('‘', "'")],
         ..DEFAULT_TEXT
     },
-    temperature: 0.3,
     frames_after_eos: None,
     ptts: || {
         json!({
@@ -198,7 +196,6 @@ const FRENCH: ModelSpec = ModelSpec {
         ],
         ..DEFAULT_TEXT
     },
-    temperature: DEFAULT_TEMPERATURE,
     frames_after_eos: None,
     ptts: || {
         json!({
