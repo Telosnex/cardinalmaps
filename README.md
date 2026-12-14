@@ -3,6 +3,10 @@
 
 # Cardinal Maps
 
+<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.cardinalcarto.cardinal.direct%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fcardinalcarto%2Fcardinalmaps%22%2C%22author%22%3A%22cardinalcarto%22%2C%22name%22%3A%22Cardinal%20Maps%22%7D">
+<img src="deploy/cardinal-place/public/obtainium.png" alt="Get it on Obtainium" height="80">
+</a>
+
 The goal of Cardinal Maps is to be the slickest maps app you can find that doesn't spy on you. If you're tired of having to pick between usability and privacy, this project was made for you. We're not there yet, but we're close.
 
 ## Features
