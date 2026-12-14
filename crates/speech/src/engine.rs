@@ -110,9 +110,8 @@ impl Engine {
     /// for each [`Engine::clone_voice`] and dropped after, as it is only needed for the few
     /// seconds a cloning takes, so the file must stay where it is.
     ///
-    /// A packed encoder file names its model, which must be this one. Kyutai's files name
-    /// none, and the 100M models' encoders have the shapes of the English one's, so one of
-    /// their files loads here, with weights that do not fit this model.
+    /// A packed file must name a model with the same encoder. Kyutai's original files
+    /// carry no such tag, so matching shapes alone cannot rule out incompatible weights.
     pub fn attach_encoder(&mut self, path: &Path) -> Result<()> {
         if self.tts.speaker_proj().is_none() {
             return Err(Error::CloningUnsupported);
@@ -360,7 +359,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Decodes the latents as they come, as many as are queued at once, and hands the audio to
+    /// Decodes the latents as they come, in batches, and hands the audio to
     /// `on_audio` until the latents end or it breaks.
     fn decode(
         &self,
@@ -374,7 +373,13 @@ impl Engine {
         let mut fade_in = true;
         while let Ok(latent) = latents.recv() {
             let mut queued = vec![latent];
-            queued.extend(latents.try_iter());
+            // Keep the larger decoder's temporary buffers small even when generation
+            // gets far ahead. Two frames bounded peak RSS and playback gaps on Android.
+            if self.model == Model::English100m {
+                queued.extend(latents.try_iter().take(1));
+            } else {
+                queued.extend(latents.try_iter());
+            }
             let refs: Vec<&Tensor<f32, CpuDevice>> = queued.iter().collect();
             let batch = Tensor::cat(&refs, 1)?;
             let mut pcm = self.tts.decode_latent(&batch, &mut mimi_state)?.to_vec()?;

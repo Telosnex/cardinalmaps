@@ -137,6 +137,7 @@ class FakeRelease {
     String date, {
     bool latest = true,
     bool encoder = true,
+    bool enhanced = false,
     String language = 'eng',
   }) async {
     Future<Map<String, Object?>> file(String path, int size) async {
@@ -152,6 +153,11 @@ class FakeRelease {
         language: {
           'model': await file('$language/model.gguf', 4000),
           'tokenizer': await file('$language/tokenizer.json', 500),
+          if (enhanced)
+            'enhanced': {
+              'model': await file('$language/enhanced/model.gguf', 9000),
+              'tokenizer': await file('$language/enhanced/tokenizer.json', 600),
+            },
           if (encoder) 'encoder': await file('$language/encoder.gguf', 1500),
           'voices': [
             await file('$language/voices/alba.safetensors', 300),

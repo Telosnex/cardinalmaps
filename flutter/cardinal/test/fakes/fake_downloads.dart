@@ -129,11 +129,15 @@ class FakeOfflineDownloads implements OfflineDownloads {
         _current.where((r) => r.kind == kind).lastOrNull?.state;
     if (state(RegionKind.speech) != RegionState.ready) return null;
     final files = readySpeechFiles;
-    if (files.encoder != null ||
-        state(RegionKind.speechEncoder) != RegionState.ready) {
-      return files;
-    }
-    // Beside the model, as [fakeSpeechFiles] puts it.
+    final hasEncoder = state(RegionKind.speechEncoder) == RegionState.ready;
+    final enhanced = _current
+        .where(
+          (r) =>
+              r.kind == RegionKind.speechEnhanced &&
+              r.state == RegionState.ready,
+        )
+        .firstOrNull;
+    if (!hasEncoder && enhanced == null) return files;
     final dir = files.model.substring(0, files.model.lastIndexOf('/'));
     return SpeechFiles(
       release: files.release,
@@ -141,9 +145,43 @@ class FakeOfflineDownloads implements OfflineDownloads {
       model: files.model,
       tokenizer: files.tokenizer,
       voices: files.voices,
-      encoder: '$dir/encoder.gguf',
+      encoder: files.encoder ?? (hasEncoder ? '$dir/encoder.gguf' : null),
+      enhanced: enhanced == null
+          ? null
+          : (
+              installation: '${enhanced.id}',
+              model: '$dir/enhanced/model.gguf',
+              tokenizer: '$dir/enhanced/tokenizer.json',
+            ),
     );
   }
+
+  final startedEnhanced = <SpeechEnhancedPlan>[];
+
+  @override
+  Future<SpeechEnhancedPlan?> planSpeechEnhanced() async => SpeechEnhancedPlan(
+    baseRelease: readySpeechFiles.release,
+    model: _fakeSpeechFile('eng', 'enhanced/model.gguf', 128741184),
+    tokenizer: _fakeSpeechFile('eng', 'enhanced/tokenizer.json', 245020),
+  );
+
+  @override
+  Future<int> startSpeechEnhanced(SpeechEnhancedPlan plan) async {
+    startedEnhanced.add(plan);
+    enhanced(RegionState.downloading);
+    return 202;
+  }
+
+  void enhanced(RegionState state, {int id = 202}) => emit([
+    ..._current.where((r) => r.kind != RegionKind.speechEnhanced),
+    fakeRegion(id, kind: RegionKind.speechEnhanced, state: state),
+  ]);
+
+  @override
+  Stream<RegionProgress?> watchSpeechEnhanced() => watch().map(
+    (regions) =>
+        regions.where((r) => r.kind == RegionKind.speechEnhanced).lastOrNull,
+  );
 
   /// What [planSpeechEncoder] answers with; by default [fakeSpeechEncoderPlan].
   Future<SpeechEncoderPlan?> Function()? onPlanSpeechEncoder;

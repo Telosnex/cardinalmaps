@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cardinal/navigation/speech.dart';
 import 'package:cardinal/offline/downloads/database.dart';
+import 'package:cardinal/speech/enhanced_voices.dart';
 import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_engine.dart';
@@ -87,6 +88,7 @@ class Harness {
 
   /// What engines opened from now on fail with.
   SpeechError? openFailure;
+  SpeechError? enhancedOpenFailure;
 
   /// Voices engines opened from now on won't load, by name.
   final refusedVoices = <String>{};
@@ -103,7 +105,10 @@ class Harness {
     required String tokenizer,
   }) async {
     await opening?.future;
-    final engine = TestEngine(log, refusedVoices)..openFailure = openFailure;
+    final engine = TestEngine(log, refusedVoices)
+      ..openFailure = model == enhancedEnglishSpeechModel
+          ? enhancedOpenFailure ?? openFailure
+          : openFailure;
     engines.add(engine);
     return engine.open(model: model, weights: weights, tokenizer: tokenizer);
   }
@@ -165,6 +170,158 @@ List<Float32List> _threeFrames() => [
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('enhanced voices', () {
+    test('a failed settings write releases the tested engine and leaves standard selected', () async {
+      final h = Harness()..ready();
+      h.downloads.enhanced(RegionState.ready);
+      h.settings.beforeWrite = (key) {
+        if (key == enhancedVoiceCheck.key) throw StateError('full');
+        return null;
+      };
+      final quality = h.speaker.enhancedVoices;
+      await quality.change(h.downloads, true, offline: true);
+      expect(quality.state, VoiceSetup.failed);
+      expect(await h.settings.get(enhancedVoiceCheck), isNull);
+      await h.speaker.prepare('en-US');
+      expect(h.engines.first.disposed, isTrue);
+      expect(h.log, contains(startsWith('open $englishSpeechModel ')));
+    });
+
+    test(
+      'an enhanced pack that fails to reopen falls back to standard',
+      () async {
+        final h = Harness()..ready();
+        h.downloads.enhanced(RegionState.ready);
+        await h.settings.set(enhancedVoiceCheck, (
+          installation: '202',
+          result: VoiceCheck.enabled,
+        ));
+        h.enhancedOpenFailure = const SpeechError(
+          kind: SpeechErrorKind.io,
+          message: 'missing weights',
+        );
+        await h.speaker.prepare('en-US');
+        expect(await h.settings.get(enhancedVoiceCheck), isNull);
+        expect(
+          h.log,
+          containsAllInOrder([
+            startsWith('open $enhancedEnglishSpeechModel '),
+            startsWith('open $englishSpeechModel '),
+          ]),
+        );
+        expect(h.log, contains('loadVoice $_dir/voices/alba.safetensors'));
+      },
+    );
+
+    test(
+      'a different installation cannot inherit a successful check',
+      () async {
+        final h = Harness()..ready();
+        h.downloads.enhanced(RegionState.ready, id: 203);
+        await h.settings.set(enhancedVoiceCheck, (
+          installation: '202',
+          result: VoiceCheck.enabled,
+        ));
+        await h.speaker.prepare('en-US');
+        expect(h.engines, hasLength(1));
+        expect(h.log, contains(startsWith('open $englishSpeechModel ')));
+      },
+    );
+
+    test('1.5 times real time is inclusive', () {
+      const twoSeconds = Duration(seconds: 2);
+      expect(fastEnoughForDirections(72000, 24000, twoSeconds), isTrue);
+      expect(fastEnoughForDirections(71999, 24000, twoSeconds), isFalse);
+      expect(fastEnoughForDirections(72001, 24000, twoSeconds), isTrue);
+    });
+
+    test('a failed speed check saves only the negative result', () async {
+      final h = Harness()..ready();
+      h.downloads.enhanced(RegionState.ready);
+      var released = false;
+      final quality = EnhancedVoices(
+        h.settings,
+        (_, _, _) async => false,
+        () => released = true,
+      );
+      await quality.change(h.downloads, true, offline: true);
+      expect(quality.enabled, isFalse);
+      expect(released, isTrue);
+      expect(
+        (await h.settings.get(enhancedVoiceCheck))!.result,
+        VoiceCheck.tooSlow,
+      );
+      await h.speaker.prepare('en-US');
+      expect(h.log, contains(startsWith('open $englishSpeechModel ')));
+    });
+
+    test('a trip interrupts setup before loading and uses standard voices', () {
+      fakeAsync((async) {
+        final h = Harness()..ready();
+        h.downloads.enhanced(RegionState.ready);
+        h.opening = Completer<void>();
+        final quality = h.speaker.enhancedVoices;
+        unawaited(quality.change(h.downloads, true, offline: true));
+        async.flushMicrotasks();
+        expect(quality.state, VoiceSetup.checking);
+        h.prepare(async);
+        h.opening!.complete();
+        async.flushMicrotasks();
+        expect(quality.state, VoiceSetup.interrupted);
+        expect(h.engines.first.disposed, isTrue);
+        expect(h.log, contains(startsWith('open $englishSpeechModel ')));
+        h.say(async, 'Turn left');
+        expect(h.said, ['pocket alba: Turn left']);
+      });
+    });
+
+    test(
+      'a crash before the first check leaves an inert download on restart',
+      () async {
+        final h = Harness()..ready();
+        h.downloads.enhanced(RegionState.ready);
+        await h.speaker.prepare('en-US');
+        expect(h.log, contains(startsWith('open $englishSpeechModel ')));
+        expect(
+          h.log,
+          isNot(contains(startsWith('open $enhancedEnglishSpeechModel '))),
+        );
+        expect(h.engine.utterances, isEmpty);
+        expect(await h.settings.get(enhancedVoiceCheck), isNull);
+      },
+    );
+
+    test('the checked pack is reused for clones and retired when disabled', () async {
+      final h = Harness()..ready();
+      h.downloads.enhanced(RegionState.ready);
+      h.userVoices['me'] = '/voices/me.safetensors';
+      await h.settings.set(navigationVoice, userVoice('me'));
+      final quality = h.speaker.enhancedVoices;
+      await quality.change(h.downloads, true, offline: true);
+      expect(quality.enabled, isTrue);
+      await h.speaker.prepare('en-US');
+      expect(h.engines, hasLength(1));
+      expect(
+        h.log,
+        contains(
+          'open $enhancedEnglishSpeechModel $_dir/enhanced/model.gguf $_dir/enhanced/tokenizer.json',
+        ),
+      );
+      expect(h.log, contains('loadVoice /voices/me.safetensors'));
+      await quality.change(h.downloads, false, offline: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(h.engine.disposed, isTrue);
+      await h.speaker.prepare('en-US');
+      expect(h.log, contains(startsWith('open $englishSpeechModel ')));
+      expect((await h.settings.get(navigationVoice)), userVoice('me'));
+      h.downloads.enhanced(RegionState.ready, id: 203);
+      expect(
+        await quality.useEnhanced((await h.downloads.speechFiles())!),
+        isFalse,
+      );
+    });
+  });
 
   group('which voice speaks', () {
     test('with no speech data, the platform voice speaks, and synthesis is '
