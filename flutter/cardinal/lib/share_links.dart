@@ -40,7 +40,7 @@ class ShareLinkObserver with WidgetsBindingObserver {
     var uri = routeInformation.uri;
     if (uri.scheme != 'https' && uri.scheme != 'http') return false;
     if (uri.scheme != 'https') return true;
-    // Safari opens the associated link from a different host than the page.
+    // The website hands off to either mobile platform on a second host.
     if (uri.authority == 'open.cardinal.place') uri = uri.replace(host: _host);
     if (uri.authority != _host) return true;
     if (uri.path.startsWith('/voice/')) {

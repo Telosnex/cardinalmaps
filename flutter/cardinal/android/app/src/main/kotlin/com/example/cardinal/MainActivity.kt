@@ -2,6 +2,7 @@ package com.cardinalcarto.cardinal
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -33,7 +34,7 @@ class MainActivity : FlutterActivity() {
             // route. Deliver the first link as Flutter does for onNewIntent below.
             if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
                 voice?.let { deliverVoice(it) }
-                intent.data?.takeIf { it.scheme == "https" && it.host == "cardinal.place" }
+                intent.data?.takeIf { it.isShareLink() }
                     ?.let { flutterEngine?.navigationChannel?.pushRouteInformation(it.toString()) }
             }
         }
@@ -47,13 +48,15 @@ class MainActivity : FlutterActivity() {
         takeOpen(intent)
     }
 
+    private fun Uri.isShareLink() = scheme == "https" &&
+        (host == "cardinal.place" || host == "open.cardinal.place")
+
     // NavigationChannel.pushRouteInformation logs the complete location at verbose
     // level. Take the link before FlutterActivity sees it and use the same wire
     // format directly, so the key never goes through that logger.
     private fun takeVoice(intent: Intent): String? {
         val uri = intent.data ?: return null
-        if (uri.scheme != "https" || uri.host != "cardinal.place" ||
-            uri.path?.startsWith("/voice/") != true) return null
+        if (!uri.isShareLink() || uri.path?.startsWith("/voice/") != true) return null
         intent.data = null
         return uri.toString()
     }

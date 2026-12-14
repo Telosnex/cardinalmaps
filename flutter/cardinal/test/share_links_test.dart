@@ -111,6 +111,28 @@ void main() {
     },
   );
 
+  testWidgets('the website handoff opens POIs and areas on the same map', (
+    tester,
+  ) async {
+    const area = Place(
+      id: 'wof:101730401',
+      kind: 'admin',
+      name: 'Seattle',
+      center: LngLat(-122.331537, 47.673455),
+    );
+    final router = await pumpFakeApp(
+      tester,
+      offline: FakeGeocoder([_poi, area]),
+    );
+    for (final place in [_poi, area]) {
+      final handoff = sharePlaceLink(place)!
+          .replace(host: 'open.cardinal.place');
+      await _open(tester, handoff.toString());
+      expect(router.state.uri.toString(), placeLocation(place.id));
+      expect(find.text(place.name!), findsOneWidget);
+    }
+  });
+
   testWidgets('a launch link waits for the first frame of the router', (
     tester,
   ) async {

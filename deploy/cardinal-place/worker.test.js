@@ -134,10 +134,31 @@ test("cached production styles load both sprites from the local preview origin",
   assert.deepEqual(style.sources.selection.data.geometry.coordinates, result.center);
 });
 
-test("domain verification files identify the release apps", async () => {
-  const [android] = await (await request("/.well-known/assetlinks.json")).json();
-  assert.equal(android.target.package_name, "com.cardinalcarto.cardinal.direct");
-  assert.match(android.target.sha256_cert_fingerprints[0], /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+test("both Android hosts associate Play and direct builds with their own certificates", async () => {
+  const path = "/.well-known/assetlinks.json";
+  const response = await request(path);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /application\/json/);
+  const links = await response.json();
+  const alternate = await worker.fetch(new Request("https://open.cardinal.place" + path));
+  assert.equal(alternate.status, 200);
+  assert.deepEqual(await alternate.json(), links);
+  assert.deepEqual(links.map(link => link.target.package_name),
+    ["com.cardinalcarto.cardinal.direct", "com.cardinalcarto.cardinal"]);
+  for (const { relation, target } of links) {
+    assert.deepEqual(relation, ["delegate_permission/common.handle_all_urls"]);
+    assert.equal(target.namespace, "android_app");
+    for (const fingerprint of target.sha256_cert_fingerprints) {
+      assert.match(fingerprint, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+    }
+  }
+  const [direct, play] = links.map(link => link.target.sha256_cert_fingerprints);
+  assert.equal(direct.length, 1);
+  assert.equal(play.length, 2);
+  assert.equal(new Set([...direct, ...play]).size, 3);
+});
+
+test("Apple association identifies the release app", async () => {
   const apple = await request("/.well-known/apple-app-site-association");
   assert.match(apple.headers.get("Content-Type"), /application\/json/);
   const [app] = (await apple.json()).applinks.details;
@@ -295,26 +316,33 @@ test("the voice headline has a plain-text name slot and a generic fallback", asy
   assert.match(html, /Cardinal Maps Premium/);
 });
 
-test("Android hands the fragment to Cardinal and falls back to the same web preview", () => {
+test("Android uses the associated host and only targets known packages on explicit handoff", () => {
   const path = "/voice/" + "1".repeat(32);
   const hash = "#" + "A".repeat(43) + "&name=Mary%20Jane";
   const url = new URL(origin + path + "?ignored=1" + hash);
-  const intent = appLink(url, true);
-  const [uri, extra] = intent.split("#Intent;");
-  assert.equal(uri, "intent://cardinal.place" + path + hash);
-  assert.match(extra, /^scheme=https;package=com\.cardinalcarto\.cardinal\.direct;/);
-  const fallback = extra.match(/S\.browser_fallback_url=([^;]+);end$/)[1];
-  assert.equal(decodeURIComponent(fallback), origin + path + "?open=1" + hash);
+  assert.equal(appLink(url, true), "https://open.cardinal.place" + path + hash);
+  for (const [build, suffix] of [["play", ""], ["direct", ".direct"], ["test", ".test.direct"]]) {
+    const intent = appLink(new URL(origin + path + "?app=" + build + hash), true);
+    const [uri, extra] = intent.split("#Intent;");
+    assert.equal(uri, "intent://cardinal.place" + path + hash);
+    assert.ok(extra.startsWith("scheme=https;package=com.cardinalcarto.cardinal" + suffix + ";"));
+    const fallback = extra.match(/S\.browser_fallback_url=([^;]+);end$/)[1];
+    const query = build === "test" ? "?app=test&open=1" : "?open=1";
+    assert.equal(decodeURIComponent(fallback), origin + path + query + hash);
+  }
+  assert.equal(appLink(new URL(origin + path + "?app=other" + hash), true),
+    "https://open.cardinal.place" + path + hash);
   assert.equal(appLink(new URL(origin + path), true), null);
   assert.equal(appLink(new URL(origin + "/settings"), true), null);
-  assert.match(appLink(new URL(origin + "/wof/101730401#ignored"), true),
-    /^intent:\/\/cardinal.place\/wof\/101730401#Intent;/);
-  const injected = appLink(new URL(origin + path + hash + "#Intent;package=other;end"), true);
+  for (const place of ["/wof/101730401", "/poi/41525622"]) {
+    assert.equal(appLink(new URL(origin + place + "#ignored"), true), "https://open.cardinal.place" + place);
+  }
+  const injected = appLink(new URL(origin + path + hash + "#Intent;package=other;end"), true, "play");
   assert.equal(injected.split("#Intent;").length, 2);
   assert.doesNotMatch(injected, /other|Mary/);
 });
 
-test("iOS handoff keeps the private fragment client-side and has a fixed fallback", async () => {
+test("the associated host keeps the private fragment client-side and has a fixed fallback", async () => {
   const path = "/voice/" + "1".repeat(32);
   const hash = "#" + "A".repeat(43) + "&name=Alex";
   const app = "https://open.cardinal.place";

@@ -2,24 +2,36 @@ import { escape, placeCard } from "./card.js";
 import { modelFile, voices } from "./voices.js";
 import { mapStyle } from "./style.js";
 
-const packageName = "com.cardinalcarto.cardinal.direct";
+const playPackage = "com.cardinalcarto.cardinal";
+const directPackage = playPackage + ".direct";
 const source = "https://github.com/cardinalcarto/cardinalmaps";
 const obtainium = "https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/" +
   encodeURIComponent(JSON.stringify({
-    id: packageName, url: source, author: "cardinalcarto", name: "Cardinal Maps",
+    id: directPackage, url: source, author: "cardinalcarto", name: "Cardinal Maps",
   }));
 
-// The public certificate of the GitHub release APK. Play signs separately.
-const android = [{
-  relation: ["delegate_permission/common.handle_all_urls"],
-  target: {
-    namespace: "android_app",
-    package_name: packageName,
-    sha256_cert_fingerprints: [
-      "43:59:44:DA:ED:1E:4F:2B:06:09:2D:F9:39:C0:6A:EF:D4:03:01:DF:B5:43:02:A4:EC:80:E4:14:06:72:F5:60",
-    ],
-  },
-}];
+// Public app-signing fingerprints. Each build trusts only its own signers.
+function androidApp(packageName, fingerprints) {
+  return {
+    relation: ["delegate_permission/common.handle_all_urls"],
+    target: {
+      namespace: "android_app",
+      package_name: packageName,
+      sha256_cert_fingerprints: fingerprints,
+    },
+  };
+}
+
+const android = [
+  androidApp(directPackage, [
+    "43:59:44:DA:ED:1E:4F:2B:06:09:2D:F9:39:C0:6A:EF:D4:03:01:DF:B5:43:02:A4:EC:80:E4:14:06:72:F5:60",
+  ]),
+  androidApp(playPackage, [
+    // Play Console's classical and post-quantum app signing certificates.
+    "FF:C0:EF:8E:D7:11:B5:19:E8:D7:65:93:C6:DA:52:37:20:1A:A4:55:F1:CF:8E:35:87:9B:13:38:7C:BB:16:A1",
+    "C9:2A:C1:92:EC:1A:C2:83:0F:A0:20:AA:4C:C7:99:F0:F4:4C:E3:9F:09:61:BA:17:7C:37:A1:76:2F:F7:52:27",
+  ]),
+];
 const apple = {
   applinks: {
     details: [{
@@ -54,7 +66,12 @@ function page(status, { title, description, subtitle, map, details, voice }) {
       <img src="/vendor/icon.png" alt="" width="40" height="40">Cardinal Maps
       ${voice || map ? '<a id="open-app" hidden>Open in app</a>' : ""}
     </header>
-    ${voice || map ? '<p id="open-help" hidden>Didn’t open? Install or update Cardinal Maps, then try again.</p>' : ""}
+    ${voice || map ? `<p id="open-help" hidden>Didn’t open? Install or update Cardinal Maps, then try again.</p>
+    <div id="android-builds" hidden>
+      <p>Already installed? Choose where you got Cardinal Maps.</p>
+      <a id="open-play">Google Play</a>
+      <a id="open-direct">Obtainium or GitHub</a>
+    </div>` : ""}
     ${voice ? `
     <div class="drive">
       <h1>Ride with <bdi id="voice-name">a friend</bdi></h1>
@@ -99,7 +116,11 @@ const missing = () => page(404, { title: "Place not found", description: "This p
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    // Universal links open the app directly. If it isn't installed, send
+    if (url.pathname === "/.well-known/assetlinks.json" &&
+        (request.method === "GET" || request.method === "HEAD")) {
+      return Response.json(android);
+    }
+    // App Links and Universal Links open the app directly. If it isn't installed, send
     // the browser back to the original page. With no hash in Location the
     // browser preserves the original fragment without the Worker seeing it.
     if (url.hostname === "open.cardinal.place") {
@@ -116,8 +137,6 @@ export default {
       return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
     }
     switch (url.pathname) {
-      case "/.well-known/assetlinks.json":
-        return Response.json(android);
       case "/.well-known/apple-app-site-association":
         return Response.json(apple);
       case "/voice-model/model.gguf":
