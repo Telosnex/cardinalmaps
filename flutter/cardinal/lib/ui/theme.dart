@@ -52,6 +52,9 @@ ThemeData _appTheme(Brightness brightness, TargetPlatform platform) {
     cupertinoOverrideTheme: CupertinoThemeData(
       brightness: brightness,
       primaryColor: colors.primary,
+      // The default dynamic bar color can resolve to light when content
+      // scrolls underneath. Use Cupertino's translucent dark color directly.
+      barBackgroundColor: dark ? const Color(0xF01D1D1D) : null,
     ),
   );
 }

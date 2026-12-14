@@ -42,6 +42,7 @@ void main() {
     WidgetTester tester,
     Entitlements entitlements, {
     TargetPlatform? platform,
+    Brightness brightness = Brightness.light,
     OfflineMode? offlineMode,
     SettingsStore? settings,
     Future<OfflineDownloads?>? downloads,
@@ -76,7 +77,7 @@ void main() {
                 child: MaterialApp(
                   theme: platform == null
                       ? null
-                      : appTheme(Brightness.light, platform: platform),
+                      : appTheme(brightness, platform: platform),
                   home: const SettingsPage(),
                 ),
               ),
@@ -431,6 +432,29 @@ void main() {
     expect(find.byType(AppBar), findsNothing);
     expect(find.text('SUBSCRIPTION'), findsOneWidget);
     expect(find.text('Subscribe'), findsOneWidget);
+  });
+
+  testWidgets('the iOS navigation bar stays dark as settings scroll under it', (
+    tester,
+  ) async {
+    await pumpSettings(
+      tester,
+      Entitlements(const NoPurchases()),
+      platform: TargetPlatform.iOS,
+      brightness: Brightness.dark,
+    );
+    tester.view.physicalSize = const Size(780, 800);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -150));
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(CupertinoNavigationBar);
+    final background = tester.widget<DecoratedBox>(
+      find.descendant(of: bar, matching: find.byType(DecoratedBox)).first,
+    );
+    final color = (background.decoration as BoxDecoration).color!;
+    expect(color.a, lessThan(1));
+    expect(ThemeData.estimateBrightnessForColor(color), Brightness.dark);
   });
 
   test('without a management URL, Manage goes to the store', () {
