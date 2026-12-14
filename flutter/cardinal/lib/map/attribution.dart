@@ -41,7 +41,7 @@ class MapAttribution extends StatelessWidget {
         return Stack(
           children: [
             PositionedDirectional(
-              start: 16 + padding.left,
+              start: 16 + (docked ? sheet.obscured.left : padding.left),
               end: 16 + buttons + 16 + padding.right,
               bottom: 16 + (docked ? padding.bottom : sheet.obscured.bottom),
               // As the buttons fade.

@@ -57,6 +57,32 @@ void main() {
     });
   }
 
+  testWidgets('credits move clear of search when the iPhone Duo unfolds', (
+    tester,
+  ) async {
+    await pumpFakeApp(
+      tester,
+      map: FakeMap()..attributions.value = [styleCredits],
+      attribution: true,
+      platform: TargetPlatform.iOS,
+      size: const Size(466, 678),
+    );
+    final credits = find.textContaining('ODOT', findRichText: true);
+    final search = find.byType(EditableText);
+    expect(
+      tester.getBottomLeft(credits).dy,
+      lessThan(tester.getTopLeft(search).dy),
+    );
+
+    tester.view.physicalSize =
+        const Size(951, 669) * tester.view.devicePixelRatio;
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(credits).dx,
+      greaterThan(tester.getTopRight(search).dx),
+    );
+  });
+
   testWidgets('without style credits, nothing is shown', (tester) async {
     await pumpFakeApp(tester, attribution: true);
     expect(find.textContaining('ODOT', findRichText: true), findsNothing);

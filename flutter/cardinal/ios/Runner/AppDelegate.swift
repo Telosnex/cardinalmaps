@@ -46,6 +46,24 @@ import UIKit
 
   private func register(with engine: FlutterEngine) {
     GeneratedPluginRegistrant.register(with: engine)
+    // The Duo's safe area excludes a whole column for the status bar. Report
+    // the actual occlusions so Flutter can use the space below it.
+    let display = FlutterMethodChannel(
+      name: "cardinal/display", binaryMessenger: engine.binaryMessenger)
+    display.setMethodCallHandler { [weak engine] call, result in
+      guard call.method == "occlusions" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      if #available(iOS 27.1, *), let view = engine?.viewController?.viewIfLoaded {
+        result(view.reservedRegions(kind: .occlusion).map { region in
+          let frame = region.frame
+          return [frame.minX, frame.minY, frame.maxX, frame.maxY].map { Double($0) }
+        })
+      } else {
+        result(nil)
+      }
+    }
     if let registrar = engine.registrar(forPlugin: "CardinalNavigation") {
       let channel = FlutterEventChannel(
         name: "cardinal/navigation/fixes", binaryMessenger: registrar.messenger())
