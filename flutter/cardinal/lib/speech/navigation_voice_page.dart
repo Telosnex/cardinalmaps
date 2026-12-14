@@ -390,7 +390,7 @@ enum _Measure {
 /// | Clone a voice | tapped, with the data | the paywall without premium; then [NavigationVoicePage.openCloneVoice] |
 /// | Clone a voice | tapped during a trip ([tripUnderWay]), before or after the paywall | a toast says it isn't available during a trip; nothing opens |
 /// | Clone a voice | without the data | disabled |
-/// | one of the user's voices | ⋮ → Share (Android), swiped left → Share (iOS) | explains link access and encryption before upload |
+/// | one of the user's voices | Share button (Android), swiped left → Share (iOS) | explains link access and encryption before upload |
 /// | one of the user's voices | ⋮ → Rename (Android), swiped left → Rename (iOS) | the platform's name dialog, the name in it selected; Save (disabled while the name, trimmed, is blank or unchanged; cut at [maxVoiceNameLength]) renames it in its row, which keeps its place: the voice ticked stays ticked, nothing is said, and premium isn't asked for |
 /// | one of the user's voices | ⋮ → Delete (Android), swiped left → Delete, or all the way (iOS) | asked first; deleted, and the setting unset if it was chosen |
 ///
@@ -1389,8 +1389,8 @@ class _DownloadRow extends StatelessWidget {
   }
 }
 
-/// Share, Rename and Delete are in the ⋮ menu on Android and behind a
-/// left swipe on iOS. A full swipe still asks before deleting.
+/// Android puts Share beside the ⋮ menu for Rename and Delete. On iOS
+/// swipe left for all three actions. A full swipe asks before deleting.
 class _UserVoiceRow extends StatelessWidget {
   const _UserVoiceRow({
     super.key,
@@ -1434,26 +1434,27 @@ class _UserVoiceRow extends StatelessWidget {
       button: true,
       child: AppListTile(
         title: title,
+        padding: cupertino ? null : const EdgeInsetsDirectional.only(start: 16),
         trailing: cupertino
             ? tick
             : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   tick,
+                  IconButton(
+                    tooltip: 'Share',
+                    icon: const Icon(Icons.share),
+                    onPressed: () => onShare(context),
+                  ),
                   PopupMenuButton<_VoiceAction>(
                     tooltip: 'More options',
                     useRootNavigator: true,
                     // Once the menu has closed, so the dialog opens over the page.
                     onSelected: (action) => switch (action) {
-                      _VoiceAction.share => onShare(context),
                       _VoiceAction.rename => onRename(),
                       _VoiceAction.delete => onDelete(),
                     },
                     itemBuilder: (context) => const [
-                      PopupMenuItem(
-                        value: _VoiceAction.share,
-                        child: Text('Share'),
-                      ),
                       PopupMenuItem(
                         value: _VoiceAction.rename,
                         child: Text('Rename'),
@@ -1510,7 +1511,7 @@ class _UserVoiceRow extends StatelessWidget {
 }
 
 /// What a voice's ⋮ menu offers, on Android.
-enum _VoiceAction { share, rename, delete }
+enum _VoiceAction { rename, delete }
 
 /// One of iOS's actions behind a voice swiped left, as Saved's: an icon over its
 /// label, on [color] (red to delete, grey otherwise).

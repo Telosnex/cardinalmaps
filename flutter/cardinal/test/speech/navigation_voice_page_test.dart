@@ -1222,7 +1222,10 @@ void main() {
     });
   });
 
-  group('renaming a voice of mine', () {
+  group('sharing and renaming a voice of mine', () {
+    Finder shareButton(String name) =>
+        find.descendant(of: _row(name), matching: find.byTooltip('Share'));
+
     Future<void> openMenu(WidgetTester tester, String name) async {
       await tester.tap(
         find.descendant(
@@ -1258,6 +1261,37 @@ void main() {
       tester.getRect(_row('System voice')),
     ];
 
+    testWidgets('Share sits beside More at the end of each Android row', (
+      tester,
+    ) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Mum', 'dad': 'Dad'},
+      )..ready();
+      await page.settings.set(navigationVoice, userVoice('me'));
+      await page.pump(tester, platform: TargetPlatform.android);
+      for (final name in ['Mum', 'Dad']) {
+        final row = _row(name);
+        Rect button(IconData icon) => tester.getRect(
+          find.descendant(
+            of: row,
+            matching: find.widgetWithIcon(IconButton, icon),
+          ),
+        );
+        final share = button(Icons.share);
+        final more = button(Icons.more_vert);
+        expect(share.right, more.left);
+        expect(more.right, tester.getRect(row).right);
+        expect(share.width, greaterThanOrEqualTo(48));
+        expect(more.width, greaterThanOrEqualTo(48));
+      }
+      await tester.tap(shareButton('Dad'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('“\u2068Dad\u2069”'), findsOneWidget);
+      expect(_tickedOf(_all), ['Mum']);
+      expect(page.said, isEmpty);
+    });
+
     testWidgets('sharing explains encryption and access before upload', (
       tester,
     ) async {
@@ -1266,8 +1300,7 @@ void main() {
         voices: {'me': 'Mum'},
       )..ready();
       await page.pump(tester);
-      await openMenu(tester, 'Mum');
-      await tester.tap(find.text('Share'));
+      await tester.tap(shareButton('Mum'));
       await tester.pumpAndSettle();
       expect(
         find.textContaining(
@@ -1289,8 +1322,7 @@ void main() {
         voices: {'me': 'Official Support'},
       )..ready();
       await page.pump(tester);
-      await openMenu(tester, 'Official Support');
-      await tester.tap(find.text('Share'));
+      await tester.tap(shareButton('Official Support'));
       await tester.pumpAndSettle();
       expect(
         find.textContaining('leaves out this voice’s name'),
@@ -1311,6 +1343,7 @@ void main() {
       )..ready();
       await page.pump(tester);
       await openMenu(tester, 'Mum');
+      expect(find.text('Share'), findsNothing);
       expect(
         tester.getTopLeft(find.text('Rename')).dy,
         lessThan(tester.getTopLeft(find.text('Delete')).dy),
