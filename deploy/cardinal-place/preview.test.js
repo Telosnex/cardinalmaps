@@ -91,12 +91,14 @@ async function pixels(response) {
   return (x, y) => Array.from(data.slice((y * 1200 + x) * 4, (y * 1200 + x) * 4 + 3));
 }
 
-test("raster contains real MLT art, a pin, both lines of text and the launcher logo", async t => {
+test("raster puts MLT art and the pin on the left, with the name, address and logo on the right", async t => {
   fixtures(t);
   const pixel = await pixels(await request("/preview/poi/42.png"));
   assert.deepEqual(pixel(50, 20), [146, 207, 233]);
-  assert.deepEqual(pixel(600, 105), [95, 99, 104]);
-  for (const [left, right, y] of [[480, 528, 530], [320, 880, 390], [320, 880, 470]]) {
+  assert.deepEqual(pixel(350, 245), [95, 99, 104]);
+  assert.deepEqual(pixel(599, 20), [146, 207, 233]);
+  assert.deepEqual(pixel(600, 20), [252, 250, 247]);
+  for (const [left, right, y] of [[648, 720, 540], [648, 1152, 210], [648, 1152, 320]]) {
     assert.ok(Array.from({ length: right - left }, (_, i) => pixel(left + i, y)).some(rgb => rgb[1] < 150));
   }
 });
@@ -104,13 +106,13 @@ test("raster contains real MLT art, a pin, both lines of text and the launcher l
 test("a fitted area has a tinted boundary instead of a point, including across the dateline", async t => {
   fixtures(t);
   const pixel = await pixels(await request("/preview/wof/1.png"));
-  assert.ok(pixel(600, 176)[0] < pixel(50, 20)[0]);
+  assert.ok(pixel(300, 297)[0] < pixel(50, 20)[0]);
   const view = viewport({ center: [180, 0], bbox: [179, -1, -179, 1], boundary: true });
   assert.ok(view.tiles.some(tile => tile.x === 0));
   assert.ok(view.tiles.some(tile => tile.x === 2 ** tile.z - 1));
   for (const [lon, lat] of [[179, -1], [-179, 1]]) {
     const [x, y] = view.project([lon, lat]);
-    assert.ok(x >= 340 && x <= 860 && y >= 43 && y <= 309);
+    assert.ok(x >= 45 && x <= 555 && y >= 42 && y <= 552);
   }
 });
 
@@ -160,7 +162,7 @@ test("tile failure still gives an uncached, labeled pin", async t => {
   assert.equal(cache.put.mock.callCount(), 0);
   const pixel = await pixels(response);
   assert.deepEqual(pixel(50, 20), [240, 237, 229]);
-  assert.deepEqual(pixel(600, 105), [95, 99, 104]);
+  assert.deepEqual(pixel(350, 245), [95, 99, 104]);
 });
 
 test("preview validation, HEAD and lookup failures do no rendering work", async t => {
@@ -179,12 +181,18 @@ test("preview validation, HEAD and lookup failures do no rendering work", async 
   assert.equal(network.mock.callCount(), 3);
 });
 
-test("long captions retain a continuous prefix and fit two lines", () => {
+test("a street, locality and country can each take a full line", () => {
+  const face = { fontBuffers: [font] };
+  assert.deepEqual(captionLines("400 Broad Street, Seattle, WA 98109, United States", face, 44, 4),
+    ["400 Broad Street", "Seattle, WA 98109", "United States"]);
+});
+
+test("long titles retain a continuous prefix and fit three lines", () => {
   const face = { fontBuffers: [font] };
   const name = "International Museum of Flight and Space and Other Objects With Very Long Names";
-  const lines = captionLines(name, face, 38);
-  assert.equal(lines.length, 2);
+  const lines = captionLines(name, face, 54, 3);
+  assert.equal(lines.length, 3);
   assert.ok(name.startsWith(lines.join(" ").slice(0, -1)));
-  assert.match(lines[1], /…$/);
-  assert.ok(captionLines("W".repeat(320), face, 38).every(line => line.length <= 16));
+  assert.match(lines[2], /…$/);
+  assert.ok(captionLines("W".repeat(320), face, 54, 3).every(line => line.length <= 10));
 });

@@ -3,9 +3,9 @@ import { latestRelease, tileTemplate } from "./style.js";
 
 export const width = 1200;
 export const height = 630;
+export const mapWidth = width / 2;
 
-// Web Mercator, in fractions of the world. Keep the selection in the
-// upper part of the center square, clear of the caption and side crops.
+// Web Mercator, in fractions of the world.
 const x = lon => (lon + 180) / 360;
 function y(lat) {
   const radians = Math.max(-85.051129, Math.min(85.051129, lat)) * Math.PI / 180;
@@ -14,24 +14,26 @@ function y(lat) {
 
 export function viewport({ center, bbox, boundary }) {
   let cx = x(center[0]), cy = y(center[1]);
-  let scale = 1600 * 2 ** 14;
+  let scale = 1200 * 2 ** 14;
   if (boundary && bbox) {
     const [west, south, east, north] = bbox;
     const dx = x(east) - x(west) + (east < west ? 1 : 0);
     const dy = Math.abs(y(south) - y(north));
     cx = x(west) + dx / 2;
     cy = y(north) + dy / 2;
-    scale = Math.min(scale, 520 / dx, 266 / dy);
+    scale = Math.min(scale, 510 / dx, 510 / dy);
   }
-  const left = cx * scale - width / 2;
-  const top = cy * scale - (boundary ? 176 : 232);
+  // Center boundaries above the credits. Nudge the pin toward the text
+  // so a centered square thumbnail still contains the whole marker.
+  const left = cx * scale - (boundary ? mapWidth / 2 : 350);
+  const top = cy * scale - (boundary ? 297 : 370);
   // Overzoom the vector tiles so even a dense street map needs at most
   // two columns and two rows. Wrap x but never y.
-  const z = Math.max(0, Math.floor(Math.log2(scale / width)));
+  const z = Math.max(0, Math.floor(Math.log2(scale / height)));
   const n = 2 ** z;
   const size = scale / n;
   const tiles = [];
-  for (let i = Math.floor(left / size); i < (left + width) / size; i++) {
+  for (let i = Math.floor(left / size); i < (left + mapWidth) / size; i++) {
     for (let j = Math.max(0, Math.floor(top / size)); j < Math.min(n, (top + height) / size); j++) {
       tiles.push({ z, x: (i % n + n) % n, y: j, size, left: i * size - left, top: j * size - top });
     }
@@ -84,7 +86,7 @@ function tileArt(bytes, { size, left, top, z }, id) {
       if (!key) continue;
       for (const line of shapes[i]) {
         const points = line.map(p => [Math.round(left + p.x * factor), Math.round(top + p.y * factor)]);
-        if (points.every(([x]) => x < -10) || points.every(([x]) => x > width + 10) ||
+        if (points.every(([x]) => x < -10) || points.every(([x]) => x > mapWidth + 10) ||
             points.every(([, y]) => y < -10) || points.every(([, y]) => y > height + 10)) continue;
         paths[key] = (paths[key] ?? "") + "M" + points.join(" ");
       }

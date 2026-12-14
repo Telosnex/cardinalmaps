@@ -1,6 +1,6 @@
 import { Resvg } from "@resvg/resvg-wasm";
 import { escape, lookup } from "./card.js";
-import { basemap, height, selection, viewport, width } from "./preview-map.js";
+import { basemap, height, mapWidth, selection, viewport, width } from "./preview-map.js";
 
 const origin = "https://cardinal.place";
 const logo = origin + "/vendor/icon.png";
@@ -39,56 +39,50 @@ function measure(text, font) {
   return em;
 }
 
-// Measure in the same font as the final image. Keep two lines inside a
-// square center crop and truncate only at the end of the second line.
-export function captionLines(value, font, min) {
+const inset = 48;
+const textWidth = width - mapWidth - 2 * inset;
+const textLeft = mapWidth + inset;
+
+// Break at words where possible, including for long sender-supplied
+// addresses. Only the last visible line gets an ellipsis.
+export function captionLines(value, font, min, maxLines) {
   const text = value.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\ufffe\uffff]/gu, " ").trim();
-  const fits = line => measure(line, font) * min <= 564;
-  const chars = Array.from(text).slice(0, 320);
-  if (fits(chars.join(""))) return [chars.join("")];
-
-  // Prefer similarly sized lines when the whole label will fit.
-  const middle = Math.ceil(chars.length / 2);
-  const before = chars.lastIndexOf(" ", middle);
-  const after = chars.indexOf(" ", middle);
-  const nearest = after >= 0 && after - middle < middle - before ? after : before;
-  const splitAt = nearest > 0 ? nearest : middle;
-  const balanced = [chars.slice(0, splitAt).join(""), chars.slice(splitAt).join("").trimStart()];
-  if (balanced.every(fits)) return balanced;
-
-  function prefix(points, suffix) {
-    let lo = 0, hi = points.length;
+  const fits = line => measure(line, font) * min <= textWidth;
+  let chars = Array.from(text).slice(0, 320);
+  const lines = [];
+  while (!fits(chars.join(""))) {
+    const last = lines.length === maxLines - 1;
+    let lo = 0, hi = chars.length;
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2);
-      if (fits(points.slice(0, mid).join("") + suffix)) lo = mid;
+      if (fits(chars.slice(0, mid).join("") + (last ? "…" : ""))) lo = mid;
       else hi = mid - 1;
     }
-    return lo;
+    if (last) return [...lines, chars.slice(0, lo).join("").trimEnd() + "…"];
+    const space = chars.lastIndexOf(" ", lo);
+    // Prefer whole address components on their own lines.
+    const comma = chars.lastIndexOf(",", lo - 1);
+    let end = space > 0 ? space : lo;
+    if (comma >= lo * .4 && chars[comma + 1] === " ") end = comma + 1;
+    lines.push(chars.slice(0, end).join("").replace(/[ ,·]+$/, ""));
+    chars = chars.slice(chars[end] === " " ? end + 1 : end);
   }
-
-  const end = prefix(chars, "");
-  const space = chars.lastIndexOf(" ", end);
-  const split = space > end / 2 ? space : end;
-  const second = chars.slice(split).join("").trimStart();
-  const lines = [chars.slice(0, split).join(""), second];
-  if (!fits(second)) {
-    const rest = Array.from(second);
-    lines[1] = rest.slice(0, prefix(rest, "…")).join("").trimEnd() + "…";
-  }
-  return lines;
+  return [...lines, chars.join("")];
 }
 
 function caption(value, font, heading) {
-  const lines = captionLines(value, font, heading ? 38 : 26);
-  const limit = heading ? (lines.length === 1 ? 60 : 42) : 30;
+  const lines = heading ? captionLines(value, font, 54, 3) : captionLines(value, font, 44, 4);
+  const limit = heading ? [80, 68, 56][lines.length - 1] : 48;
   const widest = Math.max(...lines.map(line => measure(line, font)));
-  const size = Math.min(limit, Math.floor(566 / widest));
-  const baseline = (heading ? 390 : 470) + size * .34;
-  return lines.map((line, i) => {
-    const y = baseline + (i - (lines.length - 1) / 2) * size * 1.12;
-    const style = heading ? 'stroke="#261c20" stroke-width="1.8"' : 'fill="#564c4e"';
-    return `<text x="600" y="${y}" font-size="${size}" text-anchor="middle" ${style}>${escape(line)}</text>`;
-  }).join("");
+  const size = Math.min(limit, Math.floor(textWidth / widest));
+  const step = size * (heading ? 1.1 : 1.24);
+  const style = heading ? 'stroke="#261c20" stroke-width="2.6"' : 'fill="#564c4e"';
+  return {
+    height: step * lines.length,
+    draw: top => lines.map((line, i) =>
+      `<text x="${textLeft}" y="${top + step * (i + .5) + size * .34}" font-size="${size}" ${style}>${escape(line)}</text>`
+    ).join(""),
+  };
 }
 
 async function asset(assets, name) {
@@ -104,19 +98,22 @@ export async function render(card, assets) {
     asset(assets, "NotoSans.ttf"), asset(assets, "icon.png"),
   ]);
   const font = { fontBuffers: [face] };
+  const title = caption(card.title, font, true);
+  const address = caption(card.description, font, false);
+  const gap = 24;
+  const top = (500 - title.height - gap - address.height) / 2;
   const document = new Resvg(svg(`
-    <rect width="1200" height="630" fill="#f0ede5"/>
+    <rect width="${mapWidth}" height="${height}" fill="#f0ede5"/>
     ${art ?? ""}
     ${selection(card.map, project)}
-    <rect x="256" y="333" width="688" height="250" rx="38" fill="#261c20" opacity=".14"/>
-    <rect x="256" y="326" width="688" height="250" rx="38" fill="#fff"/>
-    ${caption(card.title, font, true)}
-    ${caption(card.description, font, false)}
-    <clipPath id="logo"><rect x="480" y="513" width="48" height="48" rx="11"/></clipPath>
-    <image x="480" y="513" width="48" height="48" clip-path="url(#logo)" xlink:href="${logo}"/>
-    <text x="540" y="546" font-size="26" stroke="#261c20" stroke-width="1">Cardinal Maps</text>
-    <rect x="0" y="594" width="1200" height="36" fill="white" opacity=".9"/>
-    <text x="600" y="619" font-size="19" text-anchor="middle">${art === null ? "Map unavailable" : "© OpenMapTiles.org · © OpenStreetMap contributors"}${card.map.boundary ? " · Who’s On First" : ""}</text>
+    <rect y="594" width="${mapWidth}" height="36" fill="white" opacity=".9"/>
+    <text x="300" y="618" font-size="17" text-anchor="middle">${art === null ? "Map unavailable" : "© OpenMapTiles.org · © OpenStreetMap contributors"}${card.map.boundary ? " · Who’s On First" : ""}</text>
+    <rect x="${mapWidth}" width="${width - mapWidth}" height="${height}" fill="#fcfaf7"/>
+    ${title.draw(top)}
+    ${address.draw(top + title.height + gap)}
+    <clipPath id="logo"><rect x="${textLeft}" y="508" width="72" height="72" rx="16"/></clipPath>
+    <image x="${textLeft}" y="508" width="72" height="72" clip-path="url(#logo)" xlink:href="${logo}"/>
+    <text x="${textLeft + 90}" y="557" font-size="36" stroke="#261c20" stroke-width="1.4">Cardinal Maps</text>
   `), { font });
   try {
     document.resolveImage(logo, icon);

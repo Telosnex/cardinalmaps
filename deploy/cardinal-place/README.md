@@ -42,7 +42,8 @@ the generic icon and text.
 The Worker decodes the same release of Cardinal's MLT tiles as the browser.
 It draws a simplified map, selected pin or area boundary, name, address or
 parent areas, and launcher icon. Resvg renders the 1200 × 630 PNG in
-WebAssembly. The important content fits within a centered square crop.
+WebAssembly. The map fills the left half and the larger text and logo sit
+on the right. A square center crop keeps the pin but can cut off text.
 Long captions wrap and truncate in the image. The HTML and image alt text
 retain the full label, including scripts outside the bundled Noto Sans font.
 
