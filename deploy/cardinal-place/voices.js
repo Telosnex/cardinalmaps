@@ -76,7 +76,7 @@ export async function voices(request, env, path) {
     if (!response.ok) return respond(502);
     if (upload) {
       headers.set("Content-Type", "application/json");
-      return respond(201, JSON.stringify({ id }));
+      return respond(201, JSON.stringify({ id, namedLinks: true }));
     }
     const bytes = await envelope(response);
     if (!bytes || bytes.length < 256 || bytes[0] !== 1) return respond(502);

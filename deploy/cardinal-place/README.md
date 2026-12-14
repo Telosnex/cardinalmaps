@@ -41,7 +41,8 @@ scrolls the page. Tests use fixtures. The local preview uses public data.
 ## Release
 
 - The Worker configuration assumes the cardinal.place zone is on Cloudflare.
-  Deploy from this directory with `wrangler deploy`. Verify that both
+  Deploy from this directory with `wrangler deploy`. This also attaches
+  `open.cardinal.place` for the iOS Open in app button. Verify that both
   `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`
   return 200 and JSON over HTTPS without redirects before testing on phones.
 - The Android association is for the GitHub/Obtainium APK. Check the public
@@ -51,15 +52,32 @@ scrolls the page. Tests use fixtures. The local preview uses public data.
   entry. Debug certificates are intentionally excluded.
 - Enable Associated Domains for the Runner App ID in Apple Developer and
   refresh its provisioning profile before signing. The association uses
-  Runner's team and bundle ID.
+  Runner's team and bundle ID. Both hosts serve the same association file.
+  Safari follows the second associated hostname to open a link from the
+  web page. If the app doesn't open, the Worker redirects to the original
+  page without receiving the fragment.
 - Test the link from a message with the app closed and with a different
   card open. Test the web fallback on a device without the app.
+- Android's Open in app button targets the Obtainium package. To test the
+  separate `.test.direct` build, insert `?app=test` immediately before
+  the `#` in a web link (or after the ID for a place). Keep public links
+  on the default package.
 
 ## Voice sharing
 
 The app creates a fresh AES-256-GCM key for each share. A link looks like
-`https://cardinal.place/voice/<32 lowercase hex digits>#<base64url key>`.
-The 32-byte key stays in the fragment. Anyone who receives the full link
+`https://cardinal.place/voice/<32 lowercase hex digits>#<base64url key>&name=Alex`.
+The app adds the label only when the upload response includes `namedLinks: true`,
+so sharing continues to work with the previous Worker during rollout.
+Older links with just the key still work. The optional percent-encoded
+label and 32-byte key stay in the fragment. The unverified name is a
+suggestion for installation. Changing it does not affect decryption.
+Both clients drop labels that resemble instructions, contain control
+characters or fall outside the short name format. Keep the label out
+of the title, Open Graph metadata and action text. Always render it as
+plain text, isolated from the page's copy.
+
+Anyone who receives the full link
 can obtain a copy. Treat it as private, including in logs and test reports.
 Deleting the original from the phone does not revoke links.
 

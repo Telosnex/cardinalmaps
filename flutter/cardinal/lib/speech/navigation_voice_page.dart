@@ -642,13 +642,17 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     final box = row.findRenderObject() as RenderBox;
     final origin = box.localToGlobal(Offset.zero) & box.size;
     final mode = OfflineModeScope.maybeRead(context);
+    final label = sharedVoiceLabel(voice.name);
+    final disclosure = label == null
+        ? 'The link will omit this voice’s name.'
+        : 'The link includes the name “\u2068$label\u2069”.';
     _sharing = true;
     try {
       final confirmed = await showAppDialog<bool>(
         context: context,
-        title: 'Share “${voice.name}”?',
+        title: 'Share this voice?',
         message:
-            'Anyone with the link can listen to this voice, save it or forward the link. '
+            '$disclosure Anyone with the link can listen to the voice, save it or forward the link. '
             'Only share with the speaker’s permission.\n\n'
             'Cardinal encrypts the voice on this device before uploading it. '
             'The key is in the link, so we can’t decrypt the voice from what’s stored on our servers.',
@@ -667,10 +671,15 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
       }
       if (!mounted || path == null) return;
       showToast(context, 'Creating encrypted link…');
-      final link = await uploadVoice(File(path));
+      final link = await uploadVoice(File(path), name: voice.name);
       if (!mounted) return;
       await SharePlus.instance.share(
-        ShareParams(text: link.toString(), sharePositionOrigin: origin),
+        ShareParams(
+          text: label == null
+              ? 'Try this voice on your next drive with Cardinal Maps.\n$link'
+              : 'Try the voice “$label” on your next drive with Cardinal Maps.\n$link',
+          sharePositionOrigin: origin,
+        ),
       );
     } on Object {
       if (mounted) {

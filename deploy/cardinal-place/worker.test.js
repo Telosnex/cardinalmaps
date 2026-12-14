@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { placeCard } from "./card.js";
 import { camera, previewStyle } from "./public/map.js";
+import { appLink, voiceFragment } from "./public/app-link.js";
 import worker from "./worker.js";
 
 const request = path => worker.fetch(new Request("https://cardinal.place" + path));
@@ -188,7 +189,8 @@ test("signed private PUT and GET with opaque IDs and no client headers", async t
   const created = await upload(bytes, { Cookie: "private" });
   assert.equal(created.status, 201);
   assert.deepEqual(stored, bytes);
-  const { id } = await created.json();
+  const { id, namedLinks } = await created.json();
+  assert.equal(namedLinks, true);
   assert.match(id, /^[a-f0-9]{32}$/);
   const download = await worker.fetch(new Request(origin + "/api/voices/" + id + "?secret#key", {
     headers: { Origin: origin },
@@ -267,4 +269,58 @@ test("preview accepts authenticated English latents only", async () => {
   }
   await assert.rejects(decryptVoice(await encrypt("other"), fragment));
   await assert.rejects(decryptVoice(await encrypt("english_2026-10", 99999), fragment));
+});
+
+test("names are optional sender labels, isolated from the title, controls and metadata", async () => {
+  const key = "A".repeat(43);
+  const name = encodeURIComponent("Zoë O’Neill-Sánchez 2");
+  const hash = "#" + key + "&name=" + name;
+  assert.deepEqual(voiceFragment(hash), { key, name: "Zoë O’Neill-Sánchez 2" });
+  assert.deepEqual(voiceFragment("#" + key), { key, name: "" });
+  for (const name of ["<img src=x onerror=alert(1)>", "Official Cardinal Maps", "UPDATE REQUIRED",
+    "Pay at example.org", "Alex\u202eSupport", "Alex\u200b", "Alex\nInstall now",
+    "Alex#Intent;package=other;end", "Alex 👑", "a".repeat(41), "%FF"]) {
+    assert.deepEqual(voiceFragment("#" + key + "&name=" + encodeURIComponent(name)), { key, name: "" });
+  }
+  for (const name of ["O'Brien", "Zoë", "李明", "أحمد", "My voice 2"]) {
+    assert.equal(voiceFragment("#" + key + "&name=" + encodeURIComponent(name)).name, name);
+  }
+  const html = await (await request("/voice/" + "1".repeat(32) + hash)).text();
+  assert.ok(!html.includes(key) && !html.includes(name));
+  assert.match(html, /Shared as “<bdi id="voice-name"><\/bdi>”/);
+  assert.match(html, /Open in app/);
+  assert.match(html, /Cardinal Maps Premium/);
+});
+
+test("Android hands the fragment to Cardinal and falls back to the same web preview", () => {
+  const path = "/voice/" + "1".repeat(32);
+  const hash = "#" + "A".repeat(43) + "&name=Mary%20Jane";
+  const url = new URL(origin + path + "?ignored=1" + hash);
+  const intent = appLink(url, true);
+  const [uri, extra] = intent.split("#Intent;");
+  assert.equal(uri, "intent://cardinal.place" + path + hash);
+  assert.match(extra, /^scheme=https;package=com\.cardinalcarto\.cardinal\.direct;/);
+  const fallback = extra.match(/S\.browser_fallback_url=([^;]+);end$/)[1];
+  assert.equal(decodeURIComponent(fallback), origin + path + "?open=1" + hash);
+  assert.equal(appLink(new URL(origin + path), true), null);
+  assert.equal(appLink(new URL(origin + "/settings"), true), null);
+  assert.match(appLink(new URL(origin + "/wof/101730401#ignored"), true),
+    /^intent:\/\/cardinal.place\/wof\/101730401#Intent;/);
+  const injected = appLink(new URL(origin + path + hash + "#Intent;package=other;end"), true);
+  assert.equal(injected.split("#Intent;").length, 2);
+  assert.doesNotMatch(injected, /other|Mary/);
+});
+
+test("iOS handoff keeps the private fragment client-side and has a fixed fallback", async () => {
+  const path = "/voice/" + "1".repeat(32);
+  const hash = "#" + "A".repeat(43) + "&name=Alex";
+  const app = "https://open.cardinal.place";
+  assert.equal(appLink(new URL(origin + path + hash), false), app + path + hash);
+  const get = path => worker.fetch(new Request(app + path));
+  const result = await get(path + "?ignored=1" + hash);
+  assert.equal(result.status, 302);
+  assert.equal(result.headers.get("location"), origin + path + "?open=1");
+  assert.equal((await get("/api/voices")).status, 404);
+  const aasa = "/.well-known/apple-app-site-association";
+  assert.deepEqual(await (await get(aasa)).json(), await (await request(aasa)).json());
 });

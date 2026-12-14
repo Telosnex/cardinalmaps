@@ -1,5 +1,5 @@
+import { voiceFragment } from "./app-link.js";
 import { decryptVoice } from "./voice-format.js";
-
 import prompts from "./vendor/prompts.js";
 
 let remaining = [];
@@ -21,11 +21,15 @@ nextPrompt();
 
 const button = document.querySelector("#play");
 const status = document.querySelector("#status");
-const fragment = location.hash.slice(1);
-if (/^[\w-]{42}[AEIMQUYcgkosw048]$/.test(fragment)) {
+const voiceLink = voiceFragment(location.hash);
+if (voiceLink) {
   button.disabled = false;
+  if (voiceLink.name) {
+    document.querySelector("#voice-name").textContent = voiceLink.name;
+    document.querySelector("#attribution").hidden = false;
+  }
 } else {
-  status.textContent = "This link is incomplete. Ask the sender for the full link, including the part after #.";
+  status.textContent = "This link is incomplete. Ask for the full link, including the part after #.";
 }
 
 let worker, audio, playing;
@@ -36,7 +40,7 @@ async function synthesize() {
     status.textContent = "Opening voice…";
     const response = await fetch("/api/voices/" + id, { redirect: "error" });
     if (!response.ok) throw Error();
-    voice = await decryptVoice(new Uint8Array(await response.arrayBuffer()), fragment);
+    voice = await decryptVoice(new Uint8Array(await response.arrayBuffer()), voiceLink.key);
     status.textContent = "Downloading the speech model and player…";
     worker = new Worker("/voice-worker.js", { type: "module" });
   } else {
@@ -70,18 +74,20 @@ button.onclick = async () => {
     playing.connect(audio.destination);
     playing.onended = () => {
       playing = null;
-      status.textContent = "Try another direction without downloading again.";
-      button.textContent = "Play another sample";
+      status.textContent = "Each play gives you a new direction.";
+      button.textContent = "Play another";
+      button.classList.remove("playing");
     };
     playing.start();
     status.textContent = "Playing sample…";
     button.textContent = "Stop";
+    button.classList.add("playing");
   } catch {
     worker?.terminate();
     worker = null;
     button.textContent = "Download and play";
     playing = null;
-    status.textContent = "Couldn’t play this voice. Check the full link and your connection, then try again.";
+    status.textContent = "Couldn’t play this voice. Check your link and connection.";
   } finally {
     button.disabled = false;
   }

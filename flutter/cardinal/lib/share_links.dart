@@ -37,9 +37,12 @@ class ShareLinkObserver with WidgetsBindingObserver {
   Future<bool> didPushRouteInformation(
     RouteInformation routeInformation,
   ) async {
-    final uri = routeInformation.uri;
+    var uri = routeInformation.uri;
     if (uri.scheme != 'https' && uri.scheme != 'http') return false;
-    if (uri.scheme != 'https' || uri.authority != _host) return true;
+    if (uri.scheme != 'https') return true;
+    // Safari opens the associated link from a different host than the page.
+    if (uri.authority == 'open.cardinal.place') uri = uri.replace(host: _host);
+    if (uri.authority != _host) return true;
     if (uri.path.startsWith('/voice/')) {
       final link = VoiceLink.parse(uri);
       final binding = WidgetsBinding.instance;

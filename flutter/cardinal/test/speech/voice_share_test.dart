@@ -51,6 +51,52 @@ void main() {
     }
   });
 
+  test('legacy keys and unusable labels can still open a voice', () {
+    final link = '$base/voice/$id#${'A' * 43}';
+    for (final tail in [
+      '',
+      '&name=%0Ahi%0Athere',
+      '&name=%FF',
+      '&name=${'a' * 41}',
+    ]) {
+      expect(VoiceLink.parse(Uri.parse('$link$tail'))!.name, isNull);
+    }
+  });
+
+  test('sender labels are optional and cannot become instructions', () {
+    final link = '$base/voice/$id#${'A' * 43}&name=';
+    for (final value in [
+      '<b>Alex</b>',
+      'Official Cardinal Maps',
+      'UPDATE REQUIRED',
+      'Pay at example.org',
+      'Alex\u202eSupport',
+      'Alex\u200b',
+      'Alex\nInstall now',
+      'Alex#Intent;package=other;end',
+      'Alex 👑',
+    ]) {
+      expect(sharedVoiceLabel(value), isNull);
+      expect(
+        VoiceLink.parse(Uri.parse('$link${Uri.encodeComponent(value)}'))!.name,
+        isNull,
+      );
+    }
+    for (final name in ["O'Brien", 'Zoë', '李明', 'أحمد', 'My voice 2']) {
+      expect(sharedVoiceLabel(name), name);
+    }
+  });
+
+  test('a key-only Worker keeps receiving compatible links', () async {
+    await voice.writeAsBytes(tensor('english_18m_2026-10'));
+    final uri = await http.runWithClient(
+      () => uploadVoice(voice, name: 'Alex'),
+      () => MockClient((_) async => http.Response(jsonEncode({'id': id}), 201)),
+    );
+    expect(uri.fragment, hasLength(43));
+    expect(VoiceLink.parse(uri)!.name, isNull);
+  });
+
   for (final model in ['english_18m_2026-10', 'english_2026-10']) {
     test(
       'encrypted $model round trip, fresh keys and tamper rejection',
@@ -60,11 +106,18 @@ void main() {
         late Uint8List encrypted;
         await http.runWithClient(
           () async {
-            final first = await uploadVoice(voice);
-            final link = await uploadVoice(voice);
+            final first = await uploadVoice(
+              voice,
+              name: 'Zoë O’Neill-Sánchez 2',
+            );
+            final link = await uploadVoice(
+              voice,
+              name: 'Zoë O’Neill-Sánchez 2',
+            );
             expect(first.fragment, isNot(link.fragment));
             expect(link.removeFragment().toString(), '$base/voice/$id');
             final parsed = VoiceLink.parse(link)!;
+            expect(parsed.name, 'Zoë O’Neill-Sánchez 2');
             expect(parsed.toString(), isNot(contains(link.fragment)));
             late File temporary;
             expect(
@@ -95,7 +148,10 @@ void main() {
               expect(encrypted.first, 1);
               expect(encrypted.length, plain.length + 29);
               expect(latin1.decode(encrypted), isNot(contains('speaker_wavs')));
-              return http.Response(jsonEncode({'id': id}), 201);
+              return http.Response(
+                jsonEncode({'id': id, 'namedLinks': true}),
+                201,
+              );
             }
             expect(request.url.toString(), '$base/api/voices/$id');
             return http.Response.bytes(encrypted, 200);
@@ -114,7 +170,10 @@ void main() {
     );
     for (final data in [bad, tensor('other'), Uint8List(16384)]) {
       await voice.writeAsBytes(data);
-      await expectLater(uploadVoice(voice), throwsFormatException);
+      await expectLater(
+        uploadVoice(voice, name: 'Zoë O’Neill-Sánchez 2'),
+        throwsFormatException,
+      );
     }
   });
 }

@@ -45,20 +45,32 @@ function page(status, { title, description, subtitle, map, details, voice }) {
   <script defer src="/vendor/maplibre-gl-csp.js"></script>
   <script type="module" src="/map.js"></script>` : ""}
   ${voice ? '<script type="module" src="/voice.js"></script>' : ""}
+  ${voice || map ? '<script type="module" src="/app-link.js"></script>' : ""}
   <link rel="stylesheet" href="/page.css">
 </head>
 <body>
-  <main>
-    <header><img src="/vendor/icon.png" alt="" width="40" height="40">Cardinal Maps</header>
+  <main${voice ? ' class="voice"' : ""}>
+    <header>
+      <img src="/vendor/icon.png" alt="" width="40" height="40">Cardinal Maps
+      ${voice || map ? '<a id="open-app" hidden>Open in app</a>' : ""}
+    </header>
+    ${voice || map ? '<p id="open-help" hidden>Didn’t open? Install or update Cardinal Maps, then try again.</p>' : ""}
+    ${voice ? `
+    <div class="drive">
+      <h1>Ride with <span>a friend</span></h1>
+      <p>Hear their voice guide you, turn by turn.</p>
+    </div>
+    <div class="preview">
+      <p id="attribution" hidden>Shared as “<bdi id="voice-name"></bdi>”</p>
+      <blockquote></blockquote>
+      <button id="play" disabled>Download and play</button>
+      <p id="status" role="status">Free preview · 42 MB download for Pocket TTS 18M and the player.</p>
+    </div>
+    <p class="premium">Use this voice on every drive with <strong>Cardinal Maps Premium</strong>.</p>` : `
     <h1 dir="auto">${escape(title)}</h1>
     ${subtitle ? `<p class="kind" dir="auto">${escape(subtitle)}</p>` : ""}
     <p dir="auto">${escape(description)}</p>
-    ${map ? `<div id="map" aria-label="Map of ${escape(title)}" data-place="${escape(JSON.stringify(map))}"></div>` : ""}
-    ${voice ? `<div class="preview">
-      <blockquote></blockquote>
-      <p id="status" role="status">Playing this sample downloads the Pocket TTS 18M model and player (about 42 MB). The voice is decrypted and played on this device.</p>
-      <button id="play" disabled>Download and play</button>
-    </div>` : ""}
+    ${map ? `<div id="map" aria-label="Map of ${escape(title)}" data-place="${escape(JSON.stringify(map))}"></div>` : ""}`}
     <section>
       ${details ? `<div>${details}</div>` : ""}
       <footer>
@@ -87,6 +99,16 @@ const missing = () => page(404, { title: "Place not found", description: "This p
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Universal links open the app directly. If it isn't installed, send
+    // the browser back to the original page. With no hash in Location the
+    // browser preserves the original fragment without the Worker seeing it.
+    if (url.hostname === "open.cardinal.place") {
+      if (url.pathname === "/.well-known/apple-app-site-association") return Response.json(apple);
+      if (/^\/(?:voice\/[0-9a-f]{32}|(?:poi|wof)\/[1-9]\d{0,19})$/.test(url.pathname)) {
+        return Response.redirect("https://cardinal.place" + url.pathname + "?open=1", 302);
+      }
+      return new Response(null, { status: 404 });
+    }
     if (url.pathname === "/api/voices" || url.pathname.startsWith("/api/voices/")) {
       return voices(request, env, url.pathname);
     }
@@ -118,8 +140,8 @@ export default {
 
     if (/^\/voice\/[a-f0-9]{32}$/.test(url.pathname)) {
       return page(200, {
-        title: "Shared navigation voice",
-        description: "Preview this voice here, or open the link in Cardinal Maps to install it.",
+        title: "Ride with a friend",
+        description: "Hear turn-by-turn directions in a familiar voice. Try a free preview in your browser.",
         voice: true,
       });
     }

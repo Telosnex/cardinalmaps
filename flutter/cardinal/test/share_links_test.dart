@@ -139,6 +139,14 @@ void main() {
     expect(router.state.uri.toString(), '/');
     Navigator.of(tester.element(find.text('Shared voice'))).pop();
     await tester.pumpAndSettle();
+    await _open(
+      tester,
+      "${path.replaceFirst('cardinal.place', 'open.cardinal.place')}#${'A' * 43}&name=Alex",
+    );
+    expect(find.textContaining('Alex'), findsOneWidget);
+    expect(router.state.uri.toString(), '/');
+    Navigator.of(tester.element(find.text('Shared voice'))).pop();
+    await tester.pumpAndSettle();
     await _open(tester, path);
     expect(find.textContaining('incomplete'), findsOneWidget);
     expect(router.state.uri.toString(), '/');

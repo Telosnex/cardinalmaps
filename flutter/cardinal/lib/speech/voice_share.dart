@@ -13,21 +13,32 @@ final _validId = RegExp(r'^[0-9a-f]{32}$');
 
 /// Keep the key out of navigation state, diagnostics and network requests.
 class VoiceLink {
-  VoiceLink._(this._id, this._key);
+  VoiceLink._(this._id, this._key, this.name);
+
+  /// An editable suggestion from the sender, never a filename or identity.
+  final String? name;
 
   final String _id;
   final SecretKey _key;
 
   static VoiceLink? parse(Uri uri) {
-    if (uri.scheme != 'https' ||
-        uri.authority != _host ||
-        uri.hasQuery ||
-        !RegExp(r'^[\w-]{42}[AEIMQUYcgkosw048]$').hasMatch(uri.fragment)) {
+    if (uri.scheme != 'https' || uri.authority != _host || uri.hasQuery) {
       return null;
     }
+    final parts = uri.fragment.split('&name=');
+    final key = parts.first;
+    if (!RegExp(r'^[\w-]{42}[AEIMQUYcgkosw048]$').hasMatch(key)) return null;
     if (uri.path.split('/') case ['', 'voice', final id]
         when _validId.hasMatch(id)) {
-      return VoiceLink._(id, SecretKey(base64Url.decode('${uri.fragment}=')));
+      String? name;
+      if (parts.length == 2 && parts.last.length <= 360) {
+        try {
+          name = sharedVoiceLabel(Uri.decodeComponent(parts.last));
+        } on FormatException {
+          // The key can still open the voice without a usable name.
+        }
+      }
+      return VoiceLink._(id, SecretKey(base64Url.decode('$key=')), name);
     }
     return null;
   }
@@ -65,8 +76,34 @@ class VoiceLink {
   }
 }
 
-/// A new key for every upload. The local name and original recording stay here.
-Future<Uri> uploadVoice(File file) async {
+// A sender can rename a voice at will. Show the label only as quoted
+// user content. Keep this in sync with public/app-link.js.
+final _label = RegExp(
+  r"^[\p{L}][\p{L}\p{M}\p{Nd}’'-]*(?: [\p{L}\p{Nd}][\p{L}\p{M}\p{Nd}’'-]*){0,3}$",
+  unicode: true,
+);
+final _reserved = RegExp(
+  r'cardinal|official|support|verified|security|admin|premium|billing|'
+  r'\b(?:system|alert|warning|install|download|update|required|tap|click|verify|payment|account|password)\b',
+  caseSensitive: false,
+);
+
+String? sharedVoiceLabel(String name) {
+  final value = name.trim();
+  if (value.length > 40 ||
+      !_label.hasMatch(value) ||
+      _reserved.hasMatch(value) ||
+      RegExp(
+        r'\p{Default_Ignorable_Code_Point}|\p{M}{3}',
+        unicode: true,
+      ).hasMatch(value)) {
+    return null;
+  }
+  return value;
+}
+
+/// A new key for every upload. Only the encrypted tensor goes to storage.
+Future<Uri> uploadVoice(File file, {required String name}) async {
   if (await file.length() > _limit - 29) throw const FormatException();
   final voice = _validated(await file.readAsBytes());
   final key = await _cipher.newSecretKey();
@@ -79,7 +116,14 @@ Future<Uri> uploadVoice(File file) async {
     final fragment = base64Url
         .encode(await key.extractBytes())
         .replaceAll('=', '');
-    return Uri.https(_host, '/voice/$id').replace(fragment: fragment);
+    // The original web player accepts only the bare key. Keep shares
+    // working during a staggered rollout or a Worker rollback.
+    final label = data['namedLinks'] == true ? sharedVoiceLabel(name) : null;
+    return Uri.https(_host, '/voice/$id').replace(
+      fragment: label == null
+          ? fragment
+          : '$fragment&name=${Uri.encodeComponent(label)}',
+    );
   }
   throw const FormatException();
 }

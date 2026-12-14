@@ -5,6 +5,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:cardinal.place</string>
+		<string>applinks:open.cardinal.place</string>
 	</array>
 	<key>com.apple.developer.carplay-maps</key>
 	<true/>

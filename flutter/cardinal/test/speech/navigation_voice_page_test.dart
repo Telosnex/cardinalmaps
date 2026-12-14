@@ -83,6 +83,9 @@ const _speechId = 200;
 
 class _Link implements VoiceLink {
   @override
+  String? get name => 'Alex';
+
+  @override
   bool downloaded = false;
 
   @override
@@ -1167,7 +1170,10 @@ void main() {
         expect(await page.voices.list(), isEmpty);
         await tester.tap(find.text('Install voice'));
         await tester.pumpAndSettle();
-        await tester.enterText(find.byType(TextField), 'Alex');
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'Alex',
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.text('Install'));
         await tester.pumpAndSettle();

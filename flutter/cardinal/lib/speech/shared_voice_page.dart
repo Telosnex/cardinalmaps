@@ -144,7 +144,9 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     }
     final name = await showAdaptiveDialog<String>(
       context: context,
-      builder: (_) => const NameDialog(
+      builder: (_) => NameDialog(
+        initial: widget.link?.name ?? '',
+        allowInitial: true,
         title: 'Name this voice',
         cupertinoTitle: 'Name This Voice',
         action: 'Install',
@@ -269,6 +271,11 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
             'Voice preview and installation',
             style: Theme.of(context).textTheme.headlineSmall,
           ),
+          if (widget.link?.name case final name?)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text('Shared as “\u2068$name\u2069”'),
+            ),
           for (final child in _content(context))
             Padding(padding: const EdgeInsets.only(top: 16), child: child),
           if (_busy && ModalRoute.isCurrentOf(context) == true)
