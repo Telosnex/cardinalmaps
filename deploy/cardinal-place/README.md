@@ -21,14 +21,19 @@ commands from this directory.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --locked --version 0.2.129
 npm ci --ignore-scripts
 npm test
 wrangler deploy --dry-run
 wrangler dev
 ```
 
-Wrangler runs `npm run build` before serving or bundling. Open
+Wrangler runs `npm run build` before serving or bundling. The build uses
+the `wasm-bindgen` version pinned in `crates/speech_web/Cargo.toml`.
+If a matching CLI is unavailable, Cargo installs it under the Rust target
+directory and subsequent builds reuse it. Set `WASM_BINDGEN` to supply
+your own matching executable.
+
+Open
 `http://localhost:8787/poi/41525622` and check the address, fix link, pin
 and install button. Resize the browser. Check that scrolling on the map
 scrolls the page. Tests use fixtures. The local preview uses public data.
