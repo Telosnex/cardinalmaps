@@ -291,6 +291,7 @@ test("the voice headline has a plain-text name slot and a generic fallback", asy
   assert.doesNotMatch(html, /Shared as/);
   assert.match(html, /<title>Ride with a friend · Cardinal Maps<\/title>/);
   assert.match(html, /Open in app/);
+  assert.match(html, /id="play"[^]*<a id="install-voice" hidden>Install voice<\/a>/);
   assert.match(html, /Cardinal Maps Premium/);
 });
 

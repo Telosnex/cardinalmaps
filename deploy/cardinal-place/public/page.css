@@ -112,12 +112,14 @@ a { color: #971a29; text-underline-offset: .18em }
   text-wrap: balance;
   margin: 0;
 }
-.preview button {
-  display: inline-flex;
+.preview button, #install-voice:not([hidden]) {
+  display: flex;
+  box-sizing: border-box;
+  width: min(100%, 16rem);
   align-items: center;
   justify-content: center;
   gap: .65rem;
-  margin-top: 1rem;
+  margin: 1rem auto 0;
   background: #261c20;
   color: white;
   font: inherit;
@@ -127,6 +129,8 @@ a { color: #971a29; text-underline-offset: .18em }
   padding: .8rem 1.4rem;
   cursor: pointer;
 }
+#install-voice:not([hidden]) { background: #bc1828; text-decoration: none }
+#install-voice:hover:not([hidden]) { background: #a01424 }
 .preview button::before {
   content: "";
   width: .8rem;

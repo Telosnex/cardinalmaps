@@ -64,6 +64,7 @@ function page(status, { title, description, subtitle, map, details, voice }) {
       <blockquote></blockquote>
       <button id="play" disabled>Download and play</button>
       <p id="status" role="status">Free preview · 42 MB download for Pocket TTS 18M and the player.</p>
+      <a id="install-voice" hidden>Install voice</a>
     </div>
     <p class="premium">Use this voice on every drive with <strong>Cardinal Maps Premium</strong>.</p>` : `
     <h1 dir="auto">${escape(title)}</h1>

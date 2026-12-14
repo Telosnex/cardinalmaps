@@ -50,15 +50,16 @@ if (typeof document !== "undefined") {
   if (location.pathname.startsWith("/voice/")) {
     window.addEventListener("hashchange", () => location.reload());
   }
-  const link = document.querySelector("#open-app");
   const url = new URL(location.href);
   const android = /Android/i.test(navigator.userAgent);
   const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const href = appLink(url, android);
-  if (link && href && (android || ios)) {
-    link.href = href;
-    link.hidden = false;
+  if (href && (android || ios)) {
+    for (const link of document.querySelectorAll("#open-app, #install-voice")) {
+      link.href = href;
+      link.hidden = false;
+    }
     if (url.searchParams.get("open") === "1") {
       document.querySelector("#open-help").hidden = false;
     }
