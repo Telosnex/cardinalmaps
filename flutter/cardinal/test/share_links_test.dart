@@ -148,9 +148,33 @@ void main() {
     addTearDown(router.dispose);
     final links = ShareLinkObserver(router);
     await links.didPushRouteInformation(RouteInformation(uri: Uri.parse(_url)));
+    // Restoration can leave the navigator unmounted for the first frame.
+    await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
     expect(find.text(_poi.id), findsOneWidget);
+  });
+
+  testWidgets('a cold voice link survives a frame before restoration', (
+    tester,
+  ) async {
+    final router = GoRouter(
+      routes: [GoRoute(path: '/', builder: (_, _) => const Text('Home'))],
+    );
+    addTearDown(router.dispose);
+    final uri = Uri.parse(
+      "https://cardinal.place/voice/${'0' * 32}#${'A' * 43}&name=Alex",
+    );
+    await ShareLinkObserver(router)
+        .didPushRouteInformation(RouteInformation(uri: uri));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Alex'), findsOneWidget);
+    expect(router.state.uri.toString(), '/');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Home'), findsOneWidget);
   });
 
   testWidgets('the voice key never enters router state', (tester) async {
