@@ -42,6 +42,8 @@ object AppEngine {
     private var speechPlayer: PcmPlayer? = null
     var voiceRecorder: VoiceRecorder? = null
         private set
+    var voiceFilePicker: VoiceFilePicker? = null
+        private set
     private val activities = HashSet<Activity>()
     private var car = false
 
@@ -63,6 +65,7 @@ object AppEngine {
         speechPlayer = player
         // The microphone is asked for through the activity showing the app, as navigation keeps it.
         voiceRecorder = VoiceRecorder(app, messenger, player) { navigation?.activity }
+        voiceFilePicker = VoiceFilePicker(app, messenger) { navigation?.activity }
         // A car's screen is told of the trip from this engine (see `CarBridge`).
         CarBridge.attachPhone(messenger)
         RedemptionLinks.attach(messenger)
@@ -101,6 +104,7 @@ object AppEngine {
         // With navigation moved on to another activity, if any: a question asked through
         // this one is answered now.
         voiceRecorder?.activityGone(activity)
+        voiceFilePicker?.activityGone(activity)
         if (activities.isEmpty() && !car && !NavigationService.showing) destroy()
     }
 
@@ -138,6 +142,8 @@ object AppEngine {
         navigation = null
         voiceRecorder?.dispose()
         voiceRecorder = null
+        voiceFilePicker?.dispose()
+        voiceFilePicker = null
         speechPlayer?.dispose()
         speechPlayer = null
         CarBridge.detachPhone()

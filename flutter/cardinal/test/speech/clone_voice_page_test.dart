@@ -33,6 +33,7 @@ import 'package:cardinal/ui/adaptive.dart';
 import 'package:cardinal/ui/theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoIcons, CupertinoNavigationBar, CupertinoTextField;
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -566,6 +567,122 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(cloneVoicePassage), findsOneWidget);
       expect(flow.downloads.plannedSpeechEncoder, 0);
+    });
+  });
+
+  group('audio file', () {
+    const channel = MethodChannel('cardinal/speech/audio_file');
+    const choose = 'Choose audio file';
+    Map<String, Object> clip(int seconds) => {
+      'sampleRate': 44100,
+      'samples': Float32List(seconds * 44100),
+    };
+
+    void picker(WidgetTester tester, Future<Object?> Function() respond) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) {
+        expect(call.method, 'pick');
+        return respond();
+      });
+    }
+
+    Future<void> selectFile(WidgetTester tester) async {
+      await tester.tap(find.text('Audio file'));
+      await tester.pumpAndSettle();
+      expect(find.text(cloneVoicePassage), findsNothing);
+      expect(find.text('Only the first 8 seconds are used.'), findsOneWidget);
+      expect(_enabled(tester, choose), isFalse);
+      await tester.tap(find.text(voiceConsent));
+      await tester.pump();
+      expect(_enabled(tester, choose), isTrue);
+    }
+
+    testWidgets(
+      'fresh consent, eight seconds, preview and save without the microphone',
+      (tester) async {
+        final flow = _Flow(entitlements: await activeEntitlements());
+        await flow.pump(tester);
+        await flow.open(tester);
+        await tester.tap(find.text(voiceConsent));
+        await tester.pump();
+        await selectFile(tester);
+        picker(tester, () async => clip(12));
+        await tester.tap(find.text(choose));
+        await tester.pumpAndSettle();
+        expect(flow.recorder.log, isEmpty);
+        expect(flow.log, contains('cloneVoice ${8 * 44100} 44100'));
+        expect(flow.previews, [_preview()]);
+        await tester.enterText(find.byType(TextField), 'Alex');
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        expect(await flow.voices.list(), [
+          const UserVoice(id: 'added1', name: 'Alex'),
+        ]);
+        expect(await flow.choice, userVoice('added1'));
+      },
+    );
+
+    testWidgets('cancel, unreadable, short and silent files allow a retry', (
+      tester,
+    ) async {
+      final flow = _Flow(entitlements: await activeEntitlements());
+      await flow.pump(tester, platform: TargetPlatform.iOS);
+      await flow.open(tester);
+      await selectFile(tester);
+      Future<void> pick(Future<Object?> Function() respond) async {
+        picker(tester, respond);
+        await tester.tap(find.text(choose));
+        await tester.pumpAndSettle();
+      }
+
+      await pick(() async => null);
+      expect(_enabled(tester, choose), isTrue);
+      expect(find.textContaining("Couldn't"), findsNothing);
+      await pick(() async => throw PlatformException(code: 'invalid_audio'));
+      expect(
+        find.textContaining("Couldn't read this audio file"),
+        findsOneWidget,
+      );
+      await pick(() async => clip(2));
+      expect(find.textContaining('at least 3 seconds long'), findsOneWidget);
+      expect(flow.log, isEmpty);
+      flow.engine.cloneFailure = const SpeechError(
+        kind: SpeechErrorKind.invalidAudio,
+        message: 'no speech',
+      );
+      await pick(() async => clip(4));
+      expect(find.textContaining("Couldn't find clear speech"), findsOneWidget);
+      flow.engine.cloneFailure = null;
+      await pick(() async => clip(3));
+      expect(flow.log, contains('cloneVoice ${3 * 44100} 44100'));
+      await tester.tap(find.text('Try another file'));
+      await tester.pumpAndSettle();
+      expect(_enabled(tester, choose), isFalse);
+      expect(flow.engine.cloned.single.disposed, isTrue);
+      expect(flow.recorder.log, isEmpty);
+    });
+
+    testWidgets('a trip during file selection cancels the pending clip', (
+      tester,
+    ) async {
+      final flow = _Flow(entitlements: await activeEntitlements());
+      final trip = fakeNavigationController();
+      await flow.pump(tester, navigation: trip);
+      await flow.open(tester);
+      await selectFile(tester);
+      final selected = Completer<Object?>();
+      picker(tester, () => selected.future);
+      await tester.tap(find.text(choose));
+      await tester.pump();
+      _startTrip(trip);
+      await tester.pump();
+      unawaited(trip.end());
+      await _frames(tester);
+      selected.complete(clip(6));
+      await tester.pumpAndSettle();
+      expect(flow.log, isEmpty);
+      expect(_enabled(tester, choose), isTrue);
     });
   });
 

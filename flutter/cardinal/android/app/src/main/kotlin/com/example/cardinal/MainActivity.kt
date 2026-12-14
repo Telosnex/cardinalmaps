@@ -93,6 +93,14 @@ class MainActivity : FlutterActivity() {
         AppEngine.detach(this)
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == VoiceFilePicker.REQUEST) {
+            AppEngine.voiceFilePicker?.picked(this, resultCode, data?.data)
+        } else {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,

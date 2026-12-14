@@ -42,6 +42,7 @@ import UIKit
   /// and `VoiceRecorder`).
   private let pcmPlayer = PcmPlayer()
   private lazy var voiceRecorder = VoiceRecorder(player: pcmPlayer)
+  private let voiceFilePicker = VoiceFilePicker()
 
   private func register(with engine: FlutterEngine) {
     GeneratedPluginRegistrant.register(with: engine)
@@ -65,6 +66,7 @@ import UIKit
       speechSession.attach(messenger: registrar.messenger())
       pcmPlayer.attach(messenger: registrar.messenger())
       voiceRecorder.attach(messenger: registrar.messenger())
+      voiceFilePicker.attach(messenger: registrar.messenger(), engine: engine)
       // A car's screen is told of the trip from this engine (see `CarPlayBridge`).
       CarPlayBridge.shared.attachPhone(messenger: registrar.messenger())
     }
