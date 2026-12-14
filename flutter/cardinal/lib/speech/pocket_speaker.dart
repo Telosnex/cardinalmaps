@@ -13,6 +13,7 @@ import '../navigation/speech.dart';
 import '../offline/downloads/database.dart' show RegionState;
 import '../offline/downloads/engine.dart';
 import '../store/store.dart';
+import 'enhanced_voices.dart';
 import 'navigation_voice.dart';
 import 'pcm_player.dart';
 import 'speech_engine.dart';
@@ -184,6 +185,55 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
 
   final SettingsStore _settings;
 
+  late final enhancedVoices = EnhancedVoices(_settings, _checkEnhanced, () {
+    if (_engine?.enhanced ?? false) _dataGone('returning to standard voices');
+  });
+
+  Future<bool> _checkEnhanced(
+    OfflineDownloads downloads,
+    SpeechFiles files,
+    bool Function() cancelled,
+  ) async {
+    await stop();
+    if (cancelled() || _busy != 0) throw StateError('speaker busy');
+    // Drop the standard engine before opening the larger one. Keep the tested
+    // engine and voice warm on success, retire them on any other outcome.
+    final previous = _engine;
+    _dataGone('checking enhanced voices');
+    if (previous != null) {
+      // Retirement awaits these same handles. Even a pending sample must
+      // finish opening and release its weights before we allocate the next set.
+      await previous.opened.timeout(stallTimeout);
+      if (previous.voice case final voice?) await voice.timeout(stallTimeout);
+      if (cancelled()) throw StateError('check interrupted');
+    }
+    final engine = await _openEngine(
+      downloads,
+      files,
+      enhancedEnglishSpeechModel,
+    );
+    void ensureCurrent() {
+      if (cancelled() || !identical(_engine, engine)) {
+        throw StateError('check interrupted');
+      }
+    }
+
+    ensureCurrent();
+    final path =
+        files.voices
+            .where((p) => builtinVoiceName(p) == defaultBuiltinVoice)
+            .firstOrNull ??
+        files.voices.first;
+    final voice = await _loadVoice(engine, path);
+    ensureCurrent();
+    return checkVoiceSpeed(
+      await engine.opened,
+      voice,
+      stallTimeout: stallTimeout,
+      cancelled: () => cancelled() || !identical(_engine, engine),
+    );
+  }
+
   /// Where the user's voice of an ID is, or null if it's gone.
   final Future<String?> Function(String id) _userVoicePath;
 
@@ -267,6 +317,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
 
   @override
   Future<void> prepare(String language) async {
+    if (enhancedVoices.busy) await enhancedVoices.interrupt();
     // A trip can start while Settings is still loading or playing a sample.
     if (_sample != null) unawaited(stop());
     if (_previewing case final voice?) stopPreview(voice);
@@ -286,6 +337,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   /// Decides whether synthesis speaks [language], and gets it ready if so; until it's
   /// ready, the platform's voice speaks.
   Future<void> _getReady(String language) async {
+    if (enhancedVoices.state == VoiceSetup.checking) return;
     final generation = ++_generation;
     _ready = null;
     bool wanted() => generation == _generation;
@@ -347,27 +399,50 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     return (engine: opened, voice: voice);
   }
 
-  /// The engine for [files], opened if it isn't: the one open is let go of if it's for
-  /// others. One that fails to open is tried again at the next [prepare].
   Future<_Engine> _engineFor(
     OfflineDownloads downloads,
     SpeechFiles files,
     String model,
   ) async {
-    final key = _filesKey(files);
+    if (files.enhanced != null &&
+        await _guard(enhancedVoices.useEnhanced(files), false)) {
+      try {
+        return await _openEngine(downloads, files, enhancedEnglishSpeechModel);
+      } on Object catch (e) {
+        debugPrint('speech: enhanced voices unavailable: $e');
+        await _guard(enhancedVoices.failedToOpen(), null);
+      }
+    }
+    return _openEngine(downloads, files, model);
+  }
+
+  /// The engine for [files], opened if it isn't: the one open is let go of if it's for
+  /// others. One that fails to open is tried again at the next [prepare].
+  Future<_Engine> _openEngine(
+    OfflineDownloads downloads,
+    SpeechFiles files,
+    String model,
+  ) async {
+    final enhanced = model == enhancedEnglishSpeechModel;
+    final pair = enhanced ? files.enhanced! : null;
+    final key = _filesKey(files, enhanced);
     var engine = _engine;
     if (engine == null || engine.files != key) {
-      if (engine != null) _retire(engine);
+      if (engine != null) {
+        _ready = null;
+        _retire(engine);
+      }
       // Its first word is the data as it is now: if it went since [files] were read,
       // the engine is closed as it opens.
       _watchData(downloads);
       engine = _engine = _Engine(
         key,
+        enhanced,
         Future.sync(
           () => _open(
             model: model,
-            weights: files.model,
-            tokenizer: files.tokenizer,
+            weights: pair?.model ?? files.model,
+            tokenizer: pair?.tokenizer ?? files.tokenizer,
           ),
         ),
       );
@@ -538,7 +613,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     try {
       final files = await downloads.speechFiles();
       if (!identical(_engine, engine)) return;
-      if (files == null || _filesKey(files) != engine.files) {
+      if (files == null || _filesKey(files, engine.enhanced) != engine.files) {
         _dataGone('the data changed');
       }
     } on Object catch (e) {
@@ -593,6 +668,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
     required String? choice,
     required String language,
   }) async {
+    if (enhancedVoices.state == VoiceSetup.checking) return;
     // Counted at once, so that a sample asked for meanwhile cuts this one off.
     final stopping = stop();
     _sample = userVoiceOf(choice) == null ? _Sample.standard : _Sample.user;
@@ -620,6 +696,7 @@ class PocketSpeaker implements Speaker, VoiceSamples, VoiceCloning {
   /// Clones with the engine samples and announcements use, from the data ready now.
   @override
   Future<SpeechVoice> cloneVoice(Float32List samples, int sampleRate) async {
+    if (enhancedVoices.busy) await enhancedVoices.interrupt();
     final downloads = await _downloads;
     final files = await downloads?.speechFiles();
     final encoder = files?.encoder;
@@ -1057,7 +1134,9 @@ typedef _Delivery = ({double speed, double pitch});
 /// An engine opened from speech's data ([files], their release and paths), the voice
 /// loaded in it last, and its encoder once it's being attached, for cloning.
 class _Engine {
-  _Engine(this.files, this.opened);
+  _Engine(this.files, this.enhanced, this.opened);
+
+  final bool enhanced;
 
   final String files;
   final Future<SpeechEngine> opened;
@@ -1116,8 +1195,9 @@ String _describe(Object error) => switch (error) {
   _ => '$error',
 };
 
-String _filesKey(SpeechFiles files) =>
-    '${files.release} ${files.model} ${files.tokenizer}';
+String _filesKey(SpeechFiles files, bool enhanced) => enhanced
+    ? '${files.release} ${files.enhanced}'
+    : '${files.release} ${files.model} ${files.tokenizer}';
 
 /// A BCP-47 tag's language as ISO 639-3, as speech releases name languages: `en-US` is
 /// `eng`.

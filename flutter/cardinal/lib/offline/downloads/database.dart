@@ -36,6 +36,9 @@ enum RegionKind {
   /// voice from a recording: downloaded once a voice is first added, from the release
   /// [speech] is of. Never evicted; deleted with [speech].
   speechEncoder,
+
+  /// Optional enhanced English model and tokenizer. Deleted with [speech].
+  speechEnhanced,
 }
 
 /// Where a region is in its life:

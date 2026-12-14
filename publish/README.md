@@ -311,7 +311,20 @@ is laid out as the release is: a directory per language, named by its ISO 639-3
 code (as the geocoder's categorical models are), holding exactly `model.gguf`
 (the model as `crates/speech` packs it), `tokenizer.json` (its tokenizer) and
 `voices/`, of one or more `NAME.safetensors`, and optionally `encoder.gguf`, the
-encoder that makes a voice from a recording. Anything else in it is refused
+encoder that makes a voice from a recording. English may also have
+`eng/enhanced/` with just `model.gguf` and `tokenizer.json`. The manifest lists
+these as `languages.eng.enhanced.model` and `languages.eng.enhanced.tokenizer`.
+They share the standard voices and encoder. To add them, run the following
+from `crates/` after packing standard English into the same output directory.
+
+```sh
+cargo run --release -p speech --example pack -- release english_2026-10 \
+  enhanced/model.safetensors enhanced/tokenizer.json recordings release/speech
+```
+
+Publish both together under a new date. Phones already using a previous
+English release can fetch just the optional pair from the latest release.
+Anything else in the language directory is refused
 before anything is uploaded, as are empty files. Each file goes up as it is
 (`application/octet-stream`, the tokenizer's JSON included, not gzipped) in one
 `PUT` with `x-amz-meta-sha256`, up to 8 at once.

@@ -26,6 +26,8 @@
 //!
 //! with every voice `voices.json` lists, cloned from `RECORDINGS/<file>`: a copy of the files
 //! of Kyutai's `tts-voices` repository at the listed paths, each checked against its digest.
+//! For `english_2026-10`, run after packing English 18M. Adds only the enhanced
+//! model and tokenizer in `eng/enhanced/`, reusing the base voices and encoder.
 //! For example, with the recordings fetched as `voices.json` lists them:
 //!
 //! ```text
@@ -189,6 +191,30 @@ fn release(
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let staging = tempfile::tempdir_in(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let dir = staging.path().join(model.release_dir());
+    if model == Model::English100m {
+        let base = out.join(Model::English18m.release_dir());
+        if !base.join("voices").is_dir() {
+            return Err("pack standard English before enhanced English".into());
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let weights = dir.join("model.gguf");
+        let tokens = dir.join("tokenizer.json");
+        pack_model(
+            model,
+            source,
+            &weights,
+            &staging.path().join("encoder.gguf"),
+        )?;
+        pack_tokenizer(model, tokenizer, &tokens)?;
+        let engine = load(model, &weights, &base.join("encoder.gguf"), &tokens)?;
+        for voice in std::fs::read_dir(base.join("voices")).map_err(|e| e.to_string())? {
+            engine
+                .load_voice(&voice.map_err(|e| e.to_string())?.path())
+                .map_err(|e| e.to_string())?;
+        }
+        return std::fs::rename(&dir, &destination)
+            .map_err(|e| format!("{}: {e}", destination.display()));
+    }
     let voices_dir = dir.join("voices");
     std::fs::create_dir_all(&voices_dir).map_err(|e| format!("{}: {e}", voices_dir.display()))?;
     let (model_file, encoder_file) = (dir.join("model.gguf"), dir.join("encoder.gguf"));

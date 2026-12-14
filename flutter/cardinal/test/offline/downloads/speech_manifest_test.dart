@@ -15,6 +15,7 @@ Map<String, Object?> _manifest({
   Map<String, Object?>? tokenizer,
   List<Object?>? voices,
   Object? encoder,
+  Object? enhanced,
   bool withEncoder = true,
 }) => {
   'kind': 'speech',
@@ -23,6 +24,7 @@ Map<String, Object?> _manifest({
     'eng': {
       'model': model ?? _file('eng/model.gguf', bytes: 4000),
       'tokenizer': tokenizer ?? _file('eng/tokenizer.json', bytes: 500),
+      'enhanced': ?enhanced,
       if (withEncoder)
         'encoder': encoder ?? _file('eng/encoder.gguf', bytes: 1500),
       'voices':
@@ -36,6 +38,27 @@ Map<String, Object?> _manifest({
 };
 
 void main() {
+  test('an invalid upgrade cannot replace or break standard speech', () {
+    for (final bad in [
+      _file('eng/model.gguf'),
+      _file('eng/enhanced/../model.gguf'),
+      _file('eng/enhanced/model.gguf', bytes: -1),
+      _file('eng/enhanced/model.gguf', sha256: 'bad'),
+    ]) {
+      final manifest = _manifest(
+        enhanced: {
+          'model': bad,
+          'tokenizer': _file('eng/enhanced/tokenizer.json'),
+        },
+      );
+      expect(
+        () => speechEnhancedPlanOf('base', 'latest', manifest),
+        throwsFormatException,
+      );
+      expect(speechPlanOf('base', 'eng', manifest)!.bytes, 5000);
+    }
+  });
+
   test("a language's files, with their sizes and where they go, less the "
       'encoder', () {
     final plan = speechPlanOf('2026-12-11', 'eng', _manifest())!;

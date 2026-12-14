@@ -35,6 +35,7 @@ import '../ui/adaptive.dart';
 import '../ui/name_dialog.dart';
 import '../ui/toast.dart';
 import 'clone_voice_page.dart' show maxVoiceNameLength;
+import 'enhanced_voices.dart';
 import 'navigation_voice.dart';
 import 'pocket_speaker.dart';
 import 'speech_download.dart';
@@ -418,6 +419,8 @@ class NavigationVoicePage extends StatefulWidget {
 
 class _NavigationVoicePageState extends State<NavigationVoicePage> {
   VoiceChoices? _choices;
+  EnhancedVoices? _quality;
+  SpeechFiles? _qualityFiles;
   late SettingsStore _settings;
 
   /// Whether everything the page shows has been read once.
@@ -450,6 +453,10 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
       return;
     }
     _settings = StoreScope.of(context).settings;
+    if (SpeechScope.maybeOf(context)?.samples
+        case final PocketSpeaker speaker) {
+      _quality = speaker.enhancedVoices;
+    }
     final choices = _choices = VoiceChoices(
       settings: _settings,
       downloads:
@@ -490,6 +497,10 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
 
   void _changed() {
     if (!mounted) return;
+    if (_qualityFiles != _voices.files) {
+      _qualityFiles = _voices.files;
+      if (_qualityFiles case final files?) unawaited(_quality?.refresh(files));
+    }
     setState(() {
       if (_voices.region != null) _starting = false;
     });
@@ -559,6 +570,10 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
   void _sample(String value) {
     final samples = SpeechScope.maybeOf(context)?.samples;
     if (samples == null || tripUnderWay(context)) return;
+    if (_quality?.state == VoiceSetup.checking) {
+      showToast(context, 'Try a voice once the speed check finishes.');
+      return;
+    }
     unawaited(
       samples.sample(
         navigationVoiceSample,
@@ -707,6 +722,9 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
               _myVoices(context),
               _delivery(context),
               _system(context),
+              if (_quality case final quality?
+                  when _voices.files?.language == 'eng')
+                _enhanced(context, quality),
               ?_builtins(context),
             ],
           );
@@ -905,6 +923,63 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
       ],
     );
   }
+
+  Widget _enhanced(
+    BuildContext context,
+    EnhancedVoices quality,
+  ) => ListenableBuilder(
+    listenable: quality,
+    builder: (context, _) {
+      final system = _ticked(context) == systemVoice;
+      final offline = _offline && !quality.installed;
+      final disabled = quality.busy || system || offline;
+      void change(bool value) {
+        if (tripUnderWay(context)) {
+          showToast(context, 'Change voice quality after your trip.');
+          return;
+        }
+        unawaited(quality.change(_voices.downloads!, value, offline: _offline));
+      }
+
+      final message = switch (quality.state) {
+        VoiceSetup.downloading => switch (quality.percent) {
+          final percent? when percent > 0 =>
+            'Downloading enhanced voices… $percent%',
+          _ => 'Downloading enhanced voices…',
+        },
+        VoiceSetup.downloadFailed => 'Couldn’t download enhanced voices. Check your connection and try again.',
+        VoiceSetup.checking =>
+          'Checking whether your phone can give directions on time…',
+        VoiceSetup.saving => 'Updating voice quality…',
+        VoiceSetup.interrupted =>
+          'Setup was interrupted. Turn this on again when you’re ready.',
+        VoiceSetup.unavailable =>
+          'Enhanced voices aren’t available yet. Try again later.',
+        VoiceSetup.failed =>
+          quality.enabled ? 'Couldn’t turn off enhanced voices. Try again.' : 'Couldn’t set up enhanced voices. Standard voices are still on. Try again.',
+        _ when quality.result == VoiceCheck.tooSlow => 'Your phone isn’t fast enough to give directions on time with enhanced voices. Standard voices are still on.',
+        _ when offline =>
+          'Turn off offline mode to download enhanced voices (about 129 MB).',
+        _ when !quality.installed => 'For more natural built-in and custom voices, Cardinal downloads about 129 MB and checks your phone’s speed.',
+        _ when quality.result == null =>
+          'Turn on to check whether your phone can give directions on time.',
+        _ => 'Make built-in voices and voices you create sound more natural.',
+      };
+      return AppListSection(
+        footer: message,
+        children: [
+          AppListTile(
+            title: const Text('Enhanced voices'),
+            trailing: AppSwitch(
+              value: quality.enabled,
+              onChanged: disabled ? null : change,
+            ),
+            onTap: disabled ? null : () => change(!quality.enabled),
+          ),
+        ],
+      );
+    },
+  );
 
   /// Speed and Pitch, enabled while the voice ticked is one of speech synthesis's, and
   /// disabled while it's the system voice, which speaks at its own.

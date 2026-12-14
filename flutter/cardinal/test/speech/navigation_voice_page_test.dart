@@ -25,12 +25,14 @@ import 'package:cardinal/premium/paywall.dart';
 import 'package:cardinal/premium/premium_badge.dart';
 import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/speech/clone_voice_page.dart' show maxVoiceNameLength;
+import 'package:cardinal/speech/enhanced_voices.dart';
 import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/navigation_voice_page.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_download.dart';
 import 'package:cardinal/speech/user_voices.dart';
 import 'package:cardinal/store/store.dart';
+import 'package:cardinal/ui/adaptive.dart' show AppSwitch;
 import 'package:cardinal/ui/theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show
@@ -290,6 +292,119 @@ double _badgeOpacity(WidgetTester tester, String label) => tester
 final _size = formatBytes(fakeSpeechPlan().bytes);
 
 void main() {
+  group('enhanced voices', () {
+    final toggle = find.text('Enhanced voices');
+
+    // Let the download stream and each of the three timed speech streams
+    // finish cancelling their subscriptions outside the widget clock.
+    Future<void> settleSetup(WidgetTester tester) async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    AppSwitch control(WidgetTester tester) =>
+        tester.widget<AppSwitch>(find.byType(AppSwitch));
+
+    testWidgets('downloads on request, checks silently, then enables', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester);
+      expect(page.downloads.startedEnhanced, isEmpty);
+      expect(control(tester).value, isFalse);
+      expect(find.textContaining('129 MB'), findsOneWidget);
+      await tester.tap(toggle);
+      await settleSetup(tester);
+      expect(page.downloads.startedEnhanced, hasLength(1));
+      expect(find.textContaining('Downloading enhanced'), findsOneWidget);
+      expect(control(tester).onChanged, isNull);
+      expect(await page.settings.get(enhancedVoiceCheck), isNull);
+
+      page.engine.stalls = true;
+      page.downloads.enhanced(RegionState.ready);
+      await settleSetup(tester);
+      expect(find.textContaining('Checking whether'), findsOneWidget);
+      expect(control(tester).value, isFalse);
+      expect(await page.settings.get(enhancedVoiceCheck), isNull);
+      page.engine.stalls = false;
+      page.engine.utterances.single
+        ..say(page.engine.chunks.first)
+        ..end();
+      await settleSetup(tester);
+      expect(page.engine.utterances, hasLength(3));
+      expect(page.player.utterances, isEmpty);
+      expect(control(tester).value, isTrue);
+      expect(
+        (await page.settings.get(enhancedVoiceCheck))!.result,
+        VoiceCheck.enabled,
+      );
+      expect(await page.choice, isNull);
+      await tester.tap(toggle);
+      await settleSetup(tester);
+      expect(control(tester).value, isFalse);
+      await tester.tap(toggle);
+      await settleSetup(tester);
+      expect(control(tester).value, isTrue);
+      expect(page.downloads.startedEnhanced, hasLength(1));
+      expect(page.engine.utterances, hasLength(3));
+    });
+
+    testWidgets('a failed download keeps standard voices and offers a retry', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester);
+      await tester.tap(toggle);
+      await settleSetup(tester);
+      page.downloads.enhanced(RegionState.failed);
+      await settleSetup(tester);
+      expect(
+        find.textContaining('Couldn’t download enhanced voices'),
+        findsOneWidget,
+      );
+      expect(control(tester).value, isFalse);
+      expect(control(tester).onChanged, isNotNull);
+      expect(await page.settings.get(enhancedVoiceCheck), isNull);
+      expect(page.engine.log, isEmpty);
+    });
+
+    testWidgets('offline mode blocks a new download', (tester) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      await page.pump(tester, offline: OfflineMode.fixed(true));
+      expect(find.textContaining('Turn off offline mode'), findsOneWidget);
+      expect(control(tester).onChanged, isNull);
+      expect(page.downloads.startedEnhanced, isEmpty);
+    });
+
+    testWidgets('a slow phone keeps the reason and can retry offline', (
+      tester,
+    ) async {
+      final page = _Page(entitlements: await activeEntitlements())..ready();
+      page.downloads.enhanced(RegionState.ready);
+      await page.settings.set(enhancedVoiceCheck, (
+        installation: '202',
+        result: VoiceCheck.tooSlow,
+      ));
+      await page.pump(
+        tester,
+        offline: OfflineMode.fixed(true),
+        platform: TargetPlatform.iOS,
+      );
+      expect(
+        find.textContaining('Standard voices are still on'),
+        findsOneWidget,
+      );
+      expect(control(tester).value, isFalse);
+      await tester.tap(toggle);
+      await settleSetup(tester);
+      expect(control(tester).value, isTrue);
+      expect(page.downloads.startedEnhanced, isEmpty);
+    });
+  });
+
   group('without the data', () {
     testWidgets('my voices first, the system voice ticked, and Download '
         'voices with its size', (tester) async {

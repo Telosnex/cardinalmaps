@@ -15,6 +15,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cardinal/speech/enhanced_voices.dart';
 import 'package:cardinal/speech/navigation_voice.dart';
 import 'package:cardinal/speech/speech_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,6 +62,43 @@ void main() {
       [native.minPitch(), native.defaultPitch(), native.maxPitch()],
     );
   });
+
+  test(
+    'enhanced English checks speed and shares voices and encoder with standard',
+    () async {
+      final engine = await RustSpeechEngine.open(
+        model: enhancedEnglishSpeechModel,
+        weights: '$release/enhanced/model.gguf',
+        tokenizer: '$release/enhanced/tokenizer.json',
+      );
+      final alba = await engine.loadVoice('$release/voices/alba.safetensors');
+      // A slow host is a valid result too. Either outcome needs actual audio.
+      await checkVoiceSpeed(
+        engine,
+        alba,
+        stallTimeout: const Duration(seconds: 10),
+        cancelled: () => false,
+      );
+      final recording = await collect(engine.speak(alba, short));
+      await engine.attachEncoder('$release/encoder.gguf');
+      final cloned = await engine.cloneVoice(recording, engine.sampleRate);
+      final dir = await Directory.systemTemp.createTemp('enhanced_voice_test');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/mine.safetensors';
+      await cloned.save(path);
+      cloned.dispose();
+      alba.dispose();
+      engine.dispose();
+      final standard = await open();
+      final mine = await standard.loadVoice(path);
+      expect(await collect(standard.speak(mine, short)), isNotEmpty);
+      mine.dispose();
+      standard.dispose();
+    },
+    skip: release == null || !File('$release/enhanced/model.gguf').existsSync()
+        ? 'needs an English release with enhanced speech'
+        : false,
+  );
 
   test('a model that is not there fails as a SpeechError', () async {
     await expectLater(

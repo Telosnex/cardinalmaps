@@ -142,7 +142,8 @@ fn check_packed(
         }
     }
     match packed_model {
-        Some(name) if name == model.name() => {}
+        Some(name)
+            if name == model.name() || (part == Part::Encoder && model.shares_encoder(&name)) => {}
         Some(name) => return Err(format!("it holds the model {name}, not {model}")),
         None => return Err("it was not written by the pack tool".into()),
     }
@@ -320,6 +321,7 @@ mod tests {
 
         write(&path, "english_18m_2026-10", VERSION, &tensors);
         open(&path, Model::English18m, Part::Model).unwrap();
+        assert!(reason(&path, Model::English100m).contains("not english_2026-10"));
         assert!(reason(&path, Model::French).contains("not french"));
         assert!(
             reason_for(&path, Model::English18m, Part::Encoder).contains("not the encoder part")

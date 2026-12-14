@@ -15,7 +15,7 @@ From [kyutai-labs/pocket-tts](https://github.com/kyutai-labs/pocket-tts) at comm
 | `src/engine.rs` | `rust/src/model.rs`: generation, decoding as latents come, cloning |
 | `src/voice.rs` | `rust/src/model.rs`: reading and writing voice states (`import_state`, `VoiceState::export`) |
 | `src/model_file.rs` | `rust/src/weights.rs`: the mapping of tensor names (`remap_key`) |
-| `src/config.rs` | `rust/src/config.rs` (`Config::to_ptts`), applied to `pocket_tts/config/english_18m_2026-10.yaml` and `pocket_tts/config/french.yaml` |
+| `src/config.rs` | `rust/src/config.rs` (`Config::to_ptts`), applied to `pocket_tts/config/english_18m_2026-10.yaml`, `pocket_tts/config/english_2026-10.yaml` and `pocket_tts/config/french.yaml` |
 | `src/audio.rs` | `rust/src/audio.rs`: `end_on_pause` |
 
 ## xn-ptts

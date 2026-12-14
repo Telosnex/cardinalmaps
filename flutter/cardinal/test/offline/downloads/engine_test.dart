@@ -1288,6 +1288,47 @@ void main() {
       expect(server.requests, isEmpty);
     });
 
+    test(
+      'enhanced speech upgrades an older pack without moving its pin',
+      () async {
+        expect(await engine.planSpeechEnhanced(), isNull);
+        await downloadSpeech();
+        expect(await engine.planSpeechEnhanced(), isNull);
+        const date = '2026-12-14';
+        await release.publishSpeech(date, enhanced: true);
+        final plan = (await engine.planSpeechEnhanced())!;
+        expect(plan.bytes, 9600);
+        expect(plan.baseRelease, speechDate);
+        transfers.hold = true;
+        final id = await engine.startSpeechEnhanced(plan);
+        expect((await engine.watchSpeechEnhanced().first)!.id, id);
+        expect((await engine.speechFiles())!.enhanced, isNull);
+        transfers.hold = false;
+        transfers.run();
+        await settle();
+        final files = (await engine.speechFiles())!;
+        expect(
+          files.enhanced!.model,
+          installed('eng/enhanced/model.gguf', date: date),
+        );
+        expect(
+          files.enhanced!.tokenizer,
+          installed('eng/enhanced/tokenizer.json', date: date),
+        );
+        expect(files.model, installed('eng/model.gguf'));
+        expect((await engine.planSpeechEncoder())!.release, speechDate);
+        expect(await engine.planSpeechEnhanced(), isNull);
+        await engine.deleteSpeech();
+        expect(await engine.watchSpeechEnhanced().first, isNull);
+        expect(File(files.enhanced!.model).existsSync(), isFalse);
+        expect((await engine.pinned())[ReleaseKind.speech], isNull);
+        await expectLater(
+          engine.startSpeechEnhanced(plan),
+          throwsA(isA<StalePlan>()),
+        );
+      },
+    );
+
     test('no speech release, no plan', () async {
       await release.publishOtherTransit('2026-11-12');
       expect(await engine.planSpeech('eng'), isNull);

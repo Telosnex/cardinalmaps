@@ -1,5 +1,6 @@
-//! Text to speech on the device: Kyutai's Pocket TTS, model `english_18m_2026-10`, run on the
-//! CPU by Kyutai's Rust runtime (xn-ptts), with the flow LM's transformer in int8.
+//! Text to speech on the device: Kyutai's Pocket TTS, including English in standard (18M)
+//! and enhanced (100M) sizes. Kyutai's Rust runtime (xn-ptts) runs on the CPU with
+//! the flow LM's transformer in int8.
 //!
 //! [`Engine::load`] reads the model file and the tokenizer. [`Engine::synthesize`] speaks a
 //! text in a [`Voice`], at a speed and pitch of the user's ([`MIN_SPEED`] to [`MAX_SPEED`],

@@ -32,6 +32,8 @@ pub enum Model {
     /// 9.7M speaker encoder for cloning. Kyutai's tokenizer for it is a SentencePiece
     /// `tokenizer.model`, which the pack tool converts.
     English18m,
+    /// `english_2026-10`: enhanced English speech using the 100M architecture.
+    English100m,
     /// `french`: the older 100M architecture (a 1024-wide flow LM of 6 layers), with a
     /// Hugging Face `tokenizer.json`.
     French,
@@ -39,7 +41,7 @@ pub enum Model {
 
 impl Model {
     /// Every built-in model.
-    pub const ALL: [Model; 2] = [Model::English18m, Model::French];
+    pub const ALL: [Model; 3] = [Model::English18m, Model::English100m, Model::French];
 
     /// Kyutai's name for the model, that of its config file.
     pub fn name(self) -> &'static str {
@@ -56,9 +58,20 @@ impl Model {
         Self::ALL.into_iter().find(|model| model.name() == name)
     }
 
+    /// These two releases use identical speaker encoder weights. Only the encoder
+    /// and its output latents are interchangeable, never the LM or its cached state.
+    pub(crate) fn shares_encoder(self, name: &str) -> bool {
+        matches!(
+            (self, Self::from_name(name)),
+            (Self::English18m, Some(Self::English100m))
+                | (Self::English100m, Some(Self::English18m))
+        )
+    }
+
     pub(crate) fn spec(self) -> &'static ModelSpec {
         match self {
             Model::English18m => &ENGLISH_18M,
+            Model::English100m => &ENGLISH_100M,
             Model::French => &FRENCH,
         }
     }
@@ -83,7 +96,7 @@ pub(crate) enum TokenizerKind {
 /// What [`Model`] stands for.
 pub(crate) struct ModelSpec {
     pub name: &'static str,
-    /// The directory of the model's files in a release: its language's ISO 639-3 code.
+    /// The directory of the model's files in a release: under its language's ISO 639-3 code.
     pub release_dir: &'static str,
     /// The tokenizer file Kyutai publishes with the model.
     pub tokenizer: TokenizerKind,
@@ -171,6 +184,19 @@ const ENGLISH_18M: ModelSpec = ModelSpec {
             "cfg_null_audio_empty": true,
         })
     },
+};
+
+/// `pocket_tts/config/english_2026-10.yaml`. The same architecture and sampling
+/// settings as French, with its own vocabulary and normalization.
+const ENGLISH_100M: ModelSpec = ModelSpec {
+    name: "english_2026-10",
+    release_dir: "eng/enhanced",
+    vocab_sha256: "b78acb51ec1486e1716a3e8757eecd00020c2e471671614c10dcbed63ef0066f",
+    text: TextOptions {
+        replace_characters: &[('’', "'"), ('‘', "'")],
+        ..DEFAULT_TEXT
+    },
+    ..FRENCH
 };
 
 /// `pocket_tts/config/french.yaml`.

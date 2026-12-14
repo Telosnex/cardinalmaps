@@ -356,8 +356,31 @@ class SpeechEncoderPlan {
   int get bytes => encoder.bytes ?? 0;
 }
 
+/// An optional download for an existing English pack, possibly from a newer release.
+class SpeechEnhancedPlan {
+  const SpeechEnhancedPlan({
+    required this.baseRelease,
+    required this.model,
+    required this.tokenizer,
+  });
+
+  final String baseRelease;
+  final PlannedFile model;
+  final PlannedFile tokenizer;
+
+  List<PlannedFile> get files => [model, tokenizer];
+  int get bytes => model.bytes! + tokenizer.bytes!;
+}
+
 /// What a file of a language's speech files is.
-enum SpeechFileRole { model, tokenizer, encoder, voice }
+enum SpeechFileRole {
+  model,
+  tokenizer,
+  encoder,
+  voice,
+  enhancedModel,
+  enhancedTokenizer,
+}
 
 /// A language's code as speech releases name its folder: ISO 639-3.
 final _speechLanguage = RegExp(r'^[a-z]{3}$');
@@ -367,7 +390,8 @@ final _speechName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$');
 
 /// What [path], under a speech release, is of [language]'s files, by where it is:
 /// `<language>/model.<ext>`, `<language>/tokenizer.<ext>`, `<language>/encoder.<ext>`, or
-/// `<language>/voices/<name>`. Null for anything else: nothing is at the release's root,
+/// `<language>/voices/<name>`, plus the English model and tokenizer under `eng/enhanced/`.
+/// Null for anything else: nothing is at the release's root,
 /// where its `release.json` is. Only the tokenizer may be JSON (`tokenizer.json`); the
 /// others are binary, and JSON there is a mistake.
 SpeechFileRole? speechFileRole(String language, String path) {
@@ -382,10 +406,16 @@ SpeechFileRole? speechFileRole(String language, String path) {
     [_, final name] when name.startsWith('tokenizer.') =>
       SpeechFileRole.tokenizer,
     [_, final name] when name.startsWith('encoder.') => SpeechFileRole.encoder,
+    ['eng', 'enhanced', 'model.gguf'] => SpeechFileRole.enhancedModel,
+    ['eng', 'enhanced', 'tokenizer.json'] => SpeechFileRole.enhancedTokenizer,
     [_, 'voices', _] => SpeechFileRole.voice,
     _ => null,
   };
-  if (path.endsWith('.json') && role != SpeechFileRole.tokenizer) return null;
+  if (path.endsWith('.json') &&
+      role != SpeechFileRole.tokenizer &&
+      role != SpeechFileRole.enhancedTokenizer) {
+    return null;
+  }
   return role;
 }
 
@@ -417,6 +447,59 @@ SpeechEncoderPlan? speechEncoderPlanOf(
   null => null,
 };
 
+/// Read the optional pair independently so a malformed or missing upgrade never
+/// prevents installing standard speech.
+SpeechEnhancedPlan? speechEnhancedPlanOf(
+  String baseRelease,
+  String release,
+  Object? json,
+) {
+  if (json case {'languages': {'eng': {'enhanced': final entry}}}) {
+    if (entry case {'model': final model, 'tokenizer': final tokenizer}) {
+      return SpeechEnhancedPlan(
+        baseRelease: baseRelease,
+        model: _speechFile(release, 'eng', model, SpeechFileRole.enhancedModel),
+        tokenizer: _speechFile(
+          release,
+          'eng',
+          tokenizer,
+          SpeechFileRole.enhancedTokenizer,
+        ),
+      );
+    }
+    throw const FormatException('invalid enhanced speech files');
+  }
+  return null;
+}
+
+final _sha256 = RegExp(r'^[0-9a-fA-F]{64}$');
+PlannedFile _speechFile(
+  String release,
+  String language,
+  Object? json,
+  SpeechFileRole role,
+) {
+  if (json
+      case {
+        'file': final String path,
+        'bytes': final int bytes,
+        'sha256': final String sha,
+      }
+      when speechFileRole(language, path) == role &&
+          bytes > 0 &&
+          _sha256.hasMatch(sha)) {
+    return PlannedFile(
+      kind: ReleaseKind.speech,
+      release: release,
+      path: path,
+      installPath: speechInstallPath(release, path),
+      bytes: bytes,
+      sha256: sha,
+    );
+  }
+  throw FormatException('not a $language ${role.name} file: $json');
+}
+
 ({SpeechPlan base, PlannedFile? encoder})? _speechFilesOf(
   String release,
   String language,
@@ -428,28 +511,8 @@ SpeechEncoderPlan? speechEncoderPlanOf(
   };
   final entry = languages[language];
   if (entry == null) return null;
-  final sha256 = RegExp(r'^[0-9a-fA-F]{64}$');
-  PlannedFile file(Object? json, SpeechFileRole role) {
-    if (json
-        case {
-          'file': final String path,
-          'bytes': final int bytes,
-          'sha256': final String sha,
-        }
-        when speechFileRole(language, path) == role &&
-            bytes > 0 &&
-            sha256.hasMatch(sha)) {
-      return PlannedFile(
-        kind: ReleaseKind.speech,
-        release: release,
-        path: path,
-        installPath: speechInstallPath(release, path),
-        bytes: bytes,
-        sha256: sha,
-      );
-    }
-    throw FormatException('not a $language ${role.name} file: $json');
-  }
+  PlannedFile file(Object? json, SpeechFileRole role) =>
+      _speechFile(release, language, json, role);
 
   if (entry
       case final Map<String, Object?> fields &&

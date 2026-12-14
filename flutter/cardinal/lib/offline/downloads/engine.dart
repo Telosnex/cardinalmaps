@@ -93,6 +93,7 @@ class SpeechFiles {
     required this.tokenizer,
     required this.voices,
     this.encoder,
+    this.enhanced,
   });
 
   /// The speech release they're from, as in `speech/<date>/`.
@@ -113,6 +114,9 @@ class SpeechFiles {
   /// The encoder, which makes a voice from a recording, once it's downloaded too
   /// ([OfflineDownloads.startSpeechEncoder]); null until then.
   final String? encoder;
+
+  /// A complete enhanced pair and the particular installation the speed check covers.
+  final ({String installation, String model, String tokenizer})? enhanced;
 
   @override
   String toString() =>
@@ -411,13 +415,14 @@ class OfflineDownloads {
   /// downloader no longer has ([active] lacks them) are checked if they arrived, or
   /// queued again; checks and installs that were cut short run again.
   Future<void> _recover(Set<String> active) async {
-    // A previous deletion or language change could leave an unusable encoder.
-    final encoder = await _region(RegionKind.speechEncoder);
-    if (encoder != null) {
+    // A previous deletion or language change could leave an unusable add-on.
+    for (final kind in [RegionKind.speechEncoder, RegionKind.speechEnhanced]) {
+      final extra = await _region(kind);
+      if (extra == null) continue;
       final base = await _region(RegionKind.speech);
       if (base == null ||
-          await _speechLanguage(base.id) != await _speechLanguage(encoder.id)) {
-        await _setRegion(encoder.id, RegionState.deleting);
+          await _speechLanguage(base.id) != await _speechLanguage(extra.id)) {
+        await _setRegion(extra.id, RegionState.deleting);
       }
     }
     // _startOnce commits all file references before starting transfers. Unlike map
@@ -703,23 +708,23 @@ class OfflineDownloads {
   /// Downloads [files] of [release] as the one region of [kind] (one without a polygon,
   /// such as the geocoder's models), and returns its ID: the one there already, unless
   /// it failed (retry it instead) or is going. Pins [release] as [releaseKind]'s if none
-  /// is pinned; throws [StalePlan] if another one is, or if [encoderLanguage] no
+  /// is pinned; throws [StalePlan] if another one is, or if [speechLanguage] no
   /// longer matches the ready speech region.
   Future<int> _startOnce(
     RegionKind kind,
     ReleaseKind releaseKind,
     String release,
     List<PlannedFile> files, {
-    String? encoderLanguage,
+    String? speechLanguage,
   }) => _serially(() async {
     final now = _clock();
     final id = await db.transaction(() async {
       final pinned = (await this.pinned())[releaseKind];
-      if (encoderLanguage != null) {
+      if (speechLanguage != null) {
         final base = await _readyRegion(RegionKind.speech);
         if (base == null ||
             pinned?.date != release ||
-            await _speechLanguage(base.id) != encoderLanguage) {
+            await _speechLanguage(base.id) != speechLanguage) {
           throw const StalePlan('the speech download changed; plan again');
         }
       }
@@ -866,7 +871,7 @@ class OfflineDownloads {
     ReleaseKind.speech,
     plan.release,
     plan.files,
-    encoderLanguage: plan.language,
+    speechLanguage: plan.language,
   );
 
   /// The speech encoder's region and its progress, as it changes; null while there's
@@ -874,6 +879,44 @@ class OfflineDownloads {
   Stream<RegionProgress?> watchSpeechEncoder() => watch().map(
     (regions) =>
         regions.where((r) => r.kind == RegionKind.speechEncoder).lastOrNull,
+  );
+
+  /// Older installations predate the optional pair. Fetch it from the latest
+  /// speech release without moving the base or encoder pin. The native loader
+  /// checks the exact English checkpoint, vocabulary and voice compatibility.
+  Future<SpeechEnhancedPlan?> planSpeechEnhanced() async {
+    final base = await _readyRegion(RegionKind.speech);
+    if (base == null ||
+        await _speechLanguage(base.id) != 'eng' ||
+        await _region(RegionKind.speechEnhanced) != null) {
+      return null;
+    }
+    final pinnedDate = (await pinned())[ReleaseKind.speech]?.date;
+    if (pinnedDate == null) return null;
+    final latest = await bucket.json('latest.json') as Map<String, Object?>;
+    final date = latest['speech'] as String?;
+    if (date == null) return null;
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}(\.\d+)?$').hasMatch(date)) {
+      throw const FormatException('bad speech release date');
+    }
+    return speechEnhancedPlanOf(
+      pinnedDate,
+      date,
+      await bucket.json('speech/$date/release.json'),
+    );
+  }
+
+  Future<int> startSpeechEnhanced(SpeechEnhancedPlan plan) => _startOnce(
+    RegionKind.speechEnhanced,
+    ReleaseKind.speech,
+    plan.baseRelease,
+    plan.files,
+    speechLanguage: 'eng',
+  );
+
+  Stream<RegionProgress?> watchSpeechEnhanced() => watch().map(
+    (regions) =>
+        regions.where((r) => r.kind == RegionKind.speechEnhanced).lastOrNull,
   );
 
   /// Speech synthesis's files, once the speech region is ready; null otherwise (none,
@@ -898,7 +941,10 @@ class OfflineDownloads {
           tokenizer = path;
         case SpeechFileRole.voice:
           voices.add(path);
-        case SpeechFileRole.encoder || null:
+        case SpeechFileRole.encoder ||
+            SpeechFileRole.enhancedModel ||
+            SpeechFileRole.enhancedTokenizer ||
+            null:
           break;
       }
     }
@@ -912,6 +958,29 @@ class OfflineDownloads {
         }
       }
     }
+    ({String installation, String model, String tokenizer})? enhanced;
+    if (await _readyRegion(RegionKind.speechEnhanced) case final ready?) {
+      final pair = await _regionFiles(ready.id);
+      if (pair.length == 2 &&
+          pair.first.release == pair.last.release &&
+          pair.every((f) => f.state == FileState.installed)) {
+        final paths = {
+          for (final f in pair)
+            speechFileRole(language, f.path): '$root/${f.installPath}',
+        };
+        if (paths case {
+          SpeechFileRole.enhancedModel: final weights,
+          SpeechFileRole.enhancedTokenizer: final tokens,
+        }) {
+          enhanced = (
+            installation:
+                '${ready.id}:${ready.createdAt.microsecondsSinceEpoch}',
+            model: weights,
+            tokenizer: tokens,
+          );
+        }
+      }
+    }
     return SpeechFiles(
       release: release,
       language: language,
@@ -919,16 +988,17 @@ class OfflineDownloads {
       tokenizer: tokenizer,
       voices: voices..sort(),
       encoder: encoder,
+      enhanced: enhanced,
     );
   }
 
-  /// Deletes speech synthesis's regions, the encoder's included, and their files,
+  /// Deletes speech synthesis's regions, both add-ons included, and their files,
   /// whatever their state, and unpins the speech release, so a later download is of the
   /// latest one. Nothing if there are none. Only the files the regions downloaded go,
   /// all under `speech/<date>/`; nothing else in the offline folder or beside it is
   /// touched, such as voices the user made.
   Future<void> deleteSpeech() => _serially(() async {
-    // Commit the whole deletion before touching files so open() can finish both.
+    // Commit the whole deletion before touching files so open() can finish it.
     final rows =
         await (db.update(
           db.regions,
@@ -947,7 +1017,11 @@ class OfflineDownloads {
 
   /// Speech synthesis's regions: they share the speech release's pin, and neither the
   /// router nor offline search has any use for them.
-  static const _speechKinds = [RegionKind.speech, RegionKind.speechEncoder];
+  static const _speechKinds = [
+    RegionKind.speech,
+    RegionKind.speechEncoder,
+    RegionKind.speechEnhanced,
+  ];
 
   /// The region of [kind] that isn't being deleted, if there is one: for kinds there's
   /// one of at most.

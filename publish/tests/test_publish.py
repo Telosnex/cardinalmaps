@@ -1265,6 +1265,24 @@ def test_speech_publishes_each_languages_files_loose_with_a_manifest(tmp_path):
     assert run("2026-12-11.1")["languages"]["eng"]["voices"][1]["file"] == "eng/voices/cosette.safetensors"
 
 
+def test_speech_enhanced_is_an_optional_pair(tmp_path):
+    languages = write_speech(tmp_path / "speech")
+    enhanced = languages / "eng/enhanced"
+    enhanced.mkdir()
+    (enhanced / "model.gguf").write_bytes(b"large")
+    publisher = dir_publisher(tmp_path)
+    with pytest.raises(PublishError, match="enhanced must hold exactly"):
+        speech.run(publisher, languages, "2026-12-14", None, None)
+    (enhanced / "tokenizer.json").write_bytes(b"tokens")
+    release = speech.run(publisher, languages, "2026-12-14", None, None)
+    pair = release["languages"]["eng"]["enhanced"]
+    assert set(pair) == {"model", "tokenizer"}
+    assert pair["model"]["file"] == "eng/enhanced/model.gguf"
+    assert pair["tokenizer"]["file"] == "eng/enhanced/tokenizer.json"
+    assert pair["model"]["bytes"] == 5
+    assert "enhanced" not in release["languages"]["deu"]
+
+
 def test_speech_uploads_only_its_own_release(tmp_path):
     tagger, categories = write_models(tmp_path)
     publisher = dir_publisher(tmp_path)

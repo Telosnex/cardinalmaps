@@ -10,9 +10,9 @@ import 'package:speech/speech.dart' as native;
 
 export 'package:speech/speech.dart' show SpeechError, SpeechErrorKind;
 
-/// Kyutai's name for the English model, the only one speech releases have so far. Another
-/// language's model will come with its name.
+/// Kyutai's names for standard and enhanced English speech.
 const englishSpeechModel = 'english_18m_2026-10';
+const enhancedEnglishSpeechModel = 'english_2026-10';
 
 /// The rerouting sound needs only the native library, even with the system voice.
 Future<(int, Float32List)> loadReroutingEarcon() async {

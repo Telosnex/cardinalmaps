@@ -131,8 +131,7 @@ pub(crate) struct StateDims {
     pub head_dim: usize,
 }
 
-/// Reads the voice file at `path` for `model`, refusing one whose metadata names another
-/// model or whose state has other dims.
+/// Reads compatible speaker latents or a state specific to this model.
 pub(crate) fn read(path: &Path, model: Model, dims: &StateDims) -> Result<VoiceFile> {
     let invalid = |reason: String| Error::InvalidVoice {
         path: path.to_path_buf(),
@@ -147,14 +146,16 @@ pub(crate) fn read(path: &Path, model: Model, dims: &StateDims) -> Result<VoiceF
     let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
     let (_, header) = SafeTensors::read_metadata(&bytes)
         .map_err(|e| invalid(format!("not a safetensors file: {e}")))?;
+    let file = SafeTensors::deserialize(&bytes)
+        .map_err(|e| invalid(format!("not a safetensors file: {e}")))?;
+    let latents = file.tensor(LATENTS_TENSOR);
     if let Some(name) = header.metadata().as_ref().and_then(|m| m.get(MODEL_KEY))
         && name != model.name()
+        && !(latents.is_ok() && model.shares_encoder(name))
     {
         return Err(invalid(format!("it was made with {name}, not {model}")));
     }
-    let file = SafeTensors::deserialize(&bytes)
-        .map_err(|e| invalid(format!("not a safetensors file: {e}")))?;
-    if let Ok(latents) = file.tensor(LATENTS_TENSOR) {
+    if let Ok(latents) = latents {
         let [1, channels, frames] = latents.shape()[..] else {
             return Err(invalid(format!(
                 "{LATENTS_TENSOR} has shape {:?}, expected [1, channels, frames]",
@@ -331,6 +332,7 @@ mod tests {
             panic!("a state was saved")
         };
         assert_eq!(values(&read_back), values(&voice.state));
+        assert!(read(&path, Model::English100m, &DIMS).is_err());
 
         let latents = Tensor::from_vec(vec![0.25f32; 32 * 5], (1, 32, 5), &CpuDevice).unwrap();
         let voice = Voice {
@@ -344,6 +346,11 @@ mod tests {
         let VoiceFile::Latents(read_back) = read(&path, Model::English18m, &DIMS).unwrap() else {
             panic!("latents were saved")
         };
+        assert!(matches!(
+            read(&path, Model::English100m, &DIMS),
+            Ok(VoiceFile::Latents(_))
+        ));
+        assert!(read(&path, Model::French, &DIMS).is_err());
         assert_eq!(read_back.dims(), [1, 32, 5]);
         assert!(read_back.to_vec().unwrap().iter().all(|&v| v == 0.25));
     }
