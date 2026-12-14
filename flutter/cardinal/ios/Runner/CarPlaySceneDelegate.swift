@@ -115,6 +115,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     let template = CPMapTemplate()
     template.automaticallyHidesNavigationBar = false
+    template.hidesButtonsWithNavigationBar = false
     var style = UIUserInterfaceStyle.dark
     if #available(iOS 15.4, *) { style = templateApplicationScene.contentStyle }
     Self.applyContentStyle(style, to: controller, template: template)
@@ -340,6 +341,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       let key = title.map { "places|\($0)" }
       guard key != buttonsKey else { return }
       buttonsKey = key
+      template.automaticallyHidesNavigationBar = false
       template.mapButtons = []
       template.trailingNavigationBarButtons = []
       template.leadingNavigationBarButtons =
@@ -355,6 +357,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     guard key != buttonsKey else { return }
     buttonsKey = key
 
+    // Let End tuck away during guidance, then keep it visible on arrival.
+    template.automaticallyHidesNavigationBar = !arrived
     template.leadingNavigationBarButtons = []
     template.trailingNavigationBarButtons = [
       CPBarButton(title: end) { [weak self] _ in self?.bridge.endTrip() }

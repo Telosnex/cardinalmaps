@@ -47,6 +47,10 @@ NavigationController
 5. A simulated trip (`CARDINAL_SIMULATE_NAVIGATION=true`) shows on both screens: the
    maneuver and its icon, distances counting down in the banner's steps, a reroute, the
    arrival, End from either screen, mute from either.
+   During guidance, let the navigation bar hide. Check whether the maneuver panel
+   moves up and confirm mute and overview stay visible. Tap the map to reveal End.
+   End should stay visible on arrival, and Destinations should stay visible after
+   ending the trip when there are places to offer.
    Keep the phone dark and connect with CarPlay in day mode. Check that the map starts
    light and the gray maneuver panel looks close to the arrival panel, with a white
    arrow, distance and street name. Switch CarPlay to night and back during the trip.
