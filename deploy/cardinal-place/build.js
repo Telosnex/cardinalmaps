@@ -9,6 +9,8 @@ for (const file of ["maplibre-gl-csp.js", "maplibre-gl-csp-worker.js", "maplibre
 }
 const assets = "../../flutter/cardinal/assets";
 copyFileSync(`${assets}/icon/icon.png`, `${out}/icon.png`);
+copyFileSync(`${assets}/map/fonts/NotoSans[wght].ttf`, `${out}/NotoSans.ttf`);
+copyFileSync(`${assets}/map/fonts/NotoSans-OFL.txt`, `${out}/NotoSans-OFL.txt`);
 // The sprite index carries the pixel ratio. Use the app's 2x atlas on both displays.
 for (const ext of ["json", "png"]) {
   for (const scale of ["", "@2x"]) {

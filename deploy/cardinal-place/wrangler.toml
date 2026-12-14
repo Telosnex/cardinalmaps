@@ -1,5 +1,5 @@
 name = "cardinal-place"
-main = "worker.js"
+main = "index.js"
 compatibility_date = "2026-11-01"
 workers_dev = false
 routes = [
@@ -9,6 +9,7 @@ routes = [
 
 [assets]
 directory = "./public"
+binding = "ASSETS"
 
 [build]
 command = "npm run build"

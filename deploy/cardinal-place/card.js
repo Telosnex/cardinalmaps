@@ -1,3 +1,5 @@
+import { sharedAddress } from "./public/address.js";
+
 export function escape(text) {
   return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -93,4 +95,30 @@ export function placeCard(result) {
     map: { center, bbox: feature?.bbox, color: pinColors[key] ?? "#5F6368" },
     details: `${details(tags)}<a class="fix" href="${fix}">Fix something on OpenStreetMap ↗</a>`,
   };
+}
+
+// Both the HTML and its preview accept exactly the same links. Never
+// forward the incoming URL, headers or query.
+export async function lookup(path) {
+  if (path.startsWith("/address/")) {
+    const pin = sharedAddress(path);
+    if (!pin) return null;
+    const { address, lat, lon } = pin;
+    return {
+      title: address,
+      description: `Shared address · ${lat.toFixed(6)}, ${lon.toFixed(6)}`,
+      map: { center: [lon, lat], color: "#5F6368" },
+    };
+  }
+
+  const match = /^\/(poi|wof)\/([1-9]\d{0,19})$/.exec(path);
+  if (!match || BigInt(match[2]) > 0xffffffffffffffffn) return null;
+  const id = `${match[1]}:${match[2]}`;
+  const endpoint = new URL("https://api.cardinalmaps.co/geocoder/v1/place");
+  endpoint.searchParams.set("id", id);
+  const response = await fetch(endpoint, { signal: AbortSignal.timeout(10000) });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Lookup failed");
+  const { result } = await response.json();
+  return result.id === id ? placeCard(result) : null;
 }
