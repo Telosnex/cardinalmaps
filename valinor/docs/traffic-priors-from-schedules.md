@@ -401,8 +401,12 @@ Tiles and districts are still fitted and reported, but not written.
 Their depths barely agree with ones measured from bus positions,
 and a file without them predicts measured bus times as well.
 
-The files are split by region so that, later, a premium user can download historical traffic
-for a local area and use it offline. The 4° region is the unit the curves already use.
+The 4° region is the unit the curves already use.
+The files can be read separately, but the whole planet image fits in about 450 KB.
+Cardinal caches one image for all offline areas, including those downloaded before
+subscribing. Using historical speeds in offline mode requires Premium.
+The device and server both use `valinor-sif`'s `read_packed_profile` to read the files
+directly with `backhand`, check them, and build one costing index for the assembled grid.
 
 **A region's file is enough on its own.**
 Costing blends the values of the four district centres around a road,

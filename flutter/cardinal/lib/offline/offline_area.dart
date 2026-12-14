@@ -35,6 +35,7 @@ class OfflineArea implements OfflineListener {
     required this.routing,
     this.transitBuild,
     this.valhallaBuildId,
+    this.traffic,
     @visibleForTesting Future<OfflineRouter> Function()? openRouter,
     @visibleForTesting Future<OfflineTransit> Function()? openTransit,
   }) : _openRouterWith = openRouter,
@@ -60,6 +61,9 @@ class OfflineArea implements OfflineListener {
   /// tiles yet, and refuses tiles of another build.
   final int? valhallaBuildId;
 
+  /// The checked profile available to this router, independent of the map release.
+  final ValueListenable<TrafficPriors?>? traffic;
+
   final Future<OfflineRouter> Function()? _openRouterWith;
   final Future<OfflineTransit> Function()? _openTransitWith;
 
@@ -70,8 +74,30 @@ class OfflineArea implements OfflineListener {
   Future<OfflineRouter> get router => (_router ??= _openedRouter()).value;
   _Opened<OfflineRouter>? _router;
 
-  _Opened<OfflineRouter> _openedRouter() =>
-      _Opened(_openRouter(), free: (r) => r.isDisposed ? null : r.dispose());
+  _Opened<OfflineRouter> _openedRouter() {
+    late final OfflineRouter router;
+    void update() {
+      if (router.isDisposed) return;
+      if (traffic?.value case final priors?) {
+        router.setTraffic(priors: priors);
+      } else {
+        router.clearTraffic();
+      }
+    }
+
+    return _Opened(
+      _openRouter().then((opened) {
+        router = opened;
+        if (traffic?.value != null) update();
+        traffic?.addListener(update);
+        return opened;
+      }),
+      free: (r) {
+        traffic?.removeListener(update);
+        if (!r.isDisposed) r.dispose();
+      },
+    );
+  }
 
   Future<OfflineRouter> _openRouter() =>
       _openRouterWith?.call() ??
@@ -302,11 +328,12 @@ class RealtimeSource {
 /// map. The area appears once a region is ready, so it is looked for on each use until
 /// then.
 class OfflineAreas {
-  OfflineAreas(this.downloads, {Future<SearchIndex?>? search})
+  OfflineAreas(this.downloads, {Future<SearchIndex?>? search, this.traffic})
     : search = search ?? Future.value();
 
   /// Downloads, opened (null if this build has no [releasesUrl]).
   final Future<OfflineDownloads?> downloads;
+  final ValueListenable<TrafficPriors?>? traffic;
 
   /// Offline search's index, kept in step with the ready regions by [downloads]. Null
   /// if the offline folder can't be found.
@@ -314,7 +341,7 @@ class OfflineAreas {
 
   /// Starts downloads on the app's database and folder: handling downloads that ended
   /// while the app was away, and finishing deletions; and offline search's index.
-  factory OfflineAreas.open() {
+  factory OfflineAreas.open({ValueListenable<TrafficPriors?>? traffic}) {
     final search = () async {
       try {
         final index = SearchIndex(
@@ -328,22 +355,26 @@ class OfflineAreas {
         return null;
       }
     }();
-    return OfflineAreas(() async {
-      if (releasesUrl.isEmpty) return null;
-      final downloads = OfflineDownloads(
-        db: OfflineDatabase.open(),
-        root: await offlineFolder(),
-        bucket: Bucket(Uri.parse(releasesUrl)),
-        transfers: BackgroundTransfers(),
-        indexer: await search,
-      );
-      try {
-        await downloads.open();
-      } on Object catch (e) {
-        debugPrint('offline: downloads did not open: $e');
-      }
-      return downloads;
-    }(), search: search);
+    return OfflineAreas(
+      () async {
+        if (releasesUrl.isEmpty) return null;
+        final downloads = OfflineDownloads(
+          db: OfflineDatabase.open(),
+          root: await offlineFolder(),
+          bucket: Bucket(Uri.parse(releasesUrl)),
+          transfers: BackgroundTransfers(),
+          indexer: await search,
+        );
+        try {
+          await downloads.open();
+        } on Object catch (e) {
+          debugPrint('offline: downloads did not open: $e');
+        }
+        return downloads;
+      }(),
+      search: search,
+      traffic: traffic,
+    );
   }
 
   OfflineArea? _area;
@@ -360,7 +391,10 @@ class OfflineAreas {
     if (_area case final area?) return area;
     return _opening ??= () async {
       try {
-        return _area = await configuredOfflineArea(await downloads);
+        return _area = await configuredOfflineArea(
+          await downloads,
+          traffic: traffic,
+        );
       } finally {
         _opening = null;
       }
@@ -389,10 +423,14 @@ class OfflineAreas {
 /// The offline area, or null if there's none yet: the releases [routingRelease] and
 /// [transitRelease] if this build was pointed at some, or else those [downloads] pinned,
 /// once a region is ready. It is under [offlineFolder].
-Future<OfflineArea?> configuredOfflineArea(OfflineDownloads? downloads) async {
+Future<OfflineArea?> configuredOfflineArea(
+  OfflineDownloads? downloads, {
+  ValueListenable<TrafficPriors?>? traffic,
+}) async {
   final root = await offlineFolder();
   if (routingRelease.isNotEmpty && transitRelease.isNotEmpty) {
     return OfflineArea(
+      traffic: traffic,
       routing: '$root/routing/$routingRelease',
       transitBuild: '$root/transit/$transitRelease',
     );
@@ -400,6 +438,7 @@ Future<OfflineArea?> configuredOfflineArea(OfflineDownloads? downloads) async {
   final releases = await downloads?.readyReleases();
   if (releases == null) return null;
   final area = OfflineArea(
+    traffic: traffic,
     routing: '$root/routing/${releases.routing}',
     transitBuild: switch (releases.transit) {
       final transit? => '$root/transit/$transit',

@@ -394,6 +394,10 @@ pub struct ImageManifest {
 /// A failure to read an image.
 #[derive(Debug, Error)]
 pub enum ImageError {
+    /// The packed image couldn't be opened.
+    #[cfg(feature = "packed-profiles")]
+    #[error("it isn't a SquashFS image this build reads: {0}")]
+    Squashfs(String),
     /// A file couldn't be read.
     #[error("read {path}: {source}")]
     Io {
@@ -576,35 +580,54 @@ pub fn read_image(dir: &Path) -> Result<Image, ImageError> {
 /// [`SpeedProfile::from_json`] applies); if a file isn't a version 4 grid alone of the
 /// manifest's date; or if the files don't fit together ([`assemble`]).
 pub fn read_image_with(
-    mut read: impl FnMut(&str) -> Result<String, ImageError>,
+    read: impl FnMut(&str) -> Result<String, ImageError>,
 ) -> Result<Image, ImageError> {
-    let manifest = ImageManifest::from_json(&read(MANIFEST_FILE)?)?;
     let mut files = BTreeMap::new();
+    let (manifest, profile) = read_assembled(read, Some(&mut files))?;
+    Ok(Image {
+        manifest,
+        files,
+        profile,
+    })
+}
+
+/// Only callers that use each region on its own need its separate costing index.
+pub(super) fn read_assembled(
+    mut read: impl FnMut(&str) -> Result<String, ImageError>,
+    mut files: Option<&mut BTreeMap<CurveRegion, SpeedProfile>>,
+) -> Result<(ImageManifest, SpeedProfile), ImageError> {
+    let manifest = ImageManifest::from_json(&read(MANIFEST_FILE)?)?;
     let mut grids = BTreeMap::new();
     for r in &manifest.regions {
         let unfit = |problem: &str| ImageError::File {
             file: r.file.clone(),
             problem: problem.to_owned(),
         };
-        let profile =
-            SpeedProfile::from_json(&read(&r.file)?).map_err(|source| ImageError::Profile {
+        let (version, contents) =
+            SpeedProfile::parse(&read(&r.file)?).map_err(|source| ImageError::Profile {
                 file: r.file.clone(),
                 source,
             })?;
-        if profile.version() != VERSION {
+        if version != VERSION {
             return Err(unfit("it isn't of the manifest's profile version"));
         }
-        if profile.region_names().next().is_some() {
+        if !contents.regions.is_empty() {
             return Err(unfit("it has polygon regions"));
         }
-        if profile.published() != Some(manifest.published) {
+        if contents.published != Some(manifest.published) {
             return Err(unfit("its date isn't the manifest's"));
         }
-        let Some(grid) = profile.grid() else {
-            return Err(unfit("it has no grid"));
-        };
-        grids.insert(r.region, grid.clone());
-        files.insert(r.region, profile);
+        let grid = contents.grid.ok_or_else(|| unfit("it has no grid"))?;
+        if let Some(files) = &mut files {
+            let profile = SpeedProfile::from_grid(
+                manifest.published,
+                contents.description,
+                contents.source,
+                grid.clone(),
+            );
+            files.insert(r.region, profile);
+        }
+        grids.insert(r.region, grid);
     }
     let whole = assemble(&grids)?;
     let profile = SpeedProfile::from_grid(
@@ -613,11 +636,7 @@ pub fn read_image_with(
         manifest.source.clone(),
         whole,
     );
-    Ok(Image {
-        manifest,
-        files,
-        profile,
-    })
+    Ok((manifest, profile))
 }
 
 #[cfg(test)]

@@ -546,19 +546,23 @@ void main() {
       expect(await unlocked, isTrue);
     });
 
-    test('premium is Topo, satellite, Nearby from elsewhere and voices of your '
-        'own; not traffic', () {
-      expect(PremiumFeature.values, [
-        PremiumFeature.topo,
-        PremiumFeature.satellite,
-        PremiumFeature.nearbyElsewhere,
-        PremiumFeature.userVoices,
-      ]);
-      for (final feature in PremiumFeature.values) {
-        expect(feature.pitch, startsWith('Unlock '));
-        expect(feature.pitch, isNot(contains('traffic')));
-      }
-    });
+    test(
+      'Premium includes offline historical traffic, live traffic stays free',
+      () {
+        expect(PremiumFeature.values, [
+          PremiumFeature.topo,
+          PremiumFeature.satellite,
+          PremiumFeature.nearbyElsewhere,
+          PremiumFeature.offlineHistoricalTraffic,
+          PremiumFeature.userVoices,
+        ]);
+        expect(PremiumFeature.offlineHistoricalTraffic.online, isFalse);
+        for (final feature in PremiumFeature.values) {
+          expect(feature.pitch, startsWith('Unlock '));
+          expect(feature.pitch, isNot(contains('live traffic')));
+        }
+      },
+    );
 
     testWidgets('opens the paywall for each locked stub feature', (
       tester,

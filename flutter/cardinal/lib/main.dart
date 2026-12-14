@@ -49,8 +49,10 @@ import 'navigation/shared_fixes.dart';
 import 'navigation/trip_notification.dart';
 import 'navigation/speech.dart';
 import 'navigation/trace_report.dart';
+import 'offline/downloads/bucket.dart';
 import 'offline/downloads/geometry.dart';
 import 'offline/geocoder_models.dart';
+import 'offline/historical_traffic.dart';
 import 'offline/offline_area.dart';
 import 'offline/offline_mode.dart';
 import 'offline/offline_scope.dart';
@@ -103,7 +105,6 @@ void main() {
   final store = Store.open();
   unawaited(store.prune());
   final map = SparkleMapController();
-  final offline = OfflineAreas.open();
   // The store this build buys from, if any, which answers from its cache at once.
   final purchases = purchasesForThisBuild(store.settings);
   final entitlements = Entitlements(purchases);
@@ -115,6 +116,22 @@ void main() {
   }
   // Migrated from search's old Offline/Online choice first, then followed.
   final offlineMode = OfflineMode(store.settings);
+  Future<String> supportFolder(String name) async =>
+      '${(await getApplicationSupportDirectory()).path}/$name';
+  final traffic = releasesUrl.isEmpty
+      ? null
+      : HistoricalTraffic(
+          settings: store.settings,
+          entitlements: entitlements,
+          mode: offlineMode,
+          hasHostedRouter: routingUrl.isNotEmpty,
+          bucket: Bucket(Uri.parse(releasesUrl)),
+          directory: () => supportFolder('schedule-priors'),
+        );
+  if (traffic != null) {
+    AppLifecycleListener(onResume: () => unawaited(traffic.refresh()));
+  }
+  final offline = OfflineAreas.open(traffic: traffic?.profile);
   // Online while offline mode is off, from the hosted router; on the device while it's
   // on.
   final routes = ModeRouteSource(
@@ -139,8 +156,6 @@ void main() {
       ? null
       : OnlineRouter(Uri.parse(transitUrl));
   // Driving measured for traffic priors, with no switch: only offline mode stops it.
-  Future<String> supportFolder(String name) async =>
-      '${(await getApplicationSupportDirectory()).path}/$name';
   final traceUploads = TraceUploads(
     base: traceReportUrl,
     client: cardinalHttpClient(),
@@ -380,6 +395,7 @@ void main() {
                 tiles: offline.tiles,
                 child: OfflineScope(
                   downloads: offline.downloads,
+                  traffic: traffic,
                   search: offline.search,
                   freeBytes: () async {
                     await initRouting();

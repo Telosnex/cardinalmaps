@@ -34,11 +34,11 @@ pub fn sha256_file(path: String) -> Result<String, HashError> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex_digest(&hasher.finalize()))
+}
+
+pub(super) fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Why a downloaded transfer tile isn't the one asked for.

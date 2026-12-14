@@ -14,7 +14,7 @@ import 'route_context.dart';
 // These functions are ignored because they are not marked as `pub`: `by_thresholds`, `config`, `detector`, `deviation_from_steps`, `deviation`, `effective`, `from_annotation`, `log_route`, `match_limit`, `meters_between`, `nav_step`, `new`, `observation`, `off_route_from_steps`, `past_step`, `push`, `set_verdict`, `step_line`, `step_starts`, `update`, `update`, `verdict`, `was_matched`, `whole_degrees`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FedLocations`, `MatchAwareDeviation`, `MatchSelection`, `PastStepOr`, `Trip`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `check_route_deviation`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `new_instance`, `should_advance_step`, `to_js`
-// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `off_route_estimate`, `start`
+// These functions are ignored (category: IgnoreBecauseExplicitAttribute): `estimate_decides`, `estimate_retained`, `off_route_estimate`, `start`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocationSimulation>>
@@ -128,7 +128,8 @@ abstract class NavigationSession implements RustOpaqueInterface {
   /// outcome in the session log. With experimental off-route detection off, it changes
   /// nothing in the update; on, the estimate says whether the fix is off the route, before
   /// Ferrostar takes it, so that what Ferrostar does off the route (no banner, no step
-  /// done by leaving it) follows the estimate too.
+  /// done by leaving it) follows the estimate too. When the detector controls navigation
+  /// and skips the observation, the previous navigation update is returned unchanged.
   Future<NavUpdate> updateLocation({
     required NavLocation location,
     MatchedPosition? matched,

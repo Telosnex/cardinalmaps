@@ -11,7 +11,6 @@ rust-version.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 axum = { workspace = true }
-backhand = { workspace = true }
 clap = { workspace = true }
 tokio = { workspace = true, features = ["net", "signal", "time"] }
 tracing = { workspace = true }
@@ -22,11 +21,12 @@ valhalla-graphtile = { workspace = true }
 serde_json = { workspace = true }
 valinor-gtfs-rt = { path = "../valinor-gtfs-rt" }
 valinor-router = { workspace = true }
-valinor-sif = { workspace = true }
+valinor-sif = { workspace = true, features = ["packed-profiles"] }
 valinor-thor = { workspace = true }
 valinor-transit-plan = { path = "../valinor-transit-plan" }
 
 [dev-dependencies]
+backhand = { workspace = true }
 prost = { workspace = true }
 tempfile = { workspace = true }
 tower = { workspace = true }

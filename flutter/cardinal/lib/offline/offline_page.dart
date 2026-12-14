@@ -19,6 +19,7 @@ import 'format.dart';
 import 'geocoder_models.dart';
 import 'offline_mode_tile.dart';
 import 'offline_scope.dart';
+import 'traffic_controls.dart';
 
 /// Where drawing an area to download starts, over the Offline tab.
 const downloadAreaLocation = '/offline/download';
@@ -365,8 +366,7 @@ class _Unavailable extends StatelessWidget {
   }
 }
 
-/// Offline mode's switch, where search's Offline/Online choice was, and live transit's
-/// under it.
+/// Offline mode and the controls for historical traffic and live transit.
 class OfflineModeSection extends StatelessWidget {
   const OfflineModeSection({super.key});
 
@@ -385,6 +385,18 @@ class OfflineModeSection extends StatelessWidget {
               color: color,
             ),
           ),
+          if (OfflineScope.of(context).traffic case final traffic?)
+            HistoricalTrafficTile(
+              traffic: traffic,
+              leading: Icon(
+                _icon(
+                  context,
+                  Icons.directions_car_outlined,
+                  CupertinoIcons.car,
+                ),
+                color: color,
+              ),
+            ),
           LiveTransitTile(
             leading: Icon(
               _icon(context, Icons.directions_bus_outlined, CupertinoIcons.bus),

@@ -1,5 +1,5 @@
 """The schedule-priors steps: the traffic priors image `valinor-schedule-priors image` writes, for
-routing servers, and the pointer that names the one to serve.
+routing servers and Cardinal clients, and the pointer that names the one to serve.
 
 A schedule-priors release is `schedule-priors/DATE/`, holding `priors.sqfs` (the job's SquashFS
 image of one priors file per 4° region, with its manifest) and a `release.json`. Beside the
@@ -8,7 +8,7 @@ releases, `schedule-priors/latest.json` is a speed profile pointer (`valinor-sif
 
     {"format": "valinor_speed_profile_pointer", "version": 1, "file": "2026-12-05/priors.sqfs"}
 
-Phones don't download priors, so the releases' `latest.json` has no key for them. A routing
+Cardinal clients follow this pointer independently of the releases' `latest.json`. A routing
 server is given the pointer's URL and loads the image it names when it starts, so moving the
 pointer and restarting the servers is the rollout ("How the files are used and rolled out" in
 `valinor/docs/traffic-priors-from-schedules.md`). Uploading a release moves nothing: the pointer

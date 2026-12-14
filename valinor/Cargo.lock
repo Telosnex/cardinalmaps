@@ -3904,6 +3904,7 @@ dependencies = [
 name = "valinor-sif"
 version = "0.1.0"
 dependencies = [
+ "backhand",
  "enumset",
  "insta",
  "jiff 0.2.39",

@@ -17,6 +17,9 @@ import 'route_context.dart';
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<OfflineRouter>>
 abstract class OfflineRouter implements RustOpaqueInterface {
+  /// Returns subsequent requests to the default speeds.
+  void clearTraffic();
+
   /// Where on the roads the last of `fixes` (the recent fixes, oldest first) was, matched
   /// together with those before it, for a trip traveling by `mode` (by wheelchair if `mode`
   /// is walking and `wheelchair` is set); none if it couldn't be matched, or the match
@@ -66,16 +69,19 @@ abstract class OfflineRouter implements RustOpaqueInterface {
   /// It walks the route's geometry over the tiles as it is, with the costing the trip's
   /// fixes are matched with (`mode`, and `wheelchair` if walking), in one
   /// `trace_attributes` call ([`route_context::context_body`],
-  /// [`route_context::parse_context`]). The walk fails where the line doesn't follow the
-  /// tiles' edges point for point, as a route from another tile build may not, and where
-  /// two of its points are too close together for the walk to tell them apart; such a
-  /// route has no context. Nothing else is tried: a context is only ever the route's own
-  /// edges.
+  /// [`route_context::parse_context`]).
+  /// The reconstructed shape must match the input at polyline6 precision,
+  /// allowing one microdegree of rounding when the endpoints snap again.
+  /// Otherwise the edge indexes could point to the wrong intersections.
   Future<RouteContext?> routeContext({
     required NavigableRoute route,
     required NavigationMode mode,
     required bool wheelchair,
   });
+
+  /// Installs historical traffic for subsequent requests.
+  /// Thor snapshots the profile, so a running search and its trip keep the same speeds.
+  void setTraffic({required TrafficPriors priors});
 
   /// Answers a Valhalla `trace_attributes` request body (a trace to map match, answered with
   /// the matched edges, their attributes, and where each point matched)
@@ -88,6 +94,19 @@ abstract class OfflineRouter implements RustOpaqueInterface {
   /// with what the server's `/trace_route` would have sent.
   /// Matching errors are responses, not exceptions.
   Future<RouterResponse> traceRoute({required List<int> body});
+}
+
+// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>>
+abstract class TrafficPriors implements RustOpaqueInterface {
+  /// Verify the published SHA-256 before parsing the image, even on a cache hit.
+  /// The planet image is currently under 500 KiB packed and 6 MiB unpacked.
+  static Future<TrafficPriors> open({
+    required String path,
+    required String sha256,
+  }) => RustLib.instance.api.crateApiRouterTrafficPriorsOpen(
+    path: path,
+    sha256: sha256,
+  );
 }
 
 /// Why the regions couldn't be opened.
@@ -170,4 +189,21 @@ class RouterResponse {
           runtimeType == other.runtimeType &&
           status == other.status &&
           body == other.body;
+}
+
+/// Why a historical traffic image couldn't be used.
+class TrafficPriorsError implements FrbException {
+  final String message;
+
+  const TrafficPriorsError({required this.message});
+
+  @override
+  int get hashCode => message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TrafficPriorsError &&
+          runtimeType == other.runtimeType &&
+          message == other.message;
 }

@@ -290,7 +290,8 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
   /// Downloads the area with [feeds] (by ID).
   Future<void> _download({Set<String> feeds = const {}}) async {
     final settings = StoreScope.of(context).settings;
-    final downloads = await OfflineScope.of(context).downloads;
+    final scope = OfflineScope.of(context);
+    final downloads = await scope.downloads;
     if (downloads == null || !mounted) return;
     setState(() => _starting = true);
     try {
@@ -309,6 +310,7 @@ class _DownloadAreaPageState extends State<DownloadAreaPage> {
       showSheetMessage(context, "The download couldn't start. Try again.");
       return;
     }
+    unawaited(scope.traffic?.areaStarted());
     // Offline search's models come after the first area, in the background.
     unawaited(requestGeocoderModels(settings, downloads, plan: _models));
     if (!mounted) return;
