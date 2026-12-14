@@ -17,9 +17,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sparkle/sparkle.dart';
 
+import '../l10n/app_localizations.dart';
 import '../map/layers.dart';
 import '../map/map_fonts.dart';
 import '../navigation/navigation_camera.dart';
+import '../navigation/speed_limit.dart';
 import 'car_keys.dart';
 import 'car_map.dart';
 import 'car_trip.dart';
@@ -34,8 +36,8 @@ void runCarScreen() {
 /// the phone is navigating drawn on it ([CarMap]).
 ///
 /// The car's system draws its templates over it and takes every touch, so nothing
-/// here is tapped, and nothing but the map is drawn, as Apple and Google ask of a
-/// navigation app's map. The camera keeps the trip clear of what the system says it
+/// here is tapped. CarPlay also shows the posted limit on the map.
+/// The camera keeps the trip clear of what the system says it
 /// covers (the view's safe area on CarPlay, the surface's visible area on Android
 /// Auto, which `CarMapSurface.kt` sends as `covered`).
 class CarScreen extends StatefulWidget {
@@ -61,6 +63,7 @@ class _CarScreenState extends State<CarScreen> {
   MapLayers? _layers;
   Future<void> _writing = Future.value();
 
+  SpeedLimitToShow? _limit;
   bool _dark = false;
 
   /// What the car's templates cover of each edge, where the app's car code says
@@ -157,8 +160,11 @@ class _CarScreenState extends State<CarScreen> {
       case 'trip':
         final trip = arguments is Map ? arguments : null;
         _trip.trip(trip);
+        _showLimit(trip);
       case 'here':
-        _trip.here(arguments is Map ? arguments : null);
+        final here = arguments is Map ? arguments : null;
+        _trip.here(here);
+        if (!_trip.hasTrip) _showLimit(here);
       case 'camera':
         if (arguments == 'overview') {
           _trip.overview();
@@ -167,6 +173,12 @@ class _CarScreenState extends State<CarScreen> {
         }
     }
     return null;
+  }
+
+  void _showLimit(Map<Object?, Object?>? message) {
+    if (defaultTargetPlatform != TargetPlatform.iOS || !mounted) return;
+    final limit = carSpeedLimit(message);
+    if (limit != _limit) setState(() => _limit = limit);
   }
 
   /// The style for how the car looks now. A car's map is always in the simplified
@@ -250,27 +262,58 @@ class _CarScreenState extends State<CarScreen> {
     final args = _args;
     return Directionality(
       textDirection: TextDirection.ltr,
-      child: ColoredBox(
-        color: _dark ? const Color(0xFF1B1D21) : const Color(0xFFE9EBEE),
-        child: args == null
-            ? const SizedBox.expand()
-            : FutureBuilder(
-                future: args,
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    debugPrint('car: map: ${snapshot.error}');
-                  }
-                  final data = snapshot.data;
-                  if (data == null) return const SizedBox.expand();
-                  return SparkleMap(
-                    args: data,
-                    controller: _map,
-                    // The first frame drawn says the map is set up.
-                    onStatus: (_) => _trip.ready(),
-                    onError: (e) => debugPrint('car: map: $e'),
-                  );
-                },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(
+            color: _dark ? const Color(0xFF1B1D21) : const Color(0xFFE9EBEE),
+            child: args == null
+                ? const SizedBox.expand()
+                : FutureBuilder(
+                    future: args,
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        debugPrint('car: map: ${snapshot.error}');
+                      }
+                      final data = snapshot.data;
+                      if (data == null) return const SizedBox.expand();
+                      return SparkleMap(
+                        args: data,
+                        controller: _map,
+                        // The first frame drawn says the map is set up.
+                        onStatus: (_) => _trip.ready(),
+                        onError: (e) => debugPrint('car: map: $e'),
+                      );
+                    },
+                  ),
+          ),
+          if (_limit case final limit?)
+            SafeArea(
+              child: Align(
+                alignment: Alignment.bottomRight,
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Localizations(
+                      locale: basicLocaleListResolution(
+                        WidgetsBinding.instance.platformDispatcher.locales,
+                        AppLocalizations.supportedLocales,
+                      ),
+                      delegates: const [
+                        DefaultWidgetsLocalizations.delegate,
+                        AppLocalizations.delegate,
+                      ],
+                      child: DefaultTextStyle(
+                        style: const TextStyle(),
+                        child: SpeedLimitSignView(limit: limit),
+                      ),
+                    ),
+                  ),
+                ),
               ),
+            ),
+        ],
       ),
     );
   }

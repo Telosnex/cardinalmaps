@@ -14,7 +14,7 @@ const SPEED_LIMIT_UNITS_MPH: &str = "mph";
 
 /// The speed limit sign style and unit of a country (by alpha-2 code),
 /// defaulting to Vienna convention signs in km/h.
-pub(super) fn speed_limit_info(alpha2: &str) -> (&'static str, &'static str) {
+pub fn speed_limit_info(alpha2: &str) -> (&'static str, &'static str) {
     match alpha2 {
         "CA" | "LR" => (SPEED_LIMIT_SIGN_MUTCD, SPEED_LIMIT_UNITS_KPH),
         "GU" | "PR" | "US" | "VI" => (SPEED_LIMIT_SIGN_MUTCD, SPEED_LIMIT_UNITS_MPH),

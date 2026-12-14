@@ -24,6 +24,7 @@ mod valhalla;
 mod writer;
 
 pub use locate::serialize_locate;
+pub use osrm::speed_limit_info;
 pub use status::serialize_status;
 pub use trace_attributes::{MapMatchResult, serialize_trace_attributes};
 use valhalla_proto::Api;

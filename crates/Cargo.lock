@@ -4440,6 +4440,7 @@ dependencies = [
  "valinor-thor",
  "valinor-trace-report",
  "valinor-transit-plan",
+ "valinor-tyr",
  "valinor-walk",
  "zstd 0.14.3",
 ]

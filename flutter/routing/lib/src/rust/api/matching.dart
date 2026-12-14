@@ -4,11 +4,32 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'directions.dart';
+import 'navigation.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `costing_options`, `costing`, `last_match`, `match_body`, `parse_answer`, `parse_match`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `costing_options`, `costing`, `free_drive_body`, `free_drive_match`, `last_match`, `match_body`, `parse_answer`, `parse_match`, `posted_limit`, `request`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// The last matched fix and the limit posted on its directed edge.
+class FreeDriveMatch {
+  final MatchedPosition position;
+  final MatchedSpeedLimit? limit;
+
+  const FreeDriveMatch({required this.position, this.limit});
+
+  @override
+  int get hashCode => position.hashCode ^ limit.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FreeDriveMatch &&
+          runtimeType == other.runtimeType &&
+          position == other.position &&
+          limit == other.limit;
+}
 
 /// How a fix was matched.
 enum MatchKind {
@@ -67,4 +88,28 @@ class MatchedPosition {
           heading == other.heading &&
           edgeId == other.edgeId &&
           distanceAlongEdge == other.distanceAlongEdge;
+}
+
+class MatchedSpeedLimit {
+  final NavSpeedLimit limit;
+  final SpeedLimitSign sign;
+  final SpeedLimitUnit unit;
+
+  const MatchedSpeedLimit({
+    required this.limit,
+    required this.sign,
+    required this.unit,
+  });
+
+  @override
+  int get hashCode => limit.hashCode ^ sign.hashCode ^ unit.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MatchedSpeedLimit &&
+          runtimeType == other.runtimeType &&
+          limit == other.limit &&
+          sign == other.sign &&
+          unit == other.unit;
 }

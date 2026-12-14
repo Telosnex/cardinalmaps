@@ -268,6 +268,20 @@ impl OfflineRouter {
         matching::parse_match(response.status.as_u16(), &response.body)
     }
 
+    /// Match the latest driving fix and read its posted limit in the same trace.
+    pub fn match_free_drive(&self, fixes: Vec<NavLocation>) -> Option<matching::FreeDriveMatch> {
+        if fixes.is_empty() {
+            return None;
+        }
+        let response = self
+            .router
+            .trace_attributes(&matching::free_drive_body(&fixes));
+        matching::free_drive_match(&matching::parse_answer(
+            response.status.as_u16(),
+            &response.body,
+        )?)
+    }
+
     /// The route's edges and the ways off it, from this router's tiles; none if the route's
     /// line can't be walked on them (see below).
     ///

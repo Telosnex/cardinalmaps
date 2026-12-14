@@ -312,6 +312,20 @@ class FakeSessions {
 /// while [contextHold] is set, until the test completes it.
 class FakeRoadMatcher implements RoadMatcher {
   MatchedPosition? answer;
+  MatchedSpeedLimit? limit;
+
+  @override
+  Future<FreeDriveMatch?> matchFreeDrive(List<NavLocation> fixes) async {
+    final position = await match(
+      NavigationMode.driving,
+      fixes,
+      wheelchair: false,
+    );
+    return position == null
+        ? null
+        : FreeDriveMatch(position: position, limit: limit);
+  }
+
   final asked = <(NavigationMode, List<NavLocation>, {bool wheelchair})>[];
 
   RouteContext? context;

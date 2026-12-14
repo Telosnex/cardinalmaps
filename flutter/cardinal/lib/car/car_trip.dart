@@ -13,6 +13,7 @@ import '../navigation/navigation_controller.dart';
 import '../navigation/navigation_format.dart';
 import '../navigation/navigation_notification.dart';
 import '../navigation/navigation_status.dart';
+import '../navigation/speed_limit.dart';
 import '../units.dart';
 import 'car_keys.dart';
 
@@ -52,8 +53,10 @@ Map<String, Object?>? carTripOf(
   final guiding = state == NavigationState.onRoute && status == null;
   final instruction = guiding ? update?.visualInstruction : null;
   final progress = update?.progress;
+  final limit = speedLimitOf(controller);
   final end = controller.route?.geometry.lastOrNull;
   return {
+    if (limit != null) CarKeys.speedLimit: _sign(limit),
     CarKeys.state: state.name,
     CarKeys.mode: controller.mode?.name,
     CarKeys.route: route,
@@ -84,6 +87,44 @@ Map<String, Object?>? carTripOf(
     },
     if (update != null) ..._position(state, update),
   };
+}
+
+/// Where free drive puts the car and what the matched road posts there.
+Map<String, Object?>? carHereOf(FreeDrivePosition? here) {
+  if (here == null) return null;
+  final road = here.limit;
+  final limit = road == null
+      ? null
+      : speedLimitToShow(road.limit, sign: road.sign, unit: road.unit);
+  return {
+    CarKeys.lat: here.lat,
+    CarKeys.lng: here.lng,
+    CarKeys.bearing: here.bearing,
+    CarKeys.speed: here.speed,
+    if (limit != null) CarKeys.speedLimit: _sign(limit),
+  };
+}
+
+Map<String, Object?> _sign(SpeedLimitToShow limit) => {
+  CarKeys.sign: limit.sign.name,
+  CarKeys.unit: limit.unit.name,
+  CarKeys.value: limit.speed,
+};
+
+/// The phone has already converted the limit to the posted unit. A null
+/// value on a Vienna sign means the end of restrictions.
+SpeedLimitToShow? carSpeedLimit(Map<Object?, Object?>? trip) {
+  final data = trip?[CarKeys.speedLimit];
+  if (data is! Map || !data.containsKey(CarKeys.value)) return null;
+  final sign = SpeedLimitSign.values.asNameMap()[data[CarKeys.sign]];
+  final unit = SpeedLimitUnit.values.asNameMap()[data[CarKeys.unit]];
+  final speed = data[CarKeys.value];
+  if (sign == null || unit == null) return null;
+  if (speed == null && sign == SpeedLimitSign.vienna) {
+    return (sign: sign, unit: unit, speed: null);
+  }
+  if (speed is! int || speed <= 0) return null;
+  return (sign: sign, unit: unit, speed: speed);
 }
 
 /// [meters] as the car's system is given it: rounded as the phone shows it, in that unit.

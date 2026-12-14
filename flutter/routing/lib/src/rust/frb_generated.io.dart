@@ -341,6 +341,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
+  FreeDriveMatch dco_decode_box_autoadd_free_drive_match(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -351,6 +354,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MatchedPosition dco_decode_box_autoadd_matched_position(dynamic raw);
+
+  @protected
+  MatchedSpeedLimit dco_decode_box_autoadd_matched_speed_limit(dynamic raw);
 
   @protected
   NavDrivingSide dco_decode_box_autoadd_nav_driving_side(dynamic raw);
@@ -438,6 +444,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FoundTile dco_decode_found_tile(dynamic raw);
+
+  @protected
+  FreeDriveMatch dco_decode_free_drive_match(dynamic raw);
 
   @protected
   FreeSpaceError dco_decode_free_space_error(dynamic raw);
@@ -534,6 +543,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MatchedPosition dco_decode_matched_position(dynamic raw);
 
   @protected
+  MatchedSpeedLimit dco_decode_matched_speed_limit(dynamic raw);
+
+  @protected
   NavDeviation dco_decode_nav_deviation(dynamic raw);
 
   @protected
@@ -603,6 +615,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
+  FreeDriveMatch? dco_decode_opt_box_autoadd_free_drive_match(dynamic raw);
+
+  @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -613,6 +628,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MatchedPosition? dco_decode_opt_box_autoadd_matched_position(dynamic raw);
+
+  @protected
+  MatchedSpeedLimit? dco_decode_opt_box_autoadd_matched_speed_limit(
+    dynamic raw,
+  );
 
   @protected
   NavDrivingSide? dco_decode_opt_box_autoadd_nav_driving_side(dynamic raw);
@@ -1021,6 +1041,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  FreeDriveMatch sse_decode_box_autoadd_free_drive_match(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -1035,6 +1060,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MatchedPosition sse_decode_box_autoadd_matched_position(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MatchedSpeedLimit sse_decode_box_autoadd_matched_speed_limit(
     SseDeserializer deserializer,
   );
 
@@ -1140,6 +1170,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FoundTile sse_decode_found_tile(SseDeserializer deserializer);
+
+  @protected
+  FreeDriveMatch sse_decode_free_drive_match(SseDeserializer deserializer);
 
   @protected
   FreeSpaceError sse_decode_free_space_error(SseDeserializer deserializer);
@@ -1254,6 +1287,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MatchedPosition sse_decode_matched_position(SseDeserializer deserializer);
 
   @protected
+  MatchedSpeedLimit sse_decode_matched_speed_limit(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   NavDeviation sse_decode_nav_deviation(SseDeserializer deserializer);
 
   @protected
@@ -1329,6 +1367,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  FreeDriveMatch? sse_decode_opt_box_autoadd_free_drive_match(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -1343,6 +1386,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MatchedPosition? sse_decode_opt_box_autoadd_matched_position(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MatchedSpeedLimit? sse_decode_opt_box_autoadd_matched_speed_limit(
     SseDeserializer deserializer,
   );
 
@@ -1812,6 +1860,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_free_drive_match(
+    FreeDriveMatch self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -1832,6 +1886,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_matched_position(
     MatchedPosition self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_matched_speed_limit(
+    MatchedSpeedLimit self,
     SseSerializer serializer,
   );
 
@@ -1969,6 +2029,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_found_tile(FoundTile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_free_drive_match(
+    FreeDriveMatch self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_free_space_error(
@@ -2124,6 +2190,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_matched_speed_limit(
+    MatchedSpeedLimit self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_nav_deviation(NavDeviation self, SseSerializer serializer);
 
   @protected
@@ -2212,6 +2284,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_free_drive_match(
+    FreeDriveMatch? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
     SseSerializer serializer,
@@ -2232,6 +2310,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_matched_position(
     MatchedPosition? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_matched_speed_limit(
+    MatchedSpeedLimit? self,
     SseSerializer serializer,
   );
 

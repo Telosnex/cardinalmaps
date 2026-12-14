@@ -491,11 +491,7 @@ class NavigationController extends ChangeNotifier {
         final fix = _freePending;
         if (fix == null) break;
         _freePending = null;
-        final matched = await _matcher.match(
-          NavigationMode.driving,
-          _window.fixes,
-          wheelchair: false,
-        );
+        final matched = await _matcher.matchFreeDrive(_window.fixes);
         if (run != _freeRun) return;
         _freeDrive.value = FreeDrivePosition.of(
           fix,
@@ -1139,6 +1135,7 @@ class FreeDrivePosition {
     required this.lng,
     required this.bearing,
     this.speed,
+    this.limit,
   });
 
   /// Where [fix], [matched] to the roads or not, puts you. The bearing is the matched
@@ -1146,12 +1143,13 @@ class FreeDrivePosition {
   /// still has no course.
   factory FreeDrivePosition.of(
     NavLocation fix,
-    MatchedPosition? matched, {
+    FreeDriveMatch? matched, {
     FreeDrivePosition? before,
   }) => FreeDrivePosition(
-    lat: matched?.lat ?? fix.lat,
-    lng: matched?.lng ?? fix.lng,
-    bearing: matched?.heading ?? fix.course ?? before?.bearing ?? 0,
+    limit: matched?.limit,
+    lat: matched?.position.lat ?? fix.lat,
+    lng: matched?.position.lng ?? fix.lng,
+    bearing: matched?.position.heading ?? fix.course ?? before?.bearing ?? 0,
     speed: fix.speed,
   );
 
@@ -1164,16 +1162,19 @@ class FreeDrivePosition {
   /// In meters per second, as the fix measured it; null if it didn't.
   final double? speed;
 
+  final MatchedSpeedLimit? limit;
+
   @override
   bool operator ==(Object other) =>
       other is FreeDrivePosition &&
       other.lat == lat &&
       other.lng == lng &&
       other.bearing == bearing &&
-      other.speed == speed;
+      other.speed == speed &&
+      other.limit == limit;
 
   @override
-  int get hashCode => Object.hash(lat, lng, bearing, speed);
+  int get hashCode => Object.hash(lat, lng, bearing, speed, limit);
 
   @override
   String toString() => 'FreeDrivePosition($lat, $lng, $bearing, $speed)';

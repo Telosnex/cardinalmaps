@@ -55,6 +55,10 @@ class RouterRoadMatcher implements RoadMatcher {
   int matched = 0;
 
   @override
+  Future<FreeDriveMatch?> matchFreeDrive(List<NavLocation> fixes) =>
+      router.matchFreeDrive(fixes: fixes);
+
+  @override
   Future<MatchedPosition?> match(
     NavigationMode mode,
     List<NavLocation> fixes, {

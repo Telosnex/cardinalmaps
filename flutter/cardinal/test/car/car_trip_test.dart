@@ -29,6 +29,7 @@ class Harness {
       [1.53, 42.51],
     ],
     navigationSteps: [
+      fakeNavStep('Pine Street', sign: SpeedLimitSign.mutcd),
       fakeManeuverStep(
         'You have arrived',
         type: ManeuverType.arrive,
@@ -96,6 +97,31 @@ void main() {
   test('there is nothing to say with no trip', () {
     run((async, h) => expect(h.trip(), isNull));
   });
+
+  test(
+    'the posted limit travels in road units and clears on an unknown fix',
+    () {
+      run((async, h) {
+        h.start(async);
+        h.fix(
+          async,
+          fakeUpdate(
+            speedLimit: const NavSpeedLimit(
+              kind: SpeedLimitKind.limited,
+              kph: 97,
+            ),
+          ),
+        );
+        expect(carSpeedLimit(h.trip()), (
+          sign: SpeedLimitSign.mutcd,
+          unit: SpeedLimitUnit.milesPerHour,
+          speed: 60,
+        ));
+        h.fix(async, fakeUpdate());
+        expect(carSpeedLimit(h.trip()), isNull);
+      });
+    },
+  );
 
   test('before the first good fix, it says what the status card does', () {
     run((async, h) {

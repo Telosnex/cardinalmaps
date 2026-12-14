@@ -72,7 +72,7 @@ class PlatformCarChannel implements CarChannel {
 ///   null when the trip ends.
 ///
 /// With [freeDrive], it's also sent `here` while there's no trip: where free drive puts
-/// you ([NavigationController.freeDrive]), as `{lat, lng, bearing, speed}`, and null
+/// you ([NavigationController.freeDrive]), with the posted limit when known, and null
 /// when it has nowhere. Free drive takes fixes only while a car is connected, and with
 /// [freeDriveInBackground] it takes them with the phone locked too.
 ///
@@ -295,21 +295,7 @@ class CarLink {
   void _sendHere() {
     if (!_connected) return;
     final here = controller.freeDrive.value;
-    unawaited(
-      _quietly(
-        () => _channel.invoke<void>(
-          'here',
-          here == null
-              ? null
-              : {
-                  CarKeys.lat: here.lat,
-                  CarKeys.lng: here.lng,
-                  CarKeys.bearing: here.bearing,
-                  CarKeys.speed: here.speed,
-                },
-        ),
-      ),
-    );
+    unawaited(_quietly(() => _channel.invoke<void>('here', carHereOf(here))));
   }
 
   /// Whether the car's map was last sent offline mode on.

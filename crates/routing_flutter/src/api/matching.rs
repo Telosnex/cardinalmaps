@@ -13,8 +13,8 @@
 //! [`NavigationSession::update_location`]: super::navigation::NavigationSession::update_location
 //! [`OfflineRouter::match_position`]: super::router::OfflineRouter::match_position
 
-use super::directions::PEDESTRIAN;
-use super::navigation::{NavLocation, NavigationMode};
+use super::directions::{PEDESTRIAN, SpeedLimitSign, SpeedLimitUnit};
+use super::navigation::{NavLocation, NavSpeedLimit, NavigationMode, SpeedLimitKind};
 use serde_json::{Value, json};
 
 /// How a fix was matched.
@@ -84,6 +84,23 @@ const ATTRIBUTES: [&str; 8] = [
 /// near that fix past the router's default radius (50 m), up to its largest (200 m), so it
 /// changes nothing for a fix claiming 50 m or better.
 pub(crate) fn match_body(mode: NavigationMode, wheelchair: bool, fixes: &[NavLocation]) -> Vec<u8> {
+    request(mode, wheelchair, fixes, &ATTRIBUTES)
+}
+
+/// Only free drive needs the limit from the match. A guided trip already has
+/// annotations, so keep the extra per-edge data out of its requests.
+pub(crate) fn free_drive_body(fixes: &[NavLocation]) -> Vec<u8> {
+    let mut attributes = ATTRIBUTES.to_vec();
+    attributes.extend(["edge.speed_limit", "node.admin_index", "admin.country_code"]);
+    request(NavigationMode::Driving, false, fixes, &attributes)
+}
+
+fn request(
+    mode: NavigationMode,
+    wheelchair: bool,
+    fixes: &[NavLocation],
+    attributes: &[&str],
+) -> Vec<u8> {
     let shape: Vec<Value> = fixes
         .iter()
         .map(|fix| {
@@ -101,7 +118,7 @@ pub(crate) fn match_body(mode: NavigationMode, wheelchair: bool, fixes: &[NavLoc
         "costing": mode.costing(),
         "shape_match": "map_snap",
         "shape": shape,
-        "filters": {"attributes": ATTRIBUTES, "action": "include"},
+        "filters": {"attributes": attributes, "action": "include"},
     });
     if let Some(options) = costing_options(mode, wheelchair) {
         body["costing_options"] = options;
@@ -168,9 +185,108 @@ pub(crate) fn last_match(answer: &Value) -> Option<MatchedPosition> {
     })
 }
 
+/// The last matched fix and the limit posted on its directed edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FreeDriveMatch {
+    pub position: MatchedPosition,
+    pub limit: Option<MatchedSpeedLimit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MatchedSpeedLimit {
+    pub limit: NavSpeedLimit,
+    pub sign: SpeedLimitSign,
+    pub unit: SpeedLimitUnit,
+}
+
+pub(crate) fn free_drive_match(answer: &Value) -> Option<FreeDriveMatch> {
+    let position = last_match(answer)?;
+    let last = answer["matched_points"].as_array()?.last()?;
+    let limit = last["edge_index"]
+        .as_u64()
+        .and_then(|i| answer["edges"].get(usize::try_from(i).ok()?))
+        .and_then(|edge| posted_limit(edge, &answer["admins"]));
+    Some(FreeDriveMatch { position, limit })
+}
+
+fn posted_limit(edge: &Value, admins: &Value) -> Option<MatchedSpeedLimit> {
+    // The default trace units are metric. Never guess the posted unit when
+    // the tiles lack country data.
+    let index = usize::try_from(edge["end_node"]["admin_index"].as_u64()?).ok()?;
+    let country = admins.get(index)?["country_code"].as_str()?;
+    if country.len() != 2 || !country.bytes().all(|c| c.is_ascii_uppercase()) {
+        return None;
+    }
+    let (sign, unit) = valinor_tyr::tyr::speed_limit_info(country);
+    let limit = match &edge["speed_limit"] {
+        Value::String(s) if s == "unlimited" => NavSpeedLimit {
+            kind: SpeedLimitKind::Unlimited,
+            kph: None,
+        },
+        value => {
+            let kph = value.as_u64()?;
+            if !(1..255).contains(&kph) {
+                return None;
+            }
+            NavSpeedLimit {
+                kind: SpeedLimitKind::Limited,
+                kph: Some(kph as f64),
+            }
+        }
+    };
+    Some(MatchedSpeedLimit {
+        limit,
+        sign: if sign == "mutcd" {
+            SpeedLimitSign::Mutcd
+        } else {
+            SpeedLimitSign::Vienna
+        },
+        unit: if unit == "mph" {
+            SpeedLimitUnit::MilesPerHour
+        } else {
+            SpeedLimitUnit::KilometersPerHour
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_drive_reads_the_matched_edges_limit_and_country() {
+        let request: Value = serde_json::from_slice(&free_drive_body(&[])).unwrap();
+        let attributes = request["filters"]["attributes"].as_array().unwrap();
+        for name in ["edge.speed_limit", "node.admin_index", "admin.country_code"] {
+            assert!(attributes.contains(&json!(name)));
+        }
+        let mut answer = json!({
+            "matched_points": [{"type":"matched","lat":1,"lon":2,"edge_index":0}],
+            "edges": [
+                {"speed_limit":97,"end_node":{"admin_index":1}},
+                {"speed_limit":30,"end_node":{"admin_index":0}}
+            ],
+            "admins":[{"country_code":"CA"},{"country_code":"US"}]
+        });
+        let posted = free_drive_match(&answer).unwrap().limit.unwrap();
+        assert_eq!(posted.limit.kph, Some(97.0));
+        assert_eq!(posted.unit, SpeedLimitUnit::MilesPerHour);
+        assert_eq!(posted.sign, SpeedLimitSign::Mutcd);
+        answer["admins"][1]["country_code"] = json!("DE");
+        answer["edges"][0]["speed_limit"] = json!("unlimited");
+        let posted = free_drive_match(&answer).unwrap().limit.unwrap();
+        assert_eq!(posted.limit.kind, SpeedLimitKind::Unlimited);
+        assert_eq!(posted.sign, SpeedLimitSign::Vienna);
+        for invalid in [json!(0), json!(255), json!("unknown"), Value::Null] {
+            answer["edges"][0]["speed_limit"] = invalid;
+            assert!(free_drive_match(&answer).unwrap().limit.is_none());
+        }
+        answer["edges"][0]["speed_limit"] = json!(60);
+        answer["admins"] = json!([]);
+        assert!(free_drive_match(&answer).unwrap().limit.is_none());
+        answer["matched_points"][0]["type"] = json!("unmatched");
+        assert!(free_drive_match(&answer).is_none());
+    }
 
     fn fix(lat: f64, lng: f64, accuracy: f64, timestamp_ms: i64) -> NavLocation {
         NavLocation {
