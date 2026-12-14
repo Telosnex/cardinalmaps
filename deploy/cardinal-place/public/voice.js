@@ -24,10 +24,7 @@ const status = document.querySelector("#status");
 const voiceLink = voiceFragment(location.hash);
 if (voiceLink) {
   button.disabled = false;
-  if (voiceLink.name) {
-    document.querySelector("#voice-name").textContent = voiceLink.name;
-    document.querySelector("#attribution").hidden = false;
-  }
+  if (voiceLink.name) document.querySelector("#voice-name").textContent = voiceLink.name;
 } else {
   status.textContent = "This link is incomplete. Ask for the full link, including the part after #.";
 }

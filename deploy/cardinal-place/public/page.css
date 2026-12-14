@@ -97,9 +97,7 @@ a { color: #971a29; text-underline-offset: .18em }
   border-radius: 1.5rem 1.5rem 0 0;
 }
 .drive h1 { font-size: clamp(2.1rem, 8vw, 3.25rem); letter-spacing: -.05em }
-.drive h1 span { color: #a31425 }
-#attribution { margin: 0 0 .7rem; color: #736462; font-size: .95rem }
-#voice-name { font-weight: 700; color: #922533; font-size: 1.05rem }
+#voice-name { color: #a31425 }
 .drive p { color: #5f3a30; text-wrap: balance; margin: .6rem 0 .3rem }
 .preview {
   background: #fff;

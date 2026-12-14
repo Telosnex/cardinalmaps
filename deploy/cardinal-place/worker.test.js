@@ -271,7 +271,7 @@ test("preview accepts authenticated English latents only", async () => {
   await assert.rejects(decryptVoice(await encrypt("english_2026-10", 99999), fragment));
 });
 
-test("names are optional sender labels, isolated from the title, controls and metadata", async () => {
+test("the voice headline has a plain-text name slot and a generic fallback", async () => {
   const key = "A".repeat(43);
   const name = encodeURIComponent("Zoë O’Neill-Sánchez 2");
   const hash = "#" + key + "&name=" + name;
@@ -287,7 +287,9 @@ test("names are optional sender labels, isolated from the title, controls and me
   }
   const html = await (await request("/voice/" + "1".repeat(32) + hash)).text();
   assert.ok(!html.includes(key) && !html.includes(name));
-  assert.match(html, /Shared as “<bdi id="voice-name"><\/bdi>”/);
+  assert.ok(html.includes('<h1>Ride with <bdi id="voice-name">a friend</bdi></h1>'));
+  assert.doesNotMatch(html, /Shared as/);
+  assert.match(html, /<title>Ride with a friend · Cardinal Maps<\/title>/);
   assert.match(html, /Open in app/);
   assert.match(html, /Cardinal Maps Premium/);
 });

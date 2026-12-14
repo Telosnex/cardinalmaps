@@ -57,11 +57,10 @@ function page(status, { title, description, subtitle, map, details, voice }) {
     ${voice || map ? '<p id="open-help" hidden>Didn’t open? Install or update Cardinal Maps, then try again.</p>' : ""}
     ${voice ? `
     <div class="drive">
-      <h1>Ride with <span>a friend</span></h1>
+      <h1>Ride with <bdi id="voice-name">a friend</bdi></h1>
       <p>Hear their voice guide you, turn by turn.</p>
     </div>
     <div class="preview">
-      <p id="attribution" hidden>Shared as “<bdi id="voice-name"></bdi>”</p>
       <blockquote></blockquote>
       <button id="play" disabled>Download and play</button>
       <p id="status" role="status">Free preview · 42 MB download for Pocket TTS 18M and the player.</p>

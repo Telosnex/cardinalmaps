@@ -73,9 +73,9 @@ Older links with just the key still work. The optional percent-encoded
 label and 32-byte key stay in the fragment. The unverified name is a
 suggestion for installation. Changing it does not affect decryption.
 Both clients drop labels that resemble instructions, contain control
-characters or fall outside the short name format. Keep the label out
-of the title, Open Graph metadata and action text. Always render it as
-plain text, isolated from the page's copy.
+characters or fall outside the short name format. The browser inserts the
+label as plain text in the “Ride with …” heading. The browser tab title,
+Open Graph metadata and action text stay generic.
 
 Anyone who receives the full link
 can obtain a copy. Treat it as private, including in logs and test reports.
