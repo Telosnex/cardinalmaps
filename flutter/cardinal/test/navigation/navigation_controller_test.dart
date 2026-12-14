@@ -1362,7 +1362,7 @@ void main() {
           expect(recorder.calls, [
             'start driving',
             'command start',
-            'text info dart navigation: experimental off-route detection: off',
+            'text info dart navigation: use off-route estimate: on',
             'state idle>acquiring',
             'fix 1000',
             'state acquiring>onRoute',
@@ -1769,7 +1769,7 @@ void main() {
       });
     });
   });
-  group('experimental off-route detection', () {
+  group('off-route detection', () {
     /// Turns developer mode and the setting on or off, and lets the controller hear.
     void detection(
       FakeAsync async,
@@ -1778,12 +1778,13 @@ void main() {
       required bool on,
     }) {
       unawaited(h.settings.set(developerMode, developer));
-      unawaited(h.settings.set(experimentalOffRouteDetection, on));
+      unawaited(h.settings.set(useOffRouteEstimate, on));
       async.flushMicrotasks();
     }
 
     test('confirmation during a distance hold reroutes immediately', () {
       fakeAsync((async, h) {
+        detection(async, h, developer: true, on: false);
         h.onRoute(async);
         h.session.next = fakeUpdate(deviation: NavDeviation.offRoute);
         h.fix(async);
@@ -1809,7 +1810,6 @@ void main() {
         async.elapse(rerouteBackoff);
         h.routes.rerouted.last.answer.completeError(const NoOfflineArea());
         async.flushMicrotasks();
-        detection(async, h, developer: true, on: true);
         h.session.next = fakeUpdate(
           deviation: NavDeviation.offRoute,
           decidedByEstimate: true,
@@ -1885,23 +1885,34 @@ void main() {
       },
     );
 
-    test('the session starts with it only in developer mode', () {
+    test(
+      'the session uses the estimate by default, even before settings load',
+      () {
+        final recorder = FakeSessionRecorder();
+        fakeAsync((async, h) {
+          h.onRoute(async);
+          expect(h.sessions.estimateDecides, [true]);
+          expect(h.session.estimateDecides, isEmpty);
+          expect(recorder.calls.where((call) => call.startsWith('text')), [
+            'text info dart navigation: use off-route estimate: on',
+          ]);
+        }, recorder: recorder);
+      },
+    );
+
+    test('only developer mode honors a stored opt-out at session start', () {
       fakeAsync((async, h) {
-        detection(async, h, developer: false, on: true);
+        detection(async, h, developer: false, on: false);
         h.onRoute(async);
         unawaited(h.controller.end());
         async.flushMicrotasks();
 
-        detection(async, h, developer: true, on: true);
-        h.onRoute(async);
-        unawaited(h.controller.end());
+        unawaited(h.settings.set(developerMode, true));
         async.flushMicrotasks();
-
-        detection(async, h, developer: true, on: false);
         h.onRoute(async);
-        expect(h.sessions.experimentalOffRouteDetection, [false, true, false]);
+        expect(h.sessions.estimateDecides, [true, false]);
         for (final session in h.sessions.sessions) {
-          expect(session.experimentalOffRouteDetection, isEmpty);
+          expect(session.estimateDecides, isEmpty);
         }
       });
     });
@@ -1914,11 +1925,11 @@ void main() {
           h.start(async);
           h.fix(async);
           expect(h.sessions.started, isEmpty);
-          detection(async, h, developer: true, on: true);
+          detection(async, h, developer: true, on: false);
           h.matcher.contextHold!.complete();
           async.flushMicrotasks();
           expect(h.state, NavigationState.onRoute);
-          expect(h.sessions.experimentalOffRouteDetection, [true]);
+          expect(h.sessions.estimateDecides, [false]);
         });
       },
     );
@@ -1929,44 +1940,44 @@ void main() {
         final recorder = FakeSessionRecorder();
         fakeAsync((async, h) {
           // Outside a trip, nothing is told or recorded.
-          detection(async, h, developer: true, on: true);
           detection(async, h, developer: true, on: false);
+          detection(async, h, developer: true, on: true);
           expect(recorder.calls, isEmpty);
 
           h.onRoute(async);
           recorder.calls.clear();
           h.session.hold = Completer();
           h.fix(async);
-          detection(async, h, developer: true, on: true);
-          // Developer mode off turns it off, whatever the setting.
+          detection(async, h, developer: true, on: false);
+          // Leaving developer mode restores the default.
           unawaited(h.settings.set(developerMode, false));
           async.flushMicrotasks();
-          expect(h.session.experimentalOffRouteDetection, isEmpty);
+          expect(h.session.estimateDecides, isEmpty);
           h.session.hold!.complete();
           async.flushMicrotasks();
-          expect(h.session.experimentalOffRouteDetection, [true, false]);
+          expect(h.session.estimateDecides, [false, true]);
           expect(h.session.mostInFlight, 1);
           expect(recorder.calls.where((call) => call.startsWith('text')), [
-            'text info dart navigation: experimental off-route detection: on',
-            'text info dart navigation: experimental off-route detection: off',
+            'text info dart navigation: use off-route estimate: off',
+            'text info dart navigation: use off-route estimate: on',
           ]);
           // No change, nothing told.
-          unawaited(h.settings.set(experimentalOffRouteDetection, false));
+          unawaited(h.settings.set(useOffRouteEstimate, true));
           async.flushMicrotasks();
-          expect(h.session.experimentalOffRouteDetection, [true, false]);
+          expect(h.session.estimateDecides, [false, true]);
         }, recorder: recorder);
       },
     );
 
-    test('a trip started with it on is recorded so', () {
+    test('a developer opt-out is recorded at trip start', () {
       final recorder = FakeSessionRecorder();
       fakeAsync((async, h) {
-        detection(async, h, developer: true, on: true);
+        detection(async, h, developer: true, on: false);
         h.start(async);
         expect(recorder.calls.take(3), [
           'start driving',
           'command start',
-          'text info dart navigation: experimental off-route detection: on',
+          'text info dart navigation: use off-route estimate: off',
         ]);
       }, recorder: recorder);
     });

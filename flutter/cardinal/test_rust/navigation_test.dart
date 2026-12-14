@@ -181,6 +181,7 @@ void main() {
     final states = <NavigationState>[];
     var updates = 0;
     var followedMatches = 0;
+    var decidedByEstimate = 0;
     final speedLimits = <SpeedLimitToShow?>{};
     NavUpdate? handled;
     controller.addListener(() {
@@ -193,6 +194,7 @@ void main() {
       if (update != null && controller.state == NavigationState.onRoute) {
         updates++;
         if (update.matched) followedMatches++;
+        if (update.decidedByEstimate) decidedByEstimate++;
         speedLimits.add(speedLimitOf(controller));
       }
       if (states.isEmpty || states.last != controller.state) {
@@ -221,6 +223,9 @@ void main() {
     // Fixes on the road's line all match it, and are followed.
     expect(matcher.matched, greaterThan(10));
     expect(followedMatches, greaterThan(updates * 0.9));
+    // With offline context and default settings, every fix after the start
+    // should be judged by the off-route estimate.
+    expect(decidedByEstimate, updates - 1);
     expect(controller.update!.stepIndex, controller.steps.length);
     // Andorra's limits are posted in km/h on Vienna signs, and the route's streets are
     // 50 km/h where the map says.

@@ -8861,7 +8861,7 @@ class NavigationSessionImpl extends RustOpaque implements NavigationSession {
   ///
   /// `context` is the new route's, as for [`Self::start`]: the old route's detector goes,
   /// and a new one starts afresh with the new route if it came with its context.
-  /// Experimental off-route detection stays on or off as it was.
+  /// The session keeps its off-route detection setting.
   Future<NavUpdate> replaceRoute({
     required NavigableRoute route,
     required NavLocation location,
@@ -8892,12 +8892,9 @@ class NavigationSessionImpl extends RustOpaque implements NavigationSession {
         adapter: adapter,
       );
 
-  /// Turns experimental off-route detection on or off, from the next fix on, for this
-  /// route and every new one: on, whether a fix is off the route is the off-route
-  /// detector's judgement of the probability that you've left it; off, it's how far from
-  /// the route's line the fix is, and the detector's estimate is only recorded. Where the
-  /// route came without its context, there's no estimate, and the distance decides
-  /// either way.
+  /// From the next fix, use the off-route estimate for this route and future
+  /// routes when enabled. When disabled, estimates are only logged. Distance
+  /// decides whenever the setting is disabled or the route lacks context.
   Future<void> setEstimateDecides({required bool decides}) => RustLib
       .instance
       .api
@@ -8919,11 +8916,10 @@ class NavigationSessionImpl extends RustOpaque implements NavigationSession {
   ///
   /// With a detector for the route, the fix as it came and its match, followed or not, are
   /// also given to the off-route detector, once, and its estimate goes into the fix's
-  /// outcome in the session log. With experimental off-route detection off, it changes
-  /// nothing in the update; on, the estimate says whether the fix is off the route, before
-  /// Ferrostar takes it, so that what Ferrostar does off the route (no banner, no step
-  /// done by leaving it) follows the estimate too. When the detector controls navigation
-  /// and skips the observation, the previous navigation update is returned unchanged.
+  /// outcome in the session log. When enabled, the estimate determines whether
+  /// the fix is off the route before Ferrostar updates the banner and steps.
+  /// If the detector skips the observation while enabled, navigation retains
+  /// the previous update.
   Future<NavUpdate> updateLocation({
     required NavLocation location,
     MatchedPosition? matched,

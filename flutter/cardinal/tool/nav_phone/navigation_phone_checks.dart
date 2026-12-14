@@ -37,6 +37,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cardinal/config.dart' show simulateNavigation;
+import 'package:cardinal/developer/developer_mode.dart';
 import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/main.dart' as app;
 import 'package:cardinal/map/map.dart';
@@ -266,7 +267,12 @@ Future<void> _latency(BuildContext context) async {
           route: route.navigable,
           mode: navigation,
           location: fixes.first,
-          estimateDecides: false,
+          context: await router.routeContext(
+            route: route.navigable,
+            mode: navigation,
+            wheelchair: false,
+          ),
+          estimateDecides: useOffRouteEstimate.defaultValue,
         );
         try {
           final updates = <double>[];
