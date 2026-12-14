@@ -88,6 +88,9 @@ a { color: #971a29; text-underline-offset: .18em }
 }
 #open-app:hover { background: #a01424 }
 #open-help { margin: 0 0 1rem; color: #971a29; text-align: center }
+#android-builds { margin: 0 0 1rem; text-align: center }
+#android-builds p { text-wrap: balance }
+#android-builds a { display: inline-block; padding: .75rem; font-weight: 650 }
 .voice { max-width: 38rem; text-align: center }
 .voice header { margin-bottom: 1.3rem }
 .drive {

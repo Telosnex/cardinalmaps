@@ -18,6 +18,7 @@ class NameDialog extends StatefulWidget {
     this.initial = '',
     this.allowInitial = false,
     this.maxLength,
+    this.belowField,
   });
 
   /// The title on Android, in sentence case ("New list").
@@ -37,6 +38,9 @@ class NameDialog extends StatefulWidget {
 
   /// The most characters the name may have, cut as it's typed; no limit if null.
   final int? maxLength;
+
+  /// An optional setting to confirm along with the name.
+  final Widget? belowField;
 
   @override
   State<NameDialog> createState() => _NameDialogState();
@@ -65,6 +69,15 @@ class _NameDialogState extends State<NameDialog> {
     if (_ready) Navigator.of(context).pop(_name.text.trim());
   }
 
+  Widget _content(Widget field) {
+    final option = widget.belowField;
+    if (option == null) return field;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [field, const SizedBox(height: 12), option],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final maxLength = widget.maxLength;
@@ -76,13 +89,15 @@ class _NameDialogState extends State<NameDialog> {
         title: Text(widget.cupertinoTitle),
         content: Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: CupertinoTextField(
-            controller: _name,
-            autofocus: true,
-            placeholder: 'Name',
-            textCapitalization: TextCapitalization.sentences,
-            inputFormatters: formatters,
-            onSubmitted: (_) => _done(),
+          child: _content(
+            CupertinoTextField(
+              controller: _name,
+              autofocus: true,
+              placeholder: 'Name',
+              textCapitalization: TextCapitalization.sentences,
+              inputFormatters: formatters,
+              onSubmitted: (_) => _done(),
+            ),
           ),
         ),
         actions: [
@@ -103,13 +118,16 @@ class _NameDialogState extends State<NameDialog> {
     }
     return AlertDialog(
       title: Text(widget.title),
-      content: TextField(
-        controller: _name,
-        autofocus: true,
-        textCapitalization: TextCapitalization.sentences,
-        inputFormatters: formatters,
-        decoration: const InputDecoration(labelText: 'Name'),
-        onSubmitted: (_) => _done(),
+      scrollable: widget.belowField != null,
+      content: _content(
+        TextField(
+          controller: _name,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          inputFormatters: formatters,
+          decoration: const InputDecoration(labelText: 'Name'),
+          onSubmitted: (_) => _done(),
+        ),
       ),
       actions: [
         TextButton(

@@ -115,7 +115,7 @@ abstract interface class VoiceCloning {
 /// encoder. Only a navigation sample can play before installation.
 abstract interface class SharedVoiceSpeaker {
   Future<SpeechVoice> loadSharedVoice(String path);
-  Future<void> previewSharedVoice(SpeechVoice voice);
+  Future<void> previewSharedVoice(SpeechVoice voice, String sample);
   void discard(SpeechVoice voice);
 }
 
@@ -763,8 +763,12 @@ class PocketSpeaker
   }
 
   @override
-  Future<void> previewSharedVoice(SpeechVoice voice) =>
-      _preview(nextNavigationVoiceSample(), voice);
+  Future<void> previewSharedVoice(SpeechVoice voice, String sample) {
+    if (!navigationVoiceSamples.contains(sample)) {
+      throw ArgumentError('Expected a navigation sample');
+    }
+    return _preview(sample, voice);
+  }
 
   @override
   Future<void> preview(String text, SpeechVoice voice) async {

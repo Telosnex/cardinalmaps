@@ -6,6 +6,7 @@ import 'package:cardinal/navigation/speech.dart';
 import 'package:cardinal/offline/downloads/database.dart';
 import 'package:cardinal/speech/enhanced_voices.dart';
 import 'package:cardinal/speech/navigation_voice.dart';
+import 'package:cardinal/speech/navigation_voice_samples.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_engine.dart';
 import 'package:cardinal/store/store.dart';
@@ -187,7 +188,7 @@ void main() {
         final voice = await h.speaker.loadSharedVoice(
           '/tmp/shared.safetensors',
         );
-        await h.speaker.previewSharedVoice(voice);
+        await h.speaker.previewSharedVoice(voice, nextNavigationVoiceSample());
         await pumpEventQueue();
         final model = enhanced
             ? enhancedEnglishSpeechModel

@@ -22,7 +22,15 @@ export function voiceFragment(hash) {
   return { key, name };
 }
 
-export function appLink(url, android) {
+// A fallback can target a specific installation, but an untrusted URL must
+// never choose an arbitrary package to receive a private voice fragment.
+const packages = new Map([
+  ["play", "com.cardinalcarto.cardinal"],
+  ["direct", "com.cardinalcarto.cardinal.direct"],
+  ["test", "com.cardinalcarto.cardinal.test.direct"],
+]);
+
+export function appLink(url, android, build = url.searchParams.get("app")) {
   const path = url.pathname;
   let hash = "";
   if (/^\/voice\/[0-9a-f]{32}$/.test(path)) {
@@ -34,11 +42,10 @@ export function appLink(url, android) {
     return null;
   }
 
-  // A different associated host lets Safari leave the current website.
-  if (!android) return "https://open.cardinal.place" + path + hash;
-  const test = url.searchParams.get("app") === "test";
-  const target = test ? "com.cardinalcarto.cardinal.test.direct" : "com.cardinalcarto.cardinal.direct";
-  const fallback = "https://cardinal.place" + path + (test ? "?app=test&open=1" : "?open=1") + hash;
+  // A different associated host lets the OS open the user's verified build.
+  const target = android && packages.get(build);
+  if (!target) return "https://open.cardinal.place" + path + hash;
+  const fallback = "https://cardinal.place" + path + (build === "test" ? "?app=test&open=1" : "?open=1") + hash;
   // Android parses the final #Intent section and preserves the earlier
   // fragment in the HTTPS URI. The fallback keeps it after # as well.
   return `intent://cardinal.place${path}${hash}#Intent;scheme=https;package=${target};` +
@@ -61,7 +68,13 @@ if (typeof document !== "undefined") {
       link.hidden = false;
     }
     if (url.searchParams.get("open") === "1") {
-      document.querySelector("#open-help").hidden = false;
+      if (android && !url.searchParams.has("app")) {
+        document.querySelector("#open-play").href = appLink(url, true, "play");
+        document.querySelector("#open-direct").href = appLink(url, true, "direct");
+        document.querySelector("#android-builds").hidden = false;
+      } else {
+        document.querySelector("#open-help").hidden = false;
+      }
     }
   }
 }

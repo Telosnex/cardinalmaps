@@ -40,16 +40,21 @@ scrolls the page. Tests use fixtures. The local preview uses public data.
 
 ## Release
 
-- The Worker configuration assumes the cardinal.place zone is on Cloudflare.
-  Deploy from this directory with `wrangler deploy`. This also attaches
-  `open.cardinal.place` for the iOS Open in app button. Verify that both
+- Deploy the Worker from this directory with `wrangler deploy` before
+  releasing the Android builds. On both `cardinal.place` and
+  `open.cardinal.place`, verify that
   `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`
   return 200 and JSON over HTTPS without redirects before testing on phones.
-- The Android association is for the GitHub/Obtainium APK. Check the public
-  certificate with `apksigner verify --print-certs` on a release APK. When
-  adding Google Play, add a separate entry for `com.cardinalcarto.cardinal`
-  with the Play app signing certificate from Play Console. Keep the direct
-  entry. Debug certificates are intentionally excluded.
+- Android has separate associations for the GitHub/Obtainium APK
+  (`com.cardinalcarto.cardinal.direct`) and Google Play
+  (`com.cardinalcarto.cardinal`). Keep the signing certificates separate.
+  Check the direct APK with `apksigner verify --print-certs`. For Play,
+  use the SHA-256 fingerprints under **App signing key certificate** in
+  Play Console. Include all active signing keys, including any separate
+  classical key for Android 16 and earlier. Exclude upload and debug keys.
+- Check each production install with `adb shell pm get-app-links --user 0 PACKAGE`.
+  Expect both hosts to be verified. Test each package separately because
+  Android chooses one default handler per domain.
 - Enable Associated Domains for the Runner App ID in Apple Developer and
   refresh its provisioning profile before signing. The association uses
   Runner's team and bundle ID. Both hosts serve the same association file.
@@ -58,10 +63,12 @@ scrolls the page. Tests use fixtures. The local preview uses public data.
   page without receiving the fragment.
 - Test the link from a message with the app closed and with a different
   card open. Test the web fallback on a device without the app.
-- Android's Open in app button targets the Obtainium package. To test the
-  separate `.test.direct` build, insert `?app=test` immediately before
-  the `#` in a web link (or after the ID for a place). Keep public links
-  on the default package.
+- **Open in app** and **Install voice** use `open.cardinal.place` so the
+  OS can choose the installed app. If Android returns to the web preview,
+  select Google Play or Obtainium/GitHub to target that package directly.
+  For testing in the Android browser, add `?app=play`, `?app=direct` or
+  `?app=test` before the `#` (or after the ID for a place). The last
+  option targets `.test.direct`. Leave public links free of these parameters.
 
 ## Voice sharing
 

@@ -33,6 +33,23 @@ class ShareLinkObserver with WidgetsBindingObserver {
 
   final GoRouter router;
 
+  // Restoration can leave the first frame without a navigator. Wait for the
+  // frame that mounts it, without requesting more frames while waiting.
+  void _whenReady(void Function(NavigatorState) open) {
+    final binding = WidgetsBinding.instance;
+    void afterFrame(Duration _) {
+      final navigator = router.routerDelegate.navigatorKey.currentState;
+      if (navigator == null) {
+        binding.addPostFrameCallback(afterFrame);
+      } else {
+        open(navigator);
+      }
+    }
+
+    binding.addPostFrameCallback(afterFrame);
+    binding.ensureVisualUpdate();
+  }
+
   @override
   Future<bool> didPushRouteInformation(
     RouteInformation routeInformation,
@@ -40,29 +57,21 @@ class ShareLinkObserver with WidgetsBindingObserver {
     var uri = routeInformation.uri;
     if (uri.scheme != 'https' && uri.scheme != 'http') return false;
     if (uri.scheme != 'https') return true;
-    // Safari opens the associated link from a different host than the page.
+    // The website hands off to either mobile platform on a second host.
     if (uri.authority == 'open.cardinal.place') uri = uri.replace(host: _host);
     if (uri.authority != _host) return true;
     if (uri.path.startsWith('/voice/')) {
       final link = VoiceLink.parse(uri);
-      final binding = WidgetsBinding.instance;
-      binding.addPostFrameCallback((_) {
-        router.routerDelegate.navigatorKey.currentState?.push(
+      _whenReady((navigator) {
+        navigator.push(
           MaterialPageRoute<void>(builder: (_) => SharedVoicePage(link: link)),
         );
       });
-      binding.ensureVisualUpdate();
       return true;
     }
     if (uri.path.split('/') case ['', final prefix, final digits]
         when (prefix == 'poi' || prefix == 'wof') && _valid(digits)) {
-      // On cold launch the engine can receive the link before the first
-      // frame restores the router. As with a map tap, leave navigation alone.
-      final binding = WidgetsBinding.instance;
-      binding.addPostFrameCallback(
-        (_) => openPlaceFromMap(router, '$prefix:$digits'),
-      );
-      binding.ensureVisualUpdate();
+      _whenReady((_) => openPlaceFromMap(router, '$prefix:$digits'));
     }
     return true;
   }

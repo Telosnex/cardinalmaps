@@ -111,6 +111,28 @@ void main() {
     },
   );
 
+  testWidgets('the website handoff opens POIs and areas on the same map', (
+    tester,
+  ) async {
+    const area = Place(
+      id: 'wof:101730401',
+      kind: 'admin',
+      name: 'Seattle',
+      center: LngLat(-122.331537, 47.673455),
+    );
+    final router = await pumpFakeApp(
+      tester,
+      offline: FakeGeocoder([_poi, area]),
+    );
+    for (final place in [_poi, area]) {
+      final handoff = sharePlaceLink(place)!
+          .replace(host: 'open.cardinal.place');
+      await _open(tester, handoff.toString());
+      expect(router.state.uri.toString(), placeLocation(place.id));
+      expect(find.text(place.name!), findsOneWidget);
+    }
+  });
+
   testWidgets('a launch link waits for the first frame of the router', (
     tester,
   ) async {
@@ -126,16 +148,40 @@ void main() {
     addTearDown(router.dispose);
     final links = ShareLinkObserver(router);
     await links.didPushRouteInformation(RouteInformation(uri: Uri.parse(_url)));
+    // Restoration can leave the navigator unmounted for the first frame.
+    await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
     expect(find.text(_poi.id), findsOneWidget);
+  });
+
+  testWidgets('a cold voice link survives a frame before restoration', (
+    tester,
+  ) async {
+    final router = GoRouter(
+      routes: [GoRoute(path: '/', builder: (_, _) => const Text('Home'))],
+    );
+    addTearDown(router.dispose);
+    final uri = Uri.parse(
+      "https://cardinal.place/voice/${'0' * 32}#${'A' * 43}&name=Alex",
+    );
+    await ShareLinkObserver(router)
+        .didPushRouteInformation(RouteInformation(uri: uri));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Alex'), findsOneWidget);
+    expect(router.state.uri.toString(), '/');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Home'), findsOneWidget);
   });
 
   testWidgets('the voice key never enters router state', (tester) async {
     final router = await pumpFakeApp(tester);
     final path = "https://cardinal.place/voice/${'0' * 32}";
     await _open(tester, "$path#${'A' * 43}");
-    expect(find.text('Voice preview and installation'), findsOneWidget);
+    expect(find.textContaining('Ride with \u2068a friend'), findsOneWidget);
     expect(router.state.uri.toString(), '/');
     Navigator.of(tester.element(find.text('Shared voice'))).pop();
     await tester.pumpAndSettle();

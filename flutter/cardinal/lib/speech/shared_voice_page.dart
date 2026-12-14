@@ -6,13 +6,16 @@ import '../offline/downloads/database.dart' show RegionState;
 import '../offline/format.dart';
 import '../offline/offline_mode.dart';
 import '../offline/offline_scope.dart';
+import '../premium/entitlements.dart';
 import '../premium/paywall.dart';
 import '../premium/purchases.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/name_dialog.dart';
 import 'clone_voice_page.dart' show maxVoiceNameLength;
+import 'navigation_voice.dart';
 import 'navigation_voice_page.dart';
+import 'navigation_voice_samples.dart';
 import 'pocket_speaker.dart';
 import 'speech_download.dart';
 import 'speech_engine.dart';
@@ -34,6 +37,9 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
   bool _busy = false;
   String? _error;
   String? _installed;
+  bool _selected = false;
+  late String _sample = nextNavigationVoiceSample();
+  bool _played = false;
 
   @override
   void initState() {
@@ -73,7 +79,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     try {
       await action();
     } on Object {
-      _error = 'Couldn’t open this voice. Check your connection and the full link, then try again.';
+      _error = 'Couldn’t open this voice. Check your link and connection.';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -133,7 +139,9 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
       return;
     }
     _playing = voice;
-    await _speaker!.previewSharedVoice(voice);
+    if (_played) setState(() => _sample = nextNavigationVoiceSample());
+    await _speaker!.previewSharedVoice(voice, _sample);
+    _played = true;
   }
 
   Future<void> _install() async {
@@ -142,15 +150,29 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     if (!await unlockPremium(context, PremiumFeature.userVoices) || !mounted) {
       return;
     }
+    var useForNavigation = true;
     final name = await showAdaptiveDialog<String>(
       context: context,
       builder: (_) => NameDialog(
         initial: widget.link?.name ?? '',
         allowInitial: true,
-        title: 'Name this voice',
-        cupertinoTitle: 'Name This Voice',
+        title: 'Install voice',
+        cupertinoTitle: 'Install Voice',
         action: 'Install',
         maxLength: maxVoiceNameLength,
+        belowField: StatefulBuilder(
+          builder: (context, update) => MergeSemantics(
+            child: Row(
+              children: [
+                const Expanded(child: Text('Use for navigation')),
+                AppSwitch(
+                  value: useForNavigation,
+                  onChanged: (value) => update(() => useForNavigation = value),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
     if (name == null || !mounted) return;
@@ -158,12 +180,18 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     if (voice == null) return;
     try {
       if (!mounted) return;
-      try {
-        await voices.add(name, voice);
-        _installed = name;
-      } on Object {
-        _error = 'Couldn’t save this voice. Check your available storage and try again.';
+      final settings = StoreScope.of(context).settings;
+      final id = await voices.add(name, voice);
+      _installed = name;
+      if (useForNavigation) {
+        await settings.set(navigationVoice, userVoice(id));
+        _selected = true;
       }
+    } on Object {
+      // A saved voice must not be installed twice if selection failed.
+      _error = _installed == null
+          ? 'Couldn’t save this voice. Check your available storage.'
+          : 'Couldn’t switch voices. Choose it in Settings under Navigation voice.';
     } finally {
       _speaker!.discard(voice);
     }
@@ -172,10 +200,18 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
   Widget _button(
     String label,
     Future<void> Function() action, {
-    bool secondary = false,
-  }) => AppButton(
-    label: label,
-    kind: secondary ? AppButtonKind.tinted : AppButtonKind.filled,
+    IconData? icon,
+    bool install = false,
+  }) => FilledButton.icon(
+    style: FilledButton.styleFrom(
+      backgroundColor: install
+          ? const Color(0xffbc1828)
+          : const Color(0xff261c20),
+      foregroundColor: Colors.white,
+      minimumSize: const Size(0, 48),
+    ),
+    icon: icon == null ? null : Icon(icon, size: 22),
+    label: Text(label),
     onPressed: _busy ? null : () => _run(action),
   );
 
@@ -183,8 +219,23 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     if (widget.link == null) {
       return const [
         Text(
-          'This link is incomplete. Ask for the full voice link, including the part after #.',
+          'This link is incomplete. Ask for the full link, including the part after #.',
         ),
+      ];
+    }
+    if (_installed case final name?) {
+      return [
+        Icon(
+          Icons.check_circle,
+          size: 36,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+        Text(
+          _selected
+              ? '“\u2068$name\u2069” is your new navigation voice.'
+              : '“\u2068$name\u2069” is in My voices.',
+        ),
+        AppButton(label: 'Done', onPressed: () => Navigator.of(context).pop()),
       ];
     }
     final choices = _choices;
@@ -192,13 +243,6 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
       return const [Text('Voice previews aren’t available on this device.')];
     }
     if (!choices.loaded) return const [LinearProgressIndicator()];
-    if (_installed case final name?) {
-      return [
-        Text(
-          '“$name” is installed. Select it in Settings under Navigation voice.',
-        ),
-      ];
-    }
     final offline = OfflineModeScope.maybeOf(context)?.value ?? false;
     final region = choices.region;
     if (offline &&
@@ -209,7 +253,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
       case null:
         return [
           const Text(
-            'Download the Pocket TTS 18M English model to preview and install this voice.',
+            'Download English speech (Pocket TTS 18M) for a free preview.',
           ),
           _button('Get English speech', _download),
         ];
@@ -249,13 +293,33 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
             ),
           ];
         }
+        final canInstall = SpeechScope.maybeOf(context)?.voices != null;
         return [
-          const Text(
-            'Listen to a sample direction. Each preview plays a different one.',
+          Text(
+            '“$_sample”',
+            style: Theme.of(context).textTheme.titleLarge
+                ?.copyWith(fontWeight: FontWeight.w600),
           ),
-          _button('Preview voice', _preview),
-          if (SpeechScope.maybeOf(context)?.voices != null)
-            _button('Install voice', _install, secondary: true),
+          _button(
+            _played ? 'Play another' : 'Play preview',
+            _preview,
+            icon: Icons.play_arrow,
+          ),
+          if (canInstall) _button('Install voice', _install, install: true),
+          if (canInstall &&
+              !PremiumScope.of(context).allows(PremiumFeature.userVoices))
+            const Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: 'Use this voice on every drive with '),
+                  TextSpan(
+                    text: 'Cardinal Maps Premium',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  TextSpan(text: '.'),
+                ],
+              ),
+            ),
         ];
     }
   }
@@ -263,29 +327,46 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
   @override
   Widget build(BuildContext context) {
     const title = Text('Shared voice');
+    final link = widget.link;
     final body = SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          Text(
-            'Voice preview and installation',
-            style: Theme.of(context).textTheme.headlineSmall,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (link != null)
+                    _DriveHeader(name: _installed ?? link.name ?? 'a friend'),
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: DefaultTextStyle.merge(
+                      textAlign: TextAlign.center,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 14,
+                        children: [
+                          ..._content(context),
+                          if (_busy && ModalRoute.isCurrentOf(context) == true)
+                            const LinearProgressIndicator(),
+                          if (_error case final message?)
+                            Semantics(liveRegion: true, child: Text(message)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          if (widget.link?.name case final name?)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text('Shared as “\u2068$name\u2069”'),
-            ),
-          for (final child in _content(context))
-            Padding(padding: const EdgeInsets.only(top: 16), child: child),
-          if (_busy && ModalRoute.isCurrentOf(context) == true)
-            const Padding(
-              padding: EdgeInsets.only(top: 16),
-              child: LinearProgressIndicator(),
-            ),
-          if (_error case final message?)
-            Semantics(liveRegion: true, child: Text(message)),
-        ],
+        ),
       ),
     );
     if (isCupertinoOf(context)) {
@@ -297,6 +378,66 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     return Scaffold(
       appBar: AppBar(title: title),
       body: body,
+    );
+  }
+}
+
+/// Match the invitation on cardinal.place, including for a first visit offline.
+class _DriveHeader extends StatelessWidget {
+  const _DriveHeader({required this.name});
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xffffebcd), Color(0xffffdfb6)],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+            child: Text.rich(
+              TextSpan(
+                text: 'Ride with ',
+                children: [
+                  TextSpan(
+                    text: '\u2068$name\u2069',
+                    style: const TextStyle(color: Color(0xffa31425)),
+                  ),
+                ],
+              ),
+              textAlign: TextAlign.center,
+              style: text.headlineMedium?.copyWith(
+                color: const Color(0xff261c20),
+                fontWeight: FontWeight.bold,
+                letterSpacing: -1,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              'Hear their voice guide you, turn by turn.',
+              textAlign: TextAlign.center,
+              style: text.bodyLarge?.copyWith(color: const Color(0xff5f3a30)),
+            ),
+          ),
+          AspectRatio(
+            aspectRatio: 640 / 178,
+            child: Image.asset(
+              'assets/speech/drive.webp',
+              excludeFromSemantics: true,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

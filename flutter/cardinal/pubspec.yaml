@@ -71,6 +71,8 @@ flutter:
     # The built-in voices' credits, for the licenses page: crates/speech/voices.json,
     # linked; see lib/speech/speech_licenses.dart.
     - assets/speech/voices.json
+    # Rasterized from deploy/cardinal-place/public/drive.svg at 3x.
+    - assets/speech/drive.webp
     # The settings button's picture.
     - assets/icon/icon_foreground.png
   fonts:
