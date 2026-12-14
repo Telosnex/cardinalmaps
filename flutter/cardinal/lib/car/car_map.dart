@@ -45,6 +45,7 @@ class CarMap {
   bool _ready = false;
 
   /// Whether a trip is shown, from its first message until it's over.
+  bool get hasTrip => _trip;
   bool _trip = false;
   List<DirectionsPoint> _line = const [];
   List<DirectionsPoint> _traveled = const [];

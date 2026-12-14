@@ -385,6 +385,20 @@ mod tests {
     }
 
     #[test]
+    fn free_drive_gets_a_posted_limit_from_the_andorra_tiles() {
+        use crate::api::directions::{SpeedLimitSign, SpeedLimitUnit};
+        let router = OfflineRouter::open(vec![tiles()], None).ok().unwrap();
+        let (fixes, _, _) = across_andorra(&router);
+        let posted = fixes
+            .chunks(20)
+            .find_map(|window| router.match_free_drive(window.to_vec())?.limit)
+            .expect("a posted speed limit on the drive to Encamp");
+        assert_eq!(posted.sign, SpeedLimitSign::Vienna);
+        assert_eq!(posted.unit, SpeedLimitUnit::KilometersPerHour);
+        assert!(posted.limit.kph.is_some_and(|kph| kph > 0.0));
+    }
+
+    #[test]
     fn a_drive_is_measured_and_uploaded() {
         let router = OfflineRouter::open(vec![tiles()], None).ok().unwrap();
         let (fixes, length, route) = across_andorra(&router);

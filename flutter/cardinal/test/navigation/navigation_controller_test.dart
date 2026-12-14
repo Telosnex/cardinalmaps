@@ -2014,6 +2014,11 @@ class _ContextRouter implements OfflineRouter {
   }
 
   @override
+  Future<FreeDriveMatch?> matchFreeDrive({
+    required List<NavLocation> fixes,
+  }) async => null;
+
+  @override
   Future<MatchedPosition?> matchPosition({
     required NavigationMode mode,
     required bool wheelchair,

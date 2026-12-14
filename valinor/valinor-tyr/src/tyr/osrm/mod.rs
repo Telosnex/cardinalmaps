@@ -14,6 +14,7 @@
 mod annotations;
 mod banner;
 mod countries;
+pub use countries::speed_limit_info;
 mod details;
 mod geo;
 mod geometry;

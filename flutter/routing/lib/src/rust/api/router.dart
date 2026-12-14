@@ -20,6 +20,9 @@ abstract class OfflineRouter implements RustOpaqueInterface {
   /// Returns subsequent requests to the default speeds.
   void clearTraffic();
 
+  /// Match the latest driving fix and read its posted limit in the same trace.
+  Future<FreeDriveMatch?> matchFreeDrive({required List<NavLocation> fixes});
+
   /// Where on the roads the last of `fixes` (the recent fixes, oldest first) was, matched
   /// together with those before it, for a trip traveling by `mode` (by wheelchair if `mode`
   /// is walking and `wheelchair` is set); none if it couldn't be matched, or the match

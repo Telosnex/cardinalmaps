@@ -34,6 +34,9 @@ abstract class RoadMatcher {
     required bool wheelchair,
   });
 
+  /// Match as a driver, including the posted limit when the road has one.
+  Future<FreeDriveMatch?> matchFreeDrive(List<NavLocation> fixes);
+
   /// What the roads say of [route], traveled as for [match]: its edges and the ways off
   /// it, for the navigation session's off-route estimate. Null when there are no roads to
   /// read it from, or they can't place the route. Throws what reading them throws.
@@ -56,16 +59,24 @@ class OfflineRoadMatcher implements RoadMatcher {
     List<NavLocation> fixes, {
     required bool wheelchair,
   }) async {
+    return _match(
+      (router) => router.matchPosition(
+        mode: mode,
+        wheelchair: wheelchair,
+        fixes: fixes,
+      ),
+    );
+  }
+
+  @override
+  Future<FreeDriveMatch?> matchFreeDrive(List<NavLocation> fixes) =>
+      _match((router) => router.matchFreeDrive(fixes: fixes));
+
+  Future<T?> _match<T>(Future<T?> Function(OfflineRouter) read) async {
     try {
       final area = await _area();
       if (area == null) return null;
-      return await area.useRouter(
-        (router) => router.matchPosition(
-          mode: mode,
-          wheelchair: wheelchair,
-          fixes: fixes,
-        ),
-      );
+      return await area.useRouter(read);
     } on Object catch (e) {
       debugPrint('navigation: match: $e');
       return null;

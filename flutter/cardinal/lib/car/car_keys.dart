@@ -29,6 +29,8 @@ abstract final class CarKeys {
   static const lat = 'lat';
   static const lng = 'lng';
   static const bearing = 'bearing';
+  static const speedLimit = 'speedLimit';
+  static const sign = 'sign';
   static const speed = 'speed';
   static const id = 'id';
   static const line = 'line';

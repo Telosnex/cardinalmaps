@@ -32,7 +32,8 @@ export 'src/rust/api/directions.dart'
         NavigableRoute,
         SpeedLimitSign,
         SpeedLimitUnit;
-export 'src/rust/api/matching.dart' show MatchKind, MatchedPosition;
+export 'src/rust/api/matching.dart'
+    show FreeDriveMatch, MatchKind, MatchedPosition, MatchedSpeedLimit;
 export 'src/rust/api/navigation.dart'
     show
         LocationSimulation,

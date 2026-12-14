@@ -303,6 +303,26 @@ void main() {
         null,
         {'lat': 42.501, 'lng': 1.521, 'bearing': 80.0, 'speed': 12.0},
       ]);
+      // Even without movement, a new limit or a lost match updates the sign.
+      h.matcher.limit = const MatchedSpeedLimit(
+        limit: NavSpeedLimit(kind: SpeedLimitKind.limited, kph: 97),
+        sign: SpeedLimitSign.mutcd,
+        unit: SpeedLimitUnit.milesPerHour,
+      );
+      h.location.send(fakeFix(42.5, 1.52, speed: 12, timestampMs: 2000));
+      async.flushMicrotasks();
+      expect((h.channel.of('here').last as Map)['speedLimit'], {
+        'sign': 'mutcd',
+        'unit': 'milesPerHour',
+        'value': 60,
+      });
+      h.matcher.answer = null;
+      h.location.send(fakeFix(42.5, 1.52, speed: 12, timestampMs: 3000));
+      async.flushMicrotasks();
+      expect(
+        (h.channel.of('here').last as Map).containsKey('speedLimit'),
+        isFalse,
+      );
       // A trip takes its place.
       h.start(async);
       expect(h.channel.of('here').last, isNull);

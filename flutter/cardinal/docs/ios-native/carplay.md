@@ -5,8 +5,10 @@ the chevron, the next maneuver and the trip's distance and time in CarPlay's own
 End, mute, and a button for the rest of the trip. With no trip, the map follows where
 you are, and Destinations starts a trip to a saved or recent place.
 
-**Written without a Mac: none of this has been compiled, run in the CarPlay simulator, or
-run through `dart format` and the tests.** The first build is the first check.
+The lower-right corner of the map shows the posted speed limit in local road units.
+On a driving trip the sign follows the phone’s navigation screen. In free drive the
+offline router reads the speed limit and country from the same match that places
+the chevron. If the road, country, or limit is unknown, the sign disappears.
 
 ## How it fits together
 
@@ -70,6 +72,8 @@ NavigationController
    the phone's scene shows that engine when it opens (`SceneDelegate`).
 8. The camera: where the chevron sits beside CarPlay's panels (`followPadding` with the
    view's safe area), and the chevron's size (`carPuckStyle`) on a small screen.
+   Check the speed sign with the map buttons visible, then start and end a trip
+   on a road with a known limit and check that the sign follows each change.
 9. ~~A second iPad window.~~ `UIApplicationSupportsMultipleScenes` is off: CarPlay
    doesn't need it (checked on the head unit, 2026-12-08), and the phone's one window
    has the app's one engine, so iPad offers no second.
@@ -90,6 +94,6 @@ Apple grants it with `bundle exec fastlane ios refresh_profiles`.
 - The dashboard and instrument-cluster scenes (their own windows, so a map each). The
   navigation session's maneuvers already reach clusters and head-up displays that show
   them.
-- Lane guidance and the banner's secondary line and exit badges; the speed limit.
+- Lane guidance and the banner's secondary line and exit badges.
 - Panning the map from the car (`CPMapTemplate`'s pan buttons).
 - The map's attribution, which the phone shows and the car's screen doesn't.
