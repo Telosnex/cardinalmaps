@@ -71,9 +71,9 @@ bool fastEnoughForDirections(int samples, int rate, Duration elapsed) {
   if (rate <= 0 || elapsed.inMicroseconds <= 0) {
     throw StateError('invalid speech timing');
   }
-  // Compare durations at 1.5x without rounding either one at the boundary.
-  return samples * Duration.microsecondsPerSecond * 2 >=
-      rate * elapsed.inMicroseconds * 3;
+  // Compare durations at 2x without rounding either one at the boundary.
+  return samples * Duration.microsecondsPerSecond >=
+      rate * elapsed.inMicroseconds * 2;
 }
 
 enum VoiceSetup {

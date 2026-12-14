@@ -229,11 +229,11 @@ void main() {
       },
     );
 
-    test('1.5 times real time is inclusive', () {
+    test('enhanced voices require at least twice real time', () {
       const twoSeconds = Duration(seconds: 2);
-      expect(fastEnoughForDirections(72000, 24000, twoSeconds), isTrue);
-      expect(fastEnoughForDirections(71999, 24000, twoSeconds), isFalse);
-      expect(fastEnoughForDirections(72001, 24000, twoSeconds), isTrue);
+      expect(fastEnoughForDirections(95999, 24000, twoSeconds), isFalse);
+      expect(fastEnoughForDirections(96000, 24000, twoSeconds), isTrue);
+      expect(fastEnoughForDirections(96001, 24000, twoSeconds), isTrue);
     });
 
     test('a failed speed check saves only the negative result', () async {
