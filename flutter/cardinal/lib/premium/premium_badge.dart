@@ -8,9 +8,12 @@ import 'entitlements.dart';
 /// capsule. Its room is always kept, whatever the status, and it fades in or out, so the
 /// row it's on never reflows or snaps when the store answers.
 class PremiumBadge extends StatelessWidget {
-  const PremiumBadge({super.key, required this.status});
+  const PremiumBadge({super.key, required this.status, this.compact = false});
 
   final EntitlementStatus status;
+
+  /// Show only the lock when space is tight. The spoken label stays the same.
+  final bool compact;
 
   static const _fade = Duration(milliseconds: 150);
 
@@ -42,13 +45,15 @@ class PremiumBadge extends StatelessWidget {
                   size: 12,
                   color: colors.onSecondaryContainer,
                 ),
-                const SizedBox(width: 3),
-                Text(
-                  'Premium',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.onSecondaryContainer,
+                if (!compact) ...[
+                  const SizedBox(width: 3),
+                  Text(
+                    'Premium',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSecondaryContainer,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

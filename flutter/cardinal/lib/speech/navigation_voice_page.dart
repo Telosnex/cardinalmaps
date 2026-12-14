@@ -7,13 +7,17 @@ import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show
+        CupertinoActionSheet,
+        CupertinoActionSheetAction,
         CupertinoActivityIndicator,
+        CupertinoButton,
         CupertinoColors,
         CupertinoIcons,
         CupertinoNavigationBar,
         CupertinoPageScaffold,
         CupertinoSlider,
-        CupertinoTheme;
+        CupertinoTheme,
+        showCupertinoModalPopup;
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
@@ -390,9 +394,9 @@ enum _Measure {
 /// | Clone a voice | tapped, with the data | the paywall without premium; then [NavigationVoicePage.openCloneVoice] |
 /// | Clone a voice | tapped during a trip ([tripUnderWay]), before or after the paywall | a toast says it isn't available during a trip; nothing opens |
 /// | Clone a voice | without the data | disabled |
-/// | one of the user's voices | Share button (Android), swiped left → Share (iOS) | explains link access and encryption before upload |
-/// | one of the user's voices | ⋮ → Rename (Android), swiped left → Rename (iOS) | the platform's name dialog, the name in it selected; Save (disabled while the name, trimmed, is blank or unchanged; cut at [maxVoiceNameLength]) renames it in its row, which keeps its place: the voice ticked stays ticked, nothing is said, and premium isn't asked for |
-/// | one of the user's voices | ⋮ → Delete (Android), swiped left → Delete, or all the way (iOS) | asked first; deleted, and the setting unset if it was chosen |
+/// | one of the user's voices | Share button, or swipe left → Share on iOS | explains link access and encryption before upload |
+/// | one of the user's voices | More or swipe left → Rename | the platform's name dialog, the name in it selected; Save (disabled while the name, trimmed, is blank or unchanged; cut at [maxVoiceNameLength]) renames it in its row, which keeps its place: the voice ticked stays ticked, nothing is said, and premium isn't asked for |
+/// | one of the user's voices | More or swipe left → Delete, or swipe all the way | asked first; deleted, and the setting unset if it was chosen |
 ///
 /// Without the data, the built-in voices' group holds one row, Download voices:
 ///
@@ -802,7 +806,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Navigation voice')),
-      body: body,
+      body: SlidableAutoCloseBehavior(child: body),
     );
   }
 
@@ -824,12 +828,22 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
   );
 
   /// [label] with the premium badge after it, its room always kept.
-  Widget _premium(BuildContext context, Widget label) => Row(
-    children: [
-      Flexible(child: label),
-      const SizedBox(width: 8),
-      PremiumBadge(status: PremiumScope.of(context).status),
-    ],
+  Widget _premium(Widget label) => LayoutBuilder(
+    builder: (context, constraints) {
+      // Allow eight em for “Premium”, plus room for the lock, gap and name.
+      final fontSize = Theme.of(context).textTheme.labelSmall?.fontSize ?? 11;
+      final em = MediaQuery.textScalerOf(context).scale(fontSize);
+      return Row(
+        children: [
+          Flexible(child: label),
+          const SizedBox(width: 8),
+          PremiumBadge(
+            status: PremiumScope.of(context).status,
+            compact: constraints.maxWidth < 100 + 8 * em,
+          ),
+        ],
+      );
+    },
   );
 
   Widget _myVoices(BuildContext context) {
@@ -848,7 +862,6 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
             key: ValueKey(voice.id),
             voice: voice,
             title: _premium(
-              context,
               Text(voice.name, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
             tick: _tick(context, ticked == userVoice(voice.id)),
@@ -868,7 +881,6 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
           button: true,
           child: AppListTile(
             title: _premium(
-              context,
               Text(
                 'Clone a voice',
                 maxLines: 1,
@@ -1389,8 +1401,8 @@ class _DownloadRow extends StatelessWidget {
   }
 }
 
-/// Android puts Share beside the ⋮ menu for Rename and Delete. On iOS
-/// swipe left for all three actions. A full swipe asks before deleting.
+/// Share and More are always visible. Swipe left for Rename and Delete
+/// (also Share on iOS). A full swipe asks before deleting.
 class _UserVoiceRow extends StatelessWidget {
   const _UserVoiceRow({
     super.key,
@@ -1426,57 +1438,99 @@ class _UserVoiceRow extends StatelessWidget {
   /// Swiped all the way and confirmed: the row goes at once.
   final VoidCallback onSwipedAway;
 
+  void _selectAction(_VoiceAction action) {
+    switch (action) {
+      case _VoiceAction.rename:
+        onRename();
+      case _VoiceAction.delete:
+        onDelete();
+    }
+  }
+
+  Future<void> _showActions(BuildContext context) async {
+    final action = await showCupertinoModalPopup<_VoiceAction>(
+      context: context,
+      builder: (context) => CupertinoActionSheet(
+        title: Text(voice.name),
+        actions: [
+          for (final choice in _VoiceAction.values)
+            CupertinoActionSheetAction(
+              isDestructiveAction: choice == _VoiceAction.delete,
+              onPressed: () => Navigator.pop(context, choice),
+              child: Text(choice.label),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+    if (action != null && context.mounted) _selectAction(action);
+  }
+
   @override
   Widget build(BuildContext context) {
     final cupertino = isCupertinoOf(context);
+    final colors = Theme.of(context).colorScheme;
     final row = Semantics(
       selected: selected,
       button: true,
       child: AppListTile(
         title: title,
-        padding: cupertino ? null : const EdgeInsetsDirectional.only(start: 16),
-        trailing: cupertino
-            ? tick
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  tick,
-                  IconButton(
-                    tooltip: 'Share',
-                    icon: const Icon(Icons.share),
-                    onPressed: () => onShare(context),
-                  ),
-                  PopupMenuButton<_VoiceAction>(
-                    tooltip: 'More options',
-                    useRootNavigator: true,
-                    // Once the menu has closed, so the dialog opens over the page.
-                    onSelected: (action) => switch (action) {
-                      _VoiceAction.rename => onRename(),
-                      _VoiceAction.delete => onDelete(),
-                    },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
-                        value: _VoiceAction.rename,
-                        child: Text('Rename'),
-                      ),
-                      PopupMenuItem(
-                        value: _VoiceAction.delete,
-                        child: Text('Delete'),
-                      ),
-                    ],
-                  ),
+        padding: EdgeInsetsDirectional.only(start: cupertino ? 20 : 16),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            tick,
+            if (cupertino) ...[
+              CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size.square(44),
+                onPressed: () => onShare(context),
+                child: const Icon(
+                  CupertinoIcons.share,
+                  size: 22,
+                  semanticLabel: 'Share',
+                ),
+              ),
+              CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size.square(44),
+                onPressed: () => unawaited(_showActions(context)),
+                child: const Icon(
+                  CupertinoIcons.ellipsis_circle,
+                  size: 22,
+                  semanticLabel: 'More options',
+                ),
+              ),
+            ] else ...[
+              IconButton(
+                tooltip: 'Share',
+                icon: const Icon(Icons.share),
+                onPressed: () => onShare(context),
+              ),
+              PopupMenuButton<_VoiceAction>(
+                tooltip: 'More options',
+                useRootNavigator: true,
+                onSelected: _selectAction,
+                itemBuilder: (context) => [
+                  for (final action in _VoiceAction.values)
+                    PopupMenuItem(value: action, child: Text(action.label)),
                 ],
               ),
+            ],
+          ],
+        ),
         onTap: onTap,
       ),
     );
-    if (!cupertino) return row;
     return Slidable(
       key: ValueKey(('slide', voice.id)),
       groupTag: 'voices',
       endActionPane: ActionPane(
         motion: const DrawerMotion(),
-        extentRatio: 0.7,
+        extentRatio: cupertino ? 0.7 : 0.5,
         openThreshold: 0.25,
         closeThreshold: 0.25,
         dismissible: DismissiblePane(
@@ -1485,22 +1539,25 @@ class _UserVoiceRow extends StatelessWidget {
           onDismissed: onSwipedAway,
         ),
         children: [
-          _SwipeAction(
-            label: 'Share',
-            icon: CupertinoIcons.share,
-            color: CupertinoColors.systemBlue,
-            onPressed: () => onShare(context),
-          ),
+          if (cupertino)
+            _SwipeAction(
+              label: 'Share',
+              icon: CupertinoIcons.share,
+              color: CupertinoColors.systemBlue,
+              onPressed: () => onShare(context),
+            ),
           _SwipeAction(
             label: 'Rename',
-            icon: CupertinoIcons.pencil,
-            color: CupertinoColors.systemGrey,
+            icon: cupertino ? CupertinoIcons.pencil : Icons.edit_outlined,
+            color: cupertino ? CupertinoColors.systemGrey : colors.secondary,
+            foreground: cupertino ? Colors.white : colors.onSecondary,
             onPressed: onRename,
           ),
           _SwipeAction(
             label: 'Delete',
-            icon: CupertinoIcons.trash,
-            color: CupertinoColors.systemRed,
+            icon: cupertino ? CupertinoIcons.trash : Icons.delete_outline,
+            color: cupertino ? CupertinoColors.systemRed : colors.error,
+            foreground: cupertino ? Colors.white : colors.onError,
             onPressed: onDelete,
           ),
         ],
@@ -1510,28 +1567,35 @@ class _UserVoiceRow extends StatelessWidget {
   }
 }
 
-/// What a voice's ⋮ menu offers, on Android.
-enum _VoiceAction { rename, delete }
+/// What the More menu and action sheet offer.
+enum _VoiceAction {
+  rename('Rename'),
+  delete('Delete');
 
-/// One of iOS's actions behind a voice swiped left, as Saved's: an icon over its
-/// label, on [color] (red to delete, grey otherwise).
+  const _VoiceAction(this.label);
+  final String label;
+}
+
+/// One of the actions behind a voice swiped left.
 class _SwipeAction extends StatelessWidget {
   const _SwipeAction({
     required this.label,
     required this.icon,
     required this.color,
+    this.foreground = Colors.white,
     required this.onPressed,
   });
 
   final String label;
   final IconData icon;
   final Color color;
+  final Color foreground;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) => CustomSlidableAction(
     backgroundColor: color,
-    foregroundColor: const Color(0xFFFFFFFF),
+    foregroundColor: foreground,
     padding: EdgeInsets.zero,
     onPressed: (_) => onPressed(),
     child: Semantics(
@@ -1541,13 +1605,13 @@ class _SwipeAction extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, color: const Color(0xFFFFFFFF)),
+          Icon(icon, color: foreground),
           const SizedBox(height: 4),
           Text(
             label,
             maxLines: 1,
             style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(color: const Color(0xFFFFFFFF)),
+                ?.copyWith(color: foreground),
           ),
         ],
       ),
