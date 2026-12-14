@@ -33,7 +33,7 @@ NavLocation fakeFix(
 
 /// An update while navigating, off the route or not, with [spoken] due, showing
 /// [visual] with the maneuver [toManeuver] meters off; [decidedByEstimate] if
-/// experimental off-route detection judged it.
+/// the off-route estimate judged it.
 NavUpdate fakeUpdate({
   TripStatus status = TripStatus.navigating,
   NavDeviation deviation = NavDeviation.onRoute,
@@ -201,8 +201,8 @@ class FakeTripSession implements TripSession {
   /// The origin of each new route asked for.
   final rerouteFrom = <NavLocation>[];
 
-  /// Each time experimental off-route detection was turned on or off, in order.
-  final experimentalOffRouteDetection = <bool>[];
+  /// Changes to the detector preference, in order.
+  final estimateDecides = <bool>[];
   bool disposed = false;
 
   /// How many calls are running now, which must never be more than one.
@@ -260,11 +260,11 @@ class FakeTripSession implements TripSession {
   }
 
   @override
-  Future<void> setExperimentalOffRouteDetection(bool on) async {
+  Future<void> setEstimateDecides(bool on) async {
     inFlight++;
     if (inFlight > mostInFlight) mostInFlight = inFlight;
     try {
-      experimentalOffRouteDetection.add(on);
+      estimateDecides.add(on);
     } finally {
       inFlight--;
     }
@@ -281,8 +281,8 @@ class FakeSessions {
   /// The context each of [started] was given.
   final contexts = <RouteContext?>[];
 
-  /// Whether each of [started] started with experimental off-route detection on.
-  final experimentalOffRouteDetection = <bool>[];
+  /// Whether each session started with the off-route estimate enabled.
+  final estimateDecides = <bool>[];
   final sessions = <FakeTripSession>[];
 
   /// What the next session starts at.
@@ -293,11 +293,11 @@ class FakeSessions {
     NavigationMode mode,
     NavLocation location,
     RouteContext? context, {
-    required bool experimentalOffRouteDetection,
+    required bool estimateDecides,
   }) async {
     started.add((route, mode, location));
     contexts.add(context);
-    this.experimentalOffRouteDetection.add(experimentalOffRouteDetection);
+    this.estimateDecides.add(estimateDecides);
     final session = FakeTripSession(start: start);
     sessions.add(session);
     return session;

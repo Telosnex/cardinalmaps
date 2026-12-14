@@ -46,25 +46,26 @@ void main() {
     },
   );
 
-  test(
-    'experimental off-route detection is off until it is turned on',
-    () async {
-      final settings = SettingsStore.inMemory();
-      expect(await settings.get(experimentalOffRouteDetection), isFalse);
-      await settings.set(experimentalOffRouteDetection, true);
-      expect(await settings.get(experimentalOffRouteDetection), isTrue);
-    },
-  );
+  test('off-route estimates default on and respect existing choices', () async {
+    final settings = SettingsStore.inMemory();
+    expect(await settings.get(useOffRouteEstimate), isTrue);
+    final previous = Setting.flag('experimentalOffRouteDetection', false);
+    await settings.set(previous, false);
+    expect(await settings.get(useOffRouteEstimate), isFalse);
+    await settings.set(previous, true);
+    expect(await settings.get(useOffRouteEstimate), isTrue);
+  });
 
-  test('effectiveExperimentalOffRouteDetection follows the setting only in developer mode', () {
-    bool effective({required bool developer, required bool stored}) =>
-        effectiveExperimentalOffRouteDetection(
-          developerMode: developer,
-          stored: stored,
-        );
-    expect(effective(developer: false, stored: false), isFalse);
-    expect(effective(developer: false, stored: true), isFalse);
-    expect(effective(developer: true, stored: false), isFalse);
-    expect(effective(developer: true, stored: true), isTrue);
+  test('only developer mode can disable off-route estimates', () {
+    for (final stored in [false, true]) {
+      expect(
+        effectiveUseOffRouteEstimate(developerMode: false, stored: stored),
+        isTrue,
+      );
+      expect(
+        effectiveUseOffRouteEstimate(developerMode: true, stored: stored),
+        stored,
+      );
+    }
   });
 }

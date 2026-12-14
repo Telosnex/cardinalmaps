@@ -24,36 +24,30 @@ abstract class TripSession {
   /// made with [adapter]. Throws a [DirectionsError] once the trip is over.
   DirectionsRequest rerouteRequest(DirectionsAdapter adapter);
 
-  /// Navigates [route] instead, from [location]. [context] is what the offline tiles say
-  /// of [route], if they could say, for the session's off-route estimate, which it
-  /// records, and which says when you're off the route with experimental off-route
-  /// detection on; it goes to the session, which owns it from then on. Experimental
-  /// off-route detection stays as it was.
+  /// Navigates [route] instead, from [location]. The session takes ownership of
+  /// [context] and keeps the same off-route detection setting for the new route.
   Future<NavUpdate> replaceRoute(
     NavigableRoute route,
     NavLocation location,
     RouteContext? context,
   );
 
-  /// Turns experimental off-route detection on or off, from the next fix: on, whether
-  /// you're off the route comes from the probability that you've left it, where the
-  /// route came with its context; off, from how far from the route's line you are.
-  Future<void> setExperimentalOffRouteDetection(bool on);
+  /// From the next fix, use the off-route estimate when [on] and the route has
+  /// context. Otherwise use the distance from the route.
+  Future<void> setEstimateDecides(bool on);
 
   /// Frees the session. Nothing else may be called after.
   void dispose();
 }
 
-/// Starts a [TripSession] along [route] from [location], traveling by [mode], with
-/// [route]'s [context] as for [TripSession.replaceRoute], and experimental off-route
-/// detection on if [experimentalOffRouteDetection] is
-/// ([TripSession.setExperimentalOffRouteDetection]).
+/// Starts a [TripSession] with the given route context and detector preference
+/// (see [TripSession.setEstimateDecides]).
 typedef TripSessionStarter = Future<TripSession> Function(
   NavigableRoute route,
   NavigationMode mode,
   NavLocation location,
   RouteContext? context, {
-  required bool experimentalOffRouteDetection,
+  required bool estimateDecides,
 });
 
 /// [TripSession] on Ferrostar's navigation controller, in the routing library.
@@ -69,7 +63,7 @@ class RustTripSession implements TripSession {
     NavigationMode mode,
     NavLocation location,
     RouteContext? context, {
-    required bool experimentalOffRouteDetection,
+    required bool estimateDecides,
   }) async => RustTripSession._(
     await NavigationSession.start(
       route: route,
@@ -77,7 +71,7 @@ class RustTripSession implements TripSession {
       location: location,
       recording: sessionLogGeneration(),
       context: context,
-      estimateDecides: experimentalOffRouteDetection,
+      estimateDecides: estimateDecides,
     ),
   );
 
@@ -106,7 +100,7 @@ class RustTripSession implements TripSession {
       _session.replaceRoute(route: route, location: location, context: context);
 
   @override
-  Future<void> setExperimentalOffRouteDetection(bool on) =>
+  Future<void> setEstimateDecides(bool on) =>
       _session.setEstimateDecides(decides: on);
 
   @override

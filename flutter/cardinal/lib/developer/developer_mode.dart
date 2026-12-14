@@ -1,6 +1,6 @@
 /// Developer mode: off until the version in Settings is tapped seven times, as Android's
 /// is turned on. It unlocks keeping more session logs than the usual few, sharing them
-/// (`session_logs.dart`), and trying experimental off-route detection.
+/// (`session_logs.dart`), and changing how navigation detects departures from a route.
 library;
 
 import '../store/store.dart';
@@ -35,21 +35,13 @@ int effectiveSessionLogWindow({
   required int stored,
 }) => developerMode ? stored : defaultSessionLogWindow;
 
-/// Whether navigation uses experimental off-route detection in developer mode: whether
-/// you've left the route, and so when to ask for a new one, comes from the probability
-/// that you have, estimated from each fix, the roads around the route and where the fixes
-/// were matched to them. Off, the default, it's how far from the route's line you are,
-/// and the probability is only saved to the navigation log. Outside developer mode it's
-/// kept but not followed ([effectiveExperimentalOffRouteDetection]).
-final experimentalOffRouteDetection = Setting.flag(
-  'experimentalOffRouteDetection',
-  false,
-);
+/// Use the probability of having left the route when the route has offline context.
+/// Keep the original key so developers who chose distance-based detection keep it.
+final useOffRouteEstimate = Setting.flag('experimentalOffRouteDetection', true);
 
-/// Whether to use experimental off-route detection: [stored] (the
-/// [experimentalOffRouteDetection] setting) in developer mode, never otherwise. The choice
-/// survives developer mode being turned off, and applies again when it's turned back on.
-bool effectiveExperimentalOffRouteDetection({
+/// Only developer mode can override the default. Turning it off keeps the choice
+/// for the next time developer mode is enabled.
+bool effectiveUseOffRouteEstimate({
   required bool developerMode,
   required bool stored,
-}) => developerMode && stored;
+}) => developerMode ? stored : useOffRouteEstimate.defaultValue;

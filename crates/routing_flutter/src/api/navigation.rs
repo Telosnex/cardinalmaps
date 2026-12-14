@@ -1102,15 +1102,10 @@ pub struct NavUpdate {
     /// How far from the current step's line (or, off the route, the route's) the effective
     /// location was, in meters; 0 on the route.
     pub deviation_meters: f64,
-    /// Whether the experimental off-route detection judged [`Self::deviation`]: whether
-    /// you're off the route came from the probability that you've left it
-    /// ([`crate::off_route`]), rather than from how far from the route's line you are.
-    ///
-    /// True only for an update for a fix, while experimental off-route detection is on for
-    /// the session ([`NavigationSession::set_estimate_decides`]) and the route came with
-    /// what the device's tiles say of it, which the probability needs. Off the route by
-    /// the probability, there's no need to wait and see whether you come back before
-    /// asking for a new route, as there is for a distance thrown off by a poor fix.
+    /// Whether the off-route estimate determined [`Self::deviation`] for this fix.
+    /// This requires route context and [`NavigationSession::set_estimate_decides`]
+    /// enabled. The estimate already accounts for noisy fixes, so the app can ask
+    /// for a new route immediately when it confirms a departure.
     pub decided_by_estimate: bool,
     /// The banner to show; none off the route, where its distances would be wrong.
     pub visual_instruction: Option<NavVisualInstruction>,
@@ -1251,15 +1246,11 @@ impl Trip {
 /// worker pool, off the UI thread. Two calls in flight at once may run in either order, so
 /// Dart awaits each before making the next.
 ///
-/// Beside Ferrostar's deviation detection, which by default decides when you're off the
-/// route by how far from the route's line you are, the session runs the off-route detector
-/// ([`crate::off_route`]) on every fix, when the route it follows came with its context
-/// from the device's tiles. Its estimate is recorded in the fix's outcome in the session
-/// log, so that recorded drives show how it judged them. With experimental off-route
-/// detection off, the default, that's all it does: nothing navigation does or says changes
-/// with it. With it on ([`Self::set_estimate_decides`]), the estimate alone says whether
-/// each fix it judged is off the route ([`MatchAwareDeviation`]), and the update says so
-/// ([`NavUpdate::decided_by_estimate`]).
+/// When the route comes with context from the device's tiles, the off-route detector
+/// ([`crate::off_route`]) estimates the probability of leaving the route and records
+/// it in the session log. By default the app uses that estimate to judge departures
+/// ([`NavUpdate::decided_by_estimate`]). Without context, or when the caller disables
+/// that choice ([`Self::set_estimate_decides`]), distance from the route decides.
 #[frb(opaque)]
 pub struct NavigationSession {
     recording: Option<u32>,
@@ -1283,8 +1274,7 @@ pub struct NavigationSession {
     /// before the first fix on the route being followed, without a detector, or for a skipped observation.
     estimate: Option<Estimate>,
     estimate_retained: bool,
-    /// Whether experimental off-route detection is on: the estimate, where there is one,
-    /// says whether each fix is off the route.
+    /// Use the estimate to judge departures on routes with context.
     estimate_decides: bool,
     /// [`NavUpdate::decided_by_estimate`] of the latest update.
     decided_by_estimate: bool,
@@ -1295,14 +1285,10 @@ impl NavigationSession {
     ///
     /// The start is the fix as it came; matching starts with the next.
     ///
-    /// `context` is what the device's tiles say of `route`
-    /// ([`super::router::OfflineRouter::route_context`]), if they could say: with it, the
-    /// off-route detector estimates each fix beside navigation, for the session log only
-    /// (see [`NavigationSession`]). The route and its context come in the same call, so the
-    /// detector never judges a fix against a route that isn't the one navigation follows.
-    ///
-    /// `estimate_decides` turns experimental off-route detection on from the first fix,
-    /// as [`Self::set_estimate_decides`] does.
+    /// Pass the route and its context from [`super::router::OfflineRouter::route_context`]
+    /// together so the detector always judges the route navigation follows. Set
+    /// `estimate_decides` to use its estimate from the first update, as described in
+    /// [`Self::set_estimate_decides`].
     #[frb(ignore, name = "start_from_rust")]
     pub fn start(
         route: &NavigableRoute,
@@ -1383,12 +1369,9 @@ impl NavigationSession {
         self.estimate_decides && self.detector.is_some()
     }
 
-    /// Turns experimental off-route detection on or off, from the next fix on, for this
-    /// route and every new one: on, whether a fix is off the route is the off-route
-    /// detector's judgement of the probability that you've left it; off, it's how far from
-    /// the route's line the fix is, and the detector's estimate is only recorded. Where the
-    /// route came without its context, there's no estimate, and the distance decides
-    /// either way.
+    /// From the next fix, use the off-route estimate for this route and future
+    /// routes when enabled. When disabled, estimates are only logged. Distance
+    /// decides whenever the setting is disabled or the route lacks context.
     pub fn set_estimate_decides(&mut self, decides: bool) {
         self.estimate_decides = decides;
     }
@@ -1432,11 +1415,10 @@ impl NavigationSession {
     ///
     /// With a detector for the route, the fix as it came and its match, followed or not, are
     /// also given to the off-route detector, once, and its estimate goes into the fix's
-    /// outcome in the session log. With experimental off-route detection off, it changes
-    /// nothing in the update; on, the estimate says whether the fix is off the route, before
-    /// Ferrostar takes it, so that what Ferrostar does off the route (no banner, no step
-    /// done by leaving it) follows the estimate too. When the detector controls navigation
-    /// and skips the observation, the previous navigation update is returned unchanged.
+    /// outcome in the session log. When enabled, the estimate determines whether
+    /// the fix is off the route before Ferrostar updates the banner and steps.
+    /// If the detector skips the observation while enabled, navigation retains
+    /// the previous update.
     pub fn update_location(
         &mut self,
         location: NavLocation,
@@ -1532,7 +1514,7 @@ impl NavigationSession {
     ///
     /// `context` is the new route's, as for [`Self::start`]: the old route's detector goes,
     /// and a new one starts afresh with the new route if it came with its context.
-    /// Experimental off-route detection stays on or off as it was.
+    /// The session keeps its off-route detection setting.
     pub fn replace_route(
         &mut self,
         route: &NavigableRoute,

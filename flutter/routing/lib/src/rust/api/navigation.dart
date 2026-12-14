@@ -66,7 +66,7 @@ abstract class NavigationSession implements RustOpaqueInterface {
   ///
   /// `context` is the new route's, as for [`Self::start`]: the old route's detector goes,
   /// and a new one starts afresh with the new route if it came with its context.
-  /// Experimental off-route detection stays on or off as it was.
+  /// The session keeps its off-route detection setting.
   Future<NavUpdate> replaceRoute({
     required NavigableRoute route,
     required NavLocation location,
@@ -87,12 +87,9 @@ abstract class NavigationSession implements RustOpaqueInterface {
   /// Errs once the trip is over, when there's nowhere left to go.
   DirectionsRequest rerouteRequest({required DirectionsAdapter adapter});
 
-  /// Turns experimental off-route detection on or off, from the next fix on, for this
-  /// route and every new one: on, whether a fix is off the route is the off-route
-  /// detector's judgement of the probability that you've left it; off, it's how far from
-  /// the route's line the fix is, and the detector's estimate is only recorded. Where the
-  /// route came without its context, there's no estimate, and the distance decides
-  /// either way.
+  /// From the next fix, use the off-route estimate for this route and future
+  /// routes when enabled. When disabled, estimates are only logged. Distance
+  /// decides whenever the setting is disabled or the route lacks context.
   Future<void> setEstimateDecides({required bool decides});
 
   /// Starts navigation with the recording captured by Dart before dispatch.
@@ -125,11 +122,10 @@ abstract class NavigationSession implements RustOpaqueInterface {
   ///
   /// With a detector for the route, the fix as it came and its match, followed or not, are
   /// also given to the off-route detector, once, and its estimate goes into the fix's
-  /// outcome in the session log. With experimental off-route detection off, it changes
-  /// nothing in the update; on, the estimate says whether the fix is off the route, before
-  /// Ferrostar takes it, so that what Ferrostar does off the route (no banner, no step
-  /// done by leaving it) follows the estimate too. When the detector controls navigation
-  /// and skips the observation, the previous navigation update is returned unchanged.
+  /// outcome in the session log. When enabled, the estimate determines whether
+  /// the fix is off the route before Ferrostar updates the banner and steps.
+  /// If the detector skips the observation while enabled, navigation retains
+  /// the previous update.
   Future<NavUpdate> updateLocation({
     required NavLocation location,
     MatchedPosition? matched,
@@ -557,15 +553,10 @@ class NavUpdate {
   /// location was, in meters; 0 on the route.
   final double deviationMeters;
 
-  /// Whether the experimental off-route detection judged [`Self::deviation`]: whether
-  /// you're off the route came from the probability that you've left it
-  /// ([`crate::off_route`]), rather than from how far from the route's line you are.
-  ///
-  /// True only for an update for a fix, while experimental off-route detection is on for
-  /// the session ([`NavigationSession::set_estimate_decides`]) and the route came with
-  /// what the device's tiles say of it, which the probability needs. Off the route by
-  /// the probability, there's no need to wait and see whether you come back before
-  /// asking for a new route, as there is for a distance thrown off by a poor fix.
+  /// Whether the off-route estimate determined [`Self::deviation`] for this fix.
+  /// This requires route context and [`NavigationSession::set_estimate_decides`]
+  /// enabled. The estimate already accounts for noisy fixes, so the app can ask
+  /// for a new route immediately when it confirms a departure.
   final bool decidedByEstimate;
 
   /// The banner to show; none off the route, where its distances would be wrong.

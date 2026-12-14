@@ -13,10 +13,9 @@
 //! ([`NoMatcher`]), in which case navigation follows the raw fixes, as the app does where it
 //! has no tiles. Routes start and change where the log says they did, each with its
 //! context from the same matcher's tiles, as the app asks its own for it, so that the
-//! off-route detector's estimates are replayed too where the tiles allow. Experimental
-//! off-route detection, which lets those estimates say when the trip is off the route, is
-//! on or off for each fix as the app recorded it (`estimate_decides` in its outcome), so a
-//! drive recorded either way replays as it went. There is no clock:
+//! off-route detector's estimates are replayed too where the tiles allow. Each fix's
+//! recorded `estimate_decides` flag determines whether its estimate controls navigation,
+//! preserving the recorded behavior across changes to the app default. There is no clock:
 //! a replay only puts events in their recorded order, so it runs as fast as navigation can.
 //!
 //! Replay sessions are detached from any active recording. Older recordings lack fix IDs,
