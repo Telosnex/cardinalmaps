@@ -45,7 +45,9 @@ by `tool/icon_font.py`.
 
 From `flutter/cardinal`, with Flutter 3.47.9, stable Rust, Ruby 3.3 and Bundler
 installed, run `bundle install`. Android also needs the Android SDK and JDK 17;
-iOS needs macOS and Xcode. Pass your real backend configuration in
+iOS releases use Xcode 27.2 in CI. For local releases, build with the
+[iOS 27.1 SDK or later](https://developer.apple.com/iphone-duo/prepare/)
+so the map fills both iPhone Duo displays. Pass your real backend configuration in
 `dart_defines.json` (see `dart_defines.example.json`), or use `defines:/path/to/file.json`.
 
 ```sh

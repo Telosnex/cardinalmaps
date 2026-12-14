@@ -2,7 +2,7 @@ part of '../sheet.dart';
 
 /// Where the sheet sits on screen.
 enum SheetPlacement {
-  /// Full width along the bottom; at its top anchor it fills the screen, its corners
+  /// Along the bottom; at its top anchor it fills the available height, its corners
   /// squaring off as it slides under the status bar.
   bottom,
 
@@ -18,6 +18,7 @@ class SheetGeometry {
     required this.size,
     required this.padding,
     required this.placement,
+    this.insetSurface = false,
     this.keyboard = 0,
     this.bottomBar = 0,
     this.footer = 0,
@@ -33,12 +34,14 @@ class SheetGeometry {
   factory SheetGeometry.forWindow(
     Size size,
     EdgeInsets padding, {
+    bool insetSurface = false,
     double keyboard = 0,
     double dockedBreakpoint = 600,
   }) {
     return SheetGeometry(
       size: size,
       padding: padding,
+      insetSurface: insetSurface,
       keyboard: keyboard,
       placement: size.width >= dockedBreakpoint
           ? SheetPlacement.docked
@@ -54,6 +57,10 @@ class SheetGeometry {
   final EdgeInsets padding;
 
   final SheetPlacement placement;
+
+  /// Apply side insets to the whole bottom sheet, including the handle and
+  /// tab bar, instead of padding just the content.
+  final bool insetSurface;
 
   /// How tall the keyboard is over the bottom of [size], 0 while it's hidden. Anchors
   /// rest above it, and the sheet can't be pulled down behind it.
@@ -85,6 +92,7 @@ class SheetGeometry {
     size: size,
     padding: padding,
     placement: placement,
+    insetSurface: insetSurface,
     keyboard: keyboard,
     bottomBar: height,
     footer: footer,
@@ -99,6 +107,7 @@ class SheetGeometry {
     size: size,
     padding: padding,
     placement: placement,
+    insetSurface: insetSurface,
     keyboard: keyboard,
     bottomBar: bottomBar,
     footer: height,
@@ -123,7 +132,8 @@ class SheetGeometry {
   bool get _docked => placement == SheetPlacement.docked;
 
   /// The sheet's left edge.
-  double get left => _docked ? padding.left + margin : 0;
+  double get left =>
+      _docked ? padding.left + margin : (insetSurface ? padding.left : 0);
 
   /// The sheet's width.
   double get width => _docked
@@ -131,10 +141,10 @@ class SheetGeometry {
           0,
           math.min(dockedWidth, size.width - left - margin - padding.right),
         )
-      : size.width;
+      : math.max(0, size.width - (insetSurface ? padding.horizontal : 0));
 
   /// The space either side of the content, keeping it clear of side insets.
-  EdgeInsets get contentPadding => _docked
+  EdgeInsets get contentPadding => _docked || insetSurface
       ? EdgeInsets.zero
       : EdgeInsets.only(left: padding.left, right: padding.right);
 
@@ -229,6 +239,7 @@ class SheetGeometry {
       other.size == size &&
       other.padding == padding &&
       other.placement == placement &&
+      other.insetSurface == insetSurface &&
       other.keyboard == keyboard &&
       other.bottomBar == bottomBar &&
       other.footer == footer &&
@@ -242,6 +253,7 @@ class SheetGeometry {
     size,
     padding,
     placement,
+    insetSurface,
     keyboard,
     bottomBar,
     footer,

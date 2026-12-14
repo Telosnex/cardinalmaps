@@ -6,8 +6,8 @@ part of '../sheet.dart';
 /// [SheetContent]: pushing one swaps the sheet's content and moves the one sheet to the
 /// new page's anchor, and popping moves it back to where the page below was left.
 ///
-/// Below [dockedBreakpoint] wide the sheet runs full width along the bottom and turns
-/// into a full screen at its top; from there it docks as a column at the start edge.
+/// Below [dockedBreakpoint] wide the sheet runs along the bottom and can
+/// expand to the available height; from there it docks as a column at the start edge.
 class SheetScaffold extends StatefulWidget {
   const SheetScaffold({
     super.key,
@@ -389,6 +389,10 @@ class _SheetScaffoldState extends State<SheetScaffold>
         final geometry = SheetGeometry.forWindow(
           constraints.biggest,
           padding,
+          // Keep the whole sheet beside the Duo’s vertical status bar.
+          insetSurface:
+              theme.platform == TargetPlatform.iOS &&
+              padding.left != padding.right,
           keyboard: keyboard,
           dockedBreakpoint: widget.dockedBreakpoint,
         );

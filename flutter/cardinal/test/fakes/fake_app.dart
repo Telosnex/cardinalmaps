@@ -17,6 +17,7 @@ import 'package:cardinal/home/navigation_bar.dart';
 import 'package:cardinal/home/welcome.dart';
 import 'package:cardinal/l10n/app_localizations.dart';
 import 'package:cardinal/map/attribution.dart';
+import 'package:cardinal/map/buttons.dart';
 import 'package:cardinal/map/location.dart';
 import 'package:cardinal/map/map.dart';
 import 'package:cardinal/map/map_drawing.dart';
@@ -140,6 +141,7 @@ Future<GoRouter> pumpFakeApp(
   bool offerWelcome = false,
   bool offerSpeech = false,
   bool locationButton = false,
+  bool mapButtons = false,
   bool settingsButton = false,
   bool attribution = false,
   Entitlements? entitlements,
@@ -186,6 +188,10 @@ Future<GoRouter> pumpFakeApp(
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
+                            if (mapButtons)
+                              MapButtons(
+                                location: MyLocationButton(source: here),
+                              ),
                             if (locationButton) MyLocationButton(source: here),
                             if (settingsButton) const SettingsButton(),
                           ],
