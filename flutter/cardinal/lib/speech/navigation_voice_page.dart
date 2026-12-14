@@ -644,15 +644,15 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     final mode = OfflineModeScope.maybeRead(context);
     final label = sharedVoiceLabel(voice.name);
     final disclosure = label == null
-        ? 'The link will omit this voice’s name.'
-        : 'The link includes the name “\u2068$label\u2069”.';
+        ? 'The link leaves out this voice’s name. Anyone with the link'
+        : 'Anyone with the link can see the voice’s name, “\u2068$label\u2069”. They';
     _sharing = true;
     try {
       final confirmed = await showAppDialog<bool>(
         context: context,
         title: 'Share this voice?',
         message:
-            '$disclosure Anyone with the link can listen to the voice, save it or forward the link. '
+            '$disclosure can listen to the voice, save it or forward the link. '
             'Only share with the speaker’s permission.\n\n'
             'Cardinal encrypts the voice on this device before uploading it. '
             'The key is in the link, so we can’t decrypt the voice from what’s stored on our servers.',

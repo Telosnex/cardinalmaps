@@ -1269,11 +1269,39 @@ void main() {
       await openMenu(tester, 'Mum');
       await tester.tap(find.text('Share'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Anyone with the link'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Anyone with the link can see the voice’s name, “\u2068Mum\u2069”',
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('key is in the link'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(find.text('Create link'), findsNothing);
+    });
+
+    testWidgets('sharing explains when the voice name will be omitted', (
+      tester,
+    ) async {
+      final page = _Page(
+        entitlements: await activeEntitlements(),
+        voices: {'me': 'Official Support'},
+      )..ready();
+      await page.pump(tester);
+      await openMenu(tester, 'Official Support');
+      await tester.tap(find.text('Share'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('leaves out this voice’s name'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Anyone with the link can listen'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('its menu has Rename above Delete', (tester) async {

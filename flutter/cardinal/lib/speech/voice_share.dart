@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:http/http.dart' as http;
 
+import '../user_agent.dart';
+
 const _host = 'cardinal.place';
 const _limit = 16 * 1024;
 final _aad = utf8.encode('cardinal.place/voice/v1');
@@ -129,7 +131,7 @@ Future<Uri> uploadVoice(File file, {required String name}) async {
 }
 
 Future<Uint8List> _send(http.Request request, int expected) async {
-  final client = http.Client();
+  final client = cardinalHttpClient();
   Future<Uint8List> send() async {
     final response = await client.send(request..followRedirects = false);
     if (response.statusCode != expected ||
