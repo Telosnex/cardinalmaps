@@ -25,6 +25,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         creating = false
         AppEngine.markRestored()
+        AppEngine.voiceFilePicker?.activityCreated(this, savedInstanceState)
         // Not when recreated, whose intent was taken the first time.
         if (savedInstanceState == null) {
             takeOpen(intent)
@@ -86,6 +87,11 @@ class MainActivity : FlutterActivity() {
      */
     override fun shouldRestoreAndSaveState(): Boolean =
         !(creating && alreadyRestored) && super.shouldRestoreAndSaveState()
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        AppEngine.voiceFilePicker?.saveRequest(this, outState)
+    }
 
     override fun onDestroy() {
         super.onDestroy()

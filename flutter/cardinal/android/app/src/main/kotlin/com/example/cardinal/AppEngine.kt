@@ -20,6 +20,7 @@ import io.flutter.plugin.common.MethodChannel
  * it:
  *
  * - the phone's screen, while [MainActivity] exists ([attach], [detach]);
+ * - the audio picker, while Android has destroyed the screen awaiting its result;
  * - a car, while one is connected ([carConnected], [carDisconnected]);
  * - a trip, while its notification shows ([NavigationService.showing]): if the phone's
  *   screen or the car goes mid-trip, the engine stays until the trip ends
@@ -97,7 +98,7 @@ object AppEngine {
         restored = true
     }
 
-    /** [activity] is gone. Without a car or a trip, the engine goes with it. */
+    /** [activity] is gone. Keep the engine if another client still needs it. */
     fun detach(activity: Activity) {
         if (!activities.remove(activity)) return
         navigation?.let { if (it.activity === activity) it.activity = activities.firstOrNull() }
@@ -105,7 +106,7 @@ object AppEngine {
         // this one is answered now.
         voiceRecorder?.activityGone(activity)
         voiceFilePicker?.activityGone(activity)
-        if (activities.isEmpty() && !car && !NavigationService.showing) destroy()
+        destroyIfIdle()
     }
 
     /** A car connected: the engine starts, if the phone's screen hadn't started it. */
@@ -117,18 +118,18 @@ object AppEngine {
     /** The car is gone. A trip it was showing goes on, on the phone. */
     fun carDisconnected() {
         car = false
-        if (activities.isEmpty() && !NavigationService.showing) destroy()
+        destroyIfIdle()
     }
 
     /** The trip ended: if it was all the engine was kept for, the engine ends too. */
     fun tripEnded() {
         // Not from inside the engine's own message, which is where this is called.
-        Handler(Looper.getMainLooper()).post {
-            if (activities.isEmpty() && !car && !NavigationService.showing) destroy()
-        }
+        Handler(Looper.getMainLooper()).post { destroyIfIdle() }
     }
 
-    private fun destroy() {
+    fun destroyIfIdle() {
+        if (activities.isNotEmpty() || car || NavigationService.showing ||
+            voiceFilePicker?.awaitingRecreation == true) return
         val engine = engine ?: return
         this.engine = null
         // The next engine is new and waits for an activity's state: one that took this
