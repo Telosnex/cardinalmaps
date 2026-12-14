@@ -7,6 +7,8 @@
 use crate::{Error, Result};
 use std::collections::HashSet;
 
+mod ordinals;
+
 /// What the chunking needs of a tokenizer; tests use one of a token per character.
 pub(crate) trait TextTokenizer {
     fn encode(&self, text: &str) -> Result<Vec<u32>>;
@@ -16,6 +18,8 @@ pub(crate) trait TextTokenizer {
 /// The text options of a model's config.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TextOptions {
+    /// Spell out numbered streets before the tokenizer can split their digits.
+    pub expand_english_ordinals: bool,
     pub pad_with_spaces_for_short_inputs: bool,
     pub remove_semicolons: bool,
     pub append_terminal_punctuation: bool,
@@ -55,7 +59,11 @@ fn drop_punctuation_after_sentence_end(text: &str) -> String {
 
 /// Returns the prepared text and a guess of the frames to generate after the end of speech.
 pub(crate) fn prepare_text_prompt(text: &str, options: &TextOptions) -> Result<(String, usize)> {
-    let mut text = text.trim().to_string();
+    let mut text = if options.expand_english_ordinals {
+        ordinals::expand(text.trim())
+    } else {
+        text.trim().to_string()
+    };
     if !options.replace_characters.is_empty() {
         let mut translated = String::with_capacity(text.len());
         for c in text.chars() {
@@ -361,6 +369,7 @@ mod tests {
 
     fn options() -> TextOptions {
         TextOptions {
+            expand_english_ordinals: false,
             pad_with_spaces_for_short_inputs: false,
             remove_semicolons: false,
             append_terminal_punctuation: true,
@@ -434,6 +443,36 @@ mod tests {
             prepare_text_prompt(" \n ", &o),
             Err(Error::EmptyText)
         ));
+    }
+
+    #[test]
+    fn english_ordinals_are_spelled_out_before_chunking() {
+        let english = crate::config::Model::English18m.spec().text;
+        let chunks = split_into_best_sentences(
+            &CharTokenizer,
+            "Turn onto 175th Street. Then take 220th Avenue.",
+            50,
+            &english,
+        )
+        .unwrap();
+        assert_eq!(
+            chunks,
+            [
+                "Turn onto one hundred seventy-fifth Street.",
+                "Then take two hundred twentieth Avenue.",
+            ]
+        );
+        assert_eq!(
+            prepare_text_prompt("44th Street and 1st Ave", &english)
+                .unwrap()
+                .0,
+            "Forty-fourth Street and first Ave."
+        );
+        let french = crate::config::Model::French.spec().text;
+        assert_eq!(
+            prepare_text_prompt("44th Street", &french).unwrap().0,
+            "44th Street."
+        );
     }
 
     #[test]

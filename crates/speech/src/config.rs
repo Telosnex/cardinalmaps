@@ -103,6 +103,7 @@ pub(crate) struct ModelSpec {
 
 /// The YAML's `remove_semicolons` and others left at their defaults.
 const DEFAULT_TEXT: TextOptions = TextOptions {
+    expand_english_ordinals: false,
     pad_with_spaces_for_short_inputs: false,
     remove_semicolons: false,
     append_terminal_punctuation: true,
@@ -122,6 +123,7 @@ const ENGLISH_18M: ModelSpec = ModelSpec {
     n_bins: 4000,
     vocab_sha256: "0cc379b4731e301d3d7a5e117352a7532a62b0eaadde242ff2b6b65eaa5d8949",
     text: TextOptions {
+        expand_english_ordinals: true,
         replace_characters: &[('–', ","), ('—', ","), ('’', "'"), ('‘', "'")],
         ..DEFAULT_TEXT
     },
