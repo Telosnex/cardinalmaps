@@ -150,6 +150,25 @@ void main() {
     },
   );
 
+  test(
+    'manual and automatic inbox checks share only the in-flight request',
+    () async {
+      var count = 0;
+      await http.runWithClient(
+        () async {
+          await Future.wait([service.inbox(), service.inbox()]);
+          expect(count, 1);
+          await service.inbox();
+          expect(count, 2);
+        },
+        () => MockClient((request) async {
+          count++;
+          return http.Response('{"banned":false,"actions":[]}', 200);
+        }),
+      );
+    },
+  );
+
   test('creator blocks survive reopening and affect other links', () async {
     final link = VoiceLink.fromRecord({
       'id': id,

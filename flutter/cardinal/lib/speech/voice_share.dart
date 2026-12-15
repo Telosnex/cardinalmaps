@@ -237,7 +237,14 @@ class VoiceSharing {
     }
   }
 
-  Future<VoiceInbox> inbox() async {
+  // Opening My shared links during a foreground check should neither spend
+  // a second request nor race the first response.
+  Future<VoiceInbox>? _pendingInbox;
+
+  Future<VoiceInbox> inbox() =>
+      _pendingInbox ??= _fetchInbox().whenComplete(() => _pendingInbox = null);
+
+  Future<VoiceInbox> _fetchInbox() async {
     final response = jsonDecode(
       utf8.decode((await _post('/actions', [], 200)).bytes),
     ) as Map;

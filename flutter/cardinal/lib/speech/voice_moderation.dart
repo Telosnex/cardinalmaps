@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../offline/offline_mode.dart';
+import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/toast.dart';
 import 'voice_share.dart';
@@ -37,7 +40,7 @@ Future<_Report?> _reportForm(BuildContext context) {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'This suspends the link for review. Cardinal receives the voice key so moderators can hear it. Your installation signs the report with its voice sharing identity.',
+            'This suspends the link for review. Cardinal receives the voice key so moderators can hear it. This device signs the report and checks for moderation notices while the app is open.',
           ),
           DropdownButtonFormField<String>(
             initialValue: reason,
@@ -133,8 +136,163 @@ Future<bool> moderateVoice(
   }
 }
 
+// The service returns the latest notice first. Keep only a local marker,
+// never the moderator's message, when the app shows a notice or the inbox.
+final _lastVoiceNotice = Setting<String>(
+  'speech.lastVoiceNotice',
+  '',
+  encode: (value) => value,
+  decode: (value) => value is String ? value : '',
+);
+
+String _marker(VoiceNotice notice) =>
+    '${notice.date.microsecondsSinceEpoch}/${notice.kind}/${notice.id ?? ''}';
+
+/// Check the signed inbox in the foreground, including for people who have
+/// only reported voices. A check must never create an identity of its own.
+class VoiceNoticeAlerts extends StatefulWidget {
+  const VoiceNoticeAlerts({
+    super.key,
+    required this.navigator,
+    required this.service,
+    required this.settings,
+    required this.onTrip,
+    required this.child,
+  });
+
+  final GlobalKey<NavigatorState> navigator;
+  final VoiceSharing service;
+  final SettingsStore settings;
+  final bool Function(BuildContext) onTrip;
+  final Widget child;
+
+  @override
+  State<VoiceNoticeAlerts> createState() => _VoiceNoticeAlertsState();
+}
+
+class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
+  late final AppLifecycleListener _lifecycle;
+  OfflineMode? _offline;
+  Timer? _timer;
+  bool _checking = false;
+  _SharedLinksPageState? _openPage;
+  String? _seen;
+
+  @override
+  void initState() {
+    super.initState();
+    _offline = OfflineModeScope.maybeRead(context);
+    _offline?.addListener(_schedule);
+    _lifecycle = AppLifecycleListener(onStateChange: (_) => _schedule());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _schedule());
+  }
+
+  bool get _active =>
+      mounted &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      (_offline == null || _offline!.value == false);
+
+  void _schedule() {
+    _timer?.cancel();
+    if (!_active) return;
+    _timer = Timer.periodic(
+      const Duration(minutes: 5),
+      (_) => unawaited(_check()),
+    );
+    unawaited(_check());
+  }
+
+  Future<void> _remember(VoiceInbox inbox) async {
+    final latest = inbox.notices.firstOrNull;
+    if (latest == null || _seen == _marker(latest)) return;
+    final marker = _marker(latest);
+    _seen = marker;
+    try {
+      await widget.settings.set(_lastVoiceNotice, marker);
+    } on Object {
+      // Still suppress repeats for this session if local storage is full.
+    }
+  }
+
+  bool get _canShow => _active && !widget.onTrip(context);
+
+  Future<void> _check() async {
+    if (_checking || !_canShow) return;
+    _checking = true;
+    final VoiceInbox inbox;
+    try {
+      if (!await widget.service.hasIdentity() || !_active) return;
+      _seen ??= await widget.settings.get(_lastVoiceNotice);
+      if (!_canShow || _openPage?._busy == true) return;
+      inbox = await widget.service.inbox();
+    } on Object {
+      // A transient failure can wait for the next foreground check.
+      return;
+    } finally {
+      _checking = false;
+    }
+    if (_canShow) _present(inbox);
+  }
+
+  void _present(VoiceInbox inbox) {
+    final latest = inbox.notices.firstOrNull;
+    if (latest == null || _marker(latest) == _seen) return;
+    final nav = widget.navigator.currentState;
+    final overlay = nav?.overlay;
+    if (nav == null || !nav.mounted || overlay == null) return;
+    if (_openPage case final page?) {
+      // Don't stack a second copy of the inbox on top of the first.
+      page._updateNotices(inbox);
+    } else {
+      final title = switch (latest.kind) {
+        'warn' => 'Voice sharing warning',
+        'ban' => 'Voice sharing suspended',
+        'unban' => 'Voice sharing restored',
+        'suspended' => 'Shared voice under review',
+        'remove' => 'Shared voice removed',
+        'dismiss' => 'Voice report dismissed',
+        _ => 'New voice moderation notice',
+      };
+      showToast(
+        nav.context,
+        title,
+        overlay: overlay,
+        action: 'View',
+        onAction: () {
+          if (!_canShow || !nav.mounted || _openPage != null) {
+            return;
+          }
+          unawaited(
+            nav.push(
+              MaterialPageRoute<void>(
+                builder: (_) => SharedLinksPage(
+                  service: widget.service,
+                  initialInbox: inbox,
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+    unawaited(_remember(inbox));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _offline?.removeListener(_schedule);
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class SharedLinksPage extends StatefulWidget {
-  const SharedLinksPage({super.key, this.service});
+  const SharedLinksPage({super.key, this.service, this.initialInbox});
+  final VoiceInbox? initialInbox;
   final VoiceSharing? service;
 
   @override
@@ -146,16 +304,30 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
   List<SharedLink> _links = [];
   final _selected = <String>{};
   VoiceInbox? _inbox;
+  _VoiceNoticeAlertsState? _alerts;
   bool _busy = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _refresh();
+    _alerts = context.findAncestorStateOfType<_VoiceNoticeAlertsState>();
+    _alerts?._openPage = this;
+    _inbox = widget.initialInbox;
+    _refresh(localOnly: _inbox != null);
   }
 
-  Future<void> _refresh({List<String>? delete}) async {
+  @override
+  void dispose() {
+    if (_alerts?._openPage == this) _alerts?._openPage = null;
+    super.dispose();
+  }
+
+  void _updateNotices(VoiceInbox inbox) {
+    setState(() => _inbox = inbox);
+  }
+
+  Future<void> _refresh({List<String>? delete, bool localOnly = false}) async {
     if (_busy) return;
     final mode = OfflineModeScope.maybeRead(context);
     setState(() {
@@ -176,11 +348,12 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
       } else {
         _links = await _service.links();
       }
-      if (await _service.hasIdentity()) {
+      if (!localOnly && await _service.hasIdentity()) {
         if (await mode?.current() ?? false) {
           throw const SharingError('Turn off offline mode to check notices.');
         }
         _inbox = await _service.inbox();
+        if (mounted) unawaited(_alerts?._remember(_inbox!));
       }
     } on Object catch (error) {
       _error = error is SharingError
