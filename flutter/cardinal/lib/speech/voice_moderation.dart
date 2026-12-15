@@ -343,7 +343,6 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
           await _service.deleteLinks(delete);
         } finally {
           _links = await _service.links();
-          _selected.retainAll(_links.map((item) => item.id));
         }
       } else {
         _links = await _service.links();
@@ -362,6 +361,7 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
           ? 'Some links couldn’t be deleted. Try again.'
           : 'Couldn’t refresh links and notices. Try again.';
     } finally {
+      _selected.retainAll(_links.map((item) => item.id));
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -448,7 +448,7 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const Text(
-              'Deleting a voice from your phone leaves its links active. Delete links here before clearing app data.',
+              'Links expire after 7 days. Delete them here to end sharing sooner. Deleting a voice from your phone keeps its links active.',
             ),
             if (_links.isNotEmpty)
               Wrap(

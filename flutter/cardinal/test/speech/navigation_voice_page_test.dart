@@ -1542,6 +1542,7 @@ void main() {
         find.textContaining('Anyone with the link can listen'),
         findsOneWidget,
       );
+      expect(find.textContaining('expires after 7 days'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
     });

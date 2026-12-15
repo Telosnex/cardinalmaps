@@ -26,15 +26,20 @@ function storage(t) {
     if (req.headers.has("if-none-match") && old ||
         req.headers.has("if-match") && old?.tag !== req.headers.get("if-match")) return new Response(null, { status: 412 });
     if (req.method === "PUT") {
-      data.set(key, { value: new Uint8Array(await req.arrayBuffer()), tag: crypto.randomUUID() });
+      data.set(key, {
+        value: new Uint8Array(await req.arrayBuffer()), tag: crypto.randomUUID(),
+        modified: new Date(Date.now()).toUTCString(),
+      });
       return new Response();
     }
     if (req.method === "DELETE") {
       data.delete(key);
       return new Response(null, { status: 204 });
     }
-    return old ? new Response(req.method === "HEAD" ? null : old.value, { headers: { etag: old.tag, "x-amz-id": "private" } })
-      : new Response(null, { status: 404 });
+    if (!old) return new Response(null, { status: 404 });
+    const headers = new Headers({ etag: old.tag, "x-amz-id": "private" });
+    if (old.modified) headers.set("last-modified", old.modified);
+    return new Response(req.method === "HEAD" ? null : old.value, { headers });
   });
   return data;
 }
@@ -128,6 +133,44 @@ test("individual and batch deletion check ownership first and never undo a repor
   assert.equal((await get(second)).status, 404);
   assert.equal((await remove([id])).status, 204);
   assert.equal((await get(other)).status, 200);
+});
+
+test("signed and legacy links expire at seven days even before lifecycle cleanup", async t => {
+  const data = storage(t);
+  const start = Date.UTC(2026, 0, 1);
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+  const { payload, key } = await voice();
+  const id = await upload(payload);
+  const legacy = "1".repeat(32);
+  await store.put("v1/" + legacy, payload);
+  now = start + 168 * 3600000 - 1;
+  assert.equal((await get(id + "/identified")).status, 200);
+  assert.equal((await get(legacy)).status, 200);
+  assert.equal((await report(id, key)).status, 204);
+  now++;
+  assert.equal((await get(legacy)).status, 410);
+  assert.equal((await report(legacy, key, true)).status, 410);
+  assert.equal((await report(id, key)).status, 410);
+  assert.equal((await store.pending(id)).data.submissions.length, 1);
+  await moderate(store, ["dismiss", id, "Cleared"]);
+  assert.equal((await get(id)).status, 410);
+  assert.equal((await get(id + "/identified")).status, 410);
+  assert.ok(data.has("v1/" + id));
+  assert.equal((await remove([id])).status, 204);
+  assert.equal((await get(id)).status, 404);
+});
+
+test("unknown upload time prevents access but still allows owner deletion", async t => {
+  const data = storage(t);
+  const { payload, key } = await voice();
+  const id = await upload(payload);
+  for (const modified of [null, "bad date"]) {
+    data.get("v1/" + id).modified = modified;
+    assert.equal((await get(id)).status, 502);
+    assert.equal((await report(id, key)).status, 502);
+  }
+  assert.equal((await remove([id])).status, 204);
 });
 
 test("old links work outside identified-only clients, remain reportable and cannot be claimed", async t => {

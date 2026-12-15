@@ -209,17 +209,18 @@ class VoiceSharing {
     final dir = await directory();
     final result = <SharedLink>[];
     if (!await dir.exists()) return result;
+    final cutoff = DateTime.now().subtract(const Duration(days: 7));
     await for (final entry in dir.list(followLinks: false)) {
       final file = entry.uri.pathSegments.last;
       if (entry is! File || !file.startsWith('link-')) continue;
       final id = file.substring(5);
       if (!_validId.hasMatch(id)) continue;
       final record = jsonDecode(await entry.readAsString()) as Map;
-      result.add((
-        id: id,
-        name: record['name'] as String,
-        date: DateTime.parse(record['date'] as String).toLocal(),
-      ));
+      final date = DateTime.parse(record['date'] as String).toLocal();
+      // The server enforces expiry. Keep the deletion handle in case
+      // the device clock jumped forward and is later corrected.
+      if (!date.isAfter(cutoff)) continue;
+      result.add((id: id, name: record['name'] as String, date: date));
     }
     return result..sort((a, b) => b.date.compareTo(a.date));
   }
@@ -346,7 +347,7 @@ Future<({Uint8List bytes, String? creator})> _send(
     }
     if (response.statusCode == 410 || response.statusCode == 404) {
       throw const SharingError(
-        'This voice is unavailable or has no verified creator.',
+        'This voice link has expired, is unavailable or has no verified creator.',
       );
     }
     if (response.statusCode == 429) {
