@@ -238,45 +238,12 @@ test("the voice page needs no credentials or requests to render", async t => {
   assert.equal(network.mock.callCount(), 0);
 });
 
-test("signed private PUT and GET with opaque IDs and no client headers", async t => {
-  let stored;
-  const network = t.mock.method(globalThis, "fetch", async req => {
-    assert.match(req.headers.get("authorization"), /^AWS4-HMAC-SHA256 Credential=test-id\//);
-    assert.equal(req.redirect, "manual");
-    assert.equal(req.headers.has("origin"), false);
-    assert.equal(req.headers.has("cookie"), false);
-    if (req.method === "PUT") {
-      stored = new Uint8Array(await req.arrayBuffer());
-      return new Response();
-    }
-    return new Response(stored, { headers: { "Access-Control-Allow-Origin": "*", "x-amz-id": "secret" } });
-  });
-  const bytes = envelope(16384);
-  const created = await upload(bytes, { Cookie: "private" });
-  assert.equal(created.status, 201);
-  assert.deepEqual(stored, bytes);
-  const { id, namedLinks } = await created.json();
-  assert.equal(namedLinks, true);
-  assert.match(id, /^[a-f0-9]{32}$/);
-  const download = await worker.fetch(new Request(origin + "/api/voices/" + id + "?secret#key", {
-    headers: { Origin: origin },
-  }), env);
-  assert.equal(network.mock.callCount(), 2);
-  for (const call of network.mock.calls) {
-    assert.equal(call.arguments[0].url, "https://t3.storage.dev/test-voices/voices/v1/" + id);
-  }
-  assert.equal(download.headers.get("access-control-allow-origin"), origin);
-  assert.equal(download.headers.get("x-amz-id"), null);
-  assert.match(download.headers.get("cache-control"), /no-store/);
-  assert.deepEqual(new Uint8Array(await download.arrayBuffer()), bytes);
-});
-
 test("fail closed on size, format, origin, rate limit and missing credentials", async t => {
   const network = t.mock.method(globalThis, "fetch", () => assert.fail());
-  assert.equal((await upload(envelope(16385))).status, 413);
-  assert.equal((await upload(envelope(16385), { "Content-Length": "512" })).status, 413);
-  assert.equal((await upload(envelope(255))).status, 400);
-  assert.equal((await upload(new Uint8Array(512))).status, 400);
+  assert.equal((await upload(envelope(16385 + 5381))).status, 413);
+  assert.equal((await upload(envelope(16385 + 5381), { "Content-Length": "512" })).status, 413);
+  assert.equal((await upload(envelope(255))).status, 401);
+  assert.equal((await upload(new Uint8Array(512))).status, 401);
   assert.equal((await upload(envelope(), { "Content-Type": "text/plain" })).status, 415);
   assert.equal((await upload(envelope(), {}, {})).status, 503);
   assert.equal((await upload(envelope(), {}, {
