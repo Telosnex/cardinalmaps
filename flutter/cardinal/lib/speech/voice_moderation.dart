@@ -196,7 +196,7 @@ class _VoiceNoticeAlertsState extends State<VoiceNoticeAlerts> {
     _timer?.cancel();
     if (!_active) return;
     _timer = Timer.periodic(
-      const Duration(minutes: 5),
+      const Duration(hours: 1),
       (_) => unawaited(_check()),
     );
     unawaited(_check());

@@ -244,7 +244,7 @@ reporter. Anonymous web reporters have no inbox. Keep messages under
 
 After an installation has created a voice identity by sharing or reporting,
 the app checks its signed inbox on launch, resume, leaving offline mode and
-every five minutes in the foreground. Automatic checks pause during trips
+once an hour in the foreground. Automatic checks pause during trips
 and in offline mode. A new notice triggers one short in-app alert with a
 **View** button. The full message appears only in **My shared links**, which
 updates in place if already open. A local marker suppresses repeated alerts
