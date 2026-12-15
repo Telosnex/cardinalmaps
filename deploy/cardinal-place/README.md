@@ -239,8 +239,17 @@ Choose one disposition per case. Dismissal lifts that suspension. Removal
 deletes the link. A ban also prevents new uploads and hides all other links
 from the same publisher until unbanned. Legacy links can only be dismissed
 or removed. Warnings can go to any verified fingerprint, including an app
-reporter. Anonymous web reporters have no inbox. Users see notices when
-they open or refresh **My shared links**. Keep messages under 400 UTF-8 bytes after JSON escaping.
+reporter. Anonymous web reporters have no inbox. Keep messages under
+400 UTF-8 bytes after JSON escaping.
+
+After an installation has created a voice identity by sharing or reporting,
+the app checks its signed inbox on launch, resume, leaving offline mode and
+every five minutes in the foreground. Automatic checks pause during trips
+and in offline mode. A new notice triggers one short in-app alert with a
+**View** button. The full message appears only in **My shared links**, which
+updates in place if already open. A local marker suppresses repeated alerts
+across launches. No device push token is needed. A successful CLI command
+records a notice without confirming delivery or that the recipient read it.
 
 Use one reviewer per case. Storage operations are individually conditional,
 not a transaction across objects. If a write fails or the report changed,

@@ -90,7 +90,7 @@ always.
 | Transit | On the device. With live transit off, timetables only: no GTFS-RT fetch, and messages already received are used until they expire, as when a fetch fails. With live transit on, the area's GTFS-RT is fetched from the public cache as it is without offline mode; with the network down, plans fall back to timetables as when a fetch fails. |
 | Satellite | Its row in the style picker is disabled, "Needs internet", in every entitlement state, and its gate (`unlockPremium`) answers false without the paywall. If Satellite is the map's style, the map shows Streets until offline mode is off, then Satellite again; the stored choice stays Satellite (`MapLayers.offline`, `shownStyle`). |
 | Speech synthesis's data | Not offered: the startup prompt (`lib/speech/speech_download.dart`) neither measures the download nor opens, and stays unasked, so it opens on the first launch with offline mode off. The encoder that cloning a voice needs isn't measured either (`speechEncoderToDownload` answers null without asking the network). Enhanced voices can be tested and switched on if already downloaded. A new download requires turning off offline mode. A download already started runs on, as downloads the user starts do. |
-| Shared voices | Creating a link and fetching a shared voice require online access. A voice already opened on its preview page can still play locally with installed speech data. |
+| Shared voices | Creating or deleting links, reporting voices and fetching shared voices or moderation notices require online access. Automatic notice checks pause in offline mode and resume when it is turned off. A voice already opened on its preview page can still play locally with installed speech data. |
 
 ### Offline mode off
 

@@ -69,7 +69,9 @@ import 'speech/navigation_voice_page.dart';
 import 'speech/pocket_speaker.dart';
 import 'speech/speech_licenses.dart';
 import 'speech/user_voices.dart';
+import 'speech/voice_moderation.dart';
 import 'speech/voice_recorder.dart';
+import 'speech/voice_share.dart';
 import 'store/store.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_source.dart';
@@ -424,7 +426,13 @@ void main() {
                             wikimedia: wikimedia,
                             child: SessionLogsScope(
                               logs: sessionLogs,
-                              child: MainApp(router: router),
+                              child: VoiceNoticeAlerts(
+                                navigator: router.routerDelegate.navigatorKey,
+                                service: VoiceSharing.instance,
+                                settings: store.settings,
+                                onTrip: tripUnderWay,
+                                child: MainApp(router: router),
+                              ),
                             ),
                           ),
                         ),
