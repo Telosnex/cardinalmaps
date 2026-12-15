@@ -61,6 +61,11 @@ button.onclick = async () => {
   }
   button.disabled = true;
   try {
+    // iOS can mute ambient Web Audio in Silent Mode even while its clock runs.
+    // A tapped preview should follow media volume. Keep the default if unsupported.
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "playback";
+    } catch { /* Some browsers expose a restricted audio session. */ }
     audio ??= new AudioContext();
     await audio.resume();
     const pcm = await synthesize();
