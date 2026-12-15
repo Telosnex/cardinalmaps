@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:speech/speech.dart' as native;
 
 import '../user_agent.dart';
 
@@ -12,35 +15,55 @@ const _limit = 16 * 1024;
 final _aad = utf8.encode('cardinal.place/voice/v1');
 final _cipher = AesGcm.with256bits();
 final _validId = RegExp(r'^[0-9a-f]{32}$');
+final _validCreator = RegExp(r'^[0-9a-f]{64}$');
+final _validKey = RegExp(r'^[\w-]{42}[AEIMQUYcgkosw048]$');
+const voiceContact = 'report@cardinalcarto.com';
 
-/// Keep the key out of navigation state, diagnostics and network requests.
+/// These strings are safe to show. Never include the URL, key or response.
+class SharingError implements Exception {
+  const SharingError(this.message);
+  final String message;
+}
+
+/// Private installation data. Only installed voices retain the key, so
+/// their owner can report them after closing the link.
 class VoiceLink {
-  VoiceLink._(this._id, this._key, this.name);
-
-  /// An editable suggestion from the sender, never a filename or identity.
-  final String? name;
+  VoiceLink._(this._id, this._key, this._creator);
 
   final String _id;
-  final SecretKey _key;
+  final String _key;
+  String? _creator;
+  String? get creator => _creator;
 
   static VoiceLink? parse(Uri uri) {
     if (uri.scheme != 'https' || uri.authority != _host || uri.hasQuery) {
       return null;
     }
-    final parts = uri.fragment.split('&name=');
-    final key = parts.first;
-    if (!RegExp(r'^[\w-]{42}[AEIMQUYcgkosw048]$').hasMatch(key)) return null;
+    final key = uri.fragment.split('&name=').first;
     if (uri.path.split('/') case ['', 'voice', final id]
-        when _validId.hasMatch(id)) {
-      String? name;
-      if (parts.length == 2 && parts.last.length <= 360) {
-        try {
-          name = sharedVoiceLabel(Uri.decodeComponent(parts.last));
-        } on FormatException {
-          // The key can still open the voice without a usable name.
+        when _validId.hasMatch(id) && _validKey.hasMatch(key)) {
+      return VoiceLink._(id, key, null);
+    }
+    return null;
+  }
+
+  Map<String, Object?> localRecord() => {
+    'id': _id,
+    'key': _key,
+    'creator': creator,
+  };
+
+  static VoiceLink? fromRecord(Object? record) {
+    if (record
+        case {
+          'id': final String id,
+          'key': final String key,
+          'creator': final String? creator,
         }
-      }
-      return VoiceLink._(id, SecretKey(base64Url.decode('$key=')), name);
+        when _validId.hasMatch(id) &&
+            _validKey.hasMatch(key) &&
+            (creator == null || _validCreator.hasMatch(creator))) {
+      return VoiceLink._(id, key, creator);
     }
     return null;
   }
@@ -48,10 +71,13 @@ class VoiceLink {
   Uint8List? _bytes;
   bool get downloaded => _bytes != null;
 
-  /// Keep the verified bytes for this link's lifetime. The native engine
-  /// needs a path only while it loads, including after quality changes.
-  Future<T> withFile<T>(Future<T> Function(String path) load) async {
-    final bytes = _bytes ??= await _download();
+  Future<T> withFile<T>(
+    Future<T> Function(String path) load, {
+    VoiceSharing? sharing,
+  }) async {
+    final service = sharing ?? VoiceSharing.instance;
+    final bytes = _bytes ??= await service.download(this);
+    await service.checkBlocked(creator);
     final dir = await Directory.systemTemp.createTemp('cardinal-voice-');
     try {
       final file = await File('${dir.path}/voice.safetensors')
@@ -61,79 +87,255 @@ class VoiceLink {
       await dir.delete(recursive: true);
     }
   }
+}
 
-  Future<Uint8List> _download() async {
-    final bytes = await _send(
-      http.Request('GET', Uri.https(_host, '/api/voices/$_id')),
+typedef SharedLink = ({String id, String name, DateTime date});
+typedef VoiceNotice = ({
+  String? id,
+  String message,
+  DateTime date,
+  String kind,
+});
+typedef VoiceInbox = ({bool banned, List<VoiceNotice> notices});
+typedef VoiceSigner = Future<(Uint8List, Uint8List)> Function(
+  Uint8List seed,
+  Uint8List request,
+);
+
+class VoiceSharing {
+  VoiceSharing({
+    required this.directory,
+    required this.sign,
+    required this.identifiedOnly,
+  });
+
+  static final instance = VoiceSharing(
+    directory: () async => Directory(
+      '${(await getApplicationSupportDirectory()).path}/voice-sharing',
+    ),
+    identifiedOnly: Platform.isIOS,
+    sign: (seed, request) async {
+      await native.initSpeech();
+      return native.signVoiceRequest(seed: seed, request: request);
+    },
+  );
+  final Future<Directory> Function() directory;
+  final VoiceSigner sign;
+  final bool identifiedOnly;
+
+  final _random = Random.secure();
+  Uint8List _bytes(int size) =>
+      Uint8List.fromList(List.generate(size, (_) => _random.nextInt(256)));
+
+  Future<Uint8List>? _loading;
+
+  Future<Uint8List> _identity() async {
+    final dir = await directory();
+    await dir.create(recursive: true);
+    final file = File('${dir.path}/identity');
+    if (!await file.exists()) {
+      final temp = await File('${file.path}.part')
+          .writeAsBytes(_bytes(64), flush: true);
+      await temp.rename(file.path);
+    }
+    final seed = await file.readAsBytes();
+    if (seed.length != 64) {
+      throw const SharingError('Couldn’t read the voice sharing identity.');
+    }
+    return seed;
+  }
+
+  Future<bool> hasIdentity() async =>
+      File('${(await directory()).path}/identity').exists();
+
+  Future<Uint8List> _post(
+    String suffix,
+    List<int> payload,
+    int expected,
+  ) async {
+    final path = '/api/voices$suffix';
+    final pending = _loading ??= _identity();
+    late Uint8List seed;
+    try {
+      seed = await pending;
+    } finally {
+      if (identical(_loading, pending)) _loading = null;
+    }
+    final time = ByteData(8)
+      ..setUint64(0, DateTime.now().millisecondsSinceEpoch);
+    final body = [...time.buffer.asUint8List(), ..._bytes(16), ...payload];
+    final (public, signatures) = await sign(
+      seed,
+      Uint8List.fromList([...utf8.encode('$path\n'), ...body]),
+    );
+    final request = http.Request('POST', Uri.https(_host, path))
+      ..headers['Content-Type'] = 'application/octet-stream'
+      ..bodyBytes = [...public, ...signatures, ...body];
+    return (await _send(request, expected)).bytes;
+  }
+
+  Future<Uri> upload(File file, {required String name}) async {
+    if (await file.length() > _limit - 29) throw const FormatException();
+    final voice = _validated(await file.readAsBytes());
+    final key = await _cipher.newSecretKey();
+    final box = await _cipher.encrypt(voice, secretKey: key, aad: _aad);
+    final response = await _post('', [1, ...box.concatenation()], 201);
+    final data = jsonDecode(utf8.decode(response));
+    if (data case {'id': final String id} when _validId.hasMatch(id)) {
+      // Keep deletion handles separate from the original voice. Names
+      // never leave this installation, even in share-sheet text.
+      final record = File('${(await directory()).path}/link-$id');
+      try {
+        await record.writeAsString(
+          jsonEncode({
+            'name': name,
+            'date': DateTime.now().toUtc().toIso8601String(),
+          }),
+          flush: true,
+        );
+      } on Object {
+        await deleteLinks([id]);
+        rethrow;
+      }
+      final fragment = base64Url
+          .encode(await key.extractBytes())
+          .replaceAll('=', '');
+      return Uri.https(_host, '/voice/$id').replace(fragment: fragment);
+    }
+    throw const FormatException();
+  }
+
+  Future<List<SharedLink>> links() async {
+    final dir = await directory();
+    final result = <SharedLink>[];
+    if (!await dir.exists()) return result;
+    await for (final entry in dir.list(followLinks: false)) {
+      final file = entry.uri.pathSegments.last;
+      if (entry is! File || !file.startsWith('link-')) continue;
+      final id = file.substring(5);
+      if (!_validId.hasMatch(id)) continue;
+      final record = jsonDecode(await entry.readAsString()) as Map;
+      result.add((
+        id: id,
+        name: record['name'] as String,
+        date: DateTime.parse(record['date'] as String).toLocal(),
+      ));
+    }
+    return result..sort((a, b) => b.date.compareTo(a.date));
+  }
+
+  Future<void> deleteLinks(List<String> ids) async {
+    final dir = await directory();
+    if (!ids.every(_validId.hasMatch)) throw const FormatException();
+    for (var start = 0; start < ids.length; start += 16) {
+      final batch = ids.skip(start).take(16).toList();
+      await _post('/delete', utf8.encode(jsonEncode(batch)), 204);
+      for (final id in batch) {
+        final file = File('${dir.path}/link-$id');
+        if (await file.exists()) await file.delete();
+      }
+    }
+  }
+
+  Future<VoiceInbox> inbox() async {
+    final response =
+        jsonDecode(utf8.decode(await _post('/actions', [], 200))) as Map;
+    return (
+      banned: response['banned'] as bool,
+      notices: [
+        for (final action in response['actions'] as List)
+          (
+            id: action['id'] as String?,
+            kind: action['kind'] as String,
+            message: action['message'] as String,
+            date: DateTime.parse(action['at'] as String).toLocal(),
+          ),
+      ],
+    );
+  }
+
+  Future<void> report(VoiceLink link, String reason) async {
+    await _post(
+      '/${link._id}/report',
+      utf8.encode(jsonEncode({'key': link._key, 'reason': reason})),
+      204,
+    );
+    link._bytes = null;
+  }
+
+  Future<void> block(VoiceLink link) async {
+    if (link.creator == null) await download(link);
+    final creator = link.creator;
+    if (creator == null) {
+      throw const SharingError(
+        'This older link has no creator identity. You can still report it.',
+      );
+    }
+    await File('${(await directory()).path}/blocked-$creator')
+        .create(recursive: true);
+    link._bytes = null;
+  }
+
+  Future<void> checkBlocked(String? creator) async {
+    if (creator != null &&
+        await File('${(await directory()).path}/blocked-$creator').exists()) {
+      throw const SharingError('You blocked this creator.');
+    }
+  }
+
+  Future<Uint8List> download(VoiceLink link) async {
+    final path =
+        '/api/voices/${link._id}${identifiedOnly ? "/identified" : ""}';
+    final result = await _send(
+      http.Request('GET', Uri.https(_host, path)),
       200,
     );
+    final creator = result.creator;
+    if (creator == null && identifiedOnly ||
+        creator != null && !_validCreator.hasMatch(creator)) {
+      throw const SharingError('This voice has no verified creator.');
+    }
+    await checkBlocked(creator);
+    final bytes = result.bytes;
     if (bytes.length < 256 || bytes.first != 1) throw const FormatException();
     final box = SecretBox.fromConcatenation(
       bytes.sublist(1),
       nonceLength: 12,
       macLength: 16,
     );
-    final plain = await _cipher.decrypt(box, secretKey: _key, aad: _aad);
-    return _validated(Uint8List.fromList(plain));
-  }
-}
-
-// A sender can rename a voice at will. Show the label only as quoted
-// user content. Keep this in sync with public/app-link.js.
-final _label = RegExp(
-  r"^[\p{L}][\p{L}\p{M}\p{Nd}’'-]*(?: [\p{L}\p{Nd}][\p{L}\p{M}\p{Nd}’'-]*){0,3}$",
-  unicode: true,
-);
-final _reserved = RegExp(
-  r'cardinal|official|support|verified|security|admin|premium|billing|'
-  r'\b(?:system|alert|warning|install|download|update|required|tap|click|verify|payment|account|password)\b',
-  caseSensitive: false,
-);
-
-String? sharedVoiceLabel(String name) {
-  final value = name.trim();
-  if (value.length > 40 ||
-      !_label.hasMatch(value) ||
-      _reserved.hasMatch(value) ||
-      RegExp(
-        r'\p{Default_Ignorable_Code_Point}|\p{M}{3}',
-        unicode: true,
-      ).hasMatch(value)) {
-    return null;
-  }
-  return value;
-}
-
-/// A new key for every upload. Only the encrypted tensor goes to storage.
-Future<Uri> uploadVoice(File file, {required String name}) async {
-  if (await file.length() > _limit - 29) throw const FormatException();
-  final voice = _validated(await file.readAsBytes());
-  final key = await _cipher.newSecretKey();
-  final box = await _cipher.encrypt(voice, secretKey: key, aad: _aad);
-  final request = http.Request('POST', Uri.https(_host, '/api/voices'))
-    ..headers['Content-Type'] = 'application/octet-stream'
-    ..bodyBytes = [1, ...box.concatenation()];
-  final data = jsonDecode(utf8.decode(await _send(request, 201)));
-  if (data case {'id': final String id} when _validId.hasMatch(id)) {
-    final fragment = base64Url
-        .encode(await key.extractBytes())
-        .replaceAll('=', '');
-    // The original web player accepts only the bare key. Keep shares
-    // working during a staggered rollout or a Worker rollback.
-    final label = data['namedLinks'] == true ? sharedVoiceLabel(name) : null;
-    return Uri.https(_host, '/voice/$id').replace(
-      fragment: label == null
-          ? fragment
-          : '$fragment&name=${Uri.encodeComponent(label)}',
+    final plain = await _cipher.decrypt(
+      box,
+      secretKey: SecretKey(base64Url.decode('${link._key}=')),
+      aad: _aad,
     );
+    final verified = _validated(Uint8List.fromList(plain));
+    link._creator = creator;
+    return verified;
   }
-  throw const FormatException();
 }
 
-Future<Uint8List> _send(http.Request request, int expected) async {
+Future<({Uint8List bytes, String? creator})> _send(
+  http.Request request,
+  int expected,
+) async {
   final client = cardinalHttpClient();
-  Future<Uint8List> send() async {
+  Future<({Uint8List bytes, String? creator})> send() async {
     final response = await client.send(request..followRedirects = false);
+    if (response.statusCode == 403) {
+      throw const SharingError(
+        'Sharing denied. Check My shared links for moderation notices.',
+      );
+    }
+    if (response.statusCode == 410 || response.statusCode == 404) {
+      throw const SharingError(
+        'This voice is unavailable or has no verified creator.',
+      );
+    }
+    if (response.statusCode == 429) {
+      throw const SharingError(
+        'Too many requests. Wait a minute and try again.',
+      );
+    }
     if (response.statusCode != expected ||
         (response.contentLength ?? 0) > _limit) {
       throw const FormatException();
@@ -143,7 +345,10 @@ Future<Uint8List> _send(http.Request request, int expected) async {
       if (bytes.length + chunk.length > _limit) throw const FormatException();
       bytes.add(chunk);
     }
-    return bytes.takeBytes();
+    return (
+      bytes: bytes.takeBytes(),
+      creator: response.headers['x-voice-creator'],
+    );
   }
 
   try {

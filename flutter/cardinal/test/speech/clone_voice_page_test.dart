@@ -26,6 +26,7 @@ import 'package:cardinal/speech/navigation_voice_page.dart';
 import 'package:cardinal/speech/navigation_voice_samples.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_engine.dart';
+import 'package:cardinal/speech/voice_share.dart';
 import 'package:cardinal/speech/user_voices.dart';
 import 'package:cardinal/speech/voice_recorder.dart';
 import 'package:cardinal/store/store.dart';
@@ -86,8 +87,11 @@ class _Engine extends FakeSpeechEngine {
 /// The user's voices, which can't be added to: a full disk, say.
 class _FullVoices extends FakeUserVoices {
   @override
-  Future<String> add(String name, SpeechVoice voice) async =>
-      throw const FileSystemException('No space left on device');
+  Future<String> add(
+    String name,
+    SpeechVoice voice, {
+    VoiceLink? source,
+  }) async => throw const FileSystemException('No space left on device');
 }
 
 class _Downloads extends FakeOfflineDownloads {
@@ -102,7 +106,11 @@ class _Downloads extends FakeOfflineDownloads {
 class _SlowSave extends FakeUserVoices {
   final delay = Completer<void>();
   @override
-  Future<String> add(String name, SpeechVoice voice) async {
+  Future<String> add(
+    String name,
+    SpeechVoice voice, {
+    VoiceLink? source,
+  }) async {
     await delay.future;
     return super.add(name, voice);
   }

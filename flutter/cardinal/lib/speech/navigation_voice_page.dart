@@ -48,6 +48,7 @@ import 'pocket_speaker.dart';
 import 'speech_download.dart';
 import 'user_voices.dart';
 import 'voice_recorder.dart';
+import 'voice_moderation.dart';
 import 'voice_share.dart';
 
 /// What opens the flow that makes a voice from a recording, over the page: once premium
@@ -299,7 +300,9 @@ class VoiceChoices extends ChangeNotifier {
   void renamed(String id, String name) {
     _userVoices = [
       for (final voice in _userVoices)
-        voice.id == id ? UserVoice(id: id, name: name) : voice,
+        voice.id == id
+            ? UserVoice(id: id, name: name, source: voice.source)
+            : voice,
     ];
     _changed();
   }
@@ -646,20 +649,16 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     final box = row.findRenderObject() as RenderBox;
     final origin = box.localToGlobal(Offset.zero) & box.size;
     final mode = OfflineModeScope.maybeRead(context);
-    final label = sharedVoiceLabel(voice.name);
-    final disclosure = label == null
-        ? 'The link leaves out this voice’s name. Anyone with the link'
-        : 'Anyone with the link can see the voice’s name, “\u2068$label\u2069”. They';
     _sharing = true;
     try {
       final confirmed = await showAppDialog<bool>(
         context: context,
         title: 'Share this voice?',
         message:
-            '$disclosure can listen to the voice, save it or forward the link. '
-            'Only share with the speaker’s permission.\n\n'
-            'Cardinal encrypts the voice on this device before uploading it. '
-            'The key is in the link, so we can’t decrypt the voice from what’s stored on our servers.',
+            'I have the speaker’s permission to share this synthetic voice. Impersonation, harassment and offensive content are prohibited.\n\n'
+            'The link leaves out this voice’s name, “\u2068${voice.name}\u2069”. Anyone with the link can listen, save or forward it. '
+            'Cardinal encrypts the voice here and the key is in the link. If reported, the key goes to Cardinal so moderators can hear it.\n\n'
+            'A signing key identifies this installation for voice sharing and abuse prevention.',
         actions: const [
           AppDialogAction(label: 'Cancel', value: false),
           AppDialogAction(label: 'Create link', value: true),
@@ -675,16 +674,19 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
       }
       if (!mounted || path == null) return;
       showToast(context, 'Creating encrypted link…');
-      final link = await uploadVoice(File(path), name: voice.name);
+      final link = await VoiceSharing.instance.upload(
+        File(path),
+        name: voice.name,
+      );
       if (!mounted) return;
       await SharePlus.instance.share(
         ShareParams(
-          text: label == null
-              ? 'Try this voice on your next drive with Cardinal Maps.\n$link'
-              : 'Try the voice “$label” on your next drive with Cardinal Maps.\n$link',
+          text: 'Try this voice on your next drive with Cardinal Maps.\n$link',
           sharePositionOrigin: origin,
         ),
       );
+    } on SharingError catch (e) {
+      if (mounted) showToast(context, e.message);
     } on Object {
       if (mounted) {
         showToast(context, 'Couldn’t share this voice. Try again later.');
@@ -749,7 +751,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     if (name == null || !mounted || voices == null) return;
     final id = voice.id;
     final previous = _renames[id]?.done;
-    final pending = UserVoice(id: id, name: name);
+    final pending = UserVoice(id: id, name: name, source: voice.source);
     Future<void> save() async {
       await previous;
       try {
@@ -787,6 +789,22 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
                   when _voices.files?.language == 'eng')
                 _enhanced(context, quality),
               ?_builtins(context),
+              AppListSection(
+                children: [
+                  AppListTile(
+                    title: const Text('My shared links'),
+                    subtitle: const Text(
+                      'Delete links and check moderation notices',
+                    ),
+                    chevron: true,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SharedLinksPage(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ],
           );
     if (cupertino) {
@@ -1438,8 +1456,24 @@ class _UserVoiceRow extends StatelessWidget {
   /// Swiped all the way and confirmed: the row goes at once.
   final VoidCallback onSwipedAway;
 
-  void _selectAction(_VoiceAction action) {
+  Iterable<_VoiceAction> get _actions => _VoiceAction.values.where(
+    (a) =>
+        voice.source != null ||
+        a == _VoiceAction.rename ||
+        a == _VoiceAction.delete,
+  );
+
+  void _selectAction(BuildContext context, _VoiceAction action) {
     switch (action) {
+      case _VoiceAction.report:
+      case _VoiceAction.block:
+        unawaited(
+          moderateVoice(
+            context,
+            voice.source!,
+            report: action == _VoiceAction.report,
+          ),
+        );
       case _VoiceAction.rename:
         onRename();
       case _VoiceAction.delete:
@@ -1453,7 +1487,7 @@ class _UserVoiceRow extends StatelessWidget {
       builder: (context) => CupertinoActionSheet(
         title: Text(voice.name),
         actions: [
-          for (final choice in _VoiceAction.values)
+          for (final choice in _actions)
             CupertinoActionSheetAction(
               isDestructiveAction: choice == _VoiceAction.delete,
               onPressed: () => Navigator.pop(context, choice),
@@ -1466,7 +1500,7 @@ class _UserVoiceRow extends StatelessWidget {
         ),
       ),
     );
-    if (action != null && context.mounted) _selectAction(action);
+    if (action != null && context.mounted) _selectAction(context, action);
   }
 
   @override
@@ -1513,9 +1547,9 @@ class _UserVoiceRow extends StatelessWidget {
               PopupMenuButton<_VoiceAction>(
                 tooltip: 'More options',
                 useRootNavigator: true,
-                onSelected: _selectAction,
+                onSelected: (action) => _selectAction(context, action),
                 itemBuilder: (context) => [
-                  for (final action in _VoiceAction.values)
+                  for (final action in _actions)
                     PopupMenuItem(value: action, child: Text(action.label)),
                 ],
               ),
@@ -1570,6 +1604,8 @@ class _UserVoiceRow extends StatelessWidget {
 /// What the More menu and action sheet offer.
 enum _VoiceAction {
   rename('Rename'),
+  report('Report voice'),
+  block('Block creator'),
   delete('Delete');
 
   const _VoiceAction(this.label);

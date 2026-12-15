@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:cardinal/speech/speech_engine.dart';
 import 'package:cardinal/speech/user_voices.dart';
+import 'package:cardinal/speech/voice_share.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// A voice that saves [bytes], or fails to.
@@ -40,6 +41,22 @@ void main() {
     voices.addListener(() => changes++);
   });
   tearDown(() => dir.deleteSync(recursive: true));
+
+  test(
+    'installed reporting key survives rename and disappears on delete',
+    () async {
+      final link = VoiceLink.parse(
+        Uri.parse('https://cardinal.place/voice/${'a' * 32}#${'B' * 42}A'),
+      )!;
+      final id = await voices.add('Local', _Voice(), source: link);
+      await voices.rename(id, 'Renamed');
+      final item = (await voices.list()).single;
+      expect(item.source!.localRecord(), link.localRecord());
+      expect(item.toString(), isNot(contains('B' * 42)));
+      await voices.delete(id);
+      expect(Directory(folder).listSync(), isEmpty);
+    },
+  );
 
   test('with no folder yet, there are none', () async {
     expect(await voices.list(), isEmpty);

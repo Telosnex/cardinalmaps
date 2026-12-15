@@ -1,4 +1,5 @@
 import 'package:cardinal/speech/speech_engine.dart';
+import 'package:cardinal/speech/voice_share.dart';
 import 'package:cardinal/speech/user_voices.dart';
 import 'package:flutter/foundation.dart';
 
@@ -35,7 +36,11 @@ class FakeUserVoices extends ChangeNotifier implements UserVoices {
       _names.containsKey(id) ? '/support/voices/$id.safetensors' : null;
 
   @override
-  Future<String> add(String name, SpeechVoice voice) async {
+  Future<String> add(
+    String name,
+    SpeechVoice voice, {
+    VoiceLink? source,
+  }) async {
     final id = 'added${++_added}';
     _names[id] = name;
     notifyListeners();

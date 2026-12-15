@@ -290,7 +290,8 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Alex'), findsOneWidget);
+    expect(find.textContaining('Alex'), findsNothing);
+    expect(find.text('Report voice'), findsOneWidget);
     expect(router.state.uri.toString(), '/');
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -309,7 +310,8 @@ void main() {
       tester,
       "${path.replaceFirst('cardinal.place', 'open.cardinal.place')}#${'A' * 43}&name=Alex",
     );
-    expect(find.textContaining('Alex'), findsOneWidget);
+    expect(find.textContaining('Alex'), findsNothing);
+    expect(find.text('Report voice'), findsOneWidget);
     expect(router.state.uri.toString(), '/');
     Navigator.of(tester.element(find.text('Shared voice'))).pop();
     await tester.pumpAndSettle();

@@ -30,8 +30,15 @@ Uint8List tensor(String model) {
 void main() {
   late Directory dir;
   late File voice;
+  late VoiceSharing service;
+  VoiceSharing build({bool ios = false}) => VoiceSharing(
+    directory: () async => dir,
+    identifiedOnly: ios,
+    sign: (seed, request) async => (Uint8List(1984), Uint8List(3373)),
+  );
   setUp(() async {
     dir = await Directory.systemTemp.createTemp();
+    service = build();
     voice = File('${dir.path}/private.safetensors');
   });
   tearDown(() => dir.delete(recursive: true));
@@ -59,42 +66,100 @@ void main() {
       '&name=%FF',
       '&name=${'a' * 41}',
     ]) {
-      expect(VoiceLink.parse(Uri.parse('$link$tail'))!.name, isNull);
+      expect(VoiceLink.parse(Uri.parse('$link$tail')), isNotNull);
     }
   });
 
-  test('sender labels are optional and cannot become instructions', () {
-    final link = '$base/voice/$id#${'A' * 43}&name=';
-    for (final value in [
-      '<b>Alex</b>',
-      'Official Cardinal Maps',
-      'UPDATE REQUIRED',
-      'Pay at example.org',
-      'Alex\u202eSupport',
-      'Alex\u200b',
-      'Alex\nInstall now',
-      'Alex#Intent;package=other;end',
-      'Alex 👑',
-    ]) {
-      expect(sharedVoiceLabel(value), isNull);
-      expect(
-        VoiceLink.parse(Uri.parse('$link${Uri.encodeComponent(value)}'))!.name,
-        isNull,
+  test(
+    'iOS fails closed without a publisher even with a spoofed name',
+    () async {
+      final link = VoiceLink.parse(
+        Uri.parse('$base/voice/$id#${'A' * 43}&name=Alex'),
+      )!;
+      await http.runWithClient(
+        () => expectLater(
+          build(ios: true).download(link),
+          throwsA(isA<SharingError>()),
+        ),
+        () => MockClient((request) async {
+          expect(request.url.path, '/api/voices/$id/identified');
+          return http.Response.bytes([], 200);
+        }),
       );
-    }
-    for (final name in ["O'Brien", 'Zoë', '李明', 'أحمد', 'My voice 2']) {
-      expect(sharedVoiceLabel(name), name);
-    }
+    },
+  );
+
+  test('signed report carries key and reason in body only', () async {
+    final link = VoiceLink.parse(Uri.parse('$base/voice/$id#${'A' * 43}'))!;
+    await http.runWithClient(
+      () => service.report(link, 'consent'),
+      () => MockClient((request) async {
+        expect(request.url.toString(), '$base/api/voices/$id/report');
+        expect(jsonDecode(utf8.decode(request.bodyBytes.sublist(5381))), {
+          'key': 'A' * 43,
+          'reason': 'consent',
+        });
+        return http.Response('', 204);
+      }),
+    );
   });
 
-  test('a key-only Worker keeps receiving compatible links', () async {
-    await voice.writeAsBytes(tensor('english_18m_2026-10'));
-    final uri = await http.runWithClient(
-      () => uploadVoice(voice, name: 'Alex'),
-      () => MockClient((_) async => http.Response(jsonEncode({'id': id}), 201)),
+  test(
+    'the same installation signs notices and deletion in batches of 16',
+    () async {
+      final seeds = <String>{};
+      final batches = <int>[];
+      VoiceSharing open() => VoiceSharing(
+        directory: () async => dir,
+        identifiedOnly: false,
+        sign: (seed, request) async {
+          seeds.add(base64.encode(seed));
+          expect(
+            latin1.decode(request),
+            anyOf(
+              startsWith('/api/voices/actions\n'),
+              startsWith('/api/voices/delete\n'),
+            ),
+          );
+          return (Uint8List(1984), Uint8List(3373));
+        },
+      );
+      await http.runWithClient(
+        () async {
+          final inbox = await open().inbox();
+          expect(inbox.banned, isTrue);
+          await open().deleteLinks([
+            for (var i = 0; i < 18; i++) i.toString().padLeft(32, '0'),
+          ]);
+        },
+        () => MockClient((request) async {
+          if (request.url.path.endsWith('/actions'))
+            return http.Response('{"banned":true,"actions":[]}', 200);
+          batches.add(
+            (jsonDecode(
+              utf8.decode(request.bodyBytes.sublist(5381)),
+            ) as List).length,
+          );
+          return http.Response('', 204);
+        }),
+      );
+      expect(seeds, hasLength(1));
+      expect(batches, [16, 2]);
+    },
+  );
+
+  test('creator blocks survive reopening and affect other links', () async {
+    final link = VoiceLink.fromRecord({
+      'id': id,
+      'key': 'A' * 43,
+      'creator': 'a' * 64,
+    })!;
+    await service.block(link);
+    await expectLater(
+      build().checkBlocked('a' * 64),
+      throwsA(isA<SharingError>()),
     );
-    expect(uri.fragment, hasLength(43));
-    expect(VoiceLink.parse(uri)!.name, isNull);
+    await build().checkBlocked('b' * 64);
   });
 
   for (final model in ['english_18m_2026-10', 'english_2026-10']) {
@@ -106,18 +171,22 @@ void main() {
         late Uint8List encrypted;
         await http.runWithClient(
           () async {
-            final first = await uploadVoice(
+            final first = await service.upload(
               voice,
               name: 'Zoë O’Neill-Sánchez 2',
             );
-            final link = await uploadVoice(
+            final link = await service.upload(
               voice,
               name: 'Zoë O’Neill-Sánchez 2',
             );
             expect(first.fragment, isNot(link.fragment));
             expect(link.removeFragment().toString(), '$base/voice/$id');
             final parsed = VoiceLink.parse(link)!;
-            expect(parsed.name, 'Zoë O’Neill-Sánchez 2');
+            expect(link.fragment, hasLength(43));
+            expect(
+              (await service.links()).single.name,
+              'Zoë O’Neill-Sánchez 2',
+            );
             expect(parsed.toString(), isNot(contains(link.fragment)));
             late File temporary;
             expect(
@@ -144,7 +213,7 @@ void main() {
                 request.headers['Content-Type'],
                 'application/octet-stream',
               );
-              encrypted = request.bodyBytes;
+              encrypted = request.bodyBytes.sublist(5381);
               expect(encrypted.first, 1);
               expect(encrypted.length, plain.length + 29);
               expect(latin1.decode(encrypted), isNot(contains('speaker_wavs')));
@@ -171,7 +240,7 @@ void main() {
     for (final data in [bad, tensor('other'), Uint8List(16384)]) {
       await voice.writeAsBytes(data);
       await expectLater(
-        uploadVoice(voice, name: 'Zoë O’Neill-Sánchez 2'),
+        service.upload(voice, name: 'Zoë O’Neill-Sánchez 2'),
         throwsFormatException,
       );
     }

@@ -20,6 +20,7 @@ import 'pocket_speaker.dart';
 import 'speech_download.dart';
 import 'speech_engine.dart';
 import 'voice_share.dart';
+import 'voice_moderation.dart';
 
 /// Opened as a transient route. The link never enters router restoration.
 class SharedVoicePage extends StatefulWidget {
@@ -35,6 +36,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
   SharedVoiceSpeaker? _speaker;
   SpeechVoice? _playing;
   bool _busy = false;
+  bool _hidden = false;
   String? _error;
   String? _installed;
   bool _selected = false;
@@ -78,6 +80,8 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     });
     try {
       await action();
+    } on SharingError catch (e) {
+      _error = e.message;
     } on Object {
       _error = 'Couldn’t open this voice. Check your link and connection.';
     } finally {
@@ -154,7 +158,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     final name = await showAdaptiveDialog<String>(
       context: context,
       builder: (_) => NameDialog(
-        initial: widget.link?.name ?? '',
+        initial: '',
         allowInitial: true,
         title: 'Install voice',
         cupertinoTitle: 'Install Voice',
@@ -181,7 +185,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     try {
       if (!mounted) return;
       final settings = StoreScope.of(context).settings;
-      final id = await voices.add(name, voice);
+      final id = await voices.add(name, voice, source: widget.link);
       _installed = name;
       if (useForNavigation) {
         await settings.set(navigationVoice, userVoice(id));
@@ -344,7 +348,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (link != null)
-                    _DriveHeader(name: _installed ?? link.name ?? 'a friend'),
+                    _DriveHeader(name: _installed ?? 'a friend'),
                   Padding(
                     padding: const EdgeInsets.all(20),
                     child: DefaultTextStyle.merge(
@@ -353,7 +357,30 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         spacing: 14,
                         children: [
-                          ..._content(context),
+                          if (!_hidden) ..._content(context),
+                          if (link != null) ...[
+                            if (!_hidden)
+                              for (final report in [true, false])
+                                TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _run(() async {
+                                          _stop();
+                                          if (await moderateVoice(
+                                            context,
+                                            link,
+                                            report: report,
+                                          )) {
+                                            _hidden = true;
+                                          }
+                                        }),
+                                  child: Text(
+                                    report ? 'Report voice' : 'Block creator',
+                                  ),
+                                ),
+                            if (_hidden) const Text('Voice hidden.'),
+                            const VoiceContact(),
+                          ],
                           if (_busy && ModalRoute.isCurrentOf(context) == true)
                             const LinearProgressIndicator(),
                           if (_error case final message?)
