@@ -86,13 +86,18 @@ const _speechId = 200;
 
 class _Link implements VoiceLink {
   @override
-  String? get name => 'Alex';
+  String? get creator => null;
+  @override
+  Map<String, Object?> localRecord() => {};
 
   @override
   bool downloaded = false;
 
   @override
-  Future<T> withFile<T>(Future<T> Function(String path) load) {
+  Future<T> withFile<T>(
+    Future<T> Function(String path) load, {
+    VoiceSharing? sharing,
+  }) {
     downloaded = true;
     return load('/tmp/shared.safetensors');
   }
@@ -1165,13 +1170,31 @@ void main() {
 
   group('shared voices', () {
     testWidgets(
+      'reporting is available before purchase or downloading speech',
+      (tester) async {
+        final page = _Page(entitlements: await fakeEntitlements());
+        await page.pump(tester, home: SharedVoicePage(link: _Link()));
+        await tester.ensureVisible(find.text('Report voice'));
+        await tester.tap(find.text('Report voice'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('moderators can hear it'), findsOneWidget);
+        expect(find.text('Send report and key'), findsOneWidget);
+        await tester.enterText(find.byType(TextField), 'This is my voice.');
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Report voice'), findsOneWidget);
+        expect(page.said, isEmpty);
+      },
+    );
+
+    testWidgets(
       'playing a sample leaves no entry until installation is confirmed',
       (tester) async {
         final page = _Page(entitlements: await activeEntitlements())..ready();
         final link = _Link();
         await page.pump(tester, home: SharedVoicePage(link: link));
         expect(link.downloaded, isFalse);
-        expect(find.textContaining('Ride with \u2068Alex'), findsOneWidget);
+        expect(find.textContaining('Ride with \u2068a friend'), findsOneWidget);
         expect(find.textContaining('Cardinal Maps Premium'), findsNothing);
         await tester.tap(find.text('Play preview'));
         await tester.pumpAndSettle();
@@ -1190,9 +1213,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
-          'Alex',
+          '',
         );
         expect(tester.widget<AppSwitch>(find.byType(AppSwitch)).value, isTrue);
+        await tester.enterText(find.byType(EditableText), 'Alex');
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Install'));
         await tester.pumpAndSettle();
         final saved = (await page.voices.list()).single;
@@ -1222,6 +1247,8 @@ void main() {
         await tester.tap(find.byType(AppSwitch));
         await tester.pumpAndSettle();
         expect(tester.widget<AppSwitch>(find.byType(AppSwitch)).value, isFalse);
+        await tester.enterText(find.byType(EditableText), 'Alex');
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Install'));
         await tester.pumpAndSettle();
         expect((await page.voices.list()).single.name, 'Alex');
@@ -1240,6 +1267,8 @@ void main() {
         return null;
       };
       await tester.tap(find.text('Install voice'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), 'Alex');
       await tester.pumpAndSettle();
       await tester.tap(find.text('Install'));
       await tester.pumpAndSettle();
@@ -1488,12 +1517,7 @@ void main() {
       await page.pump(tester);
       await tester.tap(shareButton('Mum'));
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining(
-          'Anyone with the link can see the voice’s name, “\u2068Mum\u2069”',
-        ),
-        findsOneWidget,
-      );
+      expect(find.textContaining('moderators can hear it'), findsOneWidget);
       expect(find.textContaining('key is in the link'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();

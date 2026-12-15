@@ -4,24 +4,15 @@ import { sharedAddress } from "./address.js";
 // interpolate raw fragments or query parameters into Android's Intent grammar.
 const keyPattern = /^[\w-]{42}[AEIMQUYcgkosw048]$/;
 
-// Display hints, never proof of identity. See sharedVoiceLabel in the app.
-const label = /^\p{L}[\p{L}\p{M}\p{Nd}’'-]*(?: [\p{L}\p{Nd}][\p{L}\p{M}\p{Nd}’'-]*){0,3}$/u;
-const reserved = /cardinal|official|support|verified|security|admin|premium|billing|\b(?:system|alert|warning|install|download|update|required|tap|click|verify|payment|account|password)\b/i;
-
+// Old fragments may include a mutable name. Discard it even on handoff.
 export function voiceFragment(hash) {
-  const [key, ...labels] = hash.slice(1).split("&name=");
-  if (!keyPattern.test(key)) return null;
-  let name = "";
-  if (labels.length === 1 && labels[0].length <= 360) {
-    try {
-      const value = decodeURIComponent(labels[0]).trim();
-      if (value.length <= 40 && label.test(value) && !reserved.test(value) &&
-          !/\p{Default_Ignorable_Code_Point}|\p{M}{3}/u.test(value)) {
-        name = value;
-      }
-    } catch { /* The key still works without a label. */ }
-  }
-  return { key, name };
+  const [key] = hash.slice(1).split("&name=");
+  return keyPattern.test(key) ? { key } : null;
+}
+
+export function onIOS(browser) {
+  return /iPhone|iPad|iPod/i.test(browser.userAgent) ||
+    (browser.platform === "MacIntel" && browser.maxTouchPoints > 1);
 }
 
 // A fallback can target a specific installation, but an untrusted URL must
@@ -39,7 +30,6 @@ export function appLink(url, android, build = url.searchParams.get("app")) {
     const voice = voiceFragment(url.hash);
     if (!voice) return null;
     hash = "#" + voice.key;
-    if (voice.name) hash += "&name=" + encodeURIComponent(voice.name);
   } else if (!/^\/(poi|wof)\/[1-9]\d{0,19}$/.test(path) && !sharedAddress(path)) {
     return null;
   }
@@ -61,8 +51,7 @@ if (typeof document !== "undefined") {
   }
   const url = new URL(location.href);
   const android = /Android/i.test(navigator.userAgent);
-  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const ios = onIOS(navigator);
   const href = appLink(url, android);
   if (href && (android || ios)) {
     for (const link of document.querySelectorAll("#open-app, #install-voice")) {

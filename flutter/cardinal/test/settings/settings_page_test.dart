@@ -414,6 +414,9 @@ void main() {
       ]) {
         expect(find.text(label), findsOneWidget);
       }
+      expect(find.text('report@cardinalcarto.com'), findsOneWidget);
+      await tester.ensureVisible(find.text('Open-source licenses'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Open-source licenses'));
       await tester.pumpAndSettle();
       expect(find.byType(LicensePage), findsOneWidget);

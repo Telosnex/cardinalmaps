@@ -1,6 +1,6 @@
 // Version 1: 12-byte nonce, AES-256-GCM ciphertext and 16-byte tag.
 // Only accept the single bounded F32 speaker tensor emitted by speech::Voice.
-export async function decryptVoice(bytes, fragment) {
+export async function openEnvelope(bytes, fragment) {
   if (!/^[\w-]{42}[AEIMQUYcgkosw048]$/.test(fragment) || bytes.byteLength > 16384 ||
       bytes.byteLength < 256 || bytes[0] !== 1) throw Error();
   const raw = atob(fragment.replaceAll("-", "+").replaceAll("_", "/") + "=");
@@ -10,6 +10,11 @@ export async function decryptVoice(bytes, fragment) {
     name: "AES-GCM", iv: bytes.subarray(1, 13),
     additionalData: new TextEncoder().encode("cardinal.place/voice/v1"),
   }, key, bytes.subarray(13));
+  return plain;
+}
+
+export async function decryptVoice(bytes, fragment) {
+  const plain = await openEnvelope(bytes, fragment);
   const offset = 8 + Number(new DataView(plain).getBigUint64(0, true));
   if (offset > 2056 || offset % 8 || offset >= plain.byteLength) throw Error();
   const header = JSON.parse(new TextDecoder("utf-8", { fatal: true })

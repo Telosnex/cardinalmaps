@@ -9,11 +9,13 @@ import 'package:flutter/foundation.dart';
 
 import 'pocket_speaker.dart';
 import 'speech_engine.dart';
+import 'voice_share.dart';
 
 /// A voice the user made.
 @immutable
 class UserVoice {
-  const UserVoice({required this.id, required this.name});
+  const UserVoice({required this.id, required this.name, this.source});
+  final VoiceLink? source;
 
   /// As in `user:<id>`, the value of `navigationVoice` that chooses it.
   final String id;
@@ -42,7 +44,7 @@ abstract interface class UserVoices implements Listenable {
   Future<String?> path(String id);
 
   /// Saves [voice] as a new voice named [name], and returns its ID.
-  Future<String> add(String name, SpeechVoice voice);
+  Future<String> add(String name, SpeechVoice voice, {VoiceLink? source});
 
   /// Names the voice [id] [name]; nothing if it's gone.
   Future<void> rename(String id, String name);
@@ -81,9 +83,7 @@ class FileUserVoices extends ChangeNotifier implements UserVoices {
       if (entity is! File || !file.endsWith(_voice)) continue;
       final id = file.substring(0, file.length - _voice.length);
       if (!isUserVoiceId(id)) continue;
-      voices.add(
-        UserVoice(id: id, name: await _readName(folder.path, id) ?? id),
-      );
+      voices.add(await _readVoice(folder.path, id));
     }
     voices.sort((a, b) {
       final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
@@ -92,13 +92,17 @@ class FileUserVoices extends ChangeNotifier implements UserVoices {
     return voices;
   }
 
-  Future<String?> _readName(String folder, String id) async {
+  Future<UserVoice> _readVoice(String folder, String id) async {
     try {
       final json = jsonDecode(await File('$folder/$id$_name').readAsString());
       final name = json is Map<String, Object?> ? json['name'] : null;
-      return name is String && name.isNotEmpty ? name : null;
+      return UserVoice(
+        id: id,
+        name: name is String && name.isNotEmpty ? name : id,
+        source: json is Map ? VoiceLink.fromRecord(json['source']) : null,
+      );
     } on Object {
-      return null;
+      return UserVoice(id: id, name: id);
     }
   }
 
@@ -106,13 +110,17 @@ class FileUserVoices extends ChangeNotifier implements UserVoices {
   Future<String?> path(String id) async => userVoiceFile(await _folder(), id);
 
   @override
-  Future<String> add(String name, SpeechVoice voice) async {
+  Future<String> add(
+    String name,
+    SpeechVoice voice, {
+    VoiceLink? source,
+  }) async {
     final folder = await _folder();
     await Directory(folder).create(recursive: true);
     final id = await _reserve(folder);
     final file = '$folder/$id$_voice';
     try {
-      await _writeName(folder, id, name);
+      await _writeName(folder, id, name, source);
       await voice.save('$file$_partial');
       await File('$file$_partial').rename(file);
     } on Object {
@@ -144,9 +152,19 @@ class FileUserVoices extends ChangeNotifier implements UserVoices {
     }
   }
 
-  Future<void> _writeName(String folder, String id, String name) async {
+  Future<void> _writeName(
+    String folder,
+    String id,
+    String name,
+    VoiceLink? source,
+  ) async {
     final file = '$folder/$id$_name';
-    await File('$file$_partial').writeAsString(jsonEncode({'name': name}));
+    await File('$file$_partial').writeAsString(
+      jsonEncode({
+        'name': name,
+        if (source != null) 'source': source.localRecord(),
+      }),
+    );
     await File('$file$_partial').rename(file);
   }
 
@@ -154,7 +172,7 @@ class FileUserVoices extends ChangeNotifier implements UserVoices {
   Future<void> rename(String id, String name) async {
     final folder = await _folder();
     if (await userVoiceFile(folder, id) == null) return;
-    await _writeName(folder, id, name);
+    await _writeName(folder, id, name, (await _readVoice(folder, id)).source);
     notifyListeners();
   }
 

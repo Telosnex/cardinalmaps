@@ -83,7 +83,25 @@ function page(status, { title, description, subtitle, map, details, voice, path 
       <p id="status" role="status">Free preview · 42 MB download for Pocket TTS 18M and the player.</p>
       <a id="install-voice" hidden>Install voice</a>
     </div>
-    <p class="premium">Use this voice on every drive with <strong>Cardinal Maps Premium</strong>.</p>` : `
+    <p class="premium">Use this voice on every drive with <strong>Cardinal Maps Premium</strong>.</p>
+    <details class="moderation">
+      <summary>Report voice or block creator</summary>
+      <p>Only share voices with permission. Impersonation, harassment and offensive content are prohibited.</p>
+      <button id="block" disabled>Block creator in this browser</button>
+      <p>Reporting suspends this link and sends its decryption key to Cardinal so our moderators can hear the voice.</p>
+      <label>Reason <select id="reason">
+        <option value="consent">Shared without permission</option>
+        <option value="impersonation">Impersonation or harassment</option>
+        <option value="offensive">Offensive content</option>
+        <option value="other">Other</option>
+      </select></label>
+      <label>Additional information (optional)
+        <textarea id="details" maxlength="1000" rows="4" placeholder="Tell us what happened. Only moderators see this."></textarea>
+      </label>
+      <button id="report" disabled>Send report and key</button>
+      <p id="result" role="status"></p>
+    </details>
+    <p>Contact <a href="mailto:report@cardinalcarto.com">report@cardinalcarto.com</a></p>` : `
     <h1 dir="auto">${escape(title)}</h1>
     ${subtitle ? `<p class="kind" dir="auto">${escape(subtitle)}</p>` : ""}
     <p dir="auto">${escape(description)}</p>

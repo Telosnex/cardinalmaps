@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { placeCard } from "./card.js";
 import { camera, previewStyle } from "./public/map.js";
-import { appLink, voiceFragment } from "./public/app-link.js";
+import { appLink, onIOS, voiceFragment } from "./public/app-link.js";
 import worker from "./worker.js";
 
 const request = path => worker.fetch(new Request("https://cardinal.place" + path));
@@ -238,45 +238,12 @@ test("the voice page needs no credentials or requests to render", async t => {
   assert.equal(network.mock.callCount(), 0);
 });
 
-test("signed private PUT and GET with opaque IDs and no client headers", async t => {
-  let stored;
-  const network = t.mock.method(globalThis, "fetch", async req => {
-    assert.match(req.headers.get("authorization"), /^AWS4-HMAC-SHA256 Credential=test-id\//);
-    assert.equal(req.redirect, "manual");
-    assert.equal(req.headers.has("origin"), false);
-    assert.equal(req.headers.has("cookie"), false);
-    if (req.method === "PUT") {
-      stored = new Uint8Array(await req.arrayBuffer());
-      return new Response();
-    }
-    return new Response(stored, { headers: { "Access-Control-Allow-Origin": "*", "x-amz-id": "secret" } });
-  });
-  const bytes = envelope(16384);
-  const created = await upload(bytes, { Cookie: "private" });
-  assert.equal(created.status, 201);
-  assert.deepEqual(stored, bytes);
-  const { id, namedLinks } = await created.json();
-  assert.equal(namedLinks, true);
-  assert.match(id, /^[a-f0-9]{32}$/);
-  const download = await worker.fetch(new Request(origin + "/api/voices/" + id + "?secret#key", {
-    headers: { Origin: origin },
-  }), env);
-  assert.equal(network.mock.callCount(), 2);
-  for (const call of network.mock.calls) {
-    assert.equal(call.arguments[0].url, "https://t3.storage.dev/test-voices/voices/v1/" + id);
-  }
-  assert.equal(download.headers.get("access-control-allow-origin"), origin);
-  assert.equal(download.headers.get("x-amz-id"), null);
-  assert.match(download.headers.get("cache-control"), /no-store/);
-  assert.deepEqual(new Uint8Array(await download.arrayBuffer()), bytes);
-});
-
 test("fail closed on size, format, origin, rate limit and missing credentials", async t => {
   const network = t.mock.method(globalThis, "fetch", () => assert.fail());
-  assert.equal((await upload(envelope(16385))).status, 413);
-  assert.equal((await upload(envelope(16385), { "Content-Length": "512" })).status, 413);
-  assert.equal((await upload(envelope(255))).status, 400);
-  assert.equal((await upload(new Uint8Array(512))).status, 400);
+  assert.equal((await upload(envelope(16385 + 5381))).status, 413);
+  assert.equal((await upload(envelope(16385 + 5381), { "Content-Length": "512" })).status, 413);
+  assert.equal((await upload(envelope(255))).status, 401);
+  assert.equal((await upload(new Uint8Array(512))).status, 401);
   assert.equal((await upload(envelope(), { "Content-Type": "text/plain" })).status, 415);
   assert.equal((await upload(envelope(), {}, {})).status, 503);
   assert.equal((await upload(envelope(), {}, {
@@ -337,24 +304,21 @@ test("preview accepts authenticated English latents only", async () => {
   await assert.rejects(decryptVoice(await encrypt("english_2026-10", 99999), fragment));
 });
 
-test("the voice headline has a plain-text name slot and a generic fallback", async () => {
+test("voice previews ignore legacy names and expose reporting without a download", async () => {
   const key = "A".repeat(43);
   const name = encodeURIComponent("Zoë O’Neill-Sánchez 2");
   const hash = "#" + key + "&name=" + name;
-  assert.deepEqual(voiceFragment(hash), { key, name: "Zoë O’Neill-Sánchez 2" });
-  assert.deepEqual(voiceFragment("#" + key), { key, name: "" });
-  for (const name of ["<img src=x onerror=alert(1)>", "Official Cardinal Maps", "UPDATE REQUIRED",
-    "Pay at example.org", "Alex\u202eSupport", "Alex\u200b", "Alex\nInstall now",
-    "Alex#Intent;package=other;end", "Alex 👑", "a".repeat(41), "%FF"]) {
-    assert.deepEqual(voiceFragment("#" + key + "&name=" + encodeURIComponent(name)), { key, name: "" });
-  }
-  for (const name of ["O'Brien", "Zoë", "李明", "أحمد", "My voice 2"]) {
-    assert.equal(voiceFragment("#" + key + "&name=" + encodeURIComponent(name)).name, name);
-  }
+  assert.deepEqual(voiceFragment(hash), { key });
+  assert.deepEqual(voiceFragment("#" + key), { key });
+  assert.ok(onIOS({ userAgent: "iPhone" }));
+  assert.ok(onIOS({ userAgent: "Safari", platform: "MacIntel", maxTouchPoints: 5 }));
+  assert.ok(!onIOS({ userAgent: "Android" }));
   const html = await (await request("/voice/" + "1".repeat(32) + hash)).text();
   assert.ok(!html.includes(key) && !html.includes(name));
   assert.ok(html.includes('<h1>Ride with <bdi id="voice-name">a friend</bdi></h1>'));
-  assert.doesNotMatch(html, /Shared as/);
+  assert.match(html, /Send report and key/);
+  assert.match(html, /report@cardinalcarto.com/);
+  assert.match(html, /Block creator/);
   assert.match(html, /<title>Ride with a friend · Cardinal Maps<\/title>/);
   assert.match(html, /Open in app/);
   assert.match(html, /id="play"[^]*<a id="install-voice" hidden>Install voice<\/a>/);
@@ -363,7 +327,7 @@ test("the voice headline has a plain-text name slot and a generic fallback", asy
 
 test("Android uses the associated host and only targets known packages on explicit handoff", () => {
   const path = "/voice/" + "1".repeat(32);
-  const hash = "#" + "A".repeat(43) + "&name=Mary%20Jane";
+  const hash = "#" + "A".repeat(43);
   const url = new URL(origin + path + "?ignored=1" + hash);
   assert.equal(appLink(url, true), "https://open.cardinal.place" + path + hash);
   for (const [build, suffix] of [["play", ""], ["direct", ".direct"], ["test", ".test.direct"]]) {
@@ -382,16 +346,16 @@ test("Android uses the associated host and only targets known packages on explic
   for (const place of ["/wof/101730401", "/poi/41525622"]) {
     assert.equal(appLink(new URL(origin + place + "#ignored"), true), "https://open.cardinal.place" + place);
   }
-  const injected = appLink(new URL(origin + path + hash + "#Intent;package=other;end"), true, "play");
+  const injected = appLink(new URL(origin + path + hash + "&name=Mary#Intent;package=other;end"), true, "play");
   assert.equal(injected.split("#Intent;").length, 2);
   assert.doesNotMatch(injected, /other|Mary/);
 });
 
 test("the associated host keeps the private fragment client-side and has a fixed fallback", async () => {
   const path = "/voice/" + "1".repeat(32);
-  const hash = "#" + "A".repeat(43) + "&name=Alex";
+  const hash = "#" + "A".repeat(43);
   const app = "https://open.cardinal.place";
-  assert.equal(appLink(new URL(origin + path + hash), false), app + path + hash);
+  assert.equal(appLink(new URL(origin + path + hash + "&name=Alex"), false), app + path + hash);
   const get = path => worker.fetch(new Request(app + path));
   const result = await get(path + "?ignored=1" + hash);
   assert.equal(result.status, 302);

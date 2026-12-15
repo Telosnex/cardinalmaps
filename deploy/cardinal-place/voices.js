@@ -1,25 +1,8 @@
-import { AwsClient } from "aws4fetch";
+import { authenticate, base64, overhead } from "./identity.js";
+import { bounded, limit, voiceId, VoiceStore } from "./voice-store.js";
+import { openEnvelope } from "./public/voice-format.js";
 
-const limit = 16 * 1024;
 const origin = "https://cardinal.place";
-
-// AES-GCM envelope. Only clients can inspect the enclosed safetensors.
-async function envelope(message) {
-  if (!message.body || Number(message.headers.get("Content-Length")) > limit) return null;
-  const reader = message.body.getReader();
-  const bytes = new Uint8Array(limit);
-  let length = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return bytes.subarray(0, length);
-    if (length + value.length > limit) {
-      await reader.cancel();
-      return null;
-    }
-    bytes.set(value, length);
-    length += value.length;
-  }
-}
 
 export async function voices(request, env, path) {
   const headers = new Headers({
@@ -30,57 +13,116 @@ export async function voices(request, env, path) {
     Vary: "Origin",
   });
   const respond = (status, body = null) => new Response(body, { status, headers });
+  const json = (status, data) => {
+    headers.set("Content-Type", "application/json");
+    return respond(status, JSON.stringify(data));
+  };
   const from = request.headers.get("Origin");
   if (from !== null && from !== origin) return respond(403);
   if (from) headers.set("Access-Control-Allow-Origin", origin);
 
   const upload = path === "/api/voices";
-  const match = /^\/api\/voices\/([a-f0-9]{32})$/.exec(path);
-  if (!upload && !match) return respond(404);
-  const method = upload ? "POST" : "GET";
+  const remove = path === "/api/voices/delete";
+  const inbox = path === "/api/voices/actions";
+  const match = /^\/api\/voices\/([a-f0-9]{32})(?:\/(identified|report|web-report))?$/.exec(path);
+  if (!upload && !remove && !inbox && !match) return respond(404);
+  const [, id, op] = match ?? [];
+  const web = op === "web-report";
+  if (web && from !== origin) return respond(403);
+  const method = match && (!op || op === "identified") ? "GET" : "POST";
   if (request.method === "OPTIONS") {
     headers.set("Access-Control-Allow-Methods", method);
     headers.set("Access-Control-Allow-Headers", "Content-Type");
     return respond(204);
   }
   if (request.method !== method) return respond(405);
-  if (!env?.VOICE_ACCESS_KEY_ID || !env.VOICE_SECRET_ACCESS_KEY ||
-      !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(env.VOICE_BUCKET ?? "")) return respond(503);
+  let store;
+  try { store = new VoiceStore(env); } catch { return respond(503); }
 
   try {
-    let body;
-    if (upload) {
+    let auth, payload;
+    if (method === "POST") {
       if (request.headers.get("Content-Type") !== "application/octet-stream" ||
           request.headers.has("Content-Encoding")) return respond(415);
       const { success } = await env.VOICE_UPLOADS.limit({
         key: request.headers.get("CF-Connecting-IP") ?? "local",
       });
       if (!success) return respond(429);
-      body = await envelope(request);
-      if (!body) return respond(413);
-      if (body.length < 256 || body[0] !== 1) return respond(400);
+      const bytes = await bounded(request, (upload ? limit : remove ? 600 : op ? 6500 : 0) + (web ? 0 : overhead));
+      if (!bytes) return respond(413);
+      if (web) {
+        payload = bytes;
+      } else {
+        auth = await authenticate(path, bytes, key => store.put("nonces/" + key, "1"));
+        if (!auth) return respond(401);
+        payload = auth.payload;
+      }
     }
 
-    const id = upload ? crypto.randomUUID().replaceAll("-", "") : match[1];
-    const client = new AwsClient({
-      accessKeyId: env.VOICE_ACCESS_KEY_ID,
-      secretAccessKey: env.VOICE_SECRET_ACCESS_KEY,
-      service: "s3", region: "auto",
-    });
-    const url = `https://t3.storage.dev/${env.VOICE_BUCKET}/voices/v1/${id}`;
-    const signed = await client.sign(url, {
-      method: upload ? "PUT" : "GET", body, redirect: "manual",
-    });
-    const response = await fetch(signed);
-    if (!upload && response.status === 404) return respond(404);
-    if (!response.ok) return respond(502);
+    if (inbox) return json(200, (await store.state(auth.id)).data);
     if (upload) {
-      headers.set("Content-Type", "application/json");
-      return respond(201, JSON.stringify({ id, namedLinks: true }));
+      if (payload.length < 256 || payload[0] !== 1) return respond(400);
+      if ((await store.state(auth.id)).data.banned) return respond(403);
+      const newId = crypto.randomUUID().replaceAll("-", "");
+      const stored = Uint8Array.from([2, ...Uint8Array.from(atob(auth.publicKey), c => c.charCodeAt(0)), ...payload]);
+      if (!await store.put("v1/" + newId, stored)) return respond(409);
+      return json(201, { id: newId });
     }
-    const bytes = await envelope(response);
-    if (!bytes || bytes.length < 256 || bytes[0] !== 1) return respond(502);
-    return respond(200, bytes);
+
+    if (remove) {
+      let ids;
+      try { ids = JSON.parse(new TextDecoder().decode(payload)); } catch { return respond(400); }
+      if (!Array.isArray(ids) || !ids.length || ids.length > 16 ||
+          !ids.every(value => typeof value === "string" && voiceId.test(value))) return respond(400);
+      // Authorize the entire batch before deleting anything. Missing objects
+      // are already gone, so a partial storage failure can safely be retried.
+      const owned = [];
+      for (const item of new Set(ids)) {
+        const voice = await store.voice(item);
+        if (!voice) continue;
+        if (voice.creator !== auth.id) return respond(403);
+        owned.push(item);
+      }
+      for (const item of owned) await store.delete("v1/" + item);
+      return respond(204);
+    }
+
+    const voice = await store.voice(id);
+    if (!voice) return respond(404);
+    const { creator, bytes } = voice;
+    if (!creator && op === "identified") return respond(410);
+    if (method === "GET") {
+      if (await store.exists("reports/" + id) ||
+          (creator && (await store.state(creator)).data.banned)) return respond(410);
+      if (creator) headers.set("X-Voice-Creator", creator);
+      return respond(200, bytes);
+    }
+
+    // Check possession before suspending. A link preview bot, bad fragment
+    // or a guess at the ID must never be enough to take down a voice.
+    let key, reason, details;
+    try {
+      ({ key, reason, details = "" } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)));
+      if (typeof details !== "string" || details.length > 1000) return respond(400);
+      if (typeof key !== "string" || !["consent", "impersonation", "offensive", "other"].includes(reason)) {
+        return respond(400);
+      }
+      await openEnvelope(bytes, key);
+    } catch { return respond(400); }
+    const submission = {
+      reason, details, at: new Date().toISOString(),
+      reporter: web ? null : { id: auth.id, publicKey: auth.publicKey },
+    };
+    const report = { id, creator, key, envelope: base64(bytes), submissions: [submission] };
+    // The pending case IS the suspension. Concurrent reports append with
+    // an ETag check so a later report can't replace an earlier one.
+    if (await store.put("reports/" + id, JSON.stringify(report))) {
+      await store.notify(creator, "suspended", id, "Someone reported this voice. Sharing is paused during review.");
+    } else if (!await store.append(id, submission)) {
+      return respond(409);
+    }
+    if (creator) headers.set("X-Voice-Creator", creator);
+    return respond(204);
   } catch {
     return respond(502);
   }
