@@ -34,7 +34,7 @@ if (voiceLink) {
   status.textContent = "This link is incomplete. Ask for the full link, including the part after #.";
 }
 
-let worker, audio, playing, disabled = false;
+let worker, audio, playing, reportedCreator, disabled = false;
 
 function stopPreview() {
   disabled = button.disabled = true;
@@ -60,9 +60,12 @@ report.onclick = async () => {
   try {
     const response = await fetch(api + "/web-report", {
       method: "POST", redirect: "error", headers: { "Content-Type": "application/octet-stream" },
-      body: JSON.stringify({ key: voiceLink.key, reason: document.querySelector("#reason").value }),
+      body: JSON.stringify({ key: voiceLink.key, reason: document.querySelector("#reason").value,
+        details: document.querySelector("#details").value }),
     });
     if (!response.ok) throw Error();
+    reportedCreator = response.headers.get("X-Voice-Creator");
+    document.querySelector("#details").value = "";
     stopPreview();
     result.textContent = "Report sent. This link is suspended during review.";
   } catch {
@@ -74,7 +77,7 @@ report.onclick = async () => {
 block.onclick = async () => {
   block.disabled = true;
   try {
-    const { creator } = await download();
+    const creator = reportedCreator ?? (await download()).creator;
     if (!creator) {
       result.textContent = "This older link has no creator identity. You can still report it.";
       return;

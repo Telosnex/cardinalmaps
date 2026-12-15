@@ -148,7 +148,7 @@ class VoiceSharing {
   Future<bool> hasIdentity() async =>
       File('${(await directory()).path}/identity').exists();
 
-  Future<Uint8List> _post(
+  Future<({Uint8List bytes, String? creator})> _post(
     String suffix,
     List<int> payload,
     int expected,
@@ -171,7 +171,7 @@ class VoiceSharing {
     final request = http.Request('POST', Uri.https(_host, path))
       ..headers['Content-Type'] = 'application/octet-stream'
       ..bodyBytes = [...public, ...signatures, ...body];
-    return (await _send(request, expected)).bytes;
+    return _send(request, expected);
   }
 
   Future<Uri> upload(File file, {required String name}) async {
@@ -180,7 +180,7 @@ class VoiceSharing {
     final key = await _cipher.newSecretKey();
     final box = await _cipher.encrypt(voice, secretKey: key, aad: _aad);
     final response = await _post('', [1, ...box.concatenation()], 201);
-    final data = jsonDecode(utf8.decode(response));
+    final data = jsonDecode(utf8.decode(response.bytes));
     if (data case {'id': final String id} when _validId.hasMatch(id)) {
       // Keep deletion handles separate from the original voice. Names
       // never leave this installation, even in share-sheet text.
@@ -238,8 +238,9 @@ class VoiceSharing {
   }
 
   Future<VoiceInbox> inbox() async {
-    final response =
-        jsonDecode(utf8.decode(await _post('/actions', [], 200))) as Map;
+    final response = jsonDecode(
+      utf8.decode((await _post('/actions', [], 200)).bytes),
+    ) as Map;
     return (
       banned: response['banned'] as bool,
       notices: [
@@ -254,12 +255,22 @@ class VoiceSharing {
     );
   }
 
-  Future<void> report(VoiceLink link, String reason) async {
-    await _post(
+  Future<void> report(
+    VoiceLink link,
+    String reason, {
+    String details = '',
+  }) async {
+    final response = await _post(
       '/${link._id}/report',
-      utf8.encode(jsonEncode({'key': link._key, 'reason': reason})),
+      utf8.encode(
+        jsonEncode({'key': link._key, 'reason': reason, 'details': details}),
+      ),
       204,
     );
+    if (response.creator case final creator?
+        when _validCreator.hasMatch(creator)) {
+      link._creator = creator;
+    }
     link._bytes = null;
   }
 

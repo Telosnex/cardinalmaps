@@ -92,12 +92,13 @@ void main() {
   test('signed report carries key and reason in body only', () async {
     final link = VoiceLink.parse(Uri.parse('$base/voice/$id#${'A' * 43}'))!;
     await http.runWithClient(
-      () => service.report(link, 'consent'),
+      () => service.report(link, 'consent', details: 'This is me'),
       () => MockClient((request) async {
         expect(request.url.toString(), '$base/api/voices/$id/report');
         expect(jsonDecode(utf8.decode(request.bodyBytes.sublist(5381))), {
           'key': 'A' * 43,
           'reason': 'consent',
+          'details': 'This is me',
         });
         return http.Response('', 204);
       }),
@@ -133,8 +134,9 @@ void main() {
           ]);
         },
         () => MockClient((request) async {
-          if (request.url.path.endsWith('/actions'))
+          if (request.url.path.endsWith('/actions')) {
             return http.Response('{"banned":true,"actions":[]}', 200);
+          }
           batches.add(
             (jsonDecode(
               utf8.decode(request.bodyBytes.sublist(5381)),

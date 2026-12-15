@@ -95,6 +95,9 @@ function page(status, { title, description, subtitle, map, details, voice, path 
         <option value="offensive">Offensive content</option>
         <option value="other">Other</option>
       </select></label>
+      <label>Additional information (optional)
+        <textarea id="details" maxlength="1000" rows="4" placeholder="Tell us what happened. Only moderators see this."></textarea>
+      </label>
       <button id="report" disabled>Send report and key</button>
       <p id="result" role="status"></p>
     </details>

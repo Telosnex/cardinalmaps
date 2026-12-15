@@ -9,7 +9,7 @@ const usage = `node moderate.js list
 node moderate.js show VOICE
 node moderate.js listen VOICE NEW.wav
 node moderate.js dismiss|remove|ban VOICE "message to publisher"
-node moderate.js unban CREATOR "message to publisher"`;
+node moderate.js warn|unban CREATOR "message to publisher"`;
 
 async function list(store) {
   const query = new URLSearchParams({ "list-type": "2", prefix: "voices/reports/" });
@@ -61,21 +61,27 @@ export async function moderate(store, [op, id, message, ...extra]) {
   if (extra.length) throw Error(usage);
   if (op === "listen") {
     if (!message?.endsWith(".wav")) throw Error(usage);
-  } else if (op !== "show" && (!message?.trim() || Buffer.byteLength(message) > 400 ||
+  } else if (op !== "show" && (!message?.trim() || Buffer.byteLength(JSON.stringify(message)) > 402 ||
       /[\x00-\x1f\x7f]/.test(message))) throw Error(usage);
-  if (op === "unban" && creatorId.test(id)) return store.notify(id, op, null, message);
+  if (["warn", "unban"].includes(op) && creatorId.test(id)) return store.notify(id, op, null, message);
   if (!voiceId.test(id)) throw Error(usage);
   const path = "reports/" + id;
-  const pending = await store.get(path);
-  if (!pending?.tag) throw Error("No versioned pending case for this ID");
-  const report = JSON.parse(new TextDecoder().decode(pending.bytes));
-  const { creator, reporter, at, reason } = report;
-  if (report.id !== id || (creator !== null && !creatorId.test(creator))) throw Error("Invalid report");
-  if (reporter && await fingerprint(Buffer.from(reporter.publicKey, "base64")) !== reporter.id) {
-    throw Error("Invalid reporter");
-  }
+  const pending = await store.pending(id);
+  const { data: report } = pending;
+  const { creator } = report;
   if (op === "show") {
-    console.log(JSON.stringify({ id, creator, reporter: reporter?.id ?? "web", at, reason }, null, 2));
+    const submissions = [];
+    for (const { reporter, reason, at, details } of report.submissions) {
+      if (reporter && await fingerprint(Buffer.from(reporter.publicKey, "base64")) !== reporter.id) {
+        throw Error("Invalid reporter");
+      }
+      submissions.push({ reporter: reporter?.id ?? "web", reason, at, details });
+    }
+    // JSON escapes ANSI escapes and newlines. Escape C1 and bidi controls
+    // as well. Never echo the voice key or pass report text to a shell.
+    console.log(JSON.stringify({ id, creator, submissions }, null, 2)
+      .replace(/[\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
+        c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")));
     return;
   }
   if (op === "listen") return listen(report, message);

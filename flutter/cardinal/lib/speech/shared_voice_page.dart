@@ -36,7 +36,9 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
   SharedVoiceSpeaker? _speaker;
   SpeechVoice? _playing;
   bool _busy = false;
-  bool _hidden = false;
+  bool _reported = false;
+  bool _blocked = false;
+  bool get _hidden => _reported || _blocked;
   String? _error;
   String? _installed;
   bool _selected = false;
@@ -328,6 +330,23 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     }
   }
 
+  Widget _moderationButton(VoiceLink link, {required bool report}) =>
+      TextButton(
+        onPressed: _busy
+            ? null
+            : () => _run(() async {
+                _stop();
+                if (await moderateVoice(context, link, report: report)) {
+                  if (report) {
+                    _reported = true;
+                  } else {
+                    _blocked = true;
+                  }
+                }
+              }),
+        child: Text(report ? 'Report voice' : 'Block creator'),
+      );
+
   @override
   Widget build(BuildContext context) {
     const title = Text('Shared voice');
@@ -359,26 +378,16 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
                         children: [
                           if (!_hidden) ..._content(context),
                           if (link != null) ...[
-                            if (!_hidden)
-                              for (final report in [true, false])
-                                TextButton(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _run(() async {
-                                          _stop();
-                                          if (await moderateVoice(
-                                            context,
-                                            link,
-                                            report: report,
-                                          )) {
-                                            _hidden = true;
-                                          }
-                                        }),
-                                  child: Text(
-                                    report ? 'Report voice' : 'Block creator',
-                                  ),
-                                ),
-                            if (_hidden) const Text('Voice hidden.'),
+                            if (!_reported)
+                              _moderationButton(link, report: true),
+                            if (!_blocked &&
+                                (!_reported || link.creator != null))
+                              _moderationButton(link, report: false),
+                            if (_reported)
+                              const Text(
+                                'Report sent. Link suspended for review.',
+                              ),
+                            if (_blocked) const Text('Creator blocked.'),
                             const VoiceContact(),
                           ],
                           if (_busy && ModalRoute.isCurrentOf(context) == true)

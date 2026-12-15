@@ -48,7 +48,7 @@ export async function voices(request, env, path) {
         key: request.headers.get("CF-Connecting-IP") ?? "local",
       });
       if (!success) return respond(429);
-      const bytes = await bounded(request, (upload ? limit : remove ? 600 : 256) + (web ? 0 : overhead));
+      const bytes = await bounded(request, (upload ? limit : remove ? 600 : op ? 6500 : 0) + (web ? 0 : overhead));
       if (!bytes) return respond(413);
       if (web) {
         payload = bytes;
@@ -100,23 +100,28 @@ export async function voices(request, env, path) {
 
     // Check possession before suspending. A link preview bot, bad fragment
     // or a guess at the ID must never be enough to take down a voice.
-    let key, reason;
+    let key, reason, details;
     try {
-      ({ key, reason } = JSON.parse(new TextDecoder().decode(payload)));
+      ({ key, reason, details = "" } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)));
+      if (typeof details !== "string" || details.length > 1000) return respond(400);
       if (typeof key !== "string" || !["consent", "impersonation", "offensive", "other"].includes(reason)) {
         return respond(400);
       }
       await openEnvelope(bytes, key);
     } catch { return respond(400); }
-    const report = {
-      id, creator, reason, key, envelope: base64(bytes), at: new Date().toISOString(),
+    const submission = {
+      reason, details, at: new Date().toISOString(),
       reporter: web ? null : { id: auth.id, publicKey: auth.publicKey },
     };
-    // The pending case IS the suspension. A duplicate can't replace the
-    // original signed reporter, and recovery requires one conditional delete.
+    const report = { id, creator, key, envelope: base64(bytes), submissions: [submission] };
+    // The pending case IS the suspension. Concurrent reports append with
+    // an ETag check so a later report can't replace an earlier one.
     if (await store.put("reports/" + id, JSON.stringify(report))) {
       await store.notify(creator, "suspended", id, "Someone reported this voice. Sharing is paused during review.");
+    } else if (!await store.append(id, submission)) {
+      return respond(409);
     }
+    if (creator) headers.set("X-Voice-Creator", creator);
     return respond(204);
   } catch {
     return respond(502);

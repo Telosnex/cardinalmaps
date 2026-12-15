@@ -120,33 +120,69 @@ preview uses public data.
 
 ## Voice sharing
 
-The app creates a fresh AES-256-GCM key for each share. A link looks like
-`https://cardinal.place/voice/<32 lowercase hex digits>#<base64url key>&name=Alex`.
-The app adds the label only when the upload response includes `namedLinks: true`,
-so sharing continues to work with the previous Worker during rollout.
-Older links with just the key still work. The optional percent-encoded
-label and 32-byte key stay in the fragment. The unverified name is a
-suggestion for installation. Changing it does not affect decryption.
-Both clients drop labels that resemble instructions, contain control
-characters or fall outside the short name format. The browser inserts the
-label as plain text in the “Ride with …” heading. The browser tab title,
-Open Graph metadata and action text stay generic.
+The app generates a fresh AES-256-GCM key per share. A link looks like
+`https://cardinal.place/voice/<32 lowercase hex digits>#<base64url key>`.
+The app sends no name or source recording. Both clients ignore any old
+`&name=` suggestion. The link can be forwarded and anyone who receives
+it can save a copy. Keep full links, keys and request bodies out of logs,
+diagnostics, screenshots and support tickets.
 
-Anyone who receives the full link
-can obtain a copy. Treat it as private, including in logs and test reports.
-Deleting the original from the phone does not revoke links.
+The encrypted voice is at most 16 KiB, including the original version byte
+0x01, 12-byte nonce and 16-byte tag. The additional authenticated data is
+the UTF-8 string `cardinal.place/voice/v1`. Both clients validate the English
+speaker tensor before use. Previews speak built-in navigation samples.
+Before sharing, the user confirms speaker permission and sees what happens
+if the voice is reported. A report deliberately discloses the symmetric key
+to Cardinal. The Worker verifies the AES-GCM tag before suspending the link.
 
-`POST /api/voices` takes an octet stream and returns a new random ID.
-`GET /api/voices/<id>` returns the encrypted envelope. Version 1 is a single
-byte 0x01, 12-byte nonce, ciphertext and a 16-byte tag, with UTF-8
-`cardinal.place/voice/v1` as additional authenticated data. Both directions
-are capped at 16 KiB including framing. The service cannot inspect plaintext.
-Both clients check the English speaker tensor before passing it to speech.
-The app uploads neither a recording nor a display name.
+### Identity and access
 
-Keep the Tigris bucket private. Scope the Worker key to reading and writing
-objects under `voices/v1/`. Configure these Worker secrets via interactive
-input or a secret store, never in source or the app.
+The app generates independent Ed25519 and ML-DSA-65 seeds on the first
+signed operation. They live in private application support storage. Anyone
+with the seed file can act as that installation. A backup may restore it.
+Clearing app data can lose access to deletions and notices and can evade a
+ban. This is an installation identity, independent of billing and device IDs.
+
+For all signed POSTs the octet-stream body is the concatenation of both
+public keys (32 and 1952 bytes), both signatures (64 and 3309 bytes), a
+big-endian u64 Unix time in milliseconds, a random 16-byte nonce and payload.
+Both algorithms sign the same bytes, in order, with no negotiation.
+
+1. UTF-8 `cardinal.place/voice/auth/v1` followed by a zero byte
+2. Both public keys in the order above
+3. The absolute API path followed by LF
+4. The timestamp, nonce and exact payload bytes
+
+The Worker verifies both signatures and a five-minute clock window, then
+claims the nonce using conditional creation in private S3 storage. The
+publisher ID is the hex SHA-256 digest of the combined public keys. The
+same digest is visible to recipients for local blocking, so links from
+one installation are linkable. No caller-supplied ID selects an inbox.
+
+| Route under `/api/voices` | Behavior |
+| --- | --- |
+| POST at the root | Signed encrypted upload. The stored object starts with 0x02 and the authenticated public keys, followed by the original envelope. |
+| GET `/<id>` | Return the original envelope after checking suspension and ban status. New links include `X-Voice-Creator`. |
+| GET `/<id>/identified` | Also require the stored publisher. iOS uses this route and refuses responses missing the publisher header. Other clients may still play legacy objects. |
+| POST `/<id>/report` | Signed JSON containing the key, reason and optional details. The Worker records the verified reporter ID and public keys. |
+| POST `/<id>/web-report` | Anonymous browser equivalent with an exact Origin check. Origin can be spoofed by a non-browser and is not proof of identity. |
+| POST `/actions` | Signed empty payload. Returns this installation’s ban status and last 20 moderation notices. |
+| POST `/delete` | Signed JSON array of 1–16 voice IDs. Check ownership of the whole batch before deleting. Retrying missing objects is safe. |
+
+In **Settings → Navigation voice → My shared links**, select one, several
+or all links for deletion. The app keeps the handles and local names apart
+from the original voices. Losing the installation data also loses these
+handles. Legacy links have no authenticated owner. A holder can still report
+one. Deletion cannot recall installed copies. Imported voices keep the source
+ID, key and publisher in their private metadata for reporting and blocking
+until removed. Old installs without that metadata need the original link.
+
+### Operator setup
+
+Deploy the finished stack together. Older clients cannot publish unsigned
+uploads after the switch. Do not roll back to a Worker that bypasses the
+moderation checks. Use a separate private test bucket with ignored
+`.dev.vars` locally. Set the following Worker secrets interactively.
 
 ```sh
 wrangler secret put VOICE_BUCKET
@@ -154,16 +190,77 @@ wrangler secret put VOICE_ACCESS_KEY_ID
 wrangler secret put VOICE_SECRET_ACCESS_KEY
 ```
 
-Browser requests with an Origin must come from `https://cardinal.place`.
-Native requests without Origin are allowed. CORS does not authenticate a
-client. Anonymous uploads are rate limited by IP at the edge. Monitor costs
-and abuse. No automatic expiry or revocation is implemented here.
+Use a strongly consistent Tigris bucket with conditional writes, ETags
+and conditional deletes. Verify that missing objects return 404 with the
+deployed permissions. Use separate scoped credentials for the Worker and CLI.
 
-The page waits for Download and play before fetching the voice, WASM or
-pinned public English 18M weights. Update the release in `voices.js` and
-both SHA-256 digests in `public/voice-worker.js` together. The build reads
-the app's 100 sample directions. To check playback with a test link, verify
-that a second sample uses a different direction without another download.
-Test installation with speech missing, standard and enhanced, and offline
-mode. Local Wrangler has no production bindings. Use a separate test bucket
-and ignored `.dev.vars` for local storage checks.
+| Private prefix | Worker | Operator |
+| --- | --- | --- |
+| `voices/v1/` | Get, put and delete | Delete |
+| `voices/nonces/` | Conditional put | Configure a one-day expiration |
+| `voices/reports/` | Head, get and conditional put | List, get and conditional delete |
+| `voices/actions/` | Get and conditional put | Get and conditional put |
+
+Reports include a copy of the envelope, **the decryption key**, optional
+free text and any verified reporter identities. There is no extra application
+encryption on reports. Restrict reads accordingly. Each pending case holds
+up to 16 submissions, each with up to 1,000 UTF-16 code units of detail.
+The case itself suspends the link. Do not expire pending cases automatically.
+Resolution deletes the case, including its key. Configure version retention
+and backups accordingly. A publisher deleting the original while under
+review does not erase the case. Dismissal cannot restore a deleted object.
+
+### Review reports
+
+Run from `deploy/cardinal-place` with Node 22.12+ and the three environment
+variables above supplied by your secret manager. Build the local speech WASM
+with `npm ci --ignore-scripts` and `npm run build` before using `listen`.
+No admin endpoint is exposed. Use a protected directory for previews.
+
+```sh
+node moderate.js list
+node moderate.js show "$voice_id"
+node moderate.js listen "$voice_id" "$private_dir/preview.wav"
+node moderate.js dismiss "$voice_id" "Review complete. The link is available again."
+node moderate.js remove "$voice_id" "Removed because permission was missing."
+node moderate.js ban "$voice_id" "Voice sharing suspended for impersonation."
+node moderate.js warn "$reporter_id" "Please use reports only for genuine concerns."
+node moderate.js unban "$creator_id" "Appeal accepted. Sharing restored."
+```
+
+Review the queue and report@cardinalcarto.com regularly. Aim to respond
+within 24 hours. Check the reason, details and history before acting. Treat
+report text as untrusted and never forward it to the creator. The CLI shows
+fingerprints and escaped details without printing keys. Listening downloads
+only the two public, digest-checked model files and renders a fixed navigation
+sample locally into a new owner-only WAV. Dispose of the WAV after review.
+
+Choose one disposition per case. Dismissal lifts that suspension. Removal
+deletes the link. A ban also prevents new uploads and hides all other links
+from the same publisher until unbanned. Legacy links can only be dismissed
+or removed. Warnings can go to any verified fingerprint, including an app
+reporter. Anonymous web reporters have no inbox. Users see notices when
+they open or refresh **My shared links**. Keep messages under 400 UTF-8 bytes after JSON escaping.
+
+Use one reviewer per case. Storage operations are individually conditional,
+not a transaction across objects. If a write fails or the report changed,
+inspect the current case and action status before retrying. A decision may
+already have deleted the voice or issued a notice. The remaining report
+continues to suspend the link. A failure posting the initial suspension
+notice can also leave a queued case. Check the queue even after errors.
+
+### Release checks
+
+Run `npm test` and `wrangler deploy --dry-run` before release. In staging,
+verify duplicate nonce rejection, conditional report updates and deletion,
+cross-platform playback, blocking, dismissal, bans and private notices.
+Test an older link on iOS and Android, installation without speech data,
+offline mode and multi-link deletion. Update the release in `voices.js` and
+both SHA-256 digests in `public/voice-model.js` together. The build reads
+the app's 100 sample directions.
+
+Before submission, update public privacy and sharing terms for the
+installation keys, retained reports, installed copies, enforcement, appeals
+and contact information. Give App Review disposable links and the paths to
+reporting, blocking and moderation notices. Use a separate link per test
+because a valid report immediately suspends it.

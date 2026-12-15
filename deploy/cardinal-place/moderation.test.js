@@ -57,8 +57,8 @@ function post(suffix, payload = [], seed = 1, signed = true) {
     headers: { "Content-Type": "application/octet-stream", ...(!signed && { Origin: origin }) },
   }), env);
 }
-const report = (id, key, web = false) => post("/" + id + (web ? "/web-report" : "/report"),
-  utf8.encode(JSON.stringify({ key, reason: "consent" })), 3, !web);
+const report = (id, key, web = false, details = "") => post("/" + id + (web ? "/web-report" : "/report"),
+  utf8.encode(JSON.stringify({ key, reason: "consent", details })), 3, !web);
 const remove = ids => post("/delete", utf8.encode(JSON.stringify(ids)));
 const actions = async seed => (await post("/actions", [], seed)).json();
 async function upload(payload, seed) {
@@ -81,12 +81,21 @@ test("signed reports suspend, dismiss restores, ban disables other links, notice
   assert.equal((await report(id, "A".repeat(43))).status, 400);
   assert.equal((await get(id)).status, 200);
   assert.equal((await post("/" + id + "/report", [], 1, false)).status, 401);
-  assert.equal((await report(id, key)).status, 204);
+  assert.equal((await report(id, key, false, "a".repeat(1001))).status, 400);
+  assert.equal((await report(id, key, false, "This is me.\n\x1b[2J\u202e")).status, 204);
   assert.equal((await report(id, key, true)).status, 204);
-  const pending = JSON.parse(new TextDecoder().decode((await store.get("reports/" + id)).bytes));
+  const { data: pending } = await store.pending(id);
   assert.equal(pending.key, key);
-  assert.equal(Buffer.from(pending.reporter.publicKey, "base64").length, 1984);
-  assert.notEqual(pending.reporter.id, creator);
+  assert.equal(Buffer.from(pending.submissions[0].reporter.publicKey, "base64").length, 1984);
+  assert.notEqual(pending.submissions[0].reporter.id, creator);
+  assert.equal(pending.submissions[1].details, "");
+  assert.equal(pending.submissions[1].reporter, null);
+  const print = t.mock.method(console, "log", () => {});
+  await moderate(store, ["show", id]);
+  const text = print.mock.calls[0].arguments[0];
+  assert.ok(text.includes("This is me."));
+  assert.ok(!text.includes(key) && !/[\x1b\u202e]/.test(text));
+  print.mock.restore();
   assert.equal((await get(id)).status, 410);
   assert.equal((await post("/actions", [], 1, false)).status, 401);
   assert.deepEqual((await actions(3)).actions, []);

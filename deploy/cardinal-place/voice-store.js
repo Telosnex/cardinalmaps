@@ -86,6 +86,24 @@ export class VoiceStore {
     return { bytes, creator };
   }
 
+  async pending(id) {
+    const object = await this.get("reports/" + id, 192 * 1024);
+    if (!object?.tag) throw Error("No versioned pending case for this ID");
+    const data = JSON.parse(new TextDecoder().decode(object.bytes));
+    if (data.id !== id || (data.creator !== null && !creatorId.test(data.creator))) throw Error("Invalid case");
+    return { data, tag: object.tag };
+  }
+
+  async append(id, submission) {
+    for (let i = 0; i < 4; i++) {
+      const { data, tag } = await this.pending(id);
+      if (data.submissions.length >= 16) return false;
+      data.submissions.push(submission);
+      if (await this.put("reports/" + id, JSON.stringify(data), tag)) return true;
+    }
+    return false;
+  }
+
   async state(id) {
     const object = await this.get("actions/" + id);
     if (!object) return { data: { banned: false, actions: [] } };

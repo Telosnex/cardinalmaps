@@ -23,9 +23,12 @@ const _reasons = {
   'other': 'Other',
 };
 
-Future<String?> _reportForm(BuildContext context) {
+typedef _Report = ({String reason, String details});
+
+Future<_Report?> _reportForm(BuildContext context) {
   var reason = 'consent';
-  return showDialog<String>(
+  var details = '';
+  return showDialog<_Report>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('Report voice'),
@@ -46,6 +49,16 @@ Future<String?> _reportForm(BuildContext context) {
             ],
             onChanged: (value) => reason = value ?? reason,
           ),
+          TextField(
+            minLines: 2,
+            maxLines: 4,
+            maxLength: 1000,
+            decoration: const InputDecoration(
+              labelText: 'Additional information (optional)',
+              hintText: 'Only moderators see this.',
+            ),
+            onChanged: (text) => details = text,
+          ),
         ],
       ),
       actions: [
@@ -54,7 +67,8 @@ Future<String?> _reportForm(BuildContext context) {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, reason),
+          onPressed: () =>
+              Navigator.pop(context, (reason: reason, details: details)),
           child: const Text('Send report and key'),
         ),
       ],
@@ -68,10 +82,10 @@ Future<bool> moderateVoice(
   required bool report,
 }) async {
   final mode = OfflineModeScope.maybeRead(context);
-  String? reason;
+  _Report? submission;
   if (report) {
-    reason = await _reportForm(context);
-    if (reason == null) return false;
+    submission = await _reportForm(context);
+    if (submission == null) return false;
   } else if (await showAppDialog<bool>(
         context: context,
         title: 'Block creator?',
@@ -90,8 +104,12 @@ Future<bool> moderateVoice(
       throw const SharingError('Turn off offline mode to continue.');
     }
     final service = VoiceSharing.instance;
-    if (reason != null) {
-      await service.report(link, reason);
+    if (submission != null) {
+      await service.report(
+        link,
+        submission.reason,
+        details: submission.details,
+      );
     } else {
       await service.block(link);
     }
@@ -240,6 +258,7 @@ class _SharedLinksPageState extends State<SharedLinksPage> {
                       'suspended' => 'Under review',
                       'dismiss' => 'Report dismissed',
                       'remove' => 'Link removed',
+                      'warn' => 'Warning',
                       'ban' => 'Sharing suspended',
                       'unban' => 'Sharing restored',
                       _ => 'Update',

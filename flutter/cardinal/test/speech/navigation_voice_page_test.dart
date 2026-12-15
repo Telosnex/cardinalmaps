@@ -1170,6 +1170,24 @@ void main() {
 
   group('shared voices', () {
     testWidgets(
+      'reporting is available before purchase or downloading speech',
+      (tester) async {
+        final page = _Page(entitlements: await fakeEntitlements());
+        await page.pump(tester, home: SharedVoicePage(link: _Link()));
+        await tester.ensureVisible(find.text('Report voice'));
+        await tester.tap(find.text('Report voice'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('moderators can hear it'), findsOneWidget);
+        expect(find.text('Send report and key'), findsOneWidget);
+        await tester.enterText(find.byType(TextField), 'This is my voice.');
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Report voice'), findsOneWidget);
+        expect(page.said, isEmpty);
+      },
+    );
+
+    testWidgets(
       'playing a sample leaves no entry until installation is confirmed',
       (tester) async {
         final page = _Page(entitlements: await activeEntitlements())..ready();
