@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { placeCard } from "./card.js";
 import { camera, previewStyle } from "./public/map.js";
-import { appLink, voiceFragment } from "./public/app-link.js";
+import { appLink, onIOS, voiceFragment } from "./public/app-link.js";
 import worker from "./worker.js";
 
 const request = path => worker.fetch(new Request("https://cardinal.place" + path));
@@ -304,24 +304,21 @@ test("preview accepts authenticated English latents only", async () => {
   await assert.rejects(decryptVoice(await encrypt("english_2026-10", 99999), fragment));
 });
 
-test("the voice headline has a plain-text name slot and a generic fallback", async () => {
+test("voice previews ignore legacy names and expose reporting without a download", async () => {
   const key = "A".repeat(43);
   const name = encodeURIComponent("Zoë O’Neill-Sánchez 2");
   const hash = "#" + key + "&name=" + name;
-  assert.deepEqual(voiceFragment(hash), { key, name: "Zoë O’Neill-Sánchez 2" });
-  assert.deepEqual(voiceFragment("#" + key), { key, name: "" });
-  for (const name of ["<img src=x onerror=alert(1)>", "Official Cardinal Maps", "UPDATE REQUIRED",
-    "Pay at example.org", "Alex\u202eSupport", "Alex\u200b", "Alex\nInstall now",
-    "Alex#Intent;package=other;end", "Alex 👑", "a".repeat(41), "%FF"]) {
-    assert.deepEqual(voiceFragment("#" + key + "&name=" + encodeURIComponent(name)), { key, name: "" });
-  }
-  for (const name of ["O'Brien", "Zoë", "李明", "أحمد", "My voice 2"]) {
-    assert.equal(voiceFragment("#" + key + "&name=" + encodeURIComponent(name)).name, name);
-  }
+  assert.deepEqual(voiceFragment(hash), { key });
+  assert.deepEqual(voiceFragment("#" + key), { key });
+  assert.ok(onIOS({ userAgent: "iPhone" }));
+  assert.ok(onIOS({ userAgent: "Safari", platform: "MacIntel", maxTouchPoints: 5 }));
+  assert.ok(!onIOS({ userAgent: "Android" }));
   const html = await (await request("/voice/" + "1".repeat(32) + hash)).text();
   assert.ok(!html.includes(key) && !html.includes(name));
   assert.ok(html.includes('<h1>Ride with <bdi id="voice-name">a friend</bdi></h1>'));
-  assert.doesNotMatch(html, /Shared as/);
+  assert.match(html, /Send report and key/);
+  assert.match(html, /report@cardinalcarto.com/);
+  assert.match(html, /Block creator/);
   assert.match(html, /<title>Ride with a friend · Cardinal Maps<\/title>/);
   assert.match(html, /Open in app/);
   assert.match(html, /id="play"[^]*<a id="install-voice" hidden>Install voice<\/a>/);
@@ -330,7 +327,7 @@ test("the voice headline has a plain-text name slot and a generic fallback", asy
 
 test("Android uses the associated host and only targets known packages on explicit handoff", () => {
   const path = "/voice/" + "1".repeat(32);
-  const hash = "#" + "A".repeat(43) + "&name=Mary%20Jane";
+  const hash = "#" + "A".repeat(43);
   const url = new URL(origin + path + "?ignored=1" + hash);
   assert.equal(appLink(url, true), "https://open.cardinal.place" + path + hash);
   for (const [build, suffix] of [["play", ""], ["direct", ".direct"], ["test", ".test.direct"]]) {
@@ -349,16 +346,16 @@ test("Android uses the associated host and only targets known packages on explic
   for (const place of ["/wof/101730401", "/poi/41525622"]) {
     assert.equal(appLink(new URL(origin + place + "#ignored"), true), "https://open.cardinal.place" + place);
   }
-  const injected = appLink(new URL(origin + path + hash + "#Intent;package=other;end"), true, "play");
+  const injected = appLink(new URL(origin + path + hash + "&name=Mary#Intent;package=other;end"), true, "play");
   assert.equal(injected.split("#Intent;").length, 2);
   assert.doesNotMatch(injected, /other|Mary/);
 });
 
 test("the associated host keeps the private fragment client-side and has a fixed fallback", async () => {
   const path = "/voice/" + "1".repeat(32);
-  const hash = "#" + "A".repeat(43) + "&name=Alex";
+  const hash = "#" + "A".repeat(43);
   const app = "https://open.cardinal.place";
-  assert.equal(appLink(new URL(origin + path + hash), false), app + path + hash);
+  assert.equal(appLink(new URL(origin + path + hash + "&name=Alex"), false), app + path + hash);
   const get = path => worker.fetch(new Request(app + path));
   const result = await get(path + "?ignored=1" + hash);
   assert.equal(result.status, 302);
