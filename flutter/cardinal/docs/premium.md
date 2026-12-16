@@ -73,8 +73,8 @@ go through." Restore outcomes: `premium` found → `done`; not found → `ready`
 subscription found."; failure → `ready` + the message. The entitlement turning active
 while the sheet is open, from any cause, also closes it with true.
 
-The message has a two-line slot that's always there, and the price line its own, so
-nothing in the sheet moves when the offer, an error or a spinner arrives.
+The price and status message each reserve two lines so short updates keep the
+buttons in place. Longer text wraps and the sheet scrolls when needed.
 
 ## Gated surfaces in each state
 

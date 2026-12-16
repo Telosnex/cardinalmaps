@@ -37,6 +37,7 @@ Future<bool> showPaywall(BuildContext context, PremiumFeature feature) async {
   final entitlements = PremiumScope.read(context);
   final unlocked = await showAppSheet<bool>(
     context: context,
+    useSafeArea: true,
     builder: (context) =>
         PaywallSheet(entitlements: entitlements, feature: feature),
   );
@@ -243,8 +244,8 @@ class PaywallController extends ChangeNotifier {
 }
 
 /// The paywall's sheet, laid out as the app's other asking sheets are (the offline
-/// search offer's). The price line and the message each keep their room in every
-/// state, and buttons hold spinners at their own size, so nothing moves while it's open.
+/// search offer's). Reserve room for the price and message while loading, but let
+/// them wrap and the sheet scroll when the text needs more space.
 class PaywallSheet extends StatefulWidget {
   const PaywallSheet({
     super.key,
@@ -348,12 +349,7 @@ class _PaywallSheetState extends State<PaywallSheet> {
         lines: 2,
         style: theme.textTheme.bodyLarge,
         alignment: AlignmentDirectional.centerStart,
-        child: Text(
-          price,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodyLarge,
-        ),
+        child: Text(price, style: theme.textTheme.bodyLarge),
       ),
       const SizedBox(height: 8),
       AppButton(
@@ -401,8 +397,6 @@ class _PaywallSheetState extends State<PaywallSheet> {
         style: theme.textTheme.bodySmall,
         child: Text(
           controller.message ?? '',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
             color: controller.messageIsHint
@@ -425,7 +419,7 @@ class _PaywallSheetState extends State<PaywallSheet> {
   }
 
   Widget _frame(List<Widget> children) => SafeArea(
-    child: Padding(
+    child: SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -436,8 +430,7 @@ class _PaywallSheetState extends State<PaywallSheet> {
   );
 }
 
-/// [child] in the room of [lines] lines of [style], at the device's text size, so it's
-/// the same height whether it's empty, one line or two.
+/// Give [child] at least [lines] lines of [style] at the device's text size.
 class _Reserved extends StatelessWidget {
   const _Reserved({
     required this.lines,
@@ -453,7 +446,7 @@ class _Reserved extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Stack(
-    alignment: Alignment.center,
+    alignment: alignment,
     children: [
       Visibility(
         visible: false,
@@ -462,9 +455,7 @@ class _Reserved extends StatelessWidget {
         maintainState: true,
         child: Text(List.filled(lines, ' ').join('\n'), style: style),
       ),
-      Positioned.fill(
-        child: Align(alignment: alignment, child: child),
-      ),
+      child,
     ],
   );
 }
