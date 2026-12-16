@@ -1,9 +1,20 @@
 import CarPlay
+import MapKit
 import Testing
 import UIKit
 @testable import Runner
 
 struct RunnerTests {
+
+  @Test @MainActor
+  func mapsPassesOnlyAnExplicitTravelModeToDart() {
+    #expect(MapRequests.mode(.cycling) as? String == "cycling")
+    #expect(MapRequests.mode(.walking) as? String == "walking")
+    #expect(MapRequests.mode(.automobile) as? String == "driving")
+    #expect(MapRequests.mode(.transit) as? String == "transit")
+    #expect(MapRequests.mode(.any) is NSNull)
+    #expect(MapRequests.mode([.walking, .cycling]) is NSNull)
+  }
 
   @Test @MainActor
   func navLogSamplesOncePerIntervalAndImmediatelyOnANewTrip() {
