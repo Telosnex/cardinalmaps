@@ -375,6 +375,13 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// The end being edited, if one is.
   RouteField? _editing;
 
+  /// One press of Search waiting up to a second for the current query.
+  Timer? _pendingSubmit;
+
+  /// Identifies the choice being saved. Canceling or starting another edit
+  /// invalidates it even if the same field and text come back.
+  Object? _choosing;
+
   /// The search for the end last edited, as it was when editing ended, and the field
   /// of it, which keeps its state as it goes from the sheet's content to fading out
   /// over the trip.
@@ -430,7 +437,10 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// Offline mode, followed so a problem is asked again once it changes.
   OfflineMode? _offlineMode;
 
-  void _offlineModeChanged() => _directions?.askAgainForProblems();
+  void _offlineModeChanged() {
+    _cancelChoice();
+    _directions?.askAgainForProblems();
+  }
 
   @override
   void didChangeDependencies() {
@@ -478,7 +488,7 @@ class _DirectionsPageState extends State<DirectionsPage>
       online: geocoders.online,
       offlineMode: offlineMode,
       lang: PlatformDispatcher.instance.locale.toLanguageTag(),
-    );
+    )..addListener(_searchChanged);
     final directions = _directions = Directions(
       routes: scope.routes,
       transit: scope.transit,
@@ -640,6 +650,7 @@ class _DirectionsPageState extends State<DirectionsPage>
       ..close();
     _legs.dispose();
     _tripUnits.dispose();
+    _cancelChoice();
     _search?.dispose();
     _focus.dispose();
     _text.dispose();
@@ -1258,6 +1269,7 @@ class _DirectionsPageState extends State<DirectionsPage>
   void _coverChanged() {
     if (!mounted) return;
     if (_covered) {
+      _cancelChoice();
       _calloutTimer?.cancel();
       _callouts = const [];
       _marker.hide();
@@ -1360,9 +1372,8 @@ class _DirectionsPageState extends State<DirectionsPage>
       selection: TextSelection(baseOffset: 0, extentOffset: text.length),
     );
     _forgetLeft();
-    _search!
-      ..update('')
-      ..focus = (directions.from ?? directions.to)?.point;
+    _updateSearch('');
+    _search!.focus = (directions.from ?? directions.to)?.point;
     // The trip fades out where it is, however far it's scrolled.
     _tripScrolled = switch (_tripKey.currentContext) {
       final trip? => Scrollable.maybeOf(trip)?.position.pixels ?? 0,
@@ -1400,6 +1411,9 @@ class _DirectionsPageState extends State<DirectionsPage>
         onPlace: (_) {},
       ),
     );
+    // Only the fading copy needs the old query. A change of offline mode
+    // mustn't send it to the other geocoder after editing ends.
+    _updateSearch('');
     setState(() => _editing = null);
     _chrome.forward();
     _focus.unfocus();
@@ -1407,11 +1421,54 @@ class _DirectionsPageState extends State<DirectionsPage>
     _scheduleRefresh();
   }
 
+  void _cancelChoice() {
+    _pendingSubmit?.cancel();
+    _pendingSubmit = null;
+    _choosing = null;
+  }
+
+  void _updateSearch(String text) {
+    _cancelChoice();
+    _search!.update(text);
+  }
+
+  void _searchChanged() {
+    if (_pendingSubmit != null && !_search!.loading) _submit(_text.text);
+  }
+
+  /// Retained rows can still be tapped, but Search needs the latest answer.
+  /// Loading includes the debounce and stays true through any older answers.
+  void _submit(String text) {
+    final search = _search!;
+    if (_editing == null ||
+        _covered ||
+        _choosing != null ||
+        text != search.text) {
+      return;
+    }
+    if (search.loading) {
+      _pendingSubmit ??= Timer(const Duration(seconds: 1), _cancelChoice);
+    } else if (search.error == null && search.results.isNotEmpty) {
+      unawaited(_choose(search.results.first));
+    } else {
+      _cancelChoice();
+    }
+  }
+
   Future<void> _choose(Place place) async {
     final field = _editing;
     if (field == null) return;
-    await StoreScope.of(context).places.put(place);
-    if (!mounted) return;
+    _cancelChoice();
+    final choice = _choosing = Object();
+    try {
+      await StoreScope.of(context).places.put(place);
+    } on Object {
+      if (!mounted || _choosing != choice) return;
+      _choosing = null;
+      showSheetMessage(context, "Couldn't save this place. Try again.");
+      return;
+    }
+    if (!mounted || _choosing != choice) return;
     _directions!.setEndpoint(field, RouteEndpoint.place(place));
     _stopEditing();
   }
@@ -1799,7 +1856,7 @@ class _DirectionsPageState extends State<DirectionsPage>
   /// trip, fading out where it was, for as long as that takes.
   List<Widget> _editingSlivers(RouteField field, {required Widget? trip}) {
     final search = _search!;
-    final input = KeyedSubtree(key: _inputKey, child: _endInput(field, search));
+    final input = KeyedSubtree(key: _inputKey, child: _endInput(field));
     return [
       SliverToBoxAdapter(
         child: Stack(
@@ -1851,7 +1908,7 @@ class _DirectionsPageState extends State<DirectionsPage>
                 SliverToBoxAdapter(
                   child: KeyedSubtree(
                     key: _inputKey,
-                    child: _endInput(left.field, _search!),
+                    child: _endInput(left.field),
                   ),
                 ),
                 left.choices,
@@ -1864,7 +1921,14 @@ class _DirectionsPageState extends State<DirectionsPage>
   );
 
   /// The field the end [field] is typed in.
-  Widget _endInput(RouteField field, PlaceSearch search) {
+  Widget _endInput(RouteField field) {
+    void clear() {
+      _text.clear();
+      _updateSearch('');
+      _directions!.setEndpoint(field, null);
+      _focus.requestFocus();
+    }
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: isCupertinoOf(context)
@@ -1878,18 +1942,9 @@ class _DirectionsPageState extends State<DirectionsPage>
                     placeholder: field == RouteField.from
                         ? 'Search for a start'
                         : 'Search for a destination',
-                    onChanged: search.update,
-                    onSubmitted: (_) {
-                      if (search.results case [final first, ...]) {
-                        _choose(first);
-                      }
-                    },
-                    onSuffixTap: () {
-                      _text.clear();
-                      search.update('');
-                      _directions!.setEndpoint(field, null);
-                      _focus.requestFocus();
-                    },
+                    onChanged: _updateSearch,
+                    onSubmitted: _submit,
+                    onSuffixTap: clear,
                   ),
                 ),
                 CupertinoButton(
@@ -1902,10 +1957,8 @@ class _DirectionsPageState extends State<DirectionsPage>
           : TextField(
               controller: _text,
               focusNode: _focus,
-              onChanged: search.update,
-              onSubmitted: (_) {
-                if (search.results case [final first, ...]) _choose(first);
-              },
+              onChanged: _updateSearch,
+              onSubmitted: _submit,
               decoration: InputDecoration(
                 labelText: field == RouteField.from ? 'From' : 'To',
                 hintText: 'Enter a place',
@@ -1915,12 +1968,7 @@ class _DirectionsPageState extends State<DirectionsPage>
                 suffixIcon: IconButton(
                   tooltip: 'Clear',
                   icon: const Icon(Icons.close),
-                  onPressed: () {
-                    _text.clear();
-                    search.update('');
-                    _directions!.setEndpoint(field, null);
-                    _focus.requestFocus();
-                  },
+                  onPressed: clear,
                 ),
               ),
             ),
@@ -2062,37 +2110,41 @@ class _EndChoices extends StatelessWidget {
               child: SizedBox(height: 28, child: CupertinoActivityIndicator()),
             ),
           if (message != null) SliverToBoxAdapter(child: _Message(message)),
-          SliverToBoxAdapter(
-            child: AppListSection(
-              children: searching
-                  ? [
-                      for (final place in results)
-                        row(
-                          placeTitle(place),
-                          placeSubtitle(place),
-                          () => onPlace(place),
+          if (!searching || results.isNotEmpty)
+            SliverToBoxAdapter(
+              child: AppListSection(
+                children: searching
+                    ? [
+                        for (final place in results)
+                          row(
+                            placeTitle(place),
+                            placeSubtitle(place),
+                            () => onPlace(place),
+                          ),
+                      ]
+                    : [
+                        AppListTile(
+                          leading: locating
+                              ? const CupertinoActivityIndicator()
+                              : Icon(
+                                  CupertinoIcons.location_fill,
+                                  color: accent,
+                                ),
+                          title: Text(
+                            'My Location',
+                            style: TextStyle(color: accent),
+                          ),
+                          onTap: onMyLocation,
                         ),
-                    ]
-                  : [
-                      AppListTile(
-                        leading: locating
-                            ? const CupertinoActivityIndicator()
-                            : Icon(CupertinoIcons.location_fill, color: accent),
-                        title: Text(
-                          'My Location',
-                          style: TextStyle(color: accent),
-                        ),
-                        onTap: onMyLocation,
-                      ),
-                      for (final place in saved)
-                        row(
-                          savedName(place),
-                          placeSubtitle(place.place),
-                          () => onPlace(place.place),
-                        ),
-                    ],
+                        for (final place in saved)
+                          row(
+                            savedName(place),
+                            placeSubtitle(place.place),
+                            () => onPlace(place.place),
+                          ),
+                      ],
+              ),
             ),
-          ),
         ],
       );
     }
