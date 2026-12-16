@@ -157,6 +157,15 @@ object CarBridge {
         files = context.applicationContext
         val channel = MethodChannel(messenger, "cardinal/car/screen")
         channel.setMethodCallHandler { call, result ->
+            if (call.method == "tilesPruned") {
+                val tiles = call.argument<Number>("tiles")
+                val bytes = call.argument<Number>("bytes")
+                if (tiles != null && bytes != null) {
+                    NavLog.i("sparkle", "memory pressure map=car pruned_tiles=$tiles estimated_bytes=$bytes")
+                }
+                result.success(null)
+                return@setMethodCallHandler
+            }
             if (call.method != "ready") {
                 result.notImplemented()
                 return@setMethodCallHandler

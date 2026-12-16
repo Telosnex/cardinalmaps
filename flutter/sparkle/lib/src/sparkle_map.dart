@@ -24,6 +24,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_gpu/gpu.dart' as gpu;
 
 import 'executor.dart';
+import 'memory_pressure.dart';
 import 'rust/api/map.dart' as rust;
 import 'rust/frb_generated.dart';
 
@@ -655,6 +656,7 @@ class SparkleMap extends StatefulWidget {
     required this.args,
     this.controller,
     this.multisample = true,
+    this.onTilesPruned,
     this.onStatus,
     this.onScreenshot,
     this.onError,
@@ -668,6 +670,10 @@ class SparkleMap extends StatefulWidget {
 
   /// Whether to multisample when the device can.
   final bool multisample;
+
+  /// Every trim on a Flutter memory-pressure signal, including empty trims.
+  /// Bytes are tile cache estimates, including GPU resources.
+  final void Function(int tiles, int estimatedBytes)? onTilesPruned;
 
   /// Called after every frame.
   final void Function(MapStatus status)? onStatus;
@@ -692,6 +698,7 @@ class _SparkleMapState extends State<SparkleMap> {
   gpu.ShaderLibrary? _library;
   rust.SparkleMap? _map;
   GpuExecutor? _executor;
+  TileCacheObserver? _pressure;
   gpu.GpuImageSurface? _surface;
   ui.Image? _image;
   Object? _error;
@@ -798,6 +805,7 @@ class _SparkleMapState extends State<SparkleMap> {
 
   @override
   void dispose() {
+    _pressure?.dispose();
     if (widget.controller?._state == this) {
       widget.controller!._state = null;
     }
@@ -888,6 +896,11 @@ class _SparkleMapState extends State<SparkleMap> {
     }
     _map = created;
     _executor = GpuExecutor(context, _library!, _surface!.format);
+    _pressure = TileCacheObserver(
+      prune: created.pruneTiles,
+      release: _executor!.releaseResources,
+      report: (tiles, bytes) => widget.onTilesPruned?.call(tiles, bytes),
+    );
     _screenshot = created.screenshotPath();
     _wake = created.wakeStream().listen((_) => _requestFrame());
     widget.controller?._attached(created);

@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use maplibre_expr::Value;
@@ -212,6 +213,8 @@ pub struct MapState<T> {
     /// Bytes loaded tiles may take, across sources, before the least recently drawn are
     /// dropped (so that panning back to them is instant until then).
     memory_budget: usize,
+    /// Don't immediately refill the cache after a low-memory warning.
+    resume_prefetch: Option<Instant>,
     /// Per source, the oldest style generation its tiles may have been processed with.
     min_generation: Vec<u64>,
     loader: TileLoader,
@@ -256,6 +259,7 @@ impl<T> MapState<T> {
             pending: sources.iter().map(|_| None).collect(),
             waiting: sources.iter().map(|_| None).collect(),
             memory_budget,
+            resume_prefetch: None,
             min_generation: vec![0; sources.len()],
             style,
             sources,
@@ -269,6 +273,34 @@ impl<T> MapState<T> {
         };
         map.find_terrain_source();
         map
+    }
+
+    /// Discard loaded tiles outside the last frame, preserving the actual tiles
+    /// drawn (including stand-ins) and any GeoJSON replacement in progress.
+    /// Returns the tile count and their estimated bytes, as for the budget.
+    pub fn prune_tiles(&mut self) -> (usize, usize) {
+        self.resume_prefetch = Some(Instant::now() + Duration::from_secs(30));
+        self.loader.stop_prefetch();
+        let drawn: HashSet<_> = self.drawn.iter().map(|(s, _, p)| (*s, p.id())).collect();
+        let mut count = 0;
+        let mut bytes = 0;
+        for (s, cache) in self.caches.iter_mut().enumerate() {
+            cache.retain(|id, entry| {
+                let CacheEntry::Ready { bytes: size, .. } = entry else {
+                    return true;
+                };
+                if drawn.contains(&(s, *id)) {
+                    return true;
+                }
+                if Some(s) == self.terrain_source {
+                    self.terrain.remove(*id);
+                }
+                count += 1;
+                bytes += *size;
+                false
+            });
+        }
+        (count, bytes)
     }
 
     fn find_terrain_source(&mut self) {
@@ -317,6 +349,12 @@ impl<T> MapState<T> {
     /// [`crate::motion::Motion::end`]), and those around it.
     pub fn frame(&mut self, camera: &Camera, end: Option<&Camera>) -> Frame {
         self.frame += 1;
+        if self
+            .resume_prefetch
+            .is_some_and(|until| Instant::now() >= until)
+        {
+            self.resume_prefetch = None;
+        }
         let zoom = camera.zoom as f32;
         // Only sources that a visible layer draws from need tiles.
         let used: HashSet<&str> = self
@@ -387,7 +425,7 @@ impl<T> MapState<T> {
                 }
                 covering
             });
-            if looks_ahead(self.style.source(&source.id)) {
+            if self.resume_prefetch.is_none() && looks_ahead(self.style.source(&source.id)) {
                 ahead.extend(
                     predictions(&covering, destination.as_deref(), source.min_zoom)
                         .into_iter()
@@ -1360,6 +1398,64 @@ mod tests {
                 (p.id(), entry)
             })
             .collect()
+    }
+
+    #[test]
+    fn memory_pressure_keeps_drawn_standins_and_pending_data_and_prunes_terrain() {
+        let style = Arc::new(
+            Style::from_json(&serde_json::json!({
+                "version": 8, "sources": {}, "layers": []
+            }))
+            .unwrap(),
+        );
+        let loader = TileLoader::spawn(
+            crate::loader::LoaderConfig {
+                style: style.clone(),
+                sources: vec![],
+                images: None,
+                fonts: None,
+            },
+            |_| {},
+        )
+        .unwrap();
+        let sources = ["map", "elevation"].map(|name| MapSource {
+            id: name.into(),
+            min_zoom: 0,
+            max_zoom: 14,
+            tile_size: 512,
+            bounds: None,
+            ready: true,
+            attribution: None,
+        });
+        let mut map = MapState::new(style, sources.into(), loader, 4096);
+        let parent = at(1, 0, 0);
+        let [clip, old, loading, empty] = parent.children();
+        map.caches[0] = sized(&[(parent, 1, 100), (old, 2, 500)]);
+        map.caches[0].insert(loading.id(), CacheEntry::Loading);
+        map.caches[0].insert(empty.id(), CacheEntry::Empty);
+        map.pending[0] = Some(sized(&[(clip, 2, 300)]));
+        map.caches[1] = sized(&[(parent, 1, 600), (old, 2, 200)]);
+        map.terrain_source = Some(1);
+        for placement in [parent, old] {
+            map.terrain.insert(
+                placement.id(),
+                Arc::new(sparkle::dem::DemData::from_fn(2, |_, _| 1.0)),
+            );
+        }
+        map.drawn = vec![(0, clip, parent), (1, old, old)];
+        assert_eq!(map.prune_tiles(), (2, 1100));
+        assert_eq!(map.prune_tiles(), (0, 0));
+        assert!(map.caches[0].contains_key(&parent.id()));
+        assert!(map.caches[0].contains_key(&loading.id()));
+        assert!(map.caches[0].contains_key(&empty.id()));
+        assert!(map.pending[0].as_ref().unwrap().contains_key(&clip.id()));
+        assert!(map.terrain.get(old.id()).is_some());
+        assert!(map.terrain.get(parent.id()).is_none());
+        assert_eq!(map.memory_budget, 4096);
+        assert!(map.resume_prefetch.is_some());
+        map.resume_prefetch = Some(Instant::now());
+        map.frame(&Camera::new([800.0, 600.0], 1.0), None);
+        assert!(map.resume_prefetch.is_none());
     }
 
     #[test]

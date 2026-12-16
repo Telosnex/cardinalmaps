@@ -400,6 +400,18 @@ impl TileLoader {
         }
     }
 
+    /// Let queued speculative requests be cancelled even if the map is paused
+    /// and won't publish another wanted list until it returns to the foreground.
+    pub fn stop_prefetch(&self) {
+        self.wanted
+            .lock()
+            .unwrap()
+            .retain(|_, want| want.tier == Tier::Visible);
+        if let Some(fetcher) = &self.fetcher {
+            fetcher.wake();
+        }
+    }
+
     /// Read the TileJSON of `source`'s tile server in the background, if it hasn't been
     /// and isn't being read, delivering [`TileMessage::Opened`] once it is. Nothing for a
     /// source that isn't a tile server. See [`TileServer::open_in_background`].
@@ -731,6 +743,22 @@ mod tests {
         let sink = messages.clone();
         let loader = TileLoader::spawn(config, move |m| sink.lock().unwrap().push(m)).unwrap();
         (loader, messages)
+    }
+
+    #[test]
+    fn stopping_prefetch_leaves_requests_covering_the_screen() {
+        let (loader, _) = world_loader();
+        let visible = (0, TileId::new(4, 2, 3));
+        loader.set_wanted([
+            (visible, Tier::Visible),
+            ((0, TileId::new(3, 1, 1)), Tier::Fallback),
+            ((0, TileId::new(4, 5, 3)), Tier::Destination),
+            ((0, TileId::new(4, 3, 3)), Tier::Ring),
+        ]);
+        loader.stop_prefetch();
+        let wanted = loader.wanted.lock().unwrap();
+        assert_eq!(wanted.len(), 1);
+        assert_eq!(wanted[&visible].tier, Tier::Visible);
     }
 
     fn loaded(messages: &Mutex<Vec<TileMessage>>) -> usize {

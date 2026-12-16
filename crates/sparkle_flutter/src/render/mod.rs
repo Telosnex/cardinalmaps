@@ -198,6 +198,11 @@ impl Renderer {
         &self.gpu
     }
 
+    pub fn prune_tiles(&mut self, terrain: Option<sparkle_view::map::Terrain<'_>>) -> Vec<u32> {
+        self.terrain.prune_dems(terrain.map(|t| t.tiles));
+        self.gpu.take_idle_frees()
+    }
+
     /// Make the style's sprites available to layer renderers.
     pub fn set_images(&mut self, atlas: &Arc<ImageAtlas>) {
         let texture = self

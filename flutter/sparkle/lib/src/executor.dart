@@ -147,6 +147,15 @@ class GpuExecutor {
 
   final Map<int, _Resource<gpu.DeviceBuffer>> _buffers = {};
   final Map<int, _Resource<gpu.Texture>> _textures = {};
+
+  /// Rust assigns IDs from one sequence across both kinds of resource.
+  /// A paused map can't rely on the next frame to release these references.
+  void releaseResources(Uint32List ids) {
+    for (final id in ids) {
+      if (_buffers.remove(id) == null) _textures.remove(id);
+    }
+  }
+
   final Map<int, _Program> _programs = {};
   final Map<int, gpu.VertexLayout> _layouts = {};
   late final gpu.HostBuffer _host = context.createHostBuffer();

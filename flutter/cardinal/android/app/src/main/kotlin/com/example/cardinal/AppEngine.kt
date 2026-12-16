@@ -1,7 +1,9 @@
 package com.cardinalcarto.cardinal
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
@@ -58,6 +60,7 @@ object AppEngine {
         val app = context.applicationContext
         // With the app's plugins, and waiting for an activity's restoration data.
         val engine = FlutterEngine(app, null, true, true)
+        engine.forwardMemoryPressure(app) { activities.isNotEmpty() }
         this.engine = engine
         restored = false
         val messenger = engine.dartExecutor.binaryMessenger
@@ -152,4 +155,32 @@ object AppEngine {
         NavLog.sink = null
         engine.destroy()
     }
+}
+
+/**
+ * FlutterActivity forwards trims to its engine. A phone engine kept alive
+ * after the activity goes away and the car's engine have no such host.
+ * Match FlutterActivity's threshold and avoid a second trim when attached.
+ */
+@Suppress("DEPRECATION")
+internal fun FlutterEngine.forwardMemoryPressure(
+    app: Context,
+    hasActivity: () -> Boolean = { false },
+) {
+    val callbacks = object : ComponentCallbacks2, FlutterEngine.EngineLifecycleListener {
+        override fun onTrimMemory(level: Int) {
+            if (!hasActivity() && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                systemChannel.sendMemoryPressureWarning()
+            }
+        }
+
+        @Deprecated("Only delivered on older Android releases")
+        override fun onLowMemory() = systemChannel.sendMemoryPressureWarning()
+
+        override fun onConfigurationChanged(config: Configuration) {}
+        override fun onPreEngineRestart() {}
+        override fun onEngineWillDestroy() = app.unregisterComponentCallbacks(this)
+    }
+    app.registerComponentCallbacks(callbacks)
+    addEngineLifecycleListener(callbacks)
 }

@@ -87,7 +87,8 @@ impl Drop for Reservation {
 /// queues. If the file can't be written, records are dropped, and [`finish`](Self::finish)
 /// is where the error comes out; a broken log never gets in the way of navigating.
 ///
-/// Fixes, errors and Swift diagnostics flush immediately on the writer thread.
+/// Fixes, errors, Swift diagnostics and memory-pressure trims flush immediately
+/// on the writer thread.
 /// Other records wait at most a second. Records are written in queue order.
 /// Each is stamped with the time since `start` when its `append` was called,
 /// so records queued from different threads at nearly the same moment may
@@ -406,7 +407,7 @@ fn kind(payload: &Payload) -> &'static str {
     }
 }
 
-/// An iOS memory warning or CarPlay teardown may be the last event before
+/// A memory warning or CarPlay teardown may be the last event before
 /// process death. Don't wait for another fix to flush it.
 fn flushes_at_once(payload: &Payload) -> bool {
     match payload {
@@ -414,6 +415,9 @@ fn flushes_at_once(payload: &Payload) -> bool {
         Payload::Text(text) => {
             text.level == text_log::Level::Error as i32
                 || text.source == text_log::Source::Swift as i32
+                // The phone (Dart) and Android Auto (Kotlin) report trims
+                // through the regular app logs. CarPlay uses Swift above.
+                || text.message.starts_with("sparkle: memory pressure ")
         }
         _ => false,
     }
@@ -587,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn errors_and_ios_diagnostics_are_flushed_at_once() {
+    fn errors_and_memory_and_ios_diagnostics_are_flushed_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let log = SessionLog::start_with(
             dir.path().to_path_buf(),
@@ -595,15 +599,28 @@ mod tests {
             testdata::header(10_000),
             Duration::from_secs(3600),
         );
-        for (count, level, source) in [
-            (2, text_log::Level::Error, text_log::Source::Dart),
-            (3, text_log::Level::Info, text_log::Source::Swift),
-            (4, text_log::Level::Warning, text_log::Source::Swift),
+        use text_log::{Level, Source};
+        for (count, level, source, message) in [
+            (2, Level::Error, Source::Dart, "trouble"),
+            (3, Level::Info, Source::Swift, "sample"),
+            (4, Level::Warning, Source::Swift, "memory warning"),
+            (
+                5,
+                Level::Debug,
+                Source::Dart,
+                "sparkle: memory pressure map=phone pruned_tiles=3 estimated_bytes=2000",
+            ),
+            (
+                6,
+                Level::Info,
+                Source::Kotlin,
+                "sparkle: memory pressure map=car pruned_tiles=0 estimated_bytes=0",
+            ),
         ] {
             log.append(Payload::Text(proto::TextLog {
                 level: level as i32,
                 source: source as i32,
-                message: "trouble".into(),
+                message: message.into(),
             }));
             assert!(poll(Duration::from_secs(3), || readable(log.path()).len()
                 == count));

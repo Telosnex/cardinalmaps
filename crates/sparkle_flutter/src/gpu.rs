@@ -577,6 +577,18 @@ impl Gpu {
         &self.no_dem
     }
 
+    /// A backgrounded map might not draw again for a long time. Release
+    /// resources in Dart now if no pending command can still refer to them.
+    /// Buffers and textures share the registry's single ID space.
+    pub fn take_idle_frees(&self) -> Vec<u32> {
+        let stream = self.stream();
+        if !stream.words.is_empty() {
+            return Vec::new();
+        }
+        let mut registry = self.registry.lock().expect("never poisoned");
+        registry.freed.drain(..).map(|(_, id)| id).collect()
+    }
+
     /// Everything recorded since the last call, then frees of dropped resources.
     ///
     /// `recycled`, a stream taken before that the Dart side is done with, is reused for
@@ -937,6 +949,27 @@ impl Pass<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_frees_respect_pending_commands_and_shared_handles() {
+        let gpu = Gpu::new(GpuInfo {
+            uniform_alignment: 256,
+            sample_count: 1,
+            half_float: false,
+        });
+        let buffer = gpu.buffer(&[0; 4]);
+        let texture = gpu.rgba_texture(1, 1, &[0; 4]);
+        let id = texture.id();
+        let shared = texture.clone();
+        drop((texture, buffer));
+        assert!(gpu.take_idle_frees().is_empty());
+        let stream = gpu.take(Stream::default());
+        assert_eq!(stream.words[stream.words.len() - 2], Op::FreeBuffer as u32);
+        assert!(gpu.take_idle_frees().is_empty());
+        drop(shared);
+        assert_eq!(gpu.take_idle_frees(), [id]);
+        assert!(gpu.take(stream).words.is_empty());
+    }
 
     #[test]
     fn streams_dont_keep_a_big_upload_allocated() {
