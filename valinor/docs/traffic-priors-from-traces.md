@@ -1,6 +1,11 @@
 # Traffic priors from driving traces (proposal)
 
-Status: proposal. Nothing described here is built, except where a section says so.
+This proposal is on hold.
+Cardinal does not measure or upload users’ drives for traffic priors.
+Any future collection would require a design with differential privacy.
+The offline experiments and the shared data formats below remain available.
+For the historical traffic used in routing, see
+[Traffic priors from transit schedules](traffic-priors-from-schedules.md).
 
 ## Summary
 
@@ -150,10 +155,8 @@ Only ordinary roads are measured: roads and service roads, under their road clas
 Motorway ramps, turn channels, and ferries are left out.
 These are the same edges costing applies a road class's priors to.
 
-Built: the upload's format, the phone's running totals,
-and the checks the ingest endpoint runs (the `valinor-trace-report` crate).
-Also built: the measurement on the phone (`crates/routing_flutter`'s `trace` module and
-`api/trace_report.rs`, and the app's `navigation/trace_report.dart`).
+The `valinor-trace-report` crate defines the row format, running totals, and validation
+used by the offline experiments.
 
 ### How the phone measures
 
@@ -192,17 +195,8 @@ Also built: the measurement on the phone (`crates/routing_flutter`'s `trace` mod
   A road is named by its first name that isn't a route number, or else its first route number.
   An intersection with a signal or a stop sign counts once, however many levels it is on.
   If a tile the count needs isn't on the phone, nothing in that tile is reported.
-- **When the upload is sent.** Once, when the trip arrives or the user ends it, whichever comes first.
-  A session that counted nothing sends nothing; a short one is usually all trims.
-  It goes to `POST <CARDINAL_TRACE_REPORT_URL>/v1/trace-report`. A build without that URL measures nothing.
-  A failed upload is kept and tried again at the next session's end and when the app starts.
-  It is dropped after 7 days, when more than 10 are waiting, or when the server refuses it (400, 413).
-  Old uploads are dropped in offline mode too.
 - **A row past its bounds** (more than 2 hours in one key, say, when daylight saving time's last hour
   repeats) keeps what fits; the drives that would take it past are left out, and the rest uploads.
-- **Offline mode** is the only way to stop it. In offline mode a session isn't measured,
-  turning offline mode on stops the session's measuring and drops what it measured,
-  and waiting uploads aren't retried until it is off again.
 - **Only driving navigation sessions** are measured: not walking, cycling, or free drive.
 
 ### Cells
@@ -553,17 +547,17 @@ They do not find one road's jam; that is the later work on individual roads.
 On the phone:
 
 - **Long stops.** The 5 minute limit for a stop that cannot be traffic is a guess.
-  First guess, built: still means the car moved no more than 5 m in that time.
+  The proposed threshold was movement of at most 5 m in that time.
 - **Gaps.** What counts as one plausible path across a gap in positioning,
   and how the time is divided among the edges it spans.
-  First guess, built: a gap is over 5 s between fixes.
+  The proposed threshold was over 5 s between fixes.
   Its path is the matched path, and it is the one plausible path when the gap is at most 5 minutes
   and the path is at most 1.2 times the straight line between its ends, plus 50 m.
   A path close to the straight line has no rival of about its length; a corner on a grid does.
   The time is divided by default travel time, as for any two fixes.
 - **Queuing.** "Below walking pace on the approach" needs a distance and a speed.
   Where the line is drawn decides what counts as moving time.
-  First guess, built: below 1.4 m/s, within 150 m before the control, along the path.
+  The proposed thresholds were below 1.4 m/s, within 150 m before the control, along the path.
   The queued seconds, and the metres crept meanwhile, are taken out of the edges they were on.
   An edge left with under a metre has no speed row.
   Each second is queued for one control at most.

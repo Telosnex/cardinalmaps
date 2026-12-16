@@ -22,7 +22,6 @@ class Harness {
   Harness({
     String language = 'pt-PT',
     SettingsStore? settings,
-    this.measurements,
     this.recorder,
     RoadMatcher? roadMatcher,
   }) : settings = settings ?? SettingsStore.inMemory(),
@@ -38,7 +37,6 @@ class Harness {
       matcher: roadMatcher ?? matcher,
       settings: this.settings,
       startSession: sessions.call,
-      measureDrive: measurements?.call,
       recorder: recorder,
     );
   }
@@ -47,9 +45,6 @@ class Harness {
   final FakeSessionRecorder? recorder;
 
   final SettingsStore settings;
-
-  /// What measures driving trips, if anything does.
-  final FakeDriveMeasurements? measurements;
 
   final routes = FakeRoutes();
   final location = FakeNavigationLocation();
@@ -106,14 +101,12 @@ class Harness {
 void fakeAsync(
   void Function(FakeAsync async, Harness h) body, {
   String language = 'pt-PT',
-  FakeDriveMeasurements? measurements,
   FakeSessionRecorder? recorder,
   RoadMatcher Function()? roadMatcher,
 }) {
   FakeAsync().run((async) {
     final h = Harness(
       language: language,
-      measurements: measurements,
       recorder: recorder,
       // Made in the fake zone, as everything it opens must be.
       roadMatcher: roadMatcher?.call(),
@@ -1218,107 +1211,6 @@ void main() {
         ),
         throwsStateError,
       );
-    });
-  });
-
-  group('measuring', () {
-    FakeDriveMeasurements measuring() => FakeDriveMeasurements();
-
-    test(
-      'a driving trip is matched by its measurement, which ends with it',
-      () {
-        final measurements = measuring();
-        fakeAsync((async, h) {
-          h.onRoute(async);
-          final m = measurements.last;
-          h.fix(async, fakeFix(42.5001, 1.52));
-          h.fix(async, fakeFix(42.5002, 1.52));
-          // The measurement matched them, with the window; the matcher wasn't asked.
-          expect(m.matched, hasLength(2));
-          expect(m.matched.last.last, fakeFix(42.5002, 1.52));
-          expect(h.matcher.asked, isEmpty);
-          expect(m.finished, 0);
-          unawaited(h.controller.end());
-          async.flushMicrotasks();
-          expect(m.finished, 1);
-        }, measurements: measurements);
-        expect(measurements.started, hasLength(1));
-      },
-    );
-
-    test('arriving finishes the measurement, once', () {
-      final measurements = measuring();
-      fakeAsync((async, h) {
-        h.onRoute(async);
-        final m = measurements.last;
-        h.session.next = fakeUpdate(status: TripStatus.complete);
-        h.fix(async);
-        expect(h.state, NavigationState.arrived);
-        expect(m.finished, 1);
-        h.fix(async);
-        unawaited(h.controller.end());
-        async.flushMicrotasks();
-        expect(m.finished, 1);
-        expect(m.matched, hasLength(1));
-      }, measurements: measurements);
-    });
-
-    test('the measurement is of the route the trip started with', () {
-      final measurements = measuring();
-      fakeAsync((async, h) {
-        h.onRoute(async);
-        h.fix(async);
-        // Its stops are trimmed by where they are, from this route.
-        expect(measurements.routes.single, same(h.route.navigable));
-      }, measurements: measurements);
-    });
-
-    test('walking and cycling are never measured', () {
-      final measurements = measuring();
-      fakeAsync((async, h) {
-        for (final mode in [TravelMode.walking, TravelMode.cycling]) {
-          h.start(async, mode: mode);
-          h.fix(async);
-          h.fix(async);
-          expect(h.matcher.asked, isNotEmpty);
-          unawaited(h.controller.end());
-          async.flushMicrotasks();
-        }
-      }, measurements: measurements);
-      expect(measurements.asked, 0);
-    });
-
-    test('without a measurement, the matcher matches', () {
-      final measurements = measuring()..measuring = false;
-      fakeAsync((async, h) {
-        h.onRoute(async);
-        h.fix(async);
-        expect(h.matcher.asked, hasLength(1));
-      }, measurements: measurements);
-      expect(measurements.asked, 1);
-    });
-
-    test('a measurement that starts after its trip ended measures nothing', () {
-      final measurements = measuring();
-      fakeAsync((async, h) {
-        // Made in the fake zone, so that completing it runs there.
-        measurements.hold = Completer<void>();
-        h.onRoute(async);
-        h.fix(async);
-        expect(h.matcher.asked, hasLength(1));
-        unawaited(h.controller.end());
-        async.flushMicrotasks();
-        measurements.hold!.complete();
-        async.flushMicrotasks();
-        final m = measurements.last;
-        expect(m.matched, isEmpty);
-        expect(m.finished, 1);
-        // The next trip has its own.
-        h.onRoute(async);
-        h.fix(async);
-        expect(measurements.started, hasLength(2));
-        expect(measurements.last.matched, hasLength(1));
-      }, measurements: measurements);
     });
   });
 

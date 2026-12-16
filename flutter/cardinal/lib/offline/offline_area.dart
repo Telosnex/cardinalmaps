@@ -44,8 +44,7 @@ class OfflineArea implements OfflineListener {
   /// The routing release's directory, `routing/<date>`.
   final String routing;
 
-  /// The routing release's name, as in `routing/<name>`: the release driving is measured
-  /// against.
+  /// The routing release's name, as in `routing/<name>`, for developer session logs.
   String get routingRelease => routing
       .split('/')
       .lastWhere((part) => part.isNotEmpty, orElse: () => routing);
