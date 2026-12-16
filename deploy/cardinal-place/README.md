@@ -124,8 +124,9 @@ The app generates a fresh AES-256-GCM key per share. A link looks like
 `https://cardinal.place/voice/<32 lowercase hex digits>#<base64url key>`.
 The app sends no name or source recording. Both clients ignore any old
 `&name=` suggestion. The link can be forwarded and anyone who receives
-it can save a copy. Keep full links, keys and request bodies out of logs,
-diagnostics, screenshots and support tickets.
+it can save a copy. Links expire 7 days after upload. Keep full links,
+keys and request bodies out of logs, diagnostics, screenshots and support
+tickets.
 
 The encrypted voice is at most 16 KiB, including the original version byte
 0x01, 12-byte nonce and 16-byte tag. The additional authenticated data is
@@ -171,9 +172,10 @@ one installation are linkable. No caller-supplied ID selects an inbox.
 
 In **Settings → Navigation voice → My shared links**, select one, several
 or all links for deletion. The app keeps the handles and local names apart
-from the original voices. Losing the installation data also loses these
-handles. Legacy links have no authenticated owner. A holder can still report
-one. Deletion cannot recall installed copies. Imported voices keep the source
+from the original voices. The list hides expired links on refresh using
+the device clock. Losing the installation data also loses these handles.
+Legacy links have no authenticated owner. A holder can still report one
+before it expires. Deletion cannot recall installed copies. Imported voices keep the source
 ID, key and publisher in their private metadata for reporting and blocking
 until removed. Old installs without that metadata need the original link.
 
@@ -205,10 +207,28 @@ deployed permissions. Use separate scoped credentials for the Worker and CLI.
 
 | Private prefix | Worker | Operator |
 | --- | --- | --- |
-| `voices/v1/` | Get, put and delete | Delete |
+| `voices/v1/` | Get, put and delete | Delete and configure a seven-day expiration |
 | `voices/nonces/` | Conditional put | Configure a one-day expiration |
 | `voices/reports/` | Head, get and conditional put | List, get and conditional delete |
 | `voices/actions/` | Get and conditional put | Get and conditional put |
+
+### Shared voice expiration
+
+Set a bucket lifecycle rule to **expire objects after 7 days** with the
+exact prefix **`voices/v1/`** (include the trailing slash). This covers both
+legacy and signed uploads, including links nobody opens. Keep the one-day
+rule for `voices/nonces/` separate. A rule on all of `voices/` would also
+erase pending reports, bans and notices. Check version retention, soft
+deletes and backups for retained copies.
+
+The Worker rejects downloads and new reports 168 hours after the object's
+`Last-Modified` time, even if lifecycle deletion is still pending. Verify
+in staging that GET returns this header and that the rule removes old
+objects. Never rewrite a share in place, which would restart its clock.
+Neither dismissal nor unbanning extends a link. Expiration can't recall
+copies recipients have saved.
+
+### Pending reports
 
 Reports include a copy of the envelope, **the decryption key**, optional
 free text and any verified reporter identities. There is no extra application
@@ -230,7 +250,7 @@ No admin endpoint is exposed. Use a protected directory for previews.
 node moderate.js list
 node moderate.js show "$voice_id"
 node moderate.js listen "$voice_id" "$private_dir/preview.wav"
-node moderate.js dismiss "$voice_id" "Review complete. The link is available again."
+node moderate.js dismiss "$voice_id" "Review complete. The report was dismissed."
 node moderate.js remove "$voice_id" "Removed because permission was missing."
 node moderate.js ban "$voice_id" "Voice sharing suspended for impersonation."
 node moderate.js warn "$reporter_id" "Please use reports only for genuine concerns."
@@ -253,7 +273,7 @@ reporter. Anonymous web reporters have no inbox. Keep messages under
 
 After an installation has created a voice identity by sharing or reporting,
 the app checks its signed inbox on launch, resume, leaving offline mode and
-every five minutes in the foreground. Automatic checks pause during trips
+once an hour in the foreground. Automatic checks pause during trips
 and in offline mode. A new notice triggers one short in-app alert with a
 **View** button. The full message appears only in **My shared links**, which
 updates in place if already open. A local marker suppresses repeated alerts

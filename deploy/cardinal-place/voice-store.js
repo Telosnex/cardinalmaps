@@ -2,6 +2,7 @@ import { AwsClient } from "aws4fetch";
 import { fingerprint } from "./identity.js";
 
 export const limit = 16 * 1024;
+const voiceLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 export const voiceId = /^[0-9a-f]{32}$/;
 export const creatorId = /^[0-9a-f]{64}$/;
 
@@ -47,7 +48,7 @@ export class VoiceStore {
     if (!response.ok) throw Error("Storage read failed");
     const bytes = await bounded(response, max);
     if (!bytes) throw Error("Invalid object");
-    return { bytes, tag: response.headers.get("etag") };
+    return { bytes, tag: response.headers.get("etag"), modified: response.headers.get("last-modified") };
   }
 
   async exists(path) {
@@ -83,7 +84,10 @@ export class VoiceStore {
       bytes = bytes.subarray(1985);
     }
     if (bytes.length < 256 || bytes.length > limit || bytes[0] !== 1) throw Error("Invalid voice");
-    return { bytes, creator };
+    // Both legacy and signed shares are immutable. S3's timestamp covers
+    // existing uploads too, independently of when lifecycle cleanup runs.
+    const expiresAt = Date.parse(object.modified) + voiceLifetimeMs;
+    return { bytes, creator, expiresAt };
   }
 
   async pending(id) {

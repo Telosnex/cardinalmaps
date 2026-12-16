@@ -75,7 +75,7 @@ function page(status, { title, description, subtitle, map, details, voice, path 
     ${voice ? `
     <div class="drive">
       <h1>Ride with <bdi id="voice-name">a friend</bdi></h1>
-      <p>Hear their voice give directions in English. Other languages use the system voice.</p>
+      <p>Hear their voice give directions in English. Other languages use the system voice. Links expire 7 days after sharing.</p>
     </div>
     <div class="preview">
       <blockquote></blockquote>

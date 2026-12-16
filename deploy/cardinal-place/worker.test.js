@@ -233,6 +233,8 @@ test("the voice page needs no credentials or requests to render", async t => {
   assert.equal(page.headers.get("referrer-policy"), "no-referrer");
   const html = await page.text();
   assert.match(html, /Pocket TTS 18M/);
+  assert.match(html, /directions in English\. Other languages use the system voice/);
+  assert.match(html, /Links expire 7 days after sharing/);
   assert.match(html, /disabled>Download and play/);
   assert.doesNotMatch(html, /private|maplibre|speech_web|voice-model/);
   assert.equal(network.mock.callCount(), 0);

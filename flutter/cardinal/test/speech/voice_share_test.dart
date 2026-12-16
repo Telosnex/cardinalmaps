@@ -44,6 +44,25 @@ void main() {
   });
   tearDown(() => dir.delete(recursive: true));
 
+  test(
+    'My shared links hides expired shares without deleting voices',
+    () async {
+      await voice.writeAsString('local voice');
+      final now = DateTime.now().toUtc();
+      for (final days in [6, 7, 8]) {
+        final file = File('${dir.path}/link-${days.toString() * 32}');
+        await file.writeAsString(
+          jsonEncode({
+            'name': 'Shared $days days ago',
+            'date': now.subtract(Duration(days: days)).toIso8601String(),
+          }),
+        );
+      }
+      expect((await service.links()).single.name, 'Shared 6 days ago');
+      expect(await voice.readAsString(), 'local voice');
+    },
+  );
+
   test('only complete canonical links carry a key', () {
     final key = 'A' * 43;
     for (final link in [
