@@ -6,6 +6,8 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoAlertDialog, CupertinoDialogAction, showCupertinoDialog;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
@@ -226,8 +228,7 @@ class GeolocatorSource implements LocationSource {
   Future<void> openLocationSettings() => Geolocator.openLocationSettings();
 }
 
-/// Whether the app has offered, on its first launch, to show where you are, and you
-/// answered.
+/// Whether the first-launch location prompt has been handled.
 final locationOffered = Setting.flag('location.offered', false);
 
 /// Whether [p] lets the app have your location.
@@ -276,16 +277,6 @@ class LocationTracker {
     if (hidden == _hidden) return;
     _hidden = hidden;
     map.setGeoJson(locationSource, locationGeoJson(hidden ? null : _fix));
-  }
-
-  /// Whether you've allowed the app your location, or null if the platform has no
-  /// location service.
-  Future<bool?> allowed() async {
-    try {
-      return locationAllowed(await source.checkPermission());
-    } on Object {
-      return null;
-    }
   }
 
   /// Moves the map to where you are, asking for permission first if it hasn't been given.
@@ -388,21 +379,58 @@ class _MyLocationButtonState extends State<MyLocationButton> {
   /// never.
   static const _mapWait = Duration(seconds: 10);
 
-  /// On first launch, offers to show where you are, unless you already allowed it. Yes
-  /// goes to you as the button does; either answer means it's never offered again, but
-  /// dismissing it leaves it for next time. It waits for the map, so the map shows
-  /// behind it.
+  /// Waits for the map before the first-launch prompt. On iOS only the system
+  /// asks for permission. Elsewhere you can decline or dismiss the offer first.
   Future<void> _offer(SettingsStore settings) async {
+    final ios = Theme.of(context).platform == TargetPlatform.iOS;
     if (await settings.get(locationOffered)) return;
-    final allowed = await _tracker!.allowed();
-    if (allowed != false) {
-      // Allowed already, or there's no location service to ask about.
-      if (allowed == true) await settings.set(locationOffered, true);
+    final source = _tracker!.source;
+    final LocationPermission permission;
+    try {
+      if (ios && !await source.serviceEnabled()) return;
+      permission = await source.checkPermission();
+    } on Object {
+      // No location service available.
       return;
     }
+    // On iOS geolocator reports an explicit denial as deniedForever.
+    // Unanswered and restricted requests both appear as denied.
+    if (locationAllowed(permission) ||
+        (ios && permission == LocationPermission.deniedForever)) {
+      await settings.set(locationOffered, true);
+      return;
+    }
+    if (ios && permission != LocationPermission.denied) return;
     await _tracker!.map.firstComplete.timeout(_mapWait, onTimeout: () {});
     if (!mounted) return;
-    final yes = await showAppDialog<bool>(
+    final proceed = await _showOffer(ios: ios);
+    if (proceed == null) return;
+    await settings.set(locationOffered, true);
+    if (proceed && mounted) await _locate();
+  }
+
+  Future<bool?> _showOffer({required bool ios}) {
+    if (ios) {
+      return showCupertinoDialog<bool>(
+        context: context,
+        builder: (context) => PopScope(
+          canPop: false,
+          child: CupertinoAlertDialog(
+            content: const Text(
+              'We use your location to show where you are on the map, '
+              'find nearby transit stops, and guide you turn by turn.',
+            ),
+            actions: [
+              CupertinoDialogAction(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Continue'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return showAppDialog<bool>(
       context: context,
       title: 'Enable location?',
       message:
@@ -413,9 +441,6 @@ class _MyLocationButtonState extends State<MyLocationButton> {
         AppDialogAction(label: 'Yes', value: true, isDefault: true),
       ],
     );
-    if (yes == null) return;
-    await settings.set(locationOffered, true);
-    if (yes && mounted) await _locate();
   }
 
   void _navigationChanged() => _tracker!.hidden =
