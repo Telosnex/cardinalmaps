@@ -104,6 +104,10 @@ export async function voices(request, env, path) {
 
     const voice = await store.voice(id);
     if (!voice) return respond(404);
+    // Fail closed for downloads and new reports. Owners can still delete
+    // an object even when storage returns a missing or invalid timestamp.
+    if (!Number.isFinite(voice.expiresAt)) return respond(502);
+    if (Date.now() >= voice.expiresAt) return respond(410);
     const { creator, bytes } = voice;
     if (!creator && op === "identified") return respond(410);
     if (method === "GET") {

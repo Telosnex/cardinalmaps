@@ -667,6 +667,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
         message:
             'I have the speaker’s permission to share this synthetic voice. Impersonation, harassment and offensive content are prohibited.\n\n'
             'The link leaves out this voice’s name, “\u2068${voice.name}\u2069”. Anyone with the link can listen, save or forward it. '
+            'The link expires after 7 days. Saved copies still work.\n\n'
             'Cardinal encrypts the voice here and the key is in the link. If reported, the key goes to Cardinal so moderators can hear it.\n\n'
             'This device signs uploads and checks for moderation notices while the app is open.',
         actions: const [
