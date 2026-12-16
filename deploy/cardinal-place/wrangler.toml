@@ -7,6 +7,10 @@ routes = [
   { pattern = "open.cardinal.place", custom_domain = true },
 ]
 
+[vars]
+# Removing this setting closes unsigned uploads without changing existing links.
+LEGACY_VOICE_UPLOADS_UNTIL = "2027-01-01T00:00:00Z"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"

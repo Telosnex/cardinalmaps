@@ -161,7 +161,7 @@ one installation are linkable. No caller-supplied ID selects an inbox.
 
 | Route under `/api/voices` | Behavior |
 | --- | --- |
-| POST at the root | Signed encrypted upload. The stored object starts with 0x02 and the authenticated public keys, followed by the original envelope. |
+| POST at the root | Signed encrypted upload. The stored object starts with 0x02 and the authenticated public keys, followed by the original envelope. During the 0.7.0 transition, unsigned uploads store only the original 0x01 envelope. |
 | GET `/<id>` | Return the original envelope after checking suspension and ban status. New links include `X-Voice-Creator`. |
 | GET `/<id>/identified` | Also require the stored publisher. iOS uses this route and refuses responses missing the publisher header. Other clients may still play legacy objects. |
 | POST `/<id>/report` | Signed JSON containing the key, reason and optional details. The Worker records the verified reporter ID and public keys. |
@@ -179,10 +179,19 @@ until removed. Old installs without that metadata need the original link.
 
 ### Operator setup
 
-Deploy the finished stack together. Older clients cannot publish unsigned
-uploads after the switch. Do not roll back to a Worker that bypasses the
-moderation checks. Use a separate private test bucket with ignored
-`.dev.vars` locally. Set the following Worker secrets interactively.
+Until `LEGACY_VOICE_UPLOADS_UNTIL` in `wrangler.toml` (UTC), the Worker also
+accepts unsigned uploads from Cardinal 0.7.0 on both platforms. Removing the
+setting and redeploying closes the exception early. The cutoff affects only
+new uploads. Updated iOS clients still require an identified publisher.
+
+The version header is spoofable. Anyone who imitates the old client can
+upload without a publisher identity during this window. Rate limits and
+link reports still apply, but publisher bans and owner deletion require
+signed uploads.
+
+Deploy the finished stack together. Do not roll back to a Worker that
+bypasses the moderation checks. Use a separate private test bucket with
+ignored `.dev.vars` locally. Set the following Worker secrets interactively.
 
 ```sh
 wrangler secret put VOICE_BUCKET

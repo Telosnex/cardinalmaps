@@ -4,6 +4,17 @@ import { openEnvelope } from "./public/voice-format.js";
 
 const origin = "https://cardinal.place";
 
+// 0.7.0 encrypts an 8-byte-aligned tensor with a version byte, 12-byte
+// nonce and 16-byte tag. Signed uploads add 5381 bytes, so even a public
+// key starting with 0x01 has a different wire length. Never downgrade a
+// failed signature or grant a publisher identity based on the user agent.
+function legacyUpload(request, env, bytes) {
+  return bytes[0] === 1 && (bytes.length - 29) % 8 === 0 &&
+    !request.headers.has("Origin") &&
+    /^Cardinal\/0\.7\.0(?:\+\d+)?$/.test(request.headers.get("User-Agent")) &&
+    Date.now() < Date.parse(env.LEGACY_VOICE_UPLOADS_UNTIL);
+}
+
 export async function voices(request, env, path) {
   const headers = new Headers({
     "Cache-Control": "private, no-store",
@@ -50,7 +61,7 @@ export async function voices(request, env, path) {
       if (!success) return respond(429);
       const bytes = await bounded(request, (upload ? limit : remove ? 600 : op ? 6500 : 0) + (web ? 0 : overhead));
       if (!bytes) return respond(413);
-      if (web) {
+      if (web || (upload && legacyUpload(request, env, bytes))) {
         payload = bytes;
       } else {
         auth = await authenticate(path, bytes, key => store.put("nonces/" + key, "1"));
@@ -61,10 +72,14 @@ export async function voices(request, env, path) {
 
     if (inbox) return json(200, (await store.state(auth.id)).data);
     if (upload) {
+      if (payload.length > limit) return respond(413);
       if (payload.length < 256 || payload[0] !== 1) return respond(400);
-      if ((await store.state(auth.id)).data.banned) return respond(403);
+      let stored = payload;
+      if (auth) {
+        if ((await store.state(auth.id)).data.banned) return respond(403);
+        stored = Uint8Array.from([2, ...Uint8Array.from(atob(auth.publicKey), c => c.charCodeAt(0)), ...payload]);
+      }
       const newId = crypto.randomUUID().replaceAll("-", "");
-      const stored = Uint8Array.from([2, ...Uint8Array.from(atob(auth.publicKey), c => c.charCodeAt(0)), ...payload]);
       if (!await store.put("v1/" + newId, stored)) return respond(409);
       return json(201, { id: newId });
     }
