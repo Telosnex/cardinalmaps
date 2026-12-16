@@ -1,4 +1,4 @@
-/// Session logs: each turn-by-turn session recorded to a file of its own,
+/// In developer mode each turn-by-turn session is recorded to a file of its own,
 /// `nav-<Unix milliseconds>.cnavlog`, in a directory of the app's that isn't backed up.
 /// Developer mode lists and shares them (`session_logs_page.dart`); whatever records
 /// them writes the files and keeps the window of them ([sessionLogWindow]).
@@ -85,6 +85,41 @@ Future<List<SessionLogEntry>> listDirectoryFiles(Directory directory) async {
 /// `.cnavlog`.
 final _sessionLogName = RegExp(r'^nav-([0-9]{13})\.cnavlog$');
 
+/// The writer publishes the header by renaming a NamedTempFile (`.tmp…`).
+/// Include interrupted writes and logs that can't be listed for sharing.
+final _sessionLogFile = RegExp(
+  r'^(nav-[0-9]+\.cnavlog(\.(tmp|part))?|\.tmp[A-Za-z0-9]+)$',
+);
+
+/// This must also work on startup before the routing library has loaded.
+Future<void> _clearFiles(Directory directory, RegExp names) async {
+  if (await FileSystemEntity.isLink(directory.path)) {
+    throw FileSystemException(
+      'Unexpected link to session logs',
+      directory.path,
+    );
+  }
+  Future<void> remove(File file) async {
+    try {
+      await file.delete();
+    } on PathNotFoundException {
+      // Already removed.
+    }
+  }
+
+  final List<FileSystemEntity> files;
+  try {
+    files = await directory.list(followLinks: false).toList();
+  } on PathNotFoundException {
+    return;
+  }
+  // Try every log even if one deletion fails.
+  await Future.wait([
+    for (final file in files)
+      if (file is File && names.hasMatch(_fileName(file.path))) remove(file),
+  ]);
+}
+
 /// The last part of [path].
 String _fileName(String path) =>
     path.substring(path.lastIndexOf(Platform.pathSeparator) + 1);
@@ -97,15 +132,56 @@ class SessionLogs extends ChangeNotifier {
     required this._directory,
     required this._sharer,
     this._lister = listDirectoryFiles,
+    this._shareCache,
   });
+
+  SessionLogs.platform()
+    : this(
+        directory: sessionLogDirectory,
+        sharer: const PlatformSessionLogSharer(),
+        // On Android share_plus copies the file under its original name into
+        // cache/share_plus. It can stay there until the next share.
+        shareCache: defaultTargetPlatform == TargetPlatform.android
+            ? () async => Directory(
+                '${(await getApplicationCacheDirectory()).path}/share_plus',
+              )
+            : null,
+      );
 
   final Future<Directory> Function() _directory;
   final SessionLogSharer _sharer;
   final SessionLogLister _lister;
+  final Future<Directory> Function()? _shareCache;
+  final _sharing = <Future<void>>{};
 
   /// The directory session logs are written to (created by whoever records, not by
   /// this class).
   Future<Directory> directory() => _directory();
+
+  /// Clear local recordings after every writer has stopped. A share can
+  /// finish copying in the background. Only remove published session files
+  /// from the cache it shares with other features.
+  Future<void> clear(Directory directory) async {
+    Future<void> clearShared(Future<Directory> Function() cache) async {
+      await Future.wait(_sharing);
+      await _clearFiles(await cache(), _sessionLogName);
+    }
+
+    await Future.wait([
+      _clearFiles(directory, _sessionLogFile),
+      if (_shareCache case final cache?) clearShared(cache),
+    ]);
+  }
+
+  /// The recorder makes logs available only while developer mode is on and
+  /// any earlier deletion has finished. A restored page can open before then.
+  Object? _access;
+  bool get enabled => _access != null;
+  set enabled(bool value) {
+    if (enabled == value) return;
+    _access = value ? Object() : null;
+    notifyListeners();
+  }
 
   // An ended session may still be draining while another starts. Match by
   // filename as the recorder and directory listing can spell the folder differently.
@@ -131,7 +207,11 @@ class SessionLogs extends ChangeNotifier {
   /// `nav-<13 digits>.cnavlog`, except files still being written. Anything else
   /// in the directory is ignored. A missing directory is an empty list.
   Future<List<SessionLogFile>> list() async {
+    final access = _access;
+    if (access == null) return const [];
     final entries = await _lister(await directory());
+    // Drop a listing from before the switch went off, even if it's on again.
+    if (access != _access) return const [];
     final logs = <SessionLogFile>[];
     for (final entry in entries) {
       final match = _sessionLogName.firstMatch(_fileName(entry.path));
@@ -149,12 +229,20 @@ class SessionLogs extends ChangeNotifier {
   }
 
   /// Opens the share sheet for [file], from [origin] on the iPad. Throws a
-  /// [StateError] for the file being recorded.
+  /// [StateError] while logs are unavailable or the file is being recorded.
   Future<void> share(SessionLogFile file, {Rect? origin}) async {
+    if (!enabled) throw StateError('Session logs are disabled');
     if (isWriting(file.path)) {
       throw StateError('${file.path} is still being recorded');
     }
-    await _sharer.share(file.path, origin: origin);
+    final done = Completer<void>();
+    _sharing.add(done.future);
+    try {
+      await _sharer.share(file.path, origin: origin);
+    } finally {
+      _sharing.remove(done.future);
+      done.complete();
+    }
   }
 }
 

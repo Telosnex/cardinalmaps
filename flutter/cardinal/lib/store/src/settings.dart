@@ -88,10 +88,31 @@ abstract class SettingsStore {
   Future<void> set<T>(Setting<T> setting, T value);
 }
 
+/// Observe each change committed through this store for side effects such
+/// as clearing session logs. Drift queries can coalesce consecutive writes.
+extension SettingChanges on SettingsStore {
+  Stream<T> watchEveryChange<T>(Setting<T> setting) {
+    final store = this;
+    if (store is! _DatabaseSettings) return watch(setting);
+    return Stream<T>.multi((controller) {
+      final writes = store._committed.stream
+          .where((row) => row.key == setting.key)
+          // Deliver a commit before set() returns to its caller.
+          .listen((row) => controller.addSync(setting._read(row.value)));
+      // Buffer commits during the initial read, then replay them in order.
+      writes.pause(
+        store.get(setting).then(controller.add, onError: controller.addError),
+      );
+      controller.onCancel = writes.cancel;
+    }).distinct();
+  }
+}
+
 class _DatabaseSettings implements SettingsStore {
   _DatabaseSettings(this._db);
 
   final CardinalDatabase _db;
+  final _committed = StreamController<SettingRow>.broadcast(sync: true);
 
   Selectable<SettingRow> _select(String key) =>
       _db.select(_db.settings)..where((s) => s.key.equals(key));
@@ -108,19 +129,19 @@ class _DatabaseSettings implements SettingsStore {
           .distinct();
 
   @override
-  Future<void> set<T>(Setting<T> setting, T value) => _db.transaction(() async {
-    await _db
-        .into(_db.settings)
-        .insertOnConflictUpdate(
-          SettingRow(
-            key: setting.key,
-            value: jsonEncode(setting.encode(value)),
-          ),
-        );
-    if (setting.key == saveSearchHistory.key && value == false) {
-      await _db.delete(_db.recentSearches).go();
-    }
-  });
+  Future<void> set<T>(Setting<T> setting, T value) async {
+    final row = SettingRow(
+      key: setting.key,
+      value: jsonEncode(setting.encode(value)),
+    );
+    await _db.transaction(() async {
+      await _db.into(_db.settings).insertOnConflictUpdate(row);
+      if (setting.key == saveSearchHistory.key && value == false) {
+        await _db.delete(_db.recentSearches).go();
+      }
+    });
+    _committed.add(row);
+  }
 }
 
 class _MemorySettings implements SettingsStore {

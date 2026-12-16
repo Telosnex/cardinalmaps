@@ -3,6 +3,18 @@ import 'dart:async';
 import 'package:cardinal/navigation/session_recorder.dart';
 import 'package:routing/routing.dart';
 
+/// A native writer and the asynchronous directory operations can outlive
+/// any number of Dart event-loop turns.
+Future<void> waitForSessionLogs(bool Function() done) async {
+  final watch = Stopwatch()..start();
+  while (!done()) {
+    if (watch.elapsed > const Duration(seconds: 5)) {
+      throw TimeoutException('Waiting for session logs');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
+
 /// A recorder that writes each call down, readably: `start driving`, `command start`,
 /// `state idle>acquiring`, `fix 1000` (the fix's timestamp), `reroute 42.5,1.52`,
 /// `spoken Turn left`, `problem denied`, `text info dart hello`, `end`.
@@ -73,6 +85,7 @@ class FakeSessionLogBridge implements SessionLogBridge {
 
   /// What [finished] answers for each path, completed by the test.
   final finishing = <String, Completer<bool>>{};
+  Completer<bool>? pruning;
 
   int _started = 0;
 
@@ -98,6 +111,7 @@ class FakeSessionLogBridge implements SessionLogBridge {
   @override
   Future<bool> prune({required String dir, required int keep}) async {
     _call('prune', 'prune $dir $keep');
+    if (pruning case final work?) return work.future;
     return true;
   }
 

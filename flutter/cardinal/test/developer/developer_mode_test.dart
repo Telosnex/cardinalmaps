@@ -36,15 +36,11 @@ void main() {
     expect(await settings.get(developerMode), isTrue);
   });
 
-  test(
-    'effectiveSessionLogWindow follows the choice only in developer mode',
-    () {
-      expect(effectiveSessionLogWindow(developerMode: false, stored: 3), 3);
-      expect(effectiveSessionLogWindow(developerMode: false, stored: 30), 3);
-      expect(effectiveSessionLogWindow(developerMode: true, stored: 3), 3);
-      expect(effectiveSessionLogWindow(developerMode: true, stored: 30), 30);
-    },
-  );
+  test('only an explicit true setting enables developer mode', () {
+    for (final value in [null, false, 'true', 1]) {
+      expect(developerMode.decode(value), isFalse);
+    }
+  });
 
   test('off-route estimates default on and respect existing choices', () async {
     final settings = SettingsStore.inMemory();

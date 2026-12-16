@@ -466,6 +466,11 @@ class _DeveloperSectionState extends State<_DeveloperSection> {
       children: [
         AppListTile(
           title: const Text('Developer mode'),
+          subtitle: const Text(
+            'Records routes and GPS fixes on this device. Turning it off '
+            'deletes all session logs.',
+            maxLines: 4,
+          ),
           trailing: AppSwitch(
             value: true,
             onChanged: (on) {

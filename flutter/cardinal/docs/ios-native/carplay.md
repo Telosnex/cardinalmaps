@@ -37,6 +37,10 @@ NavigationController
 
 ## Diagnosing an interrupted trip
 
+Before starting the trip, tap Version in Settings seven times to enable developer
+mode. Export the recording from Settings → Session logs before turning developer
+mode off. Turning it off stops recording and deletes all local session logs.
+
 From `crates`, run `cargo run -p nav_log --bin nav-log-dump -- /path/to/trip.cnavlog`.
 Look for Swift lines starting with `ios` alongside the fixes, commands and state
 changes. The native code queues these directly on the trip's writer. It flushes

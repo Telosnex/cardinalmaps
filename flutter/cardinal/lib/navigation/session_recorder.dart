@@ -68,7 +68,7 @@ class RustSessionLogBridge implements SessionLogBridge {
     required SessionLogHeader header,
   }) => sessionLogStart(
     dir: dir,
-    // Keep everything until the settings are known. The bridge takes a u32.
+    // Keep everything until the retention limit is known. The bridge takes a u32.
     keep: keep ?? 0xffffffff,
     header: header,
   );
@@ -114,13 +114,14 @@ class RustSessionLogBridge implements SessionLogBridge {
   }) => sessionLogText(level: level, source: source, message: message);
 }
 
-/// [SessionRecorder] through the routing library's session log, into [SessionLogs]'
-/// directory, keeping as many logs as [effectiveSessionLogWindow] says.
+/// Records only trips that start in developer mode, keeping [sessionLogWindow]
+/// files in [SessionLogs]' directory.
 ///
 /// [start] can't wait, so all it needs is looked up ahead: the directory, the app's
 /// package, the routing release (looked up again after each trip starts and ends, for
-/// the next) and the settings. A trip started before the directory is known isn't
-/// recorded. Nothing here logs, as the app's log is recorded through [text].
+/// the next) and the settings. A trip started before developer mode and the
+/// directory are known isn't recorded. Nothing here logs, as the app's log is
+/// recorded through [text].
 class RustSessionRecorder implements SessionRecorder {
   RustSessionRecorder({
     required this._logs,
@@ -134,14 +135,11 @@ class RustSessionRecorder implements SessionRecorder {
     String? osVersion,
   }) : _platform = platform ?? Platform.operatingSystem,
        _osVersion = osVersion ?? Platform.operatingSystemVersion {
-    _resolve(() async => (await _logs.directory()).path, (dir) => _dir = dir);
     _resolve(() => package, (info) => _package = info);
-    _refreshRelease();
     _subscriptions = [
-      settings.watch(developerMode).listen((on) {
-        _developerMode = on;
-        _pruneIfReady();
-      }, onError: _ignore),
+      settings
+          .watchEveryChange(developerMode)
+          .listen(_modeChanged, onError: (Object _) => _modeChanged(null)),
       settings.watch(sessionLogWindow).listen((stored) {
         _window = stored;
         _pruneIfReady();
@@ -158,36 +156,79 @@ class RustSessionRecorder implements SessionRecorder {
   final String _osVersion;
   late final List<StreamSubscription<Object?>> _subscriptions;
 
-  String? _dir;
+  Directory? _dir;
   PackageInfo? _package;
   String _release = '';
-  bool? _developerMode;
+  bool _developerMode = false;
   int? _window;
 
   ({String path, void Function() release, bool deferred})? _active;
 
-  /// Unknown settings must never cause the writer to delete retained logs.
-  int? get _keep => switch ((_developerMode, _window)) {
-    (false, _) => defaultSessionLogWindow,
-    (final on?, final stored?) => effectiveSessionLogWindow(
-      developerMode: on,
-      stored: stored,
-    ),
-    _ => null,
-  };
+  // A previous trip can still be opening or flushing its file when the
+  // current trip ends. Wait for all of them, including deferred pruning.
+  final _finishing = <Future<void>>{};
+  bool _clearRequired = false;
+  bool _preparing = false;
 
-  // For trips that began before settings loaded, wait for both a successful
+  void _modeChanged(bool? on) {
+    _developerMode = on == true;
+    if (_developerMode) {
+      _refreshRelease();
+    } else {
+      // Stop native capture synchronously. A settings error also stops
+      // recording, but only a known off setting authorizes deletion.
+      if (on == false) _clearRequired = true;
+      _pendingPrune = false;
+      end();
+      _logs.enabled = false;
+    }
+    unawaited(_prepare());
+  }
+
+  /// The first off value also clears recordings left by earlier versions.
+  /// Turning developer mode back on while waiting for the directory or a
+  /// writer must neither cancel that deletion nor race it with a new file.
+  Future<void> _prepare() async {
+    if (_preparing) return;
+    _preparing = true;
+    try {
+      final dir = _dir ??= await _logs.directory();
+      if (_clearRequired) {
+        await Future.wait(_finishing);
+        await _logs.clear(dir);
+        _clearRequired = false;
+      }
+      _logs.enabled = _developerMode;
+    } on Object {
+      // Stay closed. Retry on the next trip, mode change or app launch.
+    } finally {
+      _preparing = false;
+    }
+  }
+
+  void _track(Future<void> work) {
+    _finishing.add(work);
+    unawaited(work.whenComplete(() => _finishing.remove(work)));
+  }
+
+  // For trips that began before the limit loaded, wait for both a successful
   // recording and a known window, regardless of which happens first.
   bool _pendingPrune = false;
 
   void _pruneIfReady() {
-    final keep = _keep;
-    if (!_pendingPrune || keep == null) return;
+    final keep = _window;
+    if (!_pendingPrune || keep == null || !_logs.enabled) return;
     _pendingPrune = false;
-    _resolve(
-      () => _bridge.prune(dir: _dir!, keep: keep),
-      (_) => _logs.refresh(),
-    );
+    _track(_prune(keep));
+  }
+
+  Future<void> _prune(int keep) async {
+    try {
+      await _bridge.prune(dir: _dir!.path, keep: keep);
+      _logs.refresh();
+    } on Object {
+      // The next recording applies the retention limit again.
+    }
   }
 
   static void _ignore(Object _) {}
@@ -214,7 +255,10 @@ class RustSessionRecorder implements SessionRecorder {
   void start({required NavigationMode mode, required bool wheelchair}) {
     if (recording) end();
     final dir = _dir;
-    if (dir == null) return;
+    if (!_developerMode || _clearRequired || dir == null) {
+      if (_clearRequired || _developerMode) unawaited(_prepare());
+      return;
+    }
     final package = _package;
     final header = SessionLogHeader(
       startedUnixMs: _clock().millisecondsSinceEpoch,
@@ -228,10 +272,10 @@ class RustSessionRecorder implements SessionRecorder {
       wheelchair: wheelchair,
       simulated: _simulated,
     );
-    final keep = _keep;
+    final keep = _window;
     final String path;
     try {
-      path = _bridge.start(dir: dir, keep: keep, header: header);
+      path = _bridge.start(dir: dir.path, keep: keep, header: header);
     } on Object {
       _endBridge();
       return;
@@ -250,8 +294,8 @@ class RustSessionRecorder implements SessionRecorder {
     if (active == null) return;
     _active = null;
     _endBridge();
-    unawaited(_finish(active.path, active.release, active.deferred));
-    _refreshRelease();
+    _track(_finish(active.path, active.release, active.deferred));
+    if (_developerMode) _refreshRelease();
   }
 
   Future<void> _finish(
@@ -261,7 +305,7 @@ class RustSessionRecorder implements SessionRecorder {
   ) async {
     try {
       final written = await _bridge.finished(path: path);
-      if (written && deferred) {
+      if (written && deferred && _logs.enabled) {
         _pendingPrune = true;
         _pruneIfReady();
       }
@@ -318,8 +362,11 @@ class RustSessionRecorder implements SessionRecorder {
         () => _bridge.text(level: level, source: source, message: message),
       );
 
-  /// Stops following the settings.
+  /// Stops recording and following the settings.
   void dispose() {
+    _developerMode = false;
+    end();
+    _logs.enabled = false;
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }
