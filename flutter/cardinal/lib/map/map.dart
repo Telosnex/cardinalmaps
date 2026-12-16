@@ -77,20 +77,30 @@ class MapScope extends InheritedWidget {
 /// with the selected place on top (see `selection.dart`). The body of a [SheetScaffold]:
 /// the camera keeps what it shows clear of the sheet.
 class CardinalMap extends StatefulWidget {
-  const CardinalMap({super.key, required this.controller});
+  const CardinalMap({
+    super.key,
+    required this.controller,
+    @visibleForTesting this.prepare = _mapArgs,
+    @visibleForTesting this.render,
+  });
 
   final SparkleMapController controller;
+
+  /// Widget tests can stand in for the map's files and Flutter GPU.
+  final Future<List<String>> Function(MapLayers, MapViewport, MapTiles) prepare;
+  final Widget Function(SparkleMap map)? render;
 
   @override
   State<CardinalMap> createState() => _CardinalMapState();
 }
 
 class _CardinalMapState extends State<CardinalMap> {
-  late final Future<List<String>> _args = _start(
-    StoreScope.of(context).settings,
-  );
+  Future<List<String>?>? _args;
   late final Future<Map<int, WofArea>> _wofAreas = _loadWofAreas();
   Object? _error;
+  Timer? _retry;
+  int _retrySeconds = 2;
+  int _attempt = 0;
   SheetController? _sheet;
   NavigationController? _navigation;
 
@@ -116,11 +126,48 @@ class _CardinalMapState extends State<CardinalMap> {
     super.initState();
     // As the app goes away too, whichever comes first: it may not come back from any.
     _lifecycle = AppLifecycleListener(
+      onResume: _retryNow,
       onHide: _saveView,
       onPause: _saveView,
       onDetach: _saveView,
     );
     _viewSaver = Timer.periodic(_viewSaveInterval, (_) => _saveView());
+  }
+
+  /// On first launch both the release lookup and Sparkle opening its TileJSON can
+  /// need the network. Only a failed attempt schedules the next one.
+  void _retryLater(Object error) {
+    if (!mounted || _retry != null || _error != null) return;
+    if (_attempt == 0) debugPrint('map: startup failed: $error');
+    final delay = Duration(seconds: _retrySeconds);
+    _retrySeconds = (_retrySeconds * 2).clamp(2, 30);
+    setState(() => _retry = Timer(delay, _retryNow));
+  }
+
+  void _retryNow() {
+    if (_retry == null || !mounted) return;
+    // If the timer expired in the background, resume will pick it up.
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _retry!.cancel();
+    setState(() {
+      _retry = null;
+      _attempt++;
+      // Once prepared, reuse the files and listeners. Only Sparkle needs to reopen.
+      if (_layers == null) _args = null;
+    });
+  }
+
+  void _mapFailed(int attempt, Object error) {
+    if (!mounted || attempt != _attempt) return;
+    // Sparkle reports all startup failures alike. Once it's attached, keep
+    // reporting drawing errors without restarting a working map.
+    if (widget.controller.isReady) {
+      setState(() => _error = error);
+    } else {
+      _retryLater(error);
+    }
   }
 
   /// Keeps where the map is looking, to open there next time, if it's moved.
@@ -133,9 +180,9 @@ class _CardinalMapState extends State<CardinalMap> {
   }
 
   /// Starts the map in the stored layers, then follows the layer picker's choices.
-  Future<List<String>> _start(SettingsStore settings) async {
+  Future<List<String>?> _start(SettingsStore settings) async {
     _settings = settings;
-    _savedLayer = SavedMapLayer(
+    _savedLayer ??= SavedMapLayer(
       store: StoreScope.of(context).saved,
       map: widget.controller,
       overlays: MapScope.overlaysOf(context),
@@ -145,30 +192,32 @@ class _CardinalMapState extends State<CardinalMap> {
     )..start();
     final tiles = MapScope.tilesOf(context);
     final entitlements = PremiumScope.read(context);
-    final mode = OfflineModeScope.maybeRead(context);
+    _offlineMode ??= OfflineModeScope.maybeRead(context)
+      ?..addListener(_offlineModeChanged);
+    _offline = await _offlineMode?.current() ?? false;
+    if (!mounted) return null;
+    final MapTiles source;
+    try {
+      source = await tiles?.call() ?? (tileJson: tilesUrl, basemap: null);
+    } on Object catch (e) {
+      _retryLater(e);
+      return null;
+    }
+    if (!mounted) return null;
     // A premium style starts only if it's still allowed (see `launchLayers`).
     final stored = await launchLayers(
       await MapLayers.read(settings),
       entitlements,
       settings,
     );
+    final view = openingView(await settings.get(savedViewport));
+    if (!mounted) return null;
     // Tiles beyond the downloaded ones are fetched only while offline mode is off, and
     // Satellite shows as Streets meanwhile.
-    final offline = await mode?.current() ?? false;
-    _offline = offline;
     final layers = _currentAppearance(stored);
-    final args = await _mapArgs(
-      layers,
-      openingView(await settings.get(savedViewport)),
-      await tiles?.call() ?? (tileJson: tilesUrl, basemap: null),
-      userAgent: await userAgent(),
-      offline: offline,
-    );
+    final args = await widget.prepare(layers, view, source);
     if (!mounted) return args;
-    if (mode != null) {
-      _offlineMode = mode..addListener(_offlineModeChanged);
-      widget.controller.offline = mode.value ?? offline;
-    }
+    widget.controller.offline = _offline;
     _layers = layers;
     // The theme or navigation may have changed while the map files were prepared.
     _change(_currentAppearance);
@@ -216,6 +265,7 @@ class _CardinalMapState extends State<CardinalMap> {
       // Satellite steps aside for Streets while it's on, and comes back after.
       _offline = offline;
       _change(_currentAppearance);
+      _retryNow();
     }
   }
 
@@ -243,6 +293,7 @@ class _CardinalMapState extends State<CardinalMap> {
   @override
   void dispose() {
     _saveView();
+    _retry?.cancel();
     _savedLayer?.dispose();
     _viewSaver?.cancel();
     _lifecycle.dispose();
@@ -318,31 +369,40 @@ class _CardinalMapState extends State<CardinalMap> {
     return ColoredBox(
       color: scheme.surfaceDim,
       child: FutureBuilder(
-        future: _args,
+        future: _args ??= _start(StoreScope.of(context).settings),
         builder: (context, snapshot) {
           final error = _error ?? snapshot.error;
-          if (error != null) {
+          final args = snapshot.data;
+          final retrying = _retry != null || (args == null && _attempt > 0);
+          if (error != null || retrying) {
+            final message = _offline
+                ? 'The map is unavailable. Try turning off offline mode.'
+                : 'Couldn’t load the map. We’ll keep trying.';
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  'The map could not be shown: $error',
+                  error == null
+                      ? message
+                      : 'The map could not be shown: $error',
                   textAlign: TextAlign.center,
                 ),
               ),
             );
           }
-          final args = snapshot.data;
           if (args == null) return const SizedBox.expand();
-          return SparkleMap(
-            args: args,
+          final attempt = _attempt;
+          final map = SparkleMap(
+            key: ValueKey(attempt),
+            args: _offline ? [...args, '--offline'] : args,
             controller: widget.controller,
             onTilesPruned: (tiles, bytes) => debugPrint(
               'sparkle: memory pressure map=phone pruned_tiles=$tiles estimated_bytes=$bytes',
             ),
-            onError: (e) => setState(() => _error = e),
+            onError: (e) => _mapFailed(attempt, e),
             onFeaturesClicked: _openPoi,
           );
+          return widget.render?.call(map) ?? map;
         },
       ),
     );
@@ -388,14 +448,12 @@ Future<void> _writeStyle(MapLayers layers) async {
 /// the bundled sprites and fonts, copied out to files, [tiles]' TileJSON, and the
 /// [view] to open. With a basemap, the downloaded tiles are read before the tile server's, once the
 /// first download creates the file (`--local-tiles`). The tile server is sent
-/// [userAgent], and with [offline] isn't asked at all until the map's controller says.
+/// [userAgent]. The map adds `--offline` when opening, including on retries.
 Future<List<String>> _mapArgs(
   MapLayers layers,
   MapViewport view,
-  MapTiles tiles, {
-  required String userAgent,
-  required bool offline,
-}) async {
+  MapTiles tiles,
+) async {
   if (tiles.tileJson.isEmpty) {
     throw StateError(
       'no tiles: build with --dart-define=CARDINAL_TILES_URL=<tile server URL>',
@@ -428,8 +486,7 @@ Future<List<String>> _mapArgs(
     '--view',
     view.arg,
     '--user-agent',
-    userAgent,
-    if (offline) '--offline',
+    await userAgent(),
     '--tiles',
     'openmaptiles=${tiles.tileJson}',
     if (tiles.basemap case final basemap?) ...[

@@ -548,10 +548,14 @@ class OfflineDownloads {
   /// The map release the app shows: the pinned one, or else `latest.json`'s, which this
   /// pins. Online tiles and the downloaded basemap then come from one release, and a
   /// tile cache never mixes two (that shows as seams); moving to a newer release is
-  /// the update flow's job. Null if none is pinned and `latest.json` can't be read
-  /// (offline on the first launch) or names no map release.
-  Future<String?> mapRelease() => _serially(() async {
+  /// the update flow's job. Null if none is pinned and offline mode forbids the
+  /// lookup, `latest.json` can't be read or it names no map release.
+  Future<String?> mapRelease({
+    // The mode may have changed while earlier downloads were finishing.
+    Future<bool> Function()? offline,
+  }) => _serially(() async {
     if ((await pinned())[ReleaseKind.map] case final map?) return map.date;
+    if (await offline?.call() ?? false) return null;
     final String? latest;
     try {
       final json = await bucket.json('latest.json') as Map<String, Object?>;

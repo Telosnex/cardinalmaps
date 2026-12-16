@@ -404,10 +404,12 @@ class OfflineAreas {
   /// Where the map's tiles come from. With [releasesUrl], the accelerator at [tilesUrl]
   /// serves the pinned map release (`<url>/<release>/planet.json`), read after the
   /// downloaded tiles of that release; without, [tilesUrl] is a TileJSON URL as is.
-  Future<({String tileJson, String? basemap})> tiles() async {
+  Future<({String tileJson, String? basemap})> tiles({
+    Future<bool> Function()? offline,
+  }) async {
     final downloads = await this.downloads;
     if (downloads == null) return (tileJson: tilesUrl, basemap: null);
-    final release = await downloads.mapRelease();
+    final release = await downloads.mapRelease(offline: offline);
     if (release == null) {
       throw StateError(
         'no map release: none pinned, and latest.json unreadable',
