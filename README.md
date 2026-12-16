@@ -51,7 +51,7 @@ A big part of why we built Cardinal was because the world deserves a maps app th
 
 ## Privacy & Offline
 
-Almost all features are available for offline use, for those without cellular service or seeking maximum privacy. Downloading an area for offline use ahead of time is required for these features. Some highlights:
+Almost all features are available for offline use, for those without cellular service or seeking maximum privacy. Downloading an area for offline use ahead of time is required for these features, and you need to toggle on "offline mode" in settings. Some highlights:
 
 * Plan transit journeys on your phone using real-time bus data (requires connectivity). You know exactly when the bus is coming, but the server never sees where you are or where you're going.
 * Downloadable historical traffic is available for offline use with Cardinal Premium.
