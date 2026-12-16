@@ -12,6 +12,7 @@ import '../map/map.dart';
 import '../sheet/sheet.dart';
 import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
+import 'download_row.dart';
 import 'downloads/database.dart';
 import 'downloads/engine.dart';
 import 'drawing/area_layer.dart';
@@ -284,24 +285,60 @@ class _Header extends StatelessWidget {
     ),
     child: ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        runAlignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
         children: [
-          Expanded(
-            child: Text(
-              'Offline maps',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-          ),
+          Text('Offline maps', style: Theme.of(context).textTheme.titleLarge),
           if (onDownload case final onDownload?)
-            AppButton(
-              kind: AppButtonKind.tinted,
-              icon: AppSymbols.of(context).add,
-              label: 'Download an area',
-              onPressed: onDownload,
-            ),
+            _DownloadAreaButton(onDownload: onDownload, inHeader: true),
         ],
       ),
     ),
+  );
+}
+
+class _DownloadAreaButton extends StatelessWidget {
+  const _DownloadAreaButton({required this.onDownload, this.inHeader = false});
+
+  final VoidCallback onDownload;
+  final bool inHeader;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      // The iOS button with an icon ellipsizes its label. Let the label use
+      // the full button and wrap when there isn't room for both.
+      final showIcon =
+          constraints.maxWidth >=
+          56 + 9 * MediaQuery.textScalerOf(context).scale(17);
+      final button = AppButton(
+        kind: inHeader ? AppButtonKind.tinted : AppButtonKind.filled,
+        icon: !showIcon
+            ? null
+            : inHeader
+            ? AppSymbols.of(context).add
+            : _icon(context, Icons.download, CupertinoIcons.arrow_down),
+        label: 'Download an area',
+        onPressed: onDownload,
+      );
+      if (showIcon || isCupertinoOf(context)) return button;
+      // A tall stadium-shaped button cuts across the ends of wrapped lines.
+      return FilledButtonTheme(
+        data: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+        ),
+        child: button,
+      );
+    },
   );
 }
 
@@ -326,11 +363,7 @@ class _Empty extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          AppButton(
-            icon: _icon(context, Icons.download, CupertinoIcons.arrow_down),
-            label: 'Download an area',
-            onPressed: onDownload,
-          ),
+          _DownloadAreaButton(onDownload: onDownload),
         ],
       ),
     );
@@ -452,9 +485,6 @@ class _AreaRow extends StatelessWidget {
     final indexFailed = ready && index == _Index.failed;
     final failed = area.state == RegionState.failed || indexFailed;
     final deleting = area.state == RegionState.deleting;
-    final small = theme.textTheme.bodySmall?.copyWith(
-      color: failed ? colors.error : colors.onSurfaceVariant,
-    );
     final date = areaDate(context, area.createdAt);
     final (String status, double? progress, bool bar) = switch (area.state) {
       RegionState.planned || RegionState.downloading => (
@@ -484,30 +514,6 @@ class _AreaRow extends StatelessWidget {
       RegionState.failed => ('Download failed', null, false),
       RegionState.deleting => ('Deleting…', null, false),
     };
-    final subtitle = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          status,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: small,
-        ),
-        if (bar)
-          Padding(
-            padding: const EdgeInsets.only(top: 6, bottom: 2),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 4,
-                backgroundColor: colors.onSurface.withValues(alpha: 0.08),
-              ),
-            ),
-          ),
-      ],
-    );
     final Widget trailing = deleting
         ? (cupertino
               ? const CupertinoActivityIndicator()
@@ -539,7 +545,7 @@ class _AreaRow extends StatelessWidget {
           );
     final row = Opacity(
       opacity: deleting ? 0.5 : 1,
-      child: AppListTile(
+      child: DownloadRow(
         leading: Icon(
           failed
               ? _icon(
@@ -554,9 +560,12 @@ class _AreaRow extends StatelessWidget {
               ? colors.error
               : (cupertino || shown ? colors.primary : colors.onSurfaceVariant),
         ),
-        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: subtitle,
-        trailing: trailing,
+        title: name,
+        status: status,
+        failed: failed,
+        showProgress: bar,
+        progress: progress,
+        trailing: cupertino && !failed && !deleting ? null : trailing,
         onTap: deleting ? null : onTap,
       ),
     );
