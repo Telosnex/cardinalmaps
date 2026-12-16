@@ -126,10 +126,22 @@ for everyone. A build with no hosted router uses the local image for everyone
 while offline mode is off.
 
 The Offline tab shows **Historical traffic** directly below **Offline mode**.
-Tapping the row or switch opens the paywall when locked. With Premium the
-switch controls use of typical driving speeds in supported areas. Turning it
-off stops offline use immediately, remembers the choice and keeps the file.
-A build without a release URL omits the feature.
+Without Premium, tapping the row or switch first checks whether traffic is
+available here. Cardinal reuses the verified image or fetches it with the
+same offline consent rules as an area download. It then checks a recent
+device location against that image on the phone. No coordinates go to the
+bucket. The map center, destinations and saved areas have no bearing on
+the offer.
+
+The paywall opens only if the image supplies typical speeds for at least one
+road class at that point. If the image or a recent location is unavailable,
+or coverage is absent, the row explains why. Tap again to retry. This check
+never prompts for location permission. Other ways to subscribe and restore
+are unchanged.
+
+With Premium the switch controls offline use in supported areas wherever the
+subscriber is. Turning it off stops offline use immediately, remembers the
+choice and keeps the file. A build without a release URL omits the feature.
 
 Each new area starts a background check for the shared image, even for a
 free account, unless the user turned it off. This runs independently of the

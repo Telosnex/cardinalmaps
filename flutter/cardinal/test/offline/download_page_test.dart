@@ -14,7 +14,7 @@ import 'package:cardinal/offline/historical_traffic.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/offline/offline_page.dart';
 import 'package:cardinal/premium/purchases.dart';
-import 'package:cardinal/store/store.dart' show Store;
+import 'package:cardinal/store/store.dart' show LngLat, Store;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
@@ -153,6 +153,12 @@ class _Traffic extends Fake with ChangeNotifier implements HistoricalTraffic {
   @override
   bool enabled = false;
   final answers = <bool>[];
+
+  @override
+  Future<TrafficCoverage> checkCoverage({
+    required Future<LngLat?> Function() locate,
+    bool downloadOnce = false,
+  }) async => TrafficCoverage.covered;
 
   @override
   Future<void> areaStarted() async {

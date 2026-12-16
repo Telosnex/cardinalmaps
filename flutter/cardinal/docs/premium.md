@@ -88,7 +88,7 @@ buttons in place. Longer text wraps and the sheet scrolls when needed.
 | Map style at launch, stored Satellite, build without it | Streets, stored, without waiting for the store | same | same | same |
 | Map style mid-session | never changed by entitlement changes | — | — | — |
 | Historical traffic outside offline mode | free | free | free | free |
-| Historical traffic switch in the Offline tab | off, badge, tap opens unavailable paywall | off, badge hidden, tap opens paywall | off, badge, tap opens paywall | controls offline use and offers a download if needed |
+| Historical traffic switch in the Offline tab | off, badge, tap explains unavailability | off, badge hidden, tap waits briefly for the store | off, badge, tap checks [coverage at the device](offline-mode.md#historical-traffic) before showing the paywall | controls offline use and offers a download if needed anywhere |
 | Driving directions and reroutes in offline mode | default speeds | default speeds | default speeds | [historical traffic](offline-mode.md#historical-traffic) when enabled in supported areas |
 | Nearby Transit from elsewhere (stub; GPS stays free) | `unlockPremium` opens paywall | same | same | allowed |
 | Navigation voice page: a voice of mine, and Clone a voice | badge; tap opens paywall (unavailable) | badge slot reserved, badge hidden; tap opens paywall, which closes itself if the answer is `active` | badge; tap opens paywall; buying chooses the voice (or opens Clone a voice) | no badge (slot kept); tap chooses the voice (or opens Clone a voice) |

@@ -3,7 +3,7 @@
 //! (`trace_route` and `trace_attributes`, as the server serves them).
 //!
 //! Opening files and routing run on flutter_rust_bridge's worker pool.
-//! Only swapping the router's current profile is synchronous.
+//! Swapping the current traffic profile and checking a single point are synchronous.
 
 use super::directions::NavigableRoute;
 use super::matching::{self, MatchedPosition};
@@ -18,7 +18,7 @@ use valhalla_graphtile::graph_tile::BuildId;
 use valinor_loki::LokiConfig;
 use valinor_router::{Router, RouterConfig};
 use valinor_sif::SpeedProfile;
-use valinor_sif::speed_profile::read_packed_profile;
+use valinor_sif::speed_profile::{Row, read_packed_profile};
 use valinor_thor::{Retention, SharedSpeedProfile, ThorConfig};
 
 /// How many routes run at once on a device; more calls wait for one to finish.
@@ -78,6 +78,18 @@ pub struct TrafficPriorsError {
 }
 
 impl TrafficPriors {
+    /// Whether any driving road class has typical speeds at this point.
+    /// Check the same grid and regional weights as routing. A speed ratio of
+    /// one can just mean a quiet hour in an area with data.
+    #[frb(sync)]
+    pub fn covers(&self, lng: f64, lat: f64) -> bool {
+        (-180.0..=180.0).contains(&lng)
+            && (-90.0..=90.0).contains(&lat)
+            && Row::ALL.into_iter().any(|row| {
+                self.profile.grid_applies(row, lng, lat) || self.profile.weight(row, lng, lat) > 0.0
+            })
+    }
+
     /// Verify the published SHA-256 before parsing the image, even on a cache hit.
     /// The planet image is currently under 500 KiB packed and 6 MiB unpacked.
     pub fn open(path: String, sha256: String) -> Result<TrafficPriors, TrafficPriorsError> {
@@ -560,6 +572,19 @@ mod tests {
             .join("../../valinor/valinor-server/fixtures/priors-two-regions.sqfs")
             .to_string_lossy()
             .into_owned()
+    }
+
+    #[test]
+    fn checks_speeds_at_the_point_without_installing_the_profile() {
+        let path = priors_path();
+        let hash = sha256_file(path.clone()).ok().unwrap();
+        let priors = TrafficPriors::open(path, hash).ok().unwrap();
+        // The packed fixture has only arterials near Seattle.
+        assert!(priors.covers(-122.3375, 47.6114));
+        assert!(!priors.covers(1.5211, 42.5078));
+        assert!(!priors.covers(237.6625, 47.6114));
+        assert!(!priors.covers(-122.3375, f64::NAN));
+        assert!(!priors.covers(f64::INFINITY, 47.6114));
     }
 
     #[test]
