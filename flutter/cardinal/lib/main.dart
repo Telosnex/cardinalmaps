@@ -135,6 +135,7 @@ void main() {
     AppLifecycleListener(onResume: () => unawaited(traffic.refresh()));
   }
   final offline = OfflineAreas.open(traffic: traffic?.profile);
+  Future<MapTiles> mapTiles() => offline.tiles(offline: offlineMode.current);
   // Online while offline mode is off, from the hosted router; on the device while it's
   // on.
   final routes = ModeRouteSource(
@@ -255,7 +256,7 @@ void main() {
     CarLink(
       controller: navigation,
       settings: store.settings,
-      tiles: offline.tiles,
+      tiles: mapTiles,
       offlineMode: offlineMode,
       // Where you are, as last known: free drive moves it from there once it has a
       // fix. Without one, where the phone's map is, or was.
@@ -396,7 +397,7 @@ void main() {
                 controller: map,
                 overlays: MapOverlays(),
                 drawing: MapDrawing(),
-                tiles: offline.tiles,
+                tiles: mapTiles,
                 child: OfflineScope(
                   downloads: offline.downloads,
                   traffic: traffic,
