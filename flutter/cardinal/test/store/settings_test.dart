@@ -52,6 +52,20 @@ void main() {
         expect(seen, [Shade.light, Shade.dark]);
       });
 
+      test('can observe a brief change between overlapping writes', () async {
+        final settings = open();
+        await settings.set(enabled, true);
+        final seen = <bool>[];
+        final watching = settings.watchEveryChange(enabled).listen(seen.add);
+        addTearDown(watching.cancel);
+        await Future.wait([
+          settings.set(enabled, false),
+          settings.set(enabled, true),
+        ]);
+        await pumpEventQueue();
+        expect(seen, [true, false, true]);
+      });
+
       test('read an optional choice as null until one is set', () async {
         final settings = open();
         expect(await settings.get(picked), isNull);

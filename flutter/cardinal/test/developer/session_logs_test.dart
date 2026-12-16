@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cardinal/developer/session_logs.dart';
@@ -7,13 +8,17 @@ import 'package:flutter_test/flutter_test.dart';
 /// A sharer that keeps what it was asked to share.
 class _Sharer implements SessionLogSharer {
   final shared = <String>[];
+  Completer<void>? pending;
 
   @override
-  Future<void> share(String path, {Rect? origin}) async => shared.add(path);
+  Future<void> share(String path, {Rect? origin}) async {
+    shared.add(path);
+    await pending?.future;
+  }
 }
 
 void main() {
-  group('SessionLogs.list', () {
+  group('SessionLogs', () {
     late Directory temp;
     late Directory logs;
 
@@ -24,10 +29,121 @@ void main() {
     tearDown(() => temp.delete(recursive: true));
 
     SessionLogs sessionLogs() =>
-        SessionLogs(directory: () async => logs, sharer: _Sharer());
+        SessionLogs(directory: () async => logs, sharer: _Sharer())
+          ..enabled = true;
 
     Future<void> write(String name, int bytes) =>
         File('${logs.path}/$name').writeAsBytes(List.filled(bytes, 0));
+
+    test(
+      'clears logs and interrupted writes without following links',
+      () async {
+        final sessions = sessionLogs();
+        await sessions.clear(logs);
+        expect(await logs.exists(), isFalse);
+        await logs.create();
+        final outside = await File('${temp.path}/nav-1765395045123.cnavlog')
+            .create();
+        await Link('${logs.path}/nav-1765395045124.cnavlog')
+            .create(outside.path);
+        await Directory('${logs.path}/sub').create();
+        await write('sub/nav-1765395045123.cnavlog', 1);
+        await write('notes.txt', 1);
+        for (final name in [
+          'nav-1765395045123.cnavlog',
+          'nav-1765395045125.cnavlog',
+          'nav-123.cnavlog',
+          'nav-1765395045125.cnavlog.tmp',
+          '.tmp7A32tc',
+        ]) {
+          await write(name, 0);
+        }
+        await sessions.clear(logs);
+        await sessions.clear(logs);
+        expect(
+          await logs.list(followLinks: false).map((e) => e.path).toList(),
+          unorderedEquals([
+            '${logs.path}/nav-1765395045124.cnavlog',
+            '${logs.path}/sub',
+            '${logs.path}/notes.txt',
+          ]),
+        );
+        expect(await outside.exists(), isTrue);
+        expect(
+          await File('${logs.path}/sub/nav-1765395045123.cnavlog').exists(),
+          isTrue,
+        );
+      },
+    );
+
+    test('refuses a link in place of the session directory', () async {
+      final outside = await Directory('${temp.path}/unrelated').create();
+      final file = await File('${outside.path}/nav-1765395045123.cnavlog')
+          .create();
+      await Link(logs.path).create(outside.path);
+      await expectLater(
+        sessionLogs().clear(logs),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await file.exists(), isTrue);
+    });
+
+    test(
+      'clears even a late Android share copy and spares other cached files',
+      () async {
+        await logs.create();
+        const name = 'nav-1765395045123.cnavlog';
+        await write(name, 1);
+        final cache = await Directory('${temp.path}/share_plus').create();
+        final unrelated = await File('${cache.path}/.tmpAB1234').create();
+        final voice = await File('${cache.path}/voice').create();
+        final copy = File('${cache.path}/$name');
+        final pending = Completer<void>();
+        final sessions = SessionLogs(
+          directory: () async => logs,
+          sharer: _Sharer()..pending = pending,
+          shareCache: () async => cache,
+        )..enabled = true;
+        final sharing = sessions.share((await sessions.list()).single);
+        sessions.enabled = false;
+        final clearing = sessions.clear(logs);
+        await pumpEventQueue();
+        await copy.create();
+        pending.complete();
+        await sharing;
+        await clearing;
+        expect(await logs.list().toList(), isEmpty);
+        expect(await copy.exists(), isFalse);
+        expect(await unrelated.exists(), isTrue);
+        expect(await voice.exists(), isTrue);
+      },
+    );
+
+    test('a restored page cannot list or share while disabled', () async {
+      final pending = Completer<List<SessionLogEntry>>();
+      final sharer = _Sharer();
+      final sessions = SessionLogs(
+        directory: () async => logs,
+        sharer: sharer,
+        lister: (_) => pending.future,
+      );
+      final file = SessionLogFile(
+        path: '${logs.path}/nav-1765395045123.cnavlog',
+        started: DateTime.fromMillisecondsSinceEpoch(1765395045123),
+        bytes: 1,
+      );
+      expect(await sessions.list(), isEmpty);
+      await expectLater(sessions.share(file), throwsStateError);
+      sessions.enabled = true;
+      final listing = sessions.list();
+      await pumpEventQueue();
+      sessions.enabled = false;
+      await expectLater(sessions.share(file), throwsStateError);
+      expect(sharer.shared, isEmpty);
+      sessions.enabled = true;
+      pending.complete([(path: file.path, bytes: file.bytes)]);
+      expect(await listing, isEmpty);
+    });
 
     test('is the session logs, newest first, and nothing else', () async {
       await logs.create();
@@ -115,7 +231,8 @@ void main() {
 
     test('shares through its sharer, but not the one being recorded', () async {
       final sharer = _Sharer();
-      final sessions = SessionLogs(directory: () async => logs, sharer: sharer);
+      final sessions = SessionLogs(directory: () async => logs, sharer: sharer)
+        ..enabled = true;
       final file = SessionLogFile(
         path: '${logs.path}/nav-1765395045123.cnavlog',
         started: DateTime.fromMillisecondsSinceEpoch(1765395045123),

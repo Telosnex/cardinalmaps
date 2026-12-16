@@ -165,12 +165,10 @@ void main() {
         ? simulatedTrip = SimulatedTripLocation()
         : deviceNavigationSource(),
   );
-  // Turn-by-turn sessions as recorded, for developer mode to list and share.
-  final sessionLogs = SessionLogs(
-    directory: sessionLogDirectory,
-    sharer: const PlatformSessionLogSharer(),
-  );
-  // Records each turn-by-turn trip into the session logs.
+  // Developer mode can record turn-by-turn sessions to list and share.
+  final sessionLogs = SessionLogs.platform();
+  // Start watching the setting at launch to clear old recordings even
+  // when the user never starts another trip.
   final recorder = RustSessionRecorder(
     logs: sessionLogs,
     settings: store.settings,

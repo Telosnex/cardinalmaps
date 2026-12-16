@@ -138,6 +138,13 @@ void main() {
         expect(top(find.text(header)), greaterThan(top(row('Source code'))));
         expect(top(row('Developer mode')), greaterThan(top(find.text(header))));
         expect(
+          find.text(
+            'Records routes and GPS fixes on this device. Turning it off '
+            'deletes all session logs.',
+          ),
+          findsOneWidget,
+        );
+        expect(
           top(row('Session logs kept')),
           greaterThan(top(row('Developer mode'))),
         );

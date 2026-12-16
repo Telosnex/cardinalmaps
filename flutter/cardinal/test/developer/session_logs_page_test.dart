@@ -81,7 +81,7 @@ void main() {
       listed.add(directory.path);
       return lister();
     },
-  );
+  )..enabled = true;
 
   Finder row(String title) => find.widgetWithText(AppListTile, title);
 
