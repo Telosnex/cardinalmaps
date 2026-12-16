@@ -160,6 +160,48 @@ void main() {
         // What the controls are laid out under stays the closed banner's.
         expect(collapsed.value, closed.height);
       });
+
+      testWidgets('in a short banner the next step scrolls fully into view '
+          'and the handle stays put', (tester) async {
+        tester.view
+          ..physicalSize = const Size(375, 353)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = 53 / 17;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pump(
+          tester,
+          platform: platform,
+          route: [
+            fakeManeuverStep('Union Street', exitNumbers: ['165B']),
+            fakeManeuverStep('Elm'),
+            fakeNavStep(null),
+          ],
+        );
+        final closed = tester.getRect(find.byType(ManeuverBanner));
+        await tester.tap(handle(show));
+        await tester.pumpAndSettle();
+        final handleRect = tester.getRect(handle(hide));
+        final next = find.ancestor(
+          of: find.text('Elm'),
+          matching: find.byType(ManeuverRow),
+        );
+        final before = tester.getRect(next);
+        expect(before.bottom, greaterThan(tester.getBottomLeft(list()).dy));
+        await tester.drag(list(), const Offset(0, -250));
+        await tester.pumpAndSettle();
+        final after = tester.getRect(next);
+        expect(after.top, greaterThanOrEqualTo(tester.getTopLeft(list()).dy));
+        expect(
+          after.bottom,
+          lessThanOrEqualTo(tester.getBottomLeft(list()).dy),
+        );
+        expect(tester.getRect(handle(hide)), handleRect);
+        await tester.tap(handle(hide));
+        await tester.pumpAndSettle();
+        expect(list(), findsNothing);
+        expect(tester.getRect(find.byType(ManeuverBanner)), closed);
+      });
     });
   }
 

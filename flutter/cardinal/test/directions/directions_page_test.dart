@@ -18,6 +18,7 @@ import 'package:cardinal/map/overlays.dart';
 import 'package:cardinal/map/route_layer.dart';
 import 'package:cardinal/map/selection.dart';
 import 'package:cardinal/map/map_control.dart';
+import 'package:cardinal/navigation/lanes.dart';
 import 'package:cardinal/navigation/maneuver_banner.dart';
 import 'package:cardinal/navigation/maneuver_icon.dart';
 import 'package:cardinal/navigation/navigation_camera.dart';
@@ -35,6 +36,7 @@ import 'package:cardinal/settings/settings_page.dart' show settingsLocation;
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/units.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
@@ -49,6 +51,7 @@ import '../fakes/fake_map.dart';
 import '../fakes/fake_navigation.dart';
 import '../fakes/fake_routes.dart';
 import '../fakes/fake_transit.dart';
+import '../navigation/lanes_test.dart' show exitLanes, offRamp;
 
 final destination = Place(
   id: 'poi:1',
@@ -692,6 +695,86 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    for (final (platform, size, scale, lanes) in [
+      (TargetPlatform.iOS, const Size(844, 390), 1.0, true),
+      (TargetPlatform.iOS, const Size(844, 390), 40 / 17, false),
+      (TargetPlatform.iOS, const Size(844, 390), 53 / 17, true),
+      (TargetPlatform.iOS, const Size(568, 320), 53 / 17, true),
+      (TargetPlatform.iOS, const Size(390, 844), 53 / 17, true),
+      (TargetPlatform.iOS, const Size(320, 568), 53 / 17, true),
+      (TargetPlatform.android, const Size(640, 360), 2.0, true),
+    ]) {
+      testWidgets('keeps the exit number visible and End usable on '
+          '${platform.name} $size at $scale', (tester) async {
+        routes = FakeRoutes(
+          immediately: [
+            fakeRoute(
+              [
+                [0.5, 2],
+                [1, 4],
+              ],
+              navigationSteps: [
+                fakeManeuverStep('Union Street', roadName: 'I-5'),
+                fakeManeuverStep('4th Avenue'),
+                fakeNavStep('4th Avenue'),
+              ],
+            ),
+          ],
+        );
+        navigateInTestTime();
+        await start(tester, platform: platform);
+        final padding = switch (size.width) {
+          844 => const FakeViewPadding(left: 94, right: 94, bottom: 42),
+          390 => const FakeViewPadding(top: 94, bottom: 68),
+          _ => const FakeViewPadding(),
+        };
+        tester.view
+          ..physicalSize = size * 2
+          ..padding = padding
+          ..viewPadding = padding;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await fix(
+          tester,
+          visual: fakeVisual(
+            offRamp,
+            secondary: fakeContent(
+              '4th Avenue',
+              type: ManeuverType.turn,
+              modifier: ManeuverModifier.left,
+            ),
+            sub: lanes ? fakeLanes(exitLanes) : null,
+          ),
+        );
+
+        final banner = tester.getRect(find.byType(ManeuverBanner));
+        final progress = tester.getRect(find.byType(TripProgressPill));
+        expect(banner.bottom, lessThan(progress.top));
+        if (size.height > size.width) {
+          final mute = tester.getRect(find.byTooltip('Mute'));
+          expect(mute.top, greaterThan(banner.bottom));
+          expect(mute.bottom, lessThan(progress.top));
+        }
+        expect(find.text('4th Avenue'), findsOneWidget);
+        if (lanes) expect(find.byType(LaneStrip), findsOneWidget);
+        final badge = find.text('Exit 165B');
+        expect(badge.hitTestable(), findsOneWidget);
+        final label = tester.renderObject<RenderParagraph>(badge);
+        expect(label.didExceedMaxLines, isFalse);
+        expect(label.textSize.width, lessThanOrEqualTo(label.size.width + 0.5));
+        expect(navigation.state, NavigationState.onRoute);
+        expect(map.following.value, isTrue);
+        final end = platform == TargetPlatform.iOS
+            ? find.bySemanticsLabel('End')
+            : find.byTooltip('End');
+        expect(end.hitTestable(), findsOneWidget);
+        await tester.tap(end);
+        await tester.pumpAndSettle();
+        expect(navigation.state, NavigationState.idle);
+        expect(find.byType(PlacePage), findsOneWidget);
+      });
+    }
+
     testWidgets('the destination keeps its pin', (tester) async {
       await start(tester);
       final pins = features(routeSource)
@@ -1246,15 +1329,20 @@ void main() {
       testWidgets('persists across trips', (tester) async {
         navigateInTestTime();
         await start(tester);
+        await fix(tester);
+        expect(map.following.value, isTrue);
         await tester.tap(find.byTooltip('Mute'));
         await tester.pump();
         await tester.tap(find.byTooltip('End'));
         await tester.pumpAndSettle();
+        expect(map.following.value, isFalse);
         // Ended before arriving, on the place's card: directions again, and Start.
         await tester.tap(find.text('Directions'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Start'));
         await tester.pumpAndSettle();
+        await fix(tester);
+        expect(map.following.value, isTrue);
         expect(navigation.muted, isTrue);
         expect(find.byTooltip('Unmute'), findsOneWidget);
         expect(await store.settings.get(navigationMuted), isTrue);

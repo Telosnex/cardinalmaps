@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:routing/routing.dart';
 
+import '../directions/option_row.dart' show isRoomyText;
 import '../l10n/app_localizations.dart';
 import '../ui/adaptive.dart';
 import '../ui/symbols.dart';
@@ -22,8 +23,9 @@ import 'step_list.dart';
 /// It's Ferrostar iOS's instructions banner (spec §2.1, `InstructionsView` in
 /// FerrostarSwiftUI): iOS's rather than Android's because only iOS shows the secondary
 /// row, and only iOS's opens and closes by dragging. Each row is an icon column, then
-/// the text: the primary row has the distance above two lines at most of the
+/// the text: the primary row has the distance above up to two lines of the
 /// instruction, and the secondary row, on a band of its own, just its instruction.
+/// At large text sizes an exit badge can take an extra line of its own.
 ///
 /// Ferrostar shows neither lanes nor exit numbers on a phone, so these are the app's
 /// own:
@@ -46,9 +48,9 @@ import 'step_list.dart';
 ///   when open pushes it back; let go, it opens if the drag would have carried on past
 ///   [ManeuverBanner.dragThreshold] down, and closes if past as far up, as iOS
 ///   projects a fling;
-/// - open, it fills the height it's given, the banner's rows staying at the top as
-///   they were, with the list scrolling under them and the handle, now a chevron, at
-///   the bottom.
+/// - open, it fills the height it's given, with the list scrolling under the
+///   banner's rows and the handle, now a chevron, at the bottom. If there isn't
+///   room to read a step below the rows, they scroll with the list.
 ///
 /// The handle's drag starts anywhere from 20 above it down, as iOS's does, so it needn't
 /// be hit exactly. It's Ferrostar's on each platform: Android's 24 × 4 pill and
@@ -86,6 +88,7 @@ class ManeuverBanner extends StatefulWidget {
     this.upcoming = const [],
     this.expanded,
     this.collapsedHeight,
+    this.closedInset = 0,
     this.status,
     this.drivingSide,
   });
@@ -119,6 +122,10 @@ class ManeuverBanner extends StatefulWidget {
   /// which an open banner covers rather than pushes down, as on iOS (iOS's
   /// `sizeWhenNotExpanded`).
   final ValueNotifier<double>? collapsedHeight;
+
+  /// How much room to leave below the closed banner for trip progress and End.
+  /// An open step list can use this space too.
+  final double closedInset;
 
   /// The icon's size, and its column's width: iOS draws the icon up to 48 wide.
   static const iconSize = 48.0;
@@ -278,6 +285,13 @@ class _ManeuverBannerState extends State<ManeuverBanner>
     if (height == _rowsHeight) return;
     _rowsHeight = height;
     _report();
+    // A turn of the screen or a new instruction can change whether there's
+    // room to keep the rows pinned while the list is open.
+    if (_open.isCompleted) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _open.isCompleted) setState(() {});
+      });
+    }
   }
 
   /// How tall [ManeuverBanner.status]'s card is, as last laid out.
@@ -313,14 +327,28 @@ class _ManeuverBannerState extends State<ManeuverBanner>
   @override
   Widget build(BuildContext context) {
     _report();
+    if (widget.instruction == null && widget.status == null) {
+      return const SizedBox.shrink();
+    }
+    return LayoutBuilder(builder: _buildBanner);
+  }
+
+  Widget _buildBanner(BuildContext context, BoxConstraints constraints) {
+    final height = constraints.maxHeight;
+    final closedHeight = math.max(0.0, height - widget.closedInset);
     final status = widget.status;
     if (status != null) {
       return _Card(
-        child: _ReportHeight(onHeight: _statusLaidOut, child: status),
+        child: _ReportHeight(
+          onHeight: _statusLaidOut,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: closedHeight),
+            child: SingleChildScrollView(primary: false, child: status),
+          ),
+        ),
       );
     }
-    final instruction = widget.instruction;
-    if (instruction == null) return const SizedBox.shrink();
+    final instruction = widget.instruction!;
     final colors = Theme.of(context).colorScheme;
     final cupertino = isCupertinoOf(context);
     final listed = _listed;
@@ -329,21 +357,34 @@ class _ManeuverBannerState extends State<ManeuverBanner>
         ? colors.surfaceContainerLow
         : colors.surfaceContainerHigh;
 
+    // The rows stay in place as the list opens. Leave room for both its handle
+    // and at least a maneuver icon's height of scrollable steps.
+    final rowLimit = hasList
+        ? math.min(
+            closedHeight - ManeuverBanner.collapsedHandleHeight,
+            height -
+                ManeuverBanner.expandedHandleHeight -
+                ManeuverBanner.iconSize,
+          )
+        : closedHeight;
     Widget rows = _ReportHeight(
       onHeight: _rowsLaidOut,
-      child: _BannerRows(
-        instruction: instruction,
-        distance: widget.distance,
-        units: widget.units,
-        drivingSide: widget.drivingSide,
-        band: band,
-        // The handle's strip takes some of the bottom row's padding.
-        bottom: hasList
-            ? ManeuverBanner.ends -
-                  (ManeuverBanner.collapsedHandleHeight -
-                      _Handle.collapsedTop -
-                      _Handle.collapsedBelow)
-            : ManeuverBanner.ends,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: math.max(0.0, rowLimit)),
+        child: _BannerRows(
+          instruction: instruction,
+          distance: widget.distance,
+          units: widget.units,
+          drivingSide: widget.drivingSide,
+          band: band,
+          // The handle's strip takes some of the bottom row's padding.
+          bottom: hasList
+              ? ManeuverBanner.ends -
+                    (ManeuverBanner.collapsedHandleHeight -
+                        _Handle.collapsedTop -
+                        _Handle.collapsedBelow)
+              : ManeuverBanner.ends,
+        ),
       ),
     );
     if (!hasList) return _Card(child: rows);
@@ -356,71 +397,77 @@ class _ManeuverBannerState extends State<ManeuverBanner>
         : InkWell(onTap: _toggle, child: rows);
     final words = AppLocalizations.of(context);
 
-    return LayoutBuilder(
-      builder: (context, constraints) => AnimatedBuilder(
-        animation: _open,
-        builder: (context, _) {
-          final expanded = _expanded.value;
-          final handleHeight = expanded
-              ? ManeuverBanner.expandedHandleHeight
-              : ManeuverBanner.collapsedHandleHeight;
-          final height = constraints.maxHeight;
-          _maxHeight = height.isFinite ? height : 0;
-          final open = _open.value;
-          final list = StepList(steps: listed, units: widget.units);
-          return _Card(
-            child: Stack(
-              children: [
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    rows,
-                    if (open >= 1)
-                      Expanded(child: list)
-                    else if (open > 0)
-                      Flexible(
-                        child: SizedBox(height: open * _full, child: list),
-                      ),
-                    _Handle(
-                      expanded: expanded,
-                      height: handleHeight,
-                      // Closed, it's on the secondary row's band, which it ends.
-                      color:
-                          !expanded &&
-                              open == 0 &&
-                              instruction.secondary != null
-                          ? band
-                          : colors.surface,
+    _maxHeight = height.isFinite ? height : 0;
+    final (distanceStyle, textStyle) = ManeuverBanner.primaryStyles(context);
+    final stepHeight = ManeuverRow._textHeight(
+      context,
+      distanceStyle,
+      textStyle,
+    );
+    return AnimatedBuilder(
+      animation: _open,
+      builder: (context, _) {
+        final expanded = _expanded.value;
+        final handleHeight = expanded
+            ? ManeuverBanner.expandedHandleHeight
+            : ManeuverBanner.collapsedHandleHeight;
+        final open = _open.value;
+        final scrollRows = open >= 1 && _full < stepHeight;
+        final list = StepList(
+          steps: listed,
+          units: widget.units,
+          header: scrollRows ? rows : null,
+        );
+        return _Card(
+          child: Stack(
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!scrollRows) rows,
+                  if (open >= 1)
+                    Expanded(child: list)
+                  else if (open > 0)
+                    Flexible(
+                      child: SizedBox(height: open * _full, child: list),
                     ),
-                  ],
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: handleHeight + ManeuverBanner.handleReach,
-                  child: Semantics(
-                    button: true,
-                    label: expanded
-                        ? words.navigationHideSteps
-                        : words.navigationShowSteps,
+                  _Handle(
+                    expanded: expanded,
+                    height: handleHeight,
+                    // Closed, it's on the secondary row's band, which it ends.
+                    color:
+                        !expanded && open == 0 && instruction.secondary != null
+                        ? band
+                        : colors.surface,
+                  ),
+                ],
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: handleHeight + ManeuverBanner.handleReach,
+                child: Semantics(
+                  button: true,
+                  label: expanded
+                      ? words.navigationHideSteps
+                      : words.navigationShowSteps,
+                  onTap: _toggle,
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
                     onTap: _toggle,
-                    excludeSemantics: true,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onTap: _toggle,
-                      onVerticalDragStart: _dragStart,
-                      onVerticalDragUpdate: _dragUpdate,
-                      onVerticalDragEnd: _dragEnd,
-                    ),
+                    onVerticalDragStart: _dragStart,
+                    onVerticalDragUpdate: _dragUpdate,
+                    onVerticalDragEnd: _dragEnd,
                   ),
                 ),
-              ],
-            ),
-          );
-        },
-      ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -496,24 +543,29 @@ class _BannerRows extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            sides,
-            ManeuverBanner.ends,
-            sides,
-            lanes.isEmpty ? beforeBand : ManeuverBanner._between,
-          ),
-          child: ManeuverRow(
-            content: instruction.primary,
-            distance: distance == null
-                ? null
-                : formatManeuverDistance(
-                    distance,
-                    units: units,
-                    words: AppLocalizations.of(context),
-                  ),
-            distanceStyle: distanceStyle,
-            textStyle: textStyle,
+        // Let the primary row's distance and two instruction lines share any
+        // shortage with the secondary row. The lane arrows keep their size.
+        Flexible(
+          flex: 3,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              sides,
+              ManeuverBanner.ends,
+              sides,
+              lanes.isEmpty ? beforeBand : ManeuverBanner._between,
+            ),
+            child: ManeuverRow(
+              content: instruction.primary,
+              distance: distance == null
+                  ? null
+                  : formatManeuverDistance(
+                      distance,
+                      units: units,
+                      words: AppLocalizations.of(context),
+                    ),
+              distanceStyle: distanceStyle,
+              textStyle: textStyle,
+            ),
           ),
         ),
         if (lanes.isNotEmpty)
@@ -524,24 +576,26 @@ class _BannerRows extends StatelessWidget {
             ),
           ),
         if (secondary != null)
-          ColoredBox(
-            // iOS's secondary system background: the iOS theme's container low.
-            color: band,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                sides,
-                ManeuverBanner._between,
-                sides,
-                bottom,
-              ),
-              child: ManeuverRow(
-                content: secondary,
-                iconSize: ManeuverBanner.secondaryIconSize,
-                distance: null,
-                distanceStyle: null,
-                // iOS's Subheadline.
-                textStyle: (cupertino ? text.bodyMedium : text.bodyLarge)
-                    ?.copyWith(color: colors.onSurfaceVariant),
+          Flexible(
+            child: ColoredBox(
+              // iOS's secondary system background: the iOS theme's container low.
+              color: band,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  sides,
+                  ManeuverBanner._between,
+                  sides,
+                  bottom,
+                ),
+                child: ManeuverRow(
+                  content: secondary,
+                  iconSize: ManeuverBanner.secondaryIconSize,
+                  distance: null,
+                  distanceStyle: null,
+                  // iOS's Subheadline.
+                  textStyle: (cupertino ? text.bodyMedium : text.bodyLarge)
+                      ?.copyWith(color: colors.onSurfaceVariant),
+                ),
               ),
             ),
           ),
@@ -634,7 +688,6 @@ class ManeuverRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final icon = maneuverIcon(content.maneuverType, content.maneuverModifier);
-    final distance = this.distance;
     return Row(
       children: [
         // The column stays without an icon, as Ferrostar's does, so the text lines up
@@ -650,33 +703,88 @@ class ManeuverRow extends StatelessWidget {
                 ),
         ),
         const SizedBox(width: ManeuverBanner.gap),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (distance != null) Text(distance, style: distanceStyle),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    if (content.exitNumbers.isNotEmpty) ...[
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: ExitBadge(numbers: content.exitNumbers),
-                      ),
-                      const TextSpan(text: ' '),
-                    ],
-                    TextSpan(text: content.text),
-                  ],
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: textStyle,
-              ),
-            ],
-          ),
-        ),
+        Expanded(child: LayoutBuilder(builder: _labels)),
       ],
+    );
+  }
+
+  /// Room for a distance and two lines at the requested text scale.
+  static double _textHeight(
+    BuildContext context,
+    TextStyle? distanceStyle,
+    TextStyle? textStyle,
+  ) {
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle? style) => style == null
+        ? 0
+        : scaler.scale(style.fontSize ?? 14) * (style.height ?? 1);
+    return line(distanceStyle) + 2 * line(textStyle);
+  }
+
+  Widget _labels(BuildContext context, BoxConstraints constraints) {
+    final distance = this.distance;
+    // The step list scrolls, so its instructions can wrap in full. In the
+    // banner a large badge can need a whole line before the street name.
+    final lines = !constraints.hasBoundedHeight
+        ? null
+        : content.exitNumbers.isNotEmpty &&
+              isRoomyText(MediaQuery.textScalerOf(context))
+        ? 3
+        : 2;
+    // When the labels have to shrink vertically, lay them out at the wider
+    // measure they'll have at that scale. Otherwise a short street can be
+    // ellipsized before fitting and leave empty space beside it.
+    final height = _textHeight(
+      context,
+      distance == null ? null : distanceStyle,
+      textStyle,
+    );
+    final room = constraints.maxHeight;
+    final width =
+        constraints.maxWidth * (room > 0 ? math.max(1, height / room) : 1);
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: width),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (distance != null)
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(distance, style: distanceStyle, maxLines: 1),
+              ),
+            Text.rich(
+              TextSpan(
+                children: [
+                  if (content.exitNumbers.isNotEmpty) ...[
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      // WidgetSpan scales the whole badge with the text.
+                      // Scale only once and fit even a long pair of exits.
+                      child: MediaQuery.withNoTextScaling(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: ExitBadge(numbers: content.exitNumbers),
+                        ),
+                      ),
+                    ),
+                    const TextSpan(text: ' '),
+                  ],
+                  TextSpan(text: content.text),
+                ],
+              ),
+              maxLines: lines,
+              overflow: lines == null
+                  ? TextOverflow.clip
+                  : TextOverflow.ellipsis,
+              style: textStyle,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -54,6 +54,15 @@ class TripProgressPill extends StatefulWidget {
   /// What time it is, which tests set.
   final DateTime Function() clock;
 
+  /// The values fit inside End's height. The closed maneuver banner keeps this
+  /// much space for the pill even before the trip's first fix.
+  static double heightOf(BuildContext context) =>
+      _EndButton.sizeOf(context) + _padding.vertical;
+
+  /// Ferrostar has 12 all round on Android, and on iOS 32 at the start, 12 at
+  /// the end and 8 above and below.
+  static const _padding = EdgeInsetsDirectional.fromSTEB(16, 6, 6, 6);
+
   @override
   State<TripProgressPill> createState() => _TripProgressPillState();
 }
@@ -78,12 +87,6 @@ class _TripProgressPillState extends State<TripProgressPill> {
       _arrivedAt ??= widget.clock();
     }
   }
-
-  /// Between the pill's edge and what's in it: Ferrostar has 12 all round on Android,
-  /// and on iOS 32 at the start, 12 at the end and 8 above and below.
-  static const _start = 16.0;
-  static const _end = 6.0;
-  static const _ends = 6.0;
 
   @override
   Widget build(BuildContext context) {
@@ -132,8 +135,10 @@ class _TripProgressPillState extends State<TripProgressPill> {
                 : text.titleMedium?.copyWith(fontWeight: FontWeight.w600))
             ?.copyWith(color: colors.onSurface);
     final row = Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(_start, _ends, _end, _ends),
+      padding: TripProgressPill._padding,
       child: Row(
+        // Keep adjacent values distinct even when both fill their column.
+        spacing: 4,
         children: [
           if (values == null)
             const Spacer()
@@ -182,6 +187,11 @@ class _EndButton extends StatelessWidget {
 
   final VoidCallback onPressed;
 
+  static const _cupertinoSize = 44.0;
+  static const _materialSize = 48.0;
+  static double sizeOf(BuildContext context) =>
+      isCupertinoOf(context) ? _cupertinoSize : _materialSize;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -194,7 +204,7 @@ class _EndButton extends StatelessWidget {
         style: IconButton.styleFrom(
           backgroundColor: colors.secondary,
           foregroundColor: colors.onSecondary,
-          fixedSize: const Size.square(48),
+          fixedSize: const Size.square(_materialSize),
         ),
         icon: const Icon(Icons.close),
       );
@@ -205,7 +215,7 @@ class _EndButton extends StatelessWidget {
       excludeSemantics: true,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
-        minimumSize: const Size.square(44),
+        minimumSize: const Size.square(_cupertinoSize),
         onPressed: onPressed,
         child: DecoratedBox(
           // iOS's secondary system background: the iOS theme's container low, as in
@@ -215,7 +225,7 @@ class _EndButton extends StatelessWidget {
             shape: const StadiumBorder(),
           ),
           child: SizedBox.square(
-            dimension: 44,
+            dimension: _cupertinoSize,
             child: Icon(
               CupertinoIcons.xmark,
               size: 18,
