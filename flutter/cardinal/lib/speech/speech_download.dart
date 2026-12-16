@@ -206,6 +206,7 @@ class _SpeechDownloadPromptState extends State<SpeechDownloadPrompt> {
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
       final download = await showAppSheet<bool>(
         context: context,
+        useSafeArea: true,
         builder: (context) => SpeechDownloadSheet(plan: plan),
       );
       if (download == true) {
@@ -235,7 +236,7 @@ class SpeechDownloadSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
