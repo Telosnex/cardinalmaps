@@ -331,13 +331,23 @@ class VoiceChoices extends ChangeNotifier {
     return names;
   }
 
-  /// The voice navigation speaks in now ([spokenVoice]).
+  /// The voice for English guidance ([spokenVoice]).
   String spoken({required bool canUseUserVoices}) => spokenVoice(
     _choice,
     builtins: builtins?.toSet(),
     userVoices: {for (final voice in _userVoices) voice.id},
     canUseUserVoices: canUseUserVoices,
   );
+
+  /// On a non-English device, qualify the preference in Settings without
+  /// guessing the route language. The router falls back to English when it
+  /// has no directions in the device's language.
+  String settingsLabel({required bool canUseUserVoices}) {
+    final value = spoken(canUseUserVoices: canUseUserVoices);
+    final name = label(value);
+    if (value == systemVoice || speechLanguage() == 'eng') return name;
+    return 'English guidance · $name';
+  }
 
   /// [value] (a value of [navigationVoice]) as the page names it.
   String label(String value) {
@@ -681,7 +691,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
       if (!mounted) return;
       await SharePlus.instance.share(
         ShareParams(
-          text: 'Try this voice on your next drive with Cardinal Maps.\n$link',
+          text: 'Try this voice for English guidance in Cardinal Maps.\n$link',
           sharePositionOrigin: origin,
         ),
       );
@@ -828,7 +838,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     );
   }
 
-  /// The voice navigation speaks in now, as the page ticks it.
+  /// The voice ticked for English guidance.
   String _ticked(BuildContext context) => _voices.spoken(
     canUseUserVoices: PremiumScope.of(context)
         .allows(PremiumFeature.userVoices),
@@ -872,6 +882,9 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
     final canAdd = choices.files != null;
     return AppListSection(
       header: 'My voices',
+      footer: speechLanguage() == 'eng'
+          ? 'For English guidance only.'
+          : 'For English guidance only. Other languages use the system voice.',
       children: [
         for (final voice in choices.userVoices.map(
           (v) => _renames[v.id]?.voice ?? v,

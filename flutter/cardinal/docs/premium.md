@@ -93,7 +93,8 @@ buttons in place. Longer text wraps and the sheet scrolls when needed.
 | Nearby Transit from elsewhere (stub; GPS stays free) | `unlockPremium` opens paywall | same | same | allowed |
 | Navigation voice page: a voice of mine, and Clone a voice | badge; tap opens paywall (unavailable) | badge slot reserved, badge hidden; tap opens paywall, which closes itself if the answer is `active` | badge; tap opens paywall; buying chooses the voice (or opens Clone a voice) | no badge (slot kept); tap chooses the voice (or opens Clone a voice) |
 | Navigation voice page: deleting a voice of mine | allowed | allowed | allowed | allowed |
-| Navigation speaking with a voice of mine chosen (`PocketSpeaker`) | Alba, the default; the setting and the voice's files are kept | Alba until the answer, then as the answer says | Alba, as `unavailable` | the voice; a change mid-trip takes effect at once |
+| English guidance with a voice of mine chosen and speech downloaded (`PocketSpeaker`) | Alba, the default; the setting and the voice's files are kept | Alba until the answer, then as the answer says | Alba, as `unavailable` | the voice; a change mid-trip takes effect at once |
+| Guidance in another language | System voice | System voice | System voice | System voice |
 | Settings: status line (subtitle of "Cardinal Premium", always one line) | "Not available in this build" | "Checking…" | "Not subscribed" | "Subscribed" |
 | Settings: second row | none | Subscribe, disabled | Subscribe: opens the paywall | Manage subscription: CustomerInfo's management URL, else the store's subscriptions page |
 | Settings: third row | none | Restore purchases, disabled | Restore purchases | Restore purchases |
