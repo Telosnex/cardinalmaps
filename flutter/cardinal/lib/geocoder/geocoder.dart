@@ -47,6 +47,55 @@ abstract interface class Geocoder {
 /// OSM ID. Shared addresses use `local:address:<digest>` in the place store.
 bool isLocalPlaceId(String id) => id.startsWith('local:');
 
+/// Search ranks near the viewport. Give the server only a coarse area, even
+/// for a map centered on a location fix or a Directions search with only a
+/// focus. Keep the original coordinates for offline search and local distances.
+String? _onlineViewport(Viewport? view, LngLat? focus) {
+  if (view == null) {
+    if (focus == null) return null;
+    view = (
+      west: focus.lon,
+      south: focus.lat,
+      east: focus.lon,
+      north: focus.lat,
+    );
+  }
+  if (!(view.west.abs() <= 180 &&
+      view.east.abs() <= 180 &&
+      view.south >= -90 &&
+      view.south <= view.north &&
+      view.north <= 90)) {
+    return null;
+  }
+
+  // Work in steps of 0.05° so coordinates already on the grid stay there.
+  // Unwrap across the antimeridian before taking a width or midpoint.
+  const steps = 20;
+  const world = 360 * steps;
+  final west = view.west * steps - (view.west > view.east ? world : 0);
+  final east = view.east * steps;
+  final south = view.south * steps;
+  final north = view.north * steps;
+  final small = east - west < 1 && north - south < 1;
+
+  // A point or a small view gets just the cell containing its center, even
+  // when the edges straddle a grid line. Larger views round outwards.
+  (int, int) bounds(double low, double high, int maximum) {
+    if (!small && low != high) return (low.floor(), high.ceil());
+    final cell = ((low + high) / 2).floor();
+    if (cell == maximum) return (cell - 1, cell);
+    return (cell, cell + 1);
+  }
+
+  final (left, right) = bounds(west, east, 180 * steps);
+  final (bottom, top) = bounds(south, north, 90 * steps);
+  // Airmail takes the width modulo 360°, so a full world would look like a line.
+  if (right - left >= world) return null;
+  final w = left < -180 * steps ? left + world : left;
+  final e = right <= -180 * steps ? right + world : right;
+  return '${w / steps},${bottom / steps},${e / steps},${top / steps}';
+}
+
 /// Cardinal's geocoder server (airmail's `/v1` API; see `airmail_service/openapi.yaml`).
 class OnlineGeocoder implements Geocoder {
   OnlineGeocoder(this.base, {http.Client? client})
@@ -72,10 +121,7 @@ class OnlineGeocoder implements Geocoder {
       'lang': ?lang,
       if (prefix) 'prefix': 'true',
       if (typos) 'typos': 'true',
-      if (focus != null) 'focus': '${focus.lon},${focus.lat}',
-      if (viewport != null)
-        'viewport':
-            '${viewport.west},${viewport.south},${viewport.east},${viewport.north}',
+      'viewport': ?_onlineViewport(viewport, focus),
       if (limit != null) 'limit': '$limit',
     }, abort);
     return [

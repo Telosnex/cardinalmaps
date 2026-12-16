@@ -171,7 +171,13 @@ void main() {
         'pike',
         lang: 'es',
         prefix: true,
-        focus: const LngLat(-122.33, 47.6),
+        focus: const LngLat(-122.3321, 47.6062),
+        viewport: (
+          west: -122.334,
+          south: 47.605,
+          east: -122.331,
+          north: 47.607,
+        ),
       );
       expect(native.asked.single.$1, '/basemap.mbtiles');
       expect(native.asked.single.$2.single, (
@@ -183,7 +189,8 @@ void main() {
       final query = native.opened.single.queries.single;
       expect(query.text, 'pike');
       expect(query.prefix, isTrue);
-      expect(query.focus, [-122.33, 47.6]);
+      expect(query.focus, [-122.3321, 47.6062]);
+      expect(query.viewport, [-122.334, 47.605, -122.331, 47.607]);
       expect(query.limit, 10);
 
       final market = places[0];
