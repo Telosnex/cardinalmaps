@@ -10,6 +10,8 @@ import 'package:cardinal/directions/route_source.dart';
 import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/navigation/navigation_scope.dart';
 import 'package:cardinal/store/store.dart';
+import 'package:cardinal/ui/startup_offers.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoDialogAction;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
@@ -162,12 +164,13 @@ void main() {
     const text =
         'Allow Cardinal Maps to access your location to show you where you are on the map and provide a better experience.';
 
-    Future<void> launch(
+    Future<StartupOffers> launch(
       WidgetTester tester, {
       required FakeMap map,
       required SettingsStore settings,
       required FakeLocation source,
     }) async {
+      final offers = StartupOffers();
       await tester.pumpWidget(
         MapScope(
           controller: map,
@@ -183,7 +186,10 @@ void main() {
               // A new key each launch, so the button starts afresh.
               home: Scaffold(
                 body: Center(
-                  child: MyLocationButton(key: UniqueKey(), source: source),
+                  child: StartupOffersScope(
+                    offers: offers,
+                    child: MyLocationButton(key: UniqueKey(), source: source),
+                  ),
                 ),
               ),
             ),
@@ -191,6 +197,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      return offers;
     }
 
     testWidgets('offers your location, and No means never again', (
@@ -215,6 +222,112 @@ void main() {
       await launch(tester, map: map, settings: settings, source: source);
       expect(find.text(title), findsNothing);
     });
+
+    testWidgets(
+      'iOS explains location use and waits for Continue before asking',
+      (tester) async {
+        final settings = SettingsStore.inMemory();
+        final source = FakeLocation(
+          permission: LocationPermission.denied,
+          granted: LocationPermission.whileInUse,
+          now: seattle,
+        );
+        final map = FakeMap();
+        await launch(tester, map: map, settings: settings, source: source);
+        expect(
+          find.text(
+            'We use your location to show where you are on the map, '
+            'find nearby transit stops, and guide you turn by turn.',
+          ),
+          findsOneWidget,
+        );
+        final action = tester.widget<CupertinoDialogAction>(
+          find.byType(CupertinoDialogAction),
+        );
+        expect(action.isDefaultAction, isFalse);
+        expect(action.isDestructiveAction, isFalse);
+        expect(find.text('Continue'), findsOneWidget);
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Continue'), findsOneWidget);
+        expect(source.asked, 0);
+        expect(await settings.get(locationOffered), isFalse);
+
+        await tester.tap(find.text('Continue'));
+        await tester.pumpAndSettle();
+        expect(source.asked, 1);
+        expect(await settings.get(locationOffered), isTrue);
+        expect(map.flownTo, (
+          lng: seattle.lng,
+          lat: seattle.lat,
+          zoom: locationZoom,
+        ));
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+
+    testWidgets(
+      'iOS respects a denial and does not ask again on the next launch',
+      (tester) async {
+        final settings = SettingsStore.inMemory();
+        final source = FakeLocation(
+          permission: LocationPermission.denied,
+          granted: LocationPermission.deniedForever,
+        );
+        final map = FakeMap();
+        final offers = await launch(
+          tester,
+          map: map,
+          settings: settings,
+          source: source,
+        );
+        await tester.tap(find.text('Continue'));
+        await tester.pumpAndSettle();
+        await offers.answered();
+        expect(source.asked, 1);
+        expect(source.listening, 0);
+        expect(map.flownTo, isNull);
+        expect(find.text('Settings'), findsOneWidget);
+        expect(source.appSettingsOpened, 0);
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+        expect(source.appSettingsOpened, 1);
+
+        await launch(tester, map: map, settings: settings, source: source);
+        expect(find.byType(CupertinoDialogAction), findsNothing);
+        expect(source.asked, 1);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+
+    testWidgets('iOS lets startup continue when it cannot ask for permission', (
+      tester,
+    ) async {
+      for (final (source, handled) in [
+        (FakeLocation(permission: LocationPermission.deniedForever), true),
+        (FakeLocation(permission: LocationPermission.whileInUse), true),
+        (
+          FakeLocation(permission: LocationPermission.denied, enabled: false),
+          false,
+        ),
+        (FakeLocation(permission: LocationPermission.unableToDetermine), false),
+        (_Broken(), false),
+      ]) {
+        final settings = SettingsStore.inMemory();
+        final offers = await launch(
+          tester,
+          map: FakeMap(),
+          settings: settings,
+          source: source,
+        );
+        expect(find.byType(CupertinoDialogAction), findsNothing);
+        expect(source.asked, 0);
+        expect(await settings.get(locationOffered), handled);
+        await offers.answered();
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets(
       'Yes asks for permission and goes to you, and is never offered again',
