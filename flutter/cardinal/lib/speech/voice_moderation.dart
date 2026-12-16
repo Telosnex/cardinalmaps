@@ -29,6 +29,7 @@ const _reasons = {
 typedef _Report = ({String reason, String details});
 
 Future<_Report?> _reportForm(BuildContext context) {
+  const detailsLabel = 'Additional information (optional)';
   var reason = 'consent';
   var details = '';
   return showDialog<_Report>(
@@ -36,8 +37,11 @@ Future<_Report?> _reportForm(BuildContext context) {
     builder: (context) => AlertDialog(
       title: const Text('Report voice'),
       scrollable: true,
+      insetPadding: const EdgeInsets.all(16),
+      clipBehavior: Clip.antiAlias,
       content: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(
             'This suspends the link for review. Cardinal receives the voice key so moderators can hear it. This device signs the report and checks for moderation notices while the app is open.',
@@ -45,6 +49,8 @@ Future<_Report?> _reportForm(BuildContext context) {
           DropdownButtonFormField<String>(
             initialValue: reason,
             isExpanded: true,
+            isDense: false,
+            style: Theme.of(context).textTheme.bodyMedium,
             decoration: const InputDecoration(labelText: 'Reason'),
             items: [
               for (final item in _reasons.entries)
@@ -52,29 +58,58 @@ Future<_Report?> _reportForm(BuildContext context) {
             ],
             onChanged: (value) => reason = value ?? reason,
           ),
-          TextField(
-            minLines: 2,
-            maxLines: 4,
-            maxLength: 1000,
-            decoration: const InputDecoration(
-              labelText: 'Additional information (optional)',
-              hintText: 'Only moderators see this.',
+          const SizedBox(height: 16),
+          // A floating label has room for only one line.
+          const ExcludeSemantics(child: Text(detailsLabel)),
+          Semantics(
+            label: detailsLabel,
+            child: TextField(
+              // Grow with the text so swiping over a long report can
+              // reveal the buttons while the keyboard stays open.
+              minLines: 2,
+              maxLines: null,
+              scrollPhysics: const NeverScrollableScrollPhysics(),
+              maxLength: 1000,
+              decoration: const InputDecoration(
+                hintText: 'Only moderators see this.',
+              ),
+              onChanged: (text) => details = text,
             ),
-            onChanged: (text) => details = text,
+          ),
+          const SizedBox(height: 16),
+          // Let the actions scroll with the form so the keyboard can't
+          // squeeze the editable area out of the dialog.
+          OverflowBar(
+            alignment: MainAxisAlignment.end,
+            overflowAlignment: OverflowBarAlignment.end,
+            spacing: 8,
+            overflowSpacing: 8,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                onPressed: () =>
+                    Navigator.pop(context, (reason: reason, details: details)),
+                child: const Text(
+                  'Send report and key',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ],
           ),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () =>
-              Navigator.pop(context, (reason: reason, details: details)),
-          child: const Text('Send report and key'),
-        ),
-      ],
     ),
   );
 }
