@@ -39,13 +39,13 @@ function storage(t) {
   return data;
 }
 
-async function voice() {
+async function voice(plain = new Uint8Array(16384 - 29)) {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({
     name: "AES-GCM", iv, additionalData: utf8.encode("cardinal.place/voice/v1"),
-  }, key, new Uint8Array(16384 - 29));
+  }, key, plain);
   return { payload: Uint8Array.from([1, ...iv, ...new Uint8Array(encrypted)]), key: Buffer.from(bytes).toString("base64url") };
 }
 
@@ -142,4 +142,77 @@ test("old links work outside identified-only clients, remain reportable and cann
   assert.equal((await get(id)).status, 410);
   await moderate(store, ["remove", id, "Unauthorized"]);
   assert.equal((await get(id)).status, 404);
+});
+
+const grace = { ...env, LEGACY_VOICE_UPLOADS_UNTIL: "2027-01-01T00:00:00Z" };
+function legacyPost(body, { agent = "Cardinal/0.7.0+12", suffix = "", bindings = grace, headers } = {}) {
+  return worker.fetch(new Request(origin + "/api/voices" + suffix, {
+    method: "POST", body,
+    headers: { "Content-Type": "application/octet-stream", "User-Agent": agent, ...headers },
+  }), bindings);
+}
+
+test("0.7.0 can share during the grace period without gaining an identified publisher", async t => {
+  const data = storage(t);
+  let now = Date.parse(grace.LEGACY_VOICE_UPLOADS_UNTIL) - 1;
+  t.mock.method(Date, "now", () => now);
+  // 0.7.0 encrypts a safetensors file padded to a multiple of eight bytes.
+  const { payload, key } = await voice(new Uint8Array(16352));
+  const result = await legacyPost(payload);
+  assert.equal(result.status, 201);
+  const { id, namedLinks } = await result.json();
+  assert.match(id, /^[0-9a-f]{32}$/);
+  assert.equal(namedLinks, undefined);
+  assert.deepEqual(data.get("v1/" + id).value, payload);
+  for (const agent of ["Cardinal/0.7.0", "Cardinal/0.7.0+3012"]) {
+    assert.equal((await legacyPost(payload, { agent })).status, 201);
+  }
+  now++;
+  assert.equal((await legacyPost(payload)).status, 401);
+  const opened = await get(id);
+  assert.equal(opened.status, 200);
+  assert.equal(opened.headers.has("x-voice-creator"), false);
+  assert.deepEqual(new Uint8Array(await opened.arrayBuffer()), payload);
+  assert.equal((await get(id + "/identified")).status, 410);
+  assert.equal((await remove([id])).status, 403);
+  assert.equal((await report(id, key)).status, 204);
+  assert.equal((await get(id)).status, 410);
+});
+
+test("0.7.0 compatibility is limited to native v1 uploads and keeps the usual limits", async t => {
+  const data = storage(t);
+  t.mock.method(Date, "now", () => Date.parse(grace.LEGACY_VOICE_UPLOADS_UNTIL) - 1);
+  const { payload } = await voice(new Uint8Array(512));
+  for (const agent of ["", "Cardinal/0.7.1+13", "Cardinal/0.7.00", "Cardinal/0.7.0+12 extra"]) {
+    assert.equal((await legacyPost(payload, { agent })).status, 401);
+  }
+  for (const suffix of ["/actions", "/delete", "/" + "a".repeat(32) + "/report"]) {
+    assert.equal((await legacyPost(payload, { suffix })).status, 401);
+  }
+  assert.equal((await legacyPost(payload, { bindings: env })).status, 401);
+  assert.equal((await legacyPost(payload, { bindings: { ...env, LEGACY_VOICE_UPLOADS_UNTIL: "invalid" } })).status, 401);
+  assert.equal((await legacyPost(payload, { headers: { Origin: origin } })).status, 401);
+  assert.equal((await legacyPost(payload, { headers: { "Content-Encoding": "gzip" } })).status, 415);
+  assert.equal((await legacyPost(payload, { bindings: {
+    ...grace, VOICE_UPLOADS: { limit: async () => ({ success: false }) },
+  } })).status, 429);
+  assert.equal((await legacyPost(payload.subarray(0, 253))).status, 400);
+  assert.equal((await legacyPost((await voice(new Uint8Array(16360))).payload)).status, 413);
+  assert.equal((await legacyPost(payload.subarray(0, 512))).status, 401);
+  assert.equal((await legacyPost(payload.slice().fill(2, 0, 1))).status, 401);
+  assert.equal(data.size, 0);
+});
+
+test("signed requests from a 0.7.0 build still authenticate and reject replay", async t => {
+  storage(t);
+  t.mock.method(Date, "now", () => Date.parse(grace.LEGACY_VOICE_UPLOADS_UNTIL) - 1);
+  const { payload } = await voice(new Uint8Array(512));
+  const signed = sign("/api/voices", payload);
+  const result = await legacyPost(signed);
+  assert.equal(result.status, 201);
+  const { id } = await result.json();
+  assert.equal((await get(id + "/identified")).status, 200);
+  assert.equal((await legacyPost(signed)).status, 401);
+  signed[0] = 1; // A public key can start with the v1 envelope marker.
+  assert.equal((await legacyPost(signed)).status, 401);
 });
