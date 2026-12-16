@@ -159,6 +159,8 @@ sealed class MapRequest {
         return fromGeoNavigation(uri) ?? fromGeo(uri);
       case 'directions':
         final from = RequestedPlace.fromMessage(message['from']);
+        // Only an omitted source or an explicit current location can start here.
+        if (message['from'] != null && from == null) return null;
         final to = RequestedPlace.fromMessage(message['to']);
         if (from == null && to == null) return null;
         final mode = message['mode'];
@@ -409,14 +411,18 @@ class MapRequests {
           if (from == null || from.myLocation) return;
           return open(PlaceRequest(from));
         }
+        final requestedOrigin = from != null && !from.myLocation ? from : null;
         final (destination, origin) = await (
           _resolve(to),
-          from == null || from.myLocation
+          requestedOrigin == null
               ? Future<Place?>.value()
-              : _resolve(from),
+              : _resolve(requestedOrigin),
         ).wait;
         if (stale()) return;
         if (destination == null) return _notFound(to);
+        if (requestedOrigin != null && origin == null) {
+          return _notFound(requestedOrigin);
+        }
         await endTrip();
         if (stale()) return;
         router.go(

@@ -1,12 +1,15 @@
+import 'dart:async';
+
 import 'package:cardinal/directions/map_requests.dart';
 import 'package:cardinal/directions/route_source.dart';
+import 'package:cardinal/geocoder/geocoder.dart' show Viewport;
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart' show LocationPermission;
 import 'package:go_router/go_router.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Viewport;
 
 import '../fakes/fake_geocoder.dart';
 import '../fakes/fake_location.dart';
@@ -16,6 +19,25 @@ const _cityHall = 'City Hall, 1 Dr Carlton B Goodlett Pl, San Francisco';
 
 Place _poi(String id, double lng, double lat, {String? name}) =>
     Place(id: id, kind: 'poi', name: name, center: LngLat(lng, lat));
+
+class _PendingGeocoder extends FakeGeocoder {
+  final answer = Completer<List<Place>>();
+
+  @override
+  Future<List<Place>> search(
+    String query, {
+    LngLat? focus,
+    Viewport? viewport,
+    String? lang,
+    bool prefix = false,
+    bool typos = false,
+    int? limit,
+    Future<void>? abort,
+  }) {
+    asked.add(query);
+    return answer.future;
+  }
+}
 
 void main() {
   group('geo-navigation URLs', () {
@@ -202,6 +224,17 @@ void main() {
       );
     });
 
+    test('an unusable source item cannot become a missing source', () {
+      expect(
+        MapRequest.fromMessage({
+          'type': 'directions',
+          'from': {'address': '  '},
+          'to': {'lat': 1, 'lng': 2},
+        }),
+        isNull,
+      );
+    });
+
     test('a URL is read as one', () {
       expect(
         MapRequest.fromMessage({
@@ -247,7 +280,11 @@ void main() {
     late int tripsEnded;
     late MapRequests requests;
 
-    Future<void> start(WidgetTester tester, {bool offlineMode = false}) async {
+    Future<void> start(
+      WidgetTester tester, {
+      bool offlineMode = false,
+      FakeGeocoder? geocoder,
+    }) async {
       router = GoRouter(
         routes: [
           GoRoute(
@@ -270,7 +307,7 @@ void main() {
       );
       addTearDown(router.dispose);
       places = FakePlaceStore();
-      online = FakeGeocoder();
+      online = geocoder ?? FakeGeocoder();
       offline = FakeGeocoder();
       tripsEnded = 0;
       requests = MapRequests(
@@ -287,16 +324,17 @@ void main() {
 
     String location() => router.state.uri.toString();
 
-    testWidgets('a point with no name is a place of its own, by its mode', (
+    testWidgets('Maps can request cycling from My Location to a point', (
       tester,
     ) async {
       await start(tester);
       await requests.open(
-        const DirectionsRequest(
-          from: RequestedPlace.myLocation(),
-          to: RequestedPlace.point(LngLat(2, 1)),
-          mode: TravelMode.cycling,
-        ),
+        MapRequest.fromMessage({
+          'type': 'directions',
+          'from': {'current': true},
+          'to': {'lat': 1, 'lng': 2},
+          'mode': 'cycling',
+        }),
       );
       await tester.pumpAndSettle();
       final id = pointPlaceId(const LngLat(2, 1));
@@ -359,6 +397,83 @@ void main() {
       expect(offline.asked, unorderedEquals(['Home', 'Work']));
       expect(online.asked, isEmpty);
       expect(location(), directionsLocation('poi:1', from: 'poi:1'));
+    });
+
+    testWidgets('a missing origin address leaves the active trip alone', (
+      tester,
+    ) async {
+      await start(tester, offlineMode: true);
+      await requests.open(
+        MapRequest.fromMessage({
+          'type': 'directions',
+          'from': {'address': 'Unknown Road'},
+          'to': {'lat': 1, 'lng': 2},
+        }),
+      );
+      await tester.pump();
+      expect(offline.asked, ['Unknown Road']);
+      expect(online.asked, isEmpty);
+      expect(location(), '/');
+      expect(tripsEnded, 0);
+      expect(find.textContaining('Unknown Road'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+    });
+
+    for (final timeout in [false, true]) {
+      final failure = timeout ? 'times out' : 'throws';
+      testWidgets('no trip from here when an origin lookup $failure', (
+        tester,
+      ) async {
+        final geocoder = _PendingGeocoder();
+        await start(tester, geocoder: geocoder);
+        final opening = requests.open(
+          MapRequest.fromGeoNavigation(
+            Uri.parse(
+              'geo-navigation:///directions?source=Home&destination=1,2',
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(online.asked, ['Home']);
+        if (timeout) {
+          await tester.pump(const Duration(seconds: 11));
+          geocoder.answer.complete([_poi('late', 2, 3)]);
+        } else {
+          geocoder.answer.completeError(StateError('lookup failed'));
+        }
+        await opening;
+        await tester.pump();
+        expect(location(), '/');
+        expect(tripsEnded, 0);
+        expect(find.textContaining('Home'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pumpAndSettle();
+      });
+    }
+
+    testWidgets('an unmatched origin name keeps its supplied coordinate', (
+      tester,
+    ) async {
+      await start(tester);
+      const origin = LngLat(4, 3);
+      const destination = LngLat(2, 1);
+      await requests.open(
+        const DirectionsRequest(
+          from: RequestedPlace.point(origin, name: 'Home'),
+          to: RequestedPlace.point(destination),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(online.asked, ['Home']);
+      expect(
+        location(),
+        directionsLocation(
+          pointPlaceId(destination),
+          from: pointPlaceId(origin),
+        ),
+      );
+      expect(tripsEnded, 1);
     });
 
     testWidgets("what can't be found changes nothing", (tester) async {

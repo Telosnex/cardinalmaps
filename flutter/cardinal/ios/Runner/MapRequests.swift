@@ -25,7 +25,7 @@ import UIKit
 /// request has none, `{current: true}` for where you are, or else `lat`, `lng`, and as
 /// much as Maps knows of `name`, `street`, `housenumber`, `postcode`, `city`, `region`
 /// and `countryCode`, or just an `address` to look up if it has no coordinate; `mode` is
-/// `driving`, `walking` or `transit`, or null for any other. Or `{type: url, url}`.
+/// `driving`, `walking`, `cycling` or `transit`, or null for any other. Or `{type: url, url}`.
 ///
 /// Everything here is on the main thread, as Flutter's channels and scenes are.
 final class MapRequests: NSObject, FlutterSceneLifeCycleDelegate {
@@ -101,13 +101,13 @@ final class MapRequests: NSObject, FlutterSceneLifeCycleDelegate {
     ]
   }
 
-  /// Maps' modes, by the names of Dart's `TravelMode`. Cycling isn't told apart from
-  /// "any" by every SDK the app builds with, so a trip by bicycle starts in the mode
-  /// last chosen.
-  private static func mode(_ type: MKDirectionsTransportType) -> Any {
+  /// Pass a single mode by its Dart `TravelMode` name. Leave the choice open for
+  /// `.any` and combinations of modes.
+  static func mode(_ type: MKDirectionsTransportType) -> Any {
     switch type {
     case .automobile: return "driving"
     case .walking: return "walking"
+    case .cycling: return "cycling"
     case .transit: return "transit"
     default: return NSNull()
     }
@@ -144,9 +144,8 @@ final class MapRequests: NSObject, FlutterSceneLifeCycleDelegate {
         .replacingOccurrences(of: "\n", with: ", ")
     } else if let name = item.name {
       end["address"] = name
-    } else {
-      return NSNull()
     }
+    // Even an empty item is distinct from an omitted source, which means start here.
     return end
   }
 }
