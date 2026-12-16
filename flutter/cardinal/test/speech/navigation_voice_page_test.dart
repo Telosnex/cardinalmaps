@@ -32,6 +32,7 @@ import 'package:cardinal/speech/navigation_voice_samples.dart';
 import 'package:cardinal/speech/pocket_speaker.dart';
 import 'package:cardinal/speech/speech_download.dart';
 import 'package:cardinal/speech/shared_voice_page.dart';
+import 'package:cardinal/speech/speech_engine.dart';
 import 'package:cardinal/speech/voice_share.dart';
 import 'package:cardinal/speech/user_voices.dart';
 import 'package:cardinal/store/store.dart';
@@ -93,13 +94,30 @@ class _Link implements VoiceLink {
   @override
   bool downloaded = false;
 
+  int downloads = 0;
+  Completer<void>? pending;
+  Object? failure;
+  Completer<void>? loading;
+  FakeSpeechVoice? loaded;
+
+  @override
+  Future<void> prepare({VoiceSharing? sharing}) async {
+    if (!downloaded) downloads++;
+    await pending?.future;
+    if (failure case final error?) throw error;
+    downloaded = true;
+  }
+
   @override
   Future<T> withFile<T>(
     Future<T> Function(String path) load, {
     VoiceSharing? sharing,
-  }) {
-    downloaded = true;
-    return load('/tmp/shared.safetensors');
+  }) async {
+    await prepare();
+    final voice = await load('/tmp/shared.safetensors');
+    if (voice is FakeSpeechVoice) loaded = voice;
+    await loading?.future;
+    return voice;
   }
 }
 
@@ -1169,6 +1187,199 @@ void main() {
   });
 
   group('shared voices', () {
+    void expectNoOffer(WidgetTester tester, FakePurchases store) {
+      expect(find.text('Play preview'), findsNothing);
+      expect(find.text('Install voice'), findsNothing);
+      expect(find.textContaining('Cardinal Maps Premium'), findsNothing);
+      expect(find.byType(PaywallSheet), findsNothing);
+      expect(find.byType(AppSwitch), findsNothing);
+      for (final label in ['Report voice', 'Block creator']) {
+        final button = find.widgetWithText(TextButton, label);
+        expect(tester.widget<TextButton>(button).onPressed, isNotNull);
+      }
+      expect(store.offers, 0);
+      expect(store.purchases, isEmpty);
+    }
+
+    testWidgets('opening waits for one voice download without playing', (
+      tester,
+    ) async {
+      final store = FakePurchases();
+      final page = _Page(entitlements: await fakeEntitlements(store))..ready();
+      final link = _Link()..pending = Completer<void>();
+      await page.pump(tester, home: SharedVoicePage(link: link), settle: false);
+      await tester.pump();
+      expect(link.downloads, 1);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expectNoOffer(tester, store);
+      page.region(RegionState.downloading);
+      await tester.pump();
+      page.ready();
+      await tester.pump();
+      link.pending!.complete();
+      await tester.pumpAndSettle();
+      expect(link.downloads, 1);
+      expect(find.text('Install voice'), findsOneWidget);
+      expect(page.log, isEmpty);
+      expect(await page.voices.list(), isEmpty);
+      expect(store.offers, 0);
+    });
+
+    for (final (failure, message) in [
+      (
+        const SharingError('This voice is unavailable.'),
+        'This voice is unavailable.',
+      ),
+      (
+        const SharingError('You blocked this creator.'),
+        'You blocked this creator.',
+      ),
+      (const FormatException('private details'), 'Couldn’t open this voice'),
+    ]) {
+      testWidgets('no install or checkout after $message', (tester) async {
+        final store = FakePurchases();
+        final page = _Page(entitlements: await fakeEntitlements(store))
+          ..ready();
+        final link = _Link()..failure = failure;
+        await page.pump(tester, home: SharedVoicePage(link: link));
+        expectNoOffer(tester, store);
+        expect(find.textContaining(message), findsOneWidget);
+        expect(find.textContaining('private details'), findsNothing);
+        expect(page.log, isEmpty);
+        expect(await page.voices.list(), isEmpty);
+      });
+    }
+
+    testWidgets('retry checks the voice before offering English speech', (
+      tester,
+    ) async {
+      final store = FakePurchases();
+      final page = _Page(entitlements: await fakeEntitlements(store));
+      final link = _Link()..failure = TimeoutException('network');
+      await page.pump(tester, home: SharedVoicePage(link: link));
+      expectNoOffer(tester, store);
+      expect(find.text('Get English speech'), findsNothing);
+      link.failure = null;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(link.downloads, 2);
+      expect(find.text('Get English speech'), findsOneWidget);
+      expect(page.downloads.plannedSpeech, isEmpty);
+      expect(page.downloads.startedSpeech, isEmpty);
+      expectNoOffer(tester, store);
+    });
+
+    testWidgets('native rejection prevents checkout without a preview', (
+      tester,
+    ) async {
+      final store = FakePurchases();
+      final page = _Page(entitlements: await fakeEntitlements(store))..ready();
+      page.engine.loadFailure = const SpeechError(
+        kind: SpeechErrorKind.invalidVoice,
+        message: 'private details',
+      );
+      await page.pump(tester, home: SharedVoicePage(link: _Link()));
+      await tester.tap(find.text('Install voice'));
+      await tester.pumpAndSettle();
+      expectNoOffer(tester, store);
+      expect(
+        find.textContaining('can’t be used with English speech'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('private details'), findsNothing);
+      expect(page.said, isEmpty);
+      expect(await page.voices.list(), isEmpty);
+    });
+
+    testWidgets('a creator blocked after opening is checked before Premium', (
+      tester,
+    ) async {
+      final store = FakePurchases();
+      final page = _Page(entitlements: await fakeEntitlements(store))..ready();
+      final link = _Link();
+      await page.pump(tester, home: SharedVoicePage(link: link));
+      link.failure = const SharingError('You blocked this creator.');
+      await tester.tap(find.text('Install voice'));
+      await tester.pumpAndSettle();
+      expectNoOffer(tester, store);
+      expect(find.text('You blocked this creator.'), findsOneWidget);
+      expect(page.log, isEmpty);
+    });
+
+    testWidgets('leaving during a native load discards it without checkout', (
+      tester,
+    ) async {
+      final store = FakePurchases();
+      final page = _Page(entitlements: await fakeEntitlements(store))..ready();
+      final link = _Link()..loading = Completer<void>();
+      await page.pump(tester, home: SharedVoicePage(link: link));
+      await tester.tap(find.text('Install voice'));
+      await tester.pump();
+      expect(link.loaded, isNotNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      link.loading!.complete();
+      await tester.pumpAndSettle();
+      expect(link.loaded!.disposed, isTrue);
+      expect(store.offers, 0);
+      expect(await page.voices.list(), isEmpty);
+    });
+
+    testWidgets('removing English speech during checkout stops installation', (
+      tester,
+    ) async {
+      final store = FakePurchases();
+      final page = _Page(entitlements: await fakeEntitlements(store))..ready();
+      final link = _Link();
+      await page.pump(tester, home: SharedVoicePage(link: link));
+      await tester.tap(find.text('Install voice'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PaywallSheet), findsOneWidget);
+      page.region(RegionState.deleting);
+      store.update(const PremiumInfo(active: true));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppSwitch), findsNothing);
+      expect(find.text('Removing speech data…'), findsOneWidget);
+      expect(link.loaded!.disposed, isTrue);
+      expect(await page.voices.list(), isEmpty);
+    });
+
+    testWidgets(
+      'a trip starting during the last block check stops installation',
+      (tester) async {
+        final trip = fakeNavigationController();
+        final page = _Page(entitlements: await activeEntitlements())..ready();
+        final link = _Link();
+        await page.pump(
+          tester,
+          navigation: trip,
+          home: SharedVoicePage(link: link),
+        );
+        await tester.tap(find.text('Install voice'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(EditableText), 'Alex');
+        await tester.pumpAndSettle();
+        link.pending = Completer<void>();
+        await tester.tap(find.text('Install'));
+        await tester.pump();
+        trip.start(
+          route: fakeRoute([
+            [1.52, 42.50],
+            [1.53, 42.51],
+          ]),
+          mode: TravelMode.driving,
+          wheelchair: false,
+        );
+        link.pending!.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('Try this voice after your trip.'), findsOneWidget);
+        expect(await page.voices.list(), isEmpty);
+        expect(await page.choice, isNull);
+        expect(link.loaded!.disposed, isTrue);
+        unawaited(trip.end());
+        await tester.pumpAndSettle();
+      },
+    );
+
     testWidgets(
       'reporting is available before purchase or downloading speech',
       (tester) async {
@@ -1193,12 +1404,11 @@ void main() {
         final page = _Page(entitlements: await activeEntitlements())..ready();
         final link = _Link();
         await page.pump(tester, home: SharedVoicePage(link: link));
-        expect(link.downloaded, isFalse);
+        expect(link.downloaded, isTrue);
         expect(find.textContaining('Ride with \u2068a friend'), findsOneWidget);
         expect(find.textContaining('Cardinal Maps Premium'), findsNothing);
         await tester.tap(find.text('Play preview'));
         await tester.pumpAndSettle();
-        expect(link.downloaded, isTrue);
         expect(page.said.single, startsWith('pocket shared: '));
         final first = page.said.single;
         expect(
@@ -1227,6 +1437,8 @@ void main() {
           findsOneWidget,
         );
         expect(await page.choice, userVoice(saved.id));
+        expect(link.downloads, 1);
+        expect(link.loaded!.disposed, isTrue);
       },
     );
 
@@ -1255,6 +1467,46 @@ void main() {
         expect(find.textContaining('is in My voices'), findsOneWidget);
         expect(await page.choice, systemVoice);
       });
+
+      testWidgets('buy and install without previewing on $platform', (
+        tester,
+      ) async {
+        final store = FakePurchases(
+          store: platform == TargetPlatform.iOS
+              ? PremiumStore.appStore
+              : PremiumStore.googlePlay,
+        );
+        final page = _Page(entitlements: await fakeEntitlements(store))
+          ..ready();
+        final link = _Link();
+        await page.pump(
+          tester,
+          platform: platform,
+          home: SharedVoicePage(link: link),
+        );
+        await tester.tap(find.text('Install voice'));
+        await tester.pumpAndSettle();
+        expect(link.loaded!.disposed, isFalse);
+        expect(store.purchases, isEmpty);
+        expect(find.byType(AppSwitch), findsNothing);
+        await tester.tap(find.text('Start free trial'));
+        await tester.pump();
+        store.purchaseSucceeds();
+        await tester.pumpAndSettle();
+        expect(await page.voices.list(), isEmpty);
+        expect(tester.widget<AppSwitch>(find.byType(AppSwitch)).value, isTrue);
+        await tester.enterText(find.byType(EditableText), 'Alex');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Install'));
+        await tester.pumpAndSettle();
+        final saved = (await page.voices.list()).single;
+        expect(saved.name, 'Alex');
+        expect(await page.choice, userVoice(saved.id));
+        expect(link.downloads, 1);
+        expect(link.loaded!.disposed, isTrue);
+        expect(page.said, isEmpty);
+        expect(store.purchases, [fakeOffer]);
+      });
     }
 
     testWidgets('a selection failure leaves one installed copy', (
@@ -1282,7 +1534,8 @@ void main() {
       tester,
     ) async {
       final page = _Page(entitlements: await fakeEntitlements())..ready();
-      await page.pump(tester, home: SharedVoicePage(link: _Link()));
+      final link = _Link();
+      await page.pump(tester, home: SharedVoicePage(link: link));
       expect(find.textContaining('Cardinal Maps Premium'), findsOneWidget);
       await tester.tap(find.text('Play preview'));
       await tester.pumpAndSettle();
@@ -1290,34 +1543,47 @@ void main() {
       await tester.tap(find.text('Install voice'));
       await tester.pumpAndSettle();
       expect(find.byType(PaywallSheet), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(link.loaded!.disposed, isTrue);
+      expect(link.downloads, 1);
       expect(await page.voices.list(), isEmpty);
       expect(await page.choice, isNull);
     });
 
-    testWidgets('offline mode blocks the download before playback', (
+    testWidgets('offline mode waits for online access, then reuses the voice', (
       tester,
     ) async {
-      final page = _Page(entitlements: await activeEntitlements())..ready();
-      final link = VoiceLink.parse(
-        Uri.parse('https://cardinal.place/voice/${'0' * 32}#${'A' * 43}'),
-      );
+      final store = FakePurchases();
+      final page = _Page(entitlements: await fakeEntitlements(store))..ready();
+      final link = _Link();
+      final mode = OfflineMode.fixed(true);
       await page.pump(
         tester,
         home: SharedVoicePage(link: link),
-        offline: OfflineMode.fixed(true),
+        offline: mode,
       );
       expect(find.textContaining('Turn off offline mode'), findsOneWidget);
-      expect(find.text('Play preview'), findsNothing);
+      expect(link.downloads, 0);
+      expectNoOffer(tester, store);
+      await mode.set(false);
+      await tester.pumpAndSettle();
+      expect(link.downloads, 1);
+      await mode.set(true);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Play preview'));
+      await tester.pumpAndSettle();
+      expect(page.said.single, startsWith('pocket shared: '));
+      expect(link.downloads, 1);
     });
 
     testWidgets('a received voice follows speech availability and retries', (
       tester,
     ) async {
       final page = _Page(entitlements: await activeEntitlements());
-      final link = VoiceLink.parse(
-        Uri.parse('https://cardinal.place/voice/${'0' * 32}#${'A' * 43}'),
-      );
+      final link = _Link();
       await page.pump(tester, home: SharedVoicePage(link: link));
+      expect(link.downloads, 1);
       expect(find.text('Get English speech'), findsOneWidget);
       page.region(RegionState.downloading, bytesDone: 1024);
       await tester.pump();
@@ -1330,6 +1596,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Play preview'), findsOneWidget);
       expect(find.text('Install voice'), findsOneWidget);
+      expect(link.downloads, 1);
     });
   });
 
