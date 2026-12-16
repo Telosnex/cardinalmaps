@@ -88,7 +88,9 @@ function page(status, { title, description, subtitle, map, details, voice, path 
       <summary>Report voice or block creator</summary>
       <p>Only share voices with permission. Impersonation, harassment and offensive content are prohibited.</p>
       <button id="block" disabled>Block creator in this browser</button>
-      <p>Reporting suspends this link and sends its decryption key to Cardinal so our moderators can hear the voice.</p>
+      <p>Reporting suspends this link and sends its decryption key to Cardinal so our moderators can hear the voice.
+        We keep a copy of the voice, its key and your report during review, even if the link expires.
+        <a href="https://cardinalcarto.com/privacy.html#voice-reports" target="_blank" rel="noopener noreferrer">How we handle reports</a></p>
       <label>Reason <select id="reason">
         <option value="consent">Shared without permission</option>
         <option value="impersonation">Impersonation or harassment</option>

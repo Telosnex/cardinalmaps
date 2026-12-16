@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../config.dart' show privacyPolicyUrl;
 import '../offline/offline_mode.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
@@ -44,7 +45,19 @@ Future<_Report?> _reportForm(BuildContext context) {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(
-            'This suspends the link for review. Cardinal receives the voice key so moderators can hear it. This device signs the report and checks for moderation notices while the app is open.',
+            'Reporting suspends this link. You send Cardinal the key to the voice so moderators can hear it. '
+            'We keep a copy of the voice, its key and your report during review, even if the link expires. '
+            'This device signs the report and checks for moderation notices while the app is open.',
+          ),
+          TextButton(
+            onPressed: () => launchUrl(
+              Uri.parse('$privacyPolicyUrl#voice-reports'),
+              mode: LaunchMode.externalApplication,
+            ),
+            child: const Text(
+              'How we handle reports',
+              textAlign: TextAlign.center,
+            ),
           ),
           DropdownButtonFormField<String>(
             initialValue: reason,
