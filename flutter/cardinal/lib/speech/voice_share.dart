@@ -69,15 +69,36 @@ class VoiceLink {
   }
 
   Uint8List? _bytes;
+  Future<Uint8List>? _pending;
   bool get downloaded => _bytes != null;
+
+  /// Fetch and validate only the small speaker tensor. Keep it in memory until
+  /// the link is closed, reported or blocked. No speech model is needed here.
+  Future<void> prepare({VoiceSharing? sharing}) async {
+    final service = sharing ?? VoiceSharing.instance;
+    if (downloaded) return service.checkBlocked(creator);
+    final pending = _pending ??= service.download(this);
+    try {
+      final bytes = await pending;
+      // A report can suspend the link while the download is in flight.
+      if (identical(_pending, pending)) _bytes = bytes;
+    } finally {
+      if (identical(_pending, pending)) _pending = null;
+    }
+  }
+
+  void _forget() {
+    _bytes = null;
+    _pending = null;
+  }
 
   Future<T> withFile<T>(
     Future<T> Function(String path) load, {
     VoiceSharing? sharing,
   }) async {
-    final service = sharing ?? VoiceSharing.instance;
-    final bytes = _bytes ??= await service.download(this);
-    await service.checkBlocked(creator);
+    await prepare(sharing: sharing);
+    final bytes = _bytes;
+    if (bytes == null) throw const SharingError('This voice is unavailable.');
     final dir = await Directory.systemTemp.createTemp('cardinal-voice-');
     try {
       final file = await File('${dir.path}/voice.safetensors')
@@ -278,11 +299,11 @@ class VoiceSharing {
         when _validCreator.hasMatch(creator)) {
       link._creator = creator;
     }
-    link._bytes = null;
+    link._forget();
   }
 
   Future<void> block(VoiceLink link) async {
-    if (link.creator == null) await download(link);
+    if (link.creator == null) await link.prepare(sharing: this);
     final creator = link.creator;
     if (creator == null) {
       throw const SharingError(
@@ -291,7 +312,7 @@ class VoiceSharing {
     }
     await File('${(await directory()).path}/blocked-$creator')
         .create(recursive: true);
-    link._bytes = null;
+    link._forget();
   }
 
   Future<void> checkBlocked(String? creator) async {

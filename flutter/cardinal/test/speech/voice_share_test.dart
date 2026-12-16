@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -183,6 +184,46 @@ void main() {
     await build().checkBlocked('b' * 64);
   });
 
+  test('revoked and invalid voices never enter the cache', () async {
+    final link = VoiceLink.parse(Uri.parse('$base/voice/$id#${'A' * 43}'))!;
+    var revoked = true;
+    await http.runWithClient(() async {
+      await expectLater(
+        link.prepare(sharing: service),
+        throwsA(isA<SharingError>()),
+      );
+      expect(link.downloaded, isFalse);
+      revoked = false;
+      await expectLater(link.prepare(sharing: service), throwsFormatException);
+      expect(link.downloaded, isFalse);
+    }, () => MockClient((_) async => http.Response('', revoked ? 410 : 200)));
+  });
+
+  test('a pending download cannot restore a reported voice', () async {
+    final link = VoiceLink.parse(Uri.parse('$base/voice/$id#${'A' * 43}'))!;
+    final response = Completer<http.Response>();
+    final box = await AesGcm.with256bits().encrypt(
+      tensor('english_18m_2026-10'),
+      secretKey: SecretKey(Uint8List(32)),
+      aad: utf8.encode('cardinal.place/voice/v1'),
+    );
+    await http.runWithClient(
+      () async {
+        final opening = link.prepare(sharing: service);
+        await service.report(link, 'consent');
+        response.complete(
+          http.Response.bytes([1, ...box.concatenation()], 200),
+        );
+        await opening;
+        expect(link.downloaded, isFalse);
+      },
+      () => MockClient(
+        (request) async =>
+            request.method == 'GET' ? response.future : http.Response('', 204),
+      ),
+    );
+  });
+
   for (final model in ['english_18m_2026-10', 'english_2026-10']) {
     test(
       'encrypted $model round trip, fresh keys and tamper rejection',
@@ -190,6 +231,7 @@ void main() {
         final plain = tensor(model);
         await voice.writeAsBytes(plain);
         late Uint8List encrypted;
+        var fetches = 0;
         await http.runWithClient(
           () async {
             final first = await service.upload(
@@ -209,22 +251,35 @@ void main() {
               'Zoë O’Neill-Sánchez 2',
             );
             expect(parsed.toString(), isNot(contains(link.fragment)));
+            await Future.wait([
+              parsed.prepare(sharing: service),
+              parsed.prepare(sharing: service),
+            ]);
+            expect(parsed.downloaded, isTrue);
             late File temporary;
             expect(
               await parsed.withFile((path) {
                 temporary = File(path);
                 return temporary.readAsBytes();
-              }),
+              }, sharing: service),
               plain,
             );
             expect(await temporary.exists(), isFalse);
-            expect(parsed.downloaded, isTrue);
+            expect(fetches, 1);
             encrypted.last ^= 1;
             await expectLater(
-              VoiceLink.parse(link)!
-                  .withFile((path) => File(path).readAsBytes()),
+              VoiceLink.parse(link)!.prepare(sharing: service),
               throwsA(isA<SecretBoxAuthenticationError>()),
             );
+            await service.block(VoiceLink.fromRecord(parsed.localRecord())!);
+            await expectLater(
+              parsed.withFile(
+                (_) async => fail('blocked voice opened'),
+                sharing: service,
+              ),
+              throwsA(isA<SharingError>()),
+            );
+            expect(fetches, 2);
           },
           () => MockClient((request) async {
             expect(request.followRedirects, isFalse);
@@ -244,7 +299,12 @@ void main() {
               );
             }
             expect(request.url.toString(), '$base/api/voices/$id');
-            return http.Response.bytes(encrypted, 200);
+            fetches++;
+            return http.Response.bytes(
+              encrypted,
+              200,
+              headers: {'x-voice-creator': 'a' * 64},
+            );
           }),
         );
       },

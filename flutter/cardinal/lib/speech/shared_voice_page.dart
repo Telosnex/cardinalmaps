@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoNavigationBar, CupertinoPageScaffold;
 import 'package:material_ui/material_ui.dart';
@@ -35,6 +37,8 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
   VoiceChoices? _choices;
   SharedVoiceSpeaker? _speaker;
   SpeechVoice? _playing;
+  bool _preparing = false;
+  String? _unavailable;
   bool _busy = false;
   bool _reported = false;
   bool _blocked = false;
@@ -62,6 +66,38 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
 
   void _changed() => setState(() {});
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final mode = OfflineModeScope.maybeOf(context);
+    if (_speaker != null &&
+        !_hidden &&
+        _unavailable == null &&
+        !widget.link!.downloaded &&
+        ModalRoute.isCurrentOf(context) != false) {
+      unawaited(_prepare(mode));
+    }
+  }
+
+  // Start with the small voice, independently of the English speech download.
+  // Keep reporting and blocking available even while the request is pending.
+  Future<void> _prepare(OfflineMode? mode) async {
+    if (_preparing || (mode != null && mode.value != false)) return;
+    setState(() {
+      _preparing = true;
+      _unavailable = null;
+    });
+    try {
+      await widget.link!.prepare();
+    } on Object catch (error) {
+      _unavailable = error is SharingError
+          ? error.message
+          : 'Couldn’t open this voice. Check your link and connection.';
+    } finally {
+      if (mounted) setState(() => _preparing = false);
+    }
+  }
+
   void _stop() {
     if (_playing case final voice?) _speaker!.discard(voice);
     _playing = null;
@@ -83,7 +119,13 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     try {
       await action();
     } on SharingError catch (e) {
-      _error = e.message;
+      _unavailable = e.message;
+    } on SpeechError catch (e) {
+      if (e.kind == SpeechErrorKind.invalidVoice) {
+        _unavailable = 'This voice can’t be used with English speech.';
+      } else {
+        _error = 'Couldn’t load the voice. Try again.';
+      }
     } on Object {
       _error = 'Couldn’t open this voice. Check your link and connection.';
     } finally {
@@ -114,24 +156,32 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     await startSpeechDownload(settings, downloads, plan);
   }
 
+  bool _canUseVoice() {
+    if (!mounted ||
+        ModalRoute.isCurrentOf(context) != true ||
+        _choices?.files?.language != 'eng' ||
+        !widget.link!.downloaded ||
+        _unavailable != null) {
+      return false;
+    }
+    if (tripUnderWay(context)) {
+      _error = 'Try this voice after your trip.';
+      return false;
+    }
+    if (_speaker case final PocketSpeaker speaker
+        when speaker.enhancedVoices.busy) {
+      _error = 'Try again once the voice speed check finishes.';
+      return false;
+    }
+    return true;
+  }
+
   // Reopen with the current engine each time in case quality changed.
   // Only installation saves a copy to My voices.
   Future<SpeechVoice?> _load() async {
-    final mode = OfflineModeScope.maybeRead(context);
-    final link = widget.link!;
-    if (!link.downloaded && (await mode?.current() ?? false)) return null;
-    if (!mounted) return null;
-    return link.withFile<SpeechVoice?>((path) async {
-      if (!mounted) return null;
-      if (tripUnderWay(context)) {
-        _error = 'Try this voice after your trip.';
-        return null;
-      }
-      if (_speaker case final PocketSpeaker speaker
-          when speaker.enhancedVoices.busy) {
-        _error = 'Try again once the voice speed check finishes.';
-        return null;
-      }
+    if (!_canUseVoice()) return null;
+    return widget.link!.withFile<SpeechVoice?>((path) async {
+      if (!_canUseVoice()) return null;
       return _speaker!.loadSharedVoice(path);
     });
   }
@@ -140,7 +190,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
     _stop();
     final voice = await _load();
     if (voice == null) return;
-    if (!mounted || tripUnderWay(context)) {
+    if (!_canUseVoice()) {
       _speaker!.discard(voice);
       return;
     }
@@ -152,10 +202,24 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
 
   Future<void> _install() async {
     _stop();
-    final voices = SpeechScope.maybeOf(context)!.voices!;
-    if (!await unlockPremium(context, PremiumFeature.userVoices) || !mounted) {
-      return;
+    // Recheck the local block list and open the voice with the current engine
+    // before showing Premium, even when the recipient skipped the preview.
+    final voice = await _load();
+    if (voice == null) return;
+    try {
+      if (!mounted || !_canUseVoice()) return;
+      if (!await unlockPremium(context, PremiumFeature.userVoices) ||
+          !_canUseVoice()) {
+        return;
+      }
+      await _confirmInstall(voice);
+    } finally {
+      _speaker!.discard(voice);
     }
+  }
+
+  Future<void> _confirmInstall(SpeechVoice voice) async {
+    final voices = SpeechScope.maybeOf(context)!.voices!;
     var useForNavigation = true;
     final name = await showAdaptiveDialog<String>(
       context: context,
@@ -181,15 +245,15 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
         ),
       ),
     );
-    if (name == null || !mounted) return;
-    final voice = await _load();
-    if (voice == null) return;
+    if (name == null || !_canUseVoice()) return;
+    // Another link from this creator may have been blocked during checkout.
+    await widget.link!.prepare();
     try {
-      if (!mounted) return;
+      if (!mounted || !_canUseVoice()) return;
       final settings = StoreScope.of(context).settings;
       final id = await voices.add(name, voice, source: widget.link);
       _installed = name;
-      if (useForNavigation) {
+      if (useForNavigation && _canUseVoice()) {
         await settings.set(navigationVoice, userVoice(id));
         _selected = true;
       }
@@ -198,8 +262,6 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
       _error = _installed == null
           ? 'Couldn’t save this voice. Check your available storage.'
           : 'Couldn’t switch voices. Choose it in Settings under Navigation voice.';
-    } finally {
-      _speaker!.discard(voice);
     }
   }
 
@@ -249,11 +311,24 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
       return const [Text('Voice previews aren’t available on this device.')];
     }
     if (!choices.loaded) return const [LinearProgressIndicator()];
-    final offline = OfflineModeScope.maybeOf(context)?.value ?? false;
+    final mode = OfflineModeScope.maybeOf(context);
     final region = choices.region;
-    if (offline &&
+    if (mode?.value == true &&
         (!widget.link!.downloaded || region?.state != RegionState.ready)) {
       return const [Text('Turn off offline mode to open this voice.')];
+    }
+    if (_unavailable case final message?) {
+      return [
+        Semantics(liveRegion: true, child: Text(message)),
+        if (!widget.link!.downloaded)
+          AppButton(
+            label: 'Try again',
+            onPressed: _busy ? null : () => _prepare(mode),
+          ),
+      ];
+    }
+    if (_preparing || !widget.link!.downloaded) {
+      return const [LinearProgressIndicator()];
     }
     switch (region?.state) {
       case null:
