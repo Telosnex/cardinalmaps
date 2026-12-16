@@ -267,9 +267,8 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
     final area = clear.deflateRect(Offset.zero & MediaQuery.sizeOf(context));
     if (area.isEmpty) return;
     final map = MapScope.of(context);
-    if (map.screenToLngLat(area.center) case final p?) {
-      _search!.focus = LngLat(p.lng, p.lat);
-    }
+    final center = map.screenToLngLat(area.center);
+    if (center != null) _search!.focus = LngLat(center.lng, center.lat);
     // The bounds of its corners, as the map may be turned.
     final corners = [
       area.topLeft,
@@ -277,12 +276,17 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
       area.bottomLeft,
       area.bottomRight,
     ].map(map.screenToLngLat).nonNulls.toList();
+    // The map wraps each corner at ±180°. Order longitudes relative to the
+    // center so a small view across the date line stays small (west > east).
+    double offset(double lng) => (lng - (center?.lng ?? 0) + 180) % 360;
+    final longitudes = corners.map((c) => c.lng).toList()
+      ..sort((a, b) => offset(a).compareTo(offset(b)));
     _search!.viewport = corners.length < 4
         ? null
         : (
-            west: corners.map((c) => c.lng).reduce(math.min),
+            west: longitudes.first,
             south: corners.map((c) => c.lat).reduce(math.min),
-            east: corners.map((c) => c.lng).reduce(math.max),
+            east: longitudes.last,
             north: corners.map((c) => c.lat).reduce(math.max),
           );
   }

@@ -42,6 +42,18 @@ Toggling takes effect for the next request: each one asks the mode when it start
 request already under way finishes. The map stops (or resumes) fetching tiles at once;
 tiles already being fetched finish.
 
+## Search location
+
+Online place search sends the query text and, when available, an approximate
+area for ranking. The app rounds the map bounds out to a 0.05° grid. For a
+smaller view it sends the one grid cell containing the center. A point alone,
+as in Directions or an incoming address lookup, also becomes one cell.
+The app omits the separate `focus` coordinate, including when someone taps
+Search online in offline mode. The area can still indicate a neighborhood.
+
+Offline searches and distance calculations on the device keep the original
+coordinates. Route requests are separate and use the trip endpoints.
+
 ## Live transit in offline mode
 
 The "Live transit in offline mode" switch sits below Historical traffic on the

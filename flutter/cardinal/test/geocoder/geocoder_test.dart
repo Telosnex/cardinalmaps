@@ -259,9 +259,94 @@ void main() {
         'lang': 'en',
         'prefix': 'true',
         'typos': 'true',
-        'focus': '-122.33,47.6',
+        'viewport': '-122.35,47.6,-122.3,47.65',
       });
     });
+
+    Future<void> area(String? expected, {Viewport? view, LngLat? focus}) async {
+      late Uri url;
+      final geocoder = OnlineGeocoder(
+        Uri.parse('https://example.org'),
+        client: MockClient((request) async {
+          url = request.url;
+          return http.Response('{"results":[]}', 200);
+        }),
+      );
+      await geocoder.search('coffee', viewport: view, focus: focus, limit: 5);
+      expect(url.queryParameters, {
+        'q': 'coffee',
+        'limit': '5',
+        'viewport': ?expected,
+      });
+    }
+
+    test(
+      'the viewport wins over focus and rounds outwards in every direction',
+      () async {
+        await area(
+          '-122.4,47.55,-122.25,47.7',
+          view: (
+            west: -122.35432,
+            south: 47.59432,
+            east: -122.26543,
+            north: 47.6789,
+          ),
+          focus: const LngLat(1.234, 5.678),
+        );
+        await area(
+          '151.15,-33.95,151.25,-33.85',
+          view: (west: 151.15, south: -33.95, east: 151.25, north: -33.85),
+        );
+      },
+    );
+
+    test(
+      'a tiny view straddling grid lines uses the cell of its center',
+      () async {
+        await area(
+          '-0.05,0.0,0.0,0.05',
+          view: (west: -0.002, south: -0.001, east: 0.001, north: 0.002),
+        );
+        await area('-0.05,0.0,0.0,0.05', focus: const LngLat(-0.0005, 0.0005));
+        await area('-0.05,0.0,0.0,0.05', focus: const LngLat(-0.0499, 0.0499));
+      },
+    );
+
+    test('a wrapped view stays near the date line', () async {
+      await area(
+        '179.95,-1.05,-179.9,-0.95',
+        view: (west: 179.9721, south: -1.0412, east: -179.911, north: -0.993),
+      );
+      await area(
+        '-180.0,1.0,-179.95,1.05',
+        view: (west: 179.999, south: 1.002, east: -179.998, north: 1.003),
+      );
+    });
+
+    test('extreme coordinates get a whole cell within the world', () async {
+      await area('179.95,89.95,180.0,90.0', focus: const LngLat(180, 90));
+      await area('-180.0,-90.0,-179.95,-89.95', focus: const LngLat(-180, -90));
+      await area(
+        '-123.0,89.95,-122.0,90.0',
+        view: (west: -123, south: 90, east: -122, north: 90),
+      );
+    });
+
+    test(
+      'missing, invalid and world views send no location parameters',
+      () async {
+        await area(null);
+        await area(null, focus: const LngLat(double.nan, 1));
+        await area(null, focus: const LngLat(-1, 90.5));
+        await area(null, view: (west: -181, south: 0, east: 1, north: 1));
+        await area(null, view: (west: 0, south: 1, east: 1, north: 0));
+        await area(
+          null,
+          view: (west: -179.99, south: -82, east: 179.99, north: 82),
+          focus: const LngLat(0.123, 1.234),
+        );
+      },
+    );
 
     test('looks up a place by ID, or finds none', () async {
       final geocoder = OnlineGeocoder(
