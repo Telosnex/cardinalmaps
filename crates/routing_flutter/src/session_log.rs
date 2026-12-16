@@ -142,6 +142,44 @@ pub(crate) fn generation() -> Option<u32> {
     with_active(|slot| slot.as_ref().map(|active| active.id))
 }
 
+// Runner-Bridging-Header.h. A disconnect can tear down the car engine before
+// a Flutter channel message is handled. Queue these on the native writer
+// directly, even when the Dart isolate is stalled.
+#[cfg(any(target_os = "ios", test))]
+#[unsafe(no_mangle)]
+extern "C" fn cardinal_nav_log_generation() -> i64 {
+    generation().map_or(-1, i64::from)
+}
+
+/// # Safety
+/// `message` must point to a NUL-terminated string for the duration of the call.
+#[cfg(any(target_os = "ios", test))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn cardinal_nav_log_swift(
+    generation: i64,
+    message: *const std::ffi::c_char,
+    warning: bool,
+) {
+    let Ok(id) = u32::try_from(generation) else {
+        return;
+    };
+    // SAFETY: Swift lends us the string only for this call. Copy it before queueing.
+    let message = unsafe { std::ffi::CStr::from_ptr(message) };
+    let level = if warning {
+        text_log::Level::Warning
+    } else {
+        text_log::Level::Info
+    };
+    append_for(
+        id,
+        Payload::Text(proto::TextLog {
+            source: text_log::Source::Swift as i32,
+            level: level as i32,
+            message: message.to_string_lossy().into_owned(),
+        }),
+    );
+}
+
 /// Check and append under the same lock, after doing expensive work outside it.
 pub(crate) fn append_for(id: u32, payload: Payload) {
     with_active(|slot| {
@@ -564,6 +602,41 @@ mod tests {
             });
             assert_eq!(recorded.heading_source, Some(expected as i32), "{source:?}");
         }
+    }
+
+    #[test]
+    fn swift_events_belong_only_to_the_sampled_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(cardinal_nav_log_generation(), -1);
+        let first = start(dir.path().to_owned(), 2, header(1000));
+        let old = cardinal_nav_log_generation();
+        let second = start(dir.path().to_owned(), 2, header(2000));
+        let current = cardinal_nav_log_generation();
+        // SAFETY: all messages are static C strings.
+        unsafe {
+            cardinal_nav_log_swift(old, c"late".as_ptr(), false);
+            cardinal_nav_log_swift(current, c"connected".as_ptr(), false);
+            cardinal_nav_log_swift(current, c"memory warning".as_ptr(), true);
+        }
+        end();
+        assert_eq!(cardinal_nav_log_generation(), -1);
+        wait_finished(&first).unwrap().unwrap();
+        wait_finished(&second).unwrap().unwrap();
+        assert_eq!(testing::read(&first).len(), 1);
+        let line = |level: text_log::Level, message: &str| {
+            Payload::Text(proto::TextLog {
+                source: text_log::Source::Swift as i32,
+                level: level as i32,
+                message: message.into(),
+            })
+        };
+        assert_eq!(
+            &testing::read(&second)[1..],
+            &[
+                line(text_log::Level::Info, "connected"),
+                line(text_log::Level::Warning, "memory warning"),
+            ]
+        );
     }
 
     #[test]

@@ -26,6 +26,8 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    NavLog.shared.observeApplication()
+    navigationFixHandler.onUpdate = { NavLog.shared.receivedLocation() }
     // Go mode's question notifications; the rest are passed on to Flutter's plugins.
     GoLiveActivity.shared.becomeNotificationDelegate()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)

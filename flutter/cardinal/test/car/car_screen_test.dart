@@ -5,6 +5,36 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('CarPlay reports a setup failure once without map details', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    const channel = MethodChannel('cardinal/car/screen');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final events = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'mapEvent') events.add(call.arguments);
+      return null;
+    });
+    try {
+      await tester.pumpWidget(const CarScreen());
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('map', {'support': '/private'}),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      tester.element(find.byType(CarScreen)).markNeedsBuild();
+      await tester.pump();
+      expect(events, ['setup-failed']);
+    } finally {
+      messenger.setMockMethodCallHandler(channel, null);
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets(
     'CarPlay switches from free drive to trip limits and clears stale signs',
     (tester) async {

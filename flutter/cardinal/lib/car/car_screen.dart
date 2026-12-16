@@ -54,7 +54,7 @@ class _CarScreenState extends State<CarScreen> {
   late final _trip = CarMap(_map)..start();
 
   /// Sparkle's arguments, once the phone has said where the tiles come from.
-  Future<List<String>>? _args;
+  Future<List<String>?>? _args;
 
   /// Where the map's files are kept, once known.
   String? _dir;
@@ -74,6 +74,19 @@ class _CarScreenState extends State<CarScreen> {
   /// it checks that what's drawn is shown (`CarFlutterViewController`'s watchdog).
   int _drawn = 0;
   Timer? _tellDrawn;
+
+  // The car engine has no session recorder. Pass each milestone or failure
+  // once to iOS, without copying exception details (paths, tile URLs).
+  final _reported = <String>{};
+
+  void _report(String event) {
+    if (defaultTargetPlatform != TargetPlatform.iOS || !_reported.add(event)) {
+      return;
+    }
+    unawaited(
+      _channel.invokeMethod<void>('mapEvent', event).catchError((Object _) {}),
+    );
+  }
 
   void _timings(List<FrameTiming> timings) {
     // Only CarPlay's code watches for it.
@@ -140,7 +153,9 @@ class _CarScreenState extends State<CarScreen> {
         if (arguments[CarKeys.offline] case final bool offline) {
           _map.offline = offline;
         }
-        if (_args == null && mounted) setState(() => _args = _start(arguments));
+        if (_args == null && mounted) {
+          setState(() => _args = _prepareMap(arguments));
+        }
       case 'covered':
         if (arguments is Map && mounted) {
           double edge(String name) =>
@@ -197,7 +212,19 @@ class _CarScreenState extends State<CarScreen> {
       Object e,
     ) {
       debugPrint('car: style: $e');
+      _report('style-failed');
     });
+  }
+
+  // Validation can fail before FutureBuilder has subscribed on the next frame.
+  Future<List<String>?> _prepareMap(Map<Object?, Object?> config) async {
+    try {
+      return await _start(config);
+    } on Object catch (error) {
+      debugPrint('car: map: $error');
+      _report('setup-failed');
+      return null;
+    }
   }
 
   /// Sparkle's arguments for what the phone's `map` message says: the style and the
@@ -272,17 +299,20 @@ class _CarScreenState extends State<CarScreen> {
                 : FutureBuilder(
                     future: args,
                     builder: (context, snapshot) {
-                      if (snapshot.hasError) {
-                        debugPrint('car: map: ${snapshot.error}');
-                      }
                       final data = snapshot.data;
                       if (data == null) return const SizedBox.expand();
                       return SparkleMap(
                         args: data,
                         controller: _map,
                         // The first frame drawn says the map is set up.
-                        onStatus: (_) => _trip.ready(),
-                        onError: (e) => debugPrint('car: map: $e'),
+                        onStatus: (_) {
+                          _trip.ready();
+                          _report('ready');
+                        },
+                        onError: (e) {
+                          debugPrint('car: map: $e');
+                          _report('renderer-failed');
+                        },
                       );
                     },
                   ),
