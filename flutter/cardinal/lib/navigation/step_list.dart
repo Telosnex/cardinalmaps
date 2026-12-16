@@ -29,12 +29,20 @@ List<NavStep> upcomingSteps(List<NavStep> steps, int stepIndex) =>
 /// rows are 8 apart above and below, Ferrostar's 8. It scrolls, Material's clamping
 /// on Android and the desktop and iOS's bounce on Cupertino.
 class StepList extends StatelessWidget {
-  const StepList({super.key, required this.steps, required this.units});
+  const StepList({
+    super.key,
+    required this.steps,
+    required this.units,
+    this.header,
+  });
 
   final List<NavStep> steps;
 
   /// [UnitSystem.metric] or [UnitSystem.imperial], resolved for the device's region.
   final UnitSystem units;
+
+  /// The current maneuver when there's too little room to pin it above the list.
+  final Widget? header;
 
   static const _ends = 8.0;
 
@@ -49,12 +57,14 @@ class StepList extends StatelessWidget {
     final (distanceStyle, textStyle) = ManeuverBanner.primaryStyles(context);
     final words = AppLocalizations.of(context);
     const sides = ManeuverBanner.sides;
+    final header = this.header;
     return ListView.builder(
       // The banner is already inside the screen's insets.
       padding: EdgeInsets.zero,
-      itemCount: listed.length,
+      itemCount: listed.length + (header == null ? 0 : 1),
       itemBuilder: (context, i) {
-        final (step, content) = listed[i];
+        if (header != null && i == 0) return header;
+        final (step, content) = listed[header == null ? i : i - 1];
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

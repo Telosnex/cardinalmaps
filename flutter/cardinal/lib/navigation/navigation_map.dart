@@ -103,6 +103,9 @@ class NavigationMap {
   double? _arrivalZoom;
 
   void _followingChanged() {
+    // After End the place can reclaim the map while the navigator rebuilds,
+    // before the navigation overlay is disposed. Its controls are leaving.
+    if (controller.state == NavigationState.idle) return;
     if (map.following.value) _overview = false;
     _cameraMode.value = _zoom == null
         ? null

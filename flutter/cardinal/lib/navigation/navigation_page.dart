@@ -411,6 +411,13 @@ class _NavigationViewState extends State<NavigationView> {
     // In landscape, the start half of what's between the insets ends where the end
     // half starts; else the start half is the full width.
     final startHalfEnd = landscape ? end + layout.width / 2 : end;
+    final progressHeight = TripProgressPill.heightOf(context);
+    // In portrait the map, its controls and the road name share the space
+    // between the banner and End. Keep the lower half clear for them.
+    final closedInset = math.max(
+      progressHeight + _gap,
+      landscape ? 0.0 : (layout.size.height - top - bottom) / 2,
+    );
     final controller = NavigationScope.of(context).controller;
     final map = _map!;
     // The GPS-lost indicator hangs under the buttons, at the end side, outside their
@@ -471,6 +478,7 @@ class _NavigationViewState extends State<NavigationView> {
               : controller.steps.elementAtOrNull(update.stepIndex)?.drivingSide,
           expanded: _stepsExpanded,
           collapsedHeight: _bannerHeight,
+          closedInset: closedInset,
         );
       },
     );
@@ -537,7 +545,7 @@ class _NavigationViewState extends State<NavigationView> {
                 Center(child: roadName),
                 const SizedBox(height: _roadNameGap),
               ],
-              progress,
+              SizedBox(height: progressHeight, child: progress),
             ],
           ),
         ),
