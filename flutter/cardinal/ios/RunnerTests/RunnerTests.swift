@@ -21,6 +21,30 @@ struct RunnerTests {
   }
 
   @Test @MainActor
+  func carPlayCancellationIgnoresUpdatesUntilThePhoneEndsTheTrip() {
+    let bridge = CarPlayBridge()
+    var states: [String] = []
+    bridge.onTrip = { states.append($0?["state"] as? String ?? "idle") }
+    bridge.receiveTrip(["state": "rerouting"])
+    bridge.cancelNavigation()
+    #expect(bridge.trip == nil)
+    #expect(states == ["rerouting", "idle"])
+    bridge.cancelNavigation()
+    bridge.receiveTrip(["state": "onRoute"])
+    #expect(bridge.trip == nil)
+    bridge.receiveTrip(nil)
+    bridge.receiveTrip(["state": "acquiring"])
+    #expect(states == ["rerouting", "idle", "acquiring"])
+
+    // A disconnect can drop the idle message. A new connection starts fresh.
+    bridge.cancelNavigation()
+    bridge.setConnected(false)
+    bridge.setConnected(true)
+    bridge.receiveTrip(["state": "onRoute"])
+    #expect(states.last == "onRoute")
+  }
+
+  @Test @MainActor
   func carPlayGuidanceFollowsGlassIndependentlyOfDayMap() {
     let map = UIViewController()
     let template = CPMapTemplate()
