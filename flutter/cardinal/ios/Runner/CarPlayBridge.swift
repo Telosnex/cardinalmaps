@@ -134,6 +134,16 @@ final class CarPlayBridge {
         self.onDrawn?()
         return result(nil)
       }
+      if call.method == "tilesPruned" {
+        if let counts = call.arguments as? [String: Int],
+          let tiles = counts["tiles"], let bytes = counts["bytes"]
+        {
+          NavLog.shared.event(
+            "sparkle: memory pressure map=car pruned_tiles=\(tiles) estimated_bytes=\(bytes)"
+          )
+        }
+        return result(nil)
+      }
       if call.method == "mapEvent" {
         if let event = call.arguments as? String,
           ["ready", "setup-failed", "renderer-failed", "style-failed"].contains(event),

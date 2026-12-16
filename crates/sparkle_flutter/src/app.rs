@@ -278,6 +278,12 @@ impl MapView {
         self.follow_padding(middle);
     }
 
+    pub fn prune_tiles(&mut self) -> (usize, usize, Vec<u32>) {
+        let (count, bytes) = self.map.prune_tiles();
+        let freed = self.renderer.prune_tiles(self.map.terrain());
+        (count, bytes, freed)
+    }
+
     /// Draw a frame, taking in the tiles that arrived since the last one, as many as
     /// [`UPLOAD_BUDGET`] allows. `recycled` is the stream of an earlier frame that the Dart
     /// side is done with, to reuse.

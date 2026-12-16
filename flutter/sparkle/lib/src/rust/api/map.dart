@@ -146,6 +146,9 @@ abstract class SparkleMap implements RustOpaqueInterface {
   /// Reload the `--style` file if it changed. Returns whether a frame should be drawn.
   bool pollStyle();
 
+  /// Release offscreen tiles between frames without changing the view.
+  TilePrune pruneTiles();
+
   /// A finger held down after a double tap at `x, y` dragged by `dy` logical pixels:
   /// down zooms in, up zooms out.
   void quickZoom({required double x, required double y, required double dy});
@@ -650,4 +653,31 @@ class SpriteImageInput {
           width == other.width &&
           height == other.height &&
           pixelRatio == other.pixelRatio;
+}
+
+/// What a memory-pressure trim removed from the loaded tile cache.
+class TilePrune {
+  final int tiles;
+  final BigInt estimatedBytes;
+
+  /// GPU resource IDs Dart can forget without waiting for another frame.
+  final Uint32List freed;
+
+  const TilePrune({
+    required this.tiles,
+    required this.estimatedBytes,
+    required this.freed,
+  });
+
+  @override
+  int get hashCode => tiles.hashCode ^ estimatedBytes.hashCode ^ freed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TilePrune &&
+          runtimeType == other.runtimeType &&
+          tiles == other.tiles &&
+          estimatedBytes == other.estimatedBytes &&
+          freed == other.freed;
 }

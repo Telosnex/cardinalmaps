@@ -79,6 +79,16 @@ class _CarScreenState extends State<CarScreen> {
   // once to iOS, without copying exception details (paths, tile URLs).
   final _reported = <String>{};
 
+  // Report every trim through the host, which can reach the trip recorder
+  // even though the car's engine has no plugins.
+  void _tilesPruned(int tiles, int bytes) {
+    unawaited(
+      _channel
+          .invokeMethod<void>('tilesPruned', {'tiles': tiles, 'bytes': bytes})
+          .catchError((Object _) {}),
+    );
+  }
+
   void _report(String event) {
     if (defaultTargetPlatform != TargetPlatform.iOS || !_reported.add(event)) {
       return;
@@ -304,6 +314,7 @@ class _CarScreenState extends State<CarScreen> {
                       return SparkleMap(
                         args: data,
                         controller: _map,
+                        onTilesPruned: _tilesPruned,
                         // The first frame drawn says the map is set up.
                         onStatus: (_) {
                           _trip.ready();

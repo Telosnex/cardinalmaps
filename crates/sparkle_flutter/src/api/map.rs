@@ -220,6 +220,14 @@ impl Address {
     }
 }
 
+/// What a memory-pressure trim removed from the loaded tile cache.
+pub struct TilePrune {
+    pub tiles: u32,
+    pub estimated_bytes: u64,
+    /// GPU resource IDs Dart can forget without waiting for another frame.
+    pub freed: Vec<u32>,
+}
+
 #[frb(opaque)]
 pub struct SparkleMap {
     view: Mutex<MapView>,
@@ -269,6 +277,17 @@ impl SparkleMap {
     #[frb(sync)]
     pub fn resize(&self, width: u32, height: u32, pixel_ratio: f64) {
         self.view().resize([width, height], pixel_ratio);
+    }
+
+    /// Release offscreen tiles between frames without changing the view.
+    #[frb(sync)]
+    pub fn prune_tiles(&self) -> TilePrune {
+        let (tiles, estimated_bytes, freed) = self.view().prune_tiles();
+        TilePrune {
+            tiles: tiles as u32,
+            estimated_bytes: estimated_bytes as u64,
+            freed,
+        }
     }
 
     /// Draw a frame. Dart must be done with the previous frame's commands.

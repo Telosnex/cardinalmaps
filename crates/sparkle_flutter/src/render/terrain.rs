@@ -171,6 +171,11 @@ impl TerrainRenderer {
         }
     }
 
+    pub fn prune_dems(&mut self, terrain: Option<&TerrainTiles>) {
+        self.dems
+            .retain(|id, _| terrain.is_some_and(|tiles| tiles.get(*id).is_some()));
+    }
+
     /// Upload the DEM tiles `wanted` (again, if they changed), dropping the ones needed
     /// longest ago beyond [`MAX_DEMS`].
     pub fn update_dems(&mut self, gpu: &Gpu, terrain: &TerrainTiles, wanted: &HashSet<TileId>) {
@@ -187,7 +192,7 @@ impl TerrainRenderer {
             self.dem_dim = Some(dim);
         }
         let frame = self.frame;
-        self.dems.retain(|id, _| terrain.get(*id).is_some());
+        self.prune_dems(Some(terrain));
         for &id in wanted {
             let Some((dem, version)) = terrain.get(id) else {
                 continue;

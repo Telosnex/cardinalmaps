@@ -337,6 +337,9 @@ class _CardinalMapState extends State<CardinalMap> {
           return SparkleMap(
             args: args,
             controller: widget.controller,
+            onTilesPruned: (tiles, bytes) => debugPrint(
+              'sparkle: memory pressure map=phone pruned_tiles=$tiles estimated_bytes=$bytes',
+            ),
             onError: (e) => setState(() => _error = e),
             onFeaturesClicked: _openPoi,
           );

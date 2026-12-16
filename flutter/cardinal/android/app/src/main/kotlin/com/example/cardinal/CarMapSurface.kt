@@ -50,6 +50,7 @@ class CarMapSurface(private val carContext: CarContext) : SurfaceCallback {
     fun start() {
         val context = carContext.applicationContext
         val engine = FlutterEngine(context, null, false)
+        engine.forwardMemoryPressure(context)
         this.engine = engine
         CarBridge.attachScreen(context, engine.dartExecutor.binaryMessenger)
         sendSettings()

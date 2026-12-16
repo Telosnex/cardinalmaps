@@ -56,13 +56,22 @@ Transitions and memory warnings take a separate snapshot. If both callbacks stop
 samples stop too. The device console also records transitions under
 `com.cardinalcarto.cardinal`, category `Navigation`, including launches into free drive.
 
+On both iOS and Android, look for `sparkle: memory pressure` from each initialized
+map (`map=phone` or `map=car`). Each trim reports `pruned_tiles`, even when zero,
+and `estimated_bytes` from the in-memory cache budget. GPU resources can outlive
+the trim, so the process footprint may fall later or by a different amount.
+Sparkle keeps the tiles in the last frame and pauses prefetch for 30 seconds
+after each signal. Flutter can also send this signal when the UI goes into
+the background. A trim alone doesn't establish that the device ran out of memory.
+
 To exercise this on iOS, start navigation with CarPlay already connected. Lock
 the phone, then disconnect and reconnect within 15 seconds. Check for
 `car.disconnect`, both `car.engine.destroy-*` events, and `car.connected` with
 the same launch time. Repeat with the phone hidden and the car gone for more
 than 15 seconds. Expect the grace timer to end guidance and record End. In the
 simulator, trigger a memory warning during a trip and check that the warning
-gets a snapshot even between periodic samples.
+gets a snapshot even between periodic samples. Repeat the warning and check
+for a new trim entry for each live map both times.
 
 ## To check, in this order
 
