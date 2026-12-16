@@ -128,7 +128,7 @@ Names the app relies on:
 - [ ] App Review needs the privacy policy and terms (EULA) links in the App Store listing
       too. The paywall and Settings link https://cardinalcarto.com/privacy.html and
       https://cardinalcarto.com/terms.html; both pages must be live before review.
-- [ ] Update the App Privacy answers to match section 6.
+- [ ] Complete Apple’s App Privacy form using the release checks in section 6.
 
 ## 4. Stripe (Web Billing, for sideloaded APKs)
 
@@ -170,70 +170,68 @@ setup for mobile apps; their terms forbid proxying it). See
 - [ ] Check a profile build: Satellite shows imagery, and the credit line reads "©
       OpenStreetMap · © Stadia Maps © CNES, Distribution Airbus DS, …".
 
-## 6. Data safety form (Play) and privacy policy
+## 6. App Privacy and Data safety
 
-The privacy page in the cardinalcarto.com repo (`privacy.html`, at
-https://cardinalcarto.com/privacy.html) is the source of truth; the drafts here follow it,
-and where they differ, it wins.
+Use the release build and deployed services to complete each store’s form.
+Reconcile both with the [published policy](https://cardinalcarto.com/privacy.html).
+These checks cover voice sharing, Premium and selected map requests. They
+are only part of the disclosures for the whole app.
 
-The new data is purchase history and an app-scoped anonymous ID, through RevenueCat and
-Google Play. RevenueCat processes it on our behalf and on our instructions, so under Play's
-definitions it's a service provider: the data is **collected**, not **shared**. Routing
-stays on the device, so no location is collected for it.
+### Voice sharing and reports
 
-Satellite adds another: while Satellite is the map's style, the phone asks Stadia Maps
-for imagery tiles directly, so Stadia receives the user's **IP address** and, from the
-tiles asked for, the **area and zoom being viewed**, which is often around where the user
-is. Nothing goes through us, and Stadia doesn't get an account or an ID of ours.
+Cloning happens on the phone. **Create link** uploads the encrypted voice
+before the share sheet opens. Anyone with the complete link has the key and
+may be able to use other software to recover words from the recording.
 
-Draft answers (add to what the form already declares):
+When someone reports a link, [Cardinal stores the voice and its key](../deploy/cardinal-place/README.md#pending-reports)
+with the reason and any details until the case is resolved. That copy can
+survive link deletion or expiry. App uploads and reports carry a
+[signing identity](../deploy/cardinal-place/README.md#identity-and-access)
+that links actions from the same installation. Browser reports omit it.
 
-| Data type | Collected | Shared | Ephemeral | Required? | Purposes |
-| --- | --- | --- | --- | --- | --- |
-| Financial info → Purchase history | Yes | No | No | Optional (only when subscribing) | App functionality, Account management |
-| Device or other IDs | Yes (RevenueCat's anonymous app user ID) | No | No | Optional (only in builds with a store) | App functionality, Account management |
-| Location → Approximate location | Yes (the area viewed in Satellite, with the IP address, sent to Stadia Maps) | Yes, to be conservative (see below) | No, unless Stadia confirms it doesn't keep request logs | Optional (only while Satellite is shown) | App functionality |
+| What to declare | [App Store Connect](https://developer.apple.com/app-store/app-privacy-details/) | [Google Play Console](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en) |
+| --- | --- | --- |
+| Reported voice, readable with the key | Audio Data | Voice or sound recordings |
+| Report reason and optional explanation | Other User Content | Other user-generated content |
+| Public signing keys and ID for this installation | Identifiers (confirm Device ID for this app-specific ID) | Device or other IDs |
 
-- Satellite (draft, conservative; **confirm before submitting**): Play counts data sent
-  from the app to a third party's server as collected, and as shared unless the third
-  party is a service provider processing it only on our behalf. Stadia serves the tiles
-  for us, so "Shared: No" may be right if their terms or a data processing agreement say
-  they act as our processor; until that's confirmed, declare it shared. The IP address
-  isn't a data type of its own, but Play treats data that can place a user to 3 km² or
-  more as approximate location, and the tiles viewed (often around the user) with the
-  IP can, so declare **Approximate location**, not precise. Check Stadia's privacy
-  policy for how long they keep request logs before answering "Ephemeral". On the App
-  Store: **Coarse Location**, not linked to the user's identity, not used for tracking,
-  App Functionality; confirm the same way.
+- [ ] **Apple** — Use App Functionality for sharing, moderation and blocking.
+      Treat signed activity as linked to the installation. No ad tracking is
+      involved in this feature. The report form displays neither a name
+      nor an account, so it fails Apple’s test for optional disclosure.
+- [ ] **Play** — Mark these uses as collected and non-ephemeral. Reports
+      give Cardinal the key, so the encryption exception cannot cover all
+      voices. Users can skip sharing and reporting. Check other uses of each
+      data type before marking it optional for the whole app. Include App
+      functionality and assess Fraud prevention, security, and compliance
+      for blocking and abuse prevention.
+- [ ] **Play sharing** — Recipients get the creator ID for blocking as well
+      as the voice. Check whether the user-initiated sharing exception covers
+      both and whether storage providers act only on Cardinal’s instructions.
+- [ ] Open **How we handle reports** in the app and browser. Check the
+      [published retention details](https://cardinalcarto.com/privacy.html#voice-reports)
+      against the deployed service and bucket rules.
 
-- Precise location: **not collected** while routing stays on the device. In-house online
-  routing (hosted Valinor) will come later; revisit this row before it ships.
-- Is all user data encrypted in transit? **Yes**: RevenueCat, the stores and Stadia's
-  imagery are HTTPS-only.
-- Can users request deletion? **Yes** only once there's a way: a contact address for
-  RevenueCat deletion (RevenueCat supports deleting a customer by app user ID). Confirm
-  before ticking.
+### Other checks for both stores
 
-Privacy policy paragraph (draft):
-
-> **Premium features and purchases.** If you subscribe to Cardinal Premium, purchases are
-> handled by Google Play, the App Store or Stripe, and managed for us by RevenueCat.
-> RevenueCat receives a random identifier created on your device (not your name or any
-> account), the store's record of your subscription, and basic device information such as
-> the app version and platform, so the app can tell whether your subscription is active. If
-> you buy through our web checkout, Stripe and RevenueCat also keep the email address you
-> enter, to send receipts and a link to manage your subscription. We don't receive your
-> payment details.
-
-Privacy policy paragraph for Satellite (draft):
-
-> **Satellite imagery.** When you show the Satellite map, the app downloads imagery
-> directly from Stadia Maps, our imagery provider. Like any website you visit, Stadia
-> Maps receives your IP address and the map tiles requested, which show the area of the
-> map you're viewing. These requests don't go through us, and no account or identifier
-> of yours is sent. Imagery is kept on your device only as long as Stadia Maps allows,
-> and is never downloaded for offline use. Stadia Maps' privacy policy applies to the
-> data it receives.
+- [ ] **Purchases** — Include Purchase History for App Functionality and
+      Analytics. [RevenueCat’s iOS guide](https://www.revenuecat.com/docs/platform-resources/apple-platform-resources/apple-app-privacy)
+      and [Play guide](https://www.revenuecat.com/docs/platform-resources/google-platform-resources/google-plays-data-safety)
+      cover different forms. [Cardinal starts subscription checks at launch](../flutter/cardinal/lib/main.dart),
+      even for people who never subscribe. Verify the random app user ID,
+      country inferred from IP, active customer counts and any dashboard
+      integrations before deciding which other types are collected or shared.
+- [ ] **Satellite** — Stadia Maps receives an IP address and the requested
+      imagery tiles. Its [processing terms, Annex I](https://stadiamaps.com/legal/data-processing-addendum/)
+      describe about 7–14 days of request logs. Assess location precision
+      and sharing for those logs. Treat those requests as non-ephemeral.
+- [ ] **Directions and search** — [Online routing](../flutter/cardinal/lib/directions/online_routing.dart)
+      can send precise trip endpoints and reroute coordinates. [Online search](../flutter/cardinal/docs/offline-mode.md#search-location)
+      sends the query and a coarse area when available. Check server and
+      provider logs. Apple excludes request data discarded after the real-time
+      response. Play asks for ephemeral collection too.
+- [ ] Verify encryption in transit for all services and test the published
+      deletion request process before answering Play’s security questions.
 
 ## 7. Open testing track (Play)
 

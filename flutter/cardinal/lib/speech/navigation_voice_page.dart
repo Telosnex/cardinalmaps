@@ -664,12 +664,14 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
       final confirmed = await showAppDialog<bool>(
         context: context,
         title: 'Share this voice?',
+        scrollable: true,
         message:
-            'I have the speaker’s permission to share this synthetic voice. Impersonation, harassment and offensive content are prohibited.\n\n'
-            'The link leaves out this voice’s name, “\u2068${voice.name}\u2069”. Anyone with the link can listen, save or forward it. '
-            'The link expires after 7 days. Saved copies still work.\n\n'
-            'Cardinal encrypts the voice here and the key is in the link. If reported, the key goes to Cardinal so moderators can hear it.\n\n'
-            'This device signs uploads and checks for moderation notices while the app is open.',
+            'I have the speaker’s permission to share this synthetic voice.\n\n'
+            'Tapping Create link encrypts the voice on this device and uploads it, even if you cancel on the next screen.\n\n'
+            'Anyone with the link can listen, save a copy or forward the link. With other software, they may be able to hear what the speaker said in the recording.\n\n'
+            'The link leaves out this voice’s name, “\u2068${voice.name}\u2069”. It expires after 7 days. You can delete it sooner in My shared links. Saved copies still work.\n\n'
+            'The key is in the link. Reporting sends Cardinal the key so moderators can hear the voice. We keep both during review.\n\n'
+            'Impersonation, harassment and offensive content are prohibited. This device signs uploads so recipients can block other links from it. Cardinal checks for moderation notices while open.',
         actions: const [
           AppDialogAction(label: 'Cancel', value: false),
           AppDialogAction(label: 'Create link', value: true),

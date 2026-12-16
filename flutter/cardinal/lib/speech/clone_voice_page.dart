@@ -875,7 +875,8 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
         const SizedBox(height: 8),
         Text(
           'Choose a clip that starts with at least ${minimumVoiceRecording.inSeconds} '
-          'seconds of clear speech from one person.',
+          'seconds of clear speech from one person. If you plan to share this '
+          'voice, choose a clip the speaker is comfortable sharing.',
           style: _muted(context),
         ),
       ] else ...[

@@ -235,6 +235,9 @@ test("the voice page needs no credentials or requests to render", async t => {
   assert.match(html, /Pocket TTS 18M/);
   assert.match(html, /directions in English\. Other languages use the system voice/);
   assert.match(html, /Links expire 7 days after sharing/);
+  assert.match(html, /sends its decryption key to Cardinal/);
+  assert.match(html, /your report during review, even if the link expires/);
+  assert.ok(html.includes('href="https://cardinalcarto.com/privacy.html#voice-reports" target="_blank" rel="noopener noreferrer"'));
   assert.match(html, /disabled>Download and play/);
   assert.doesNotMatch(html, /private|maplibre|speech_web|voice-model/);
   assert.equal(network.mock.callCount(), 0);

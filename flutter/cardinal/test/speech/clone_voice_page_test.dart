@@ -600,6 +600,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(cloneVoicePassage), findsNothing);
       expect(find.text('Only the first 8 seconds are used.'), findsOneWidget);
+      expect(find.textContaining('comfortable sharing'), findsOneWidget);
       expect(_enabled(tester, choose), isFalse);
       await tester.tap(find.text(voiceConsent));
       await tester.pump();

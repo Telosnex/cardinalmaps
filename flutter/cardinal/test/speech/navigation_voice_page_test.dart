@@ -51,8 +51,8 @@ import 'package:cupertino_ui/cupertino_ui.dart'
         CupertinoNavigationBar,
         CupertinoSlider,
         CupertinoTextField;
-import 'package:flutter/rendering.dart' show SemanticsAction;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/rendering.dart' show RenderParagraph, SemanticsAction;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, MethodChannel;
 import 'package:flutter_slidable/flutter_slidable.dart'
     show CustomSlidableAction;
 import 'package:flutter_test/flutter_test.dart';
@@ -1472,6 +1472,21 @@ void main() {
         expect(find.textContaining('moderators can hear it'), findsOneWidget);
         expect(find.text('Send report and key'), findsOneWidget);
         await tester.enterText(find.byType(TextField), 'This is my voice.');
+        String? opened;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/url_launcher'),
+          (call) async {
+            opened = call.arguments['url'] as String;
+            return true;
+          },
+        );
+        final policy = find.text('How we handle reports');
+        await tester.ensureVisible(policy);
+        await tester.tap(policy);
+        await tester.pumpAndSettle();
+        expect(opened, 'https://cardinalcarto.com/privacy.html#voice-reports');
+        expect(find.text('This is my voice.'), findsOneWidget);
+        await tester.ensureVisible(find.text('Cancel'));
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
         expect(find.text('Report voice'), findsOneWidget);
@@ -1865,12 +1880,82 @@ void main() {
       await page.pump(tester);
       await tester.tap(shareButton('Mum'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('moderators can hear it'), findsOneWidget);
+      expect(find.textContaining('speaker’s permission'), findsOneWidget);
+      expect(
+        find.textContaining('uploads it, even if you cancel'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('other software'), findsOneWidget);
+      expect(find.textContaining('hear what the speaker said'), findsOneWidget);
+      expect(find.textContaining('Saved copies still work'), findsOneWidget);
+      expect(
+        find.textContaining('Reporting sends Cardinal the key'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('moderators can hear the voice'),
+        findsOneWidget,
+      );
       expect(find.textContaining('key is in the link'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(find.text('Create link'), findsNothing);
     });
+
+    for (final (platform, size, scale) in [
+      (TargetPlatform.android, const Size(667, 375), 1.0),
+      (TargetPlatform.android, const Size(320, 568), 2.0),
+      (TargetPlatform.iOS, const Size(568, 320), 53 / 17),
+      (TargetPlatform.iOS, const Size(320, 568), 53 / 17),
+    ]) {
+      testWidgets('share notice scrolls at $platform $size and scale $scale', (
+        tester,
+      ) async {
+        final name = 'W' * maxVoiceNameLength;
+        final page = _Page(
+          entitlements: await activeEntitlements(),
+          voices: {'me': name},
+        )..ready();
+        await page.pump(tester, platform: platform);
+        tester.view.physicalSize = size * 2;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        final share = platform == TargetPlatform.iOS
+            ? find.widgetWithIcon(CupertinoButton, CupertinoIcons.share)
+            : shareButton(name);
+        await tester.ensureVisible(share);
+        await tester.tap(share);
+        await tester.pumpAndSettle();
+
+        final message = find.textContaining('other software');
+        final text = tester.renderObject<RenderParagraph>(message);
+        expect(text.text.toPlainText(), contains(name));
+        expect(text.didExceedMaxLines, isFalse);
+        final scroll = Scrollable.of(tester.element(message));
+        final viewport = tester.getRect(find.byWidget(scroll.widget));
+        expect(viewport.height, greaterThan(0));
+        expect(scroll.position.pixels, 0);
+        await tester.dragFrom(viewport.center, const Offset(0, -120));
+        await tester.pumpAndSettle();
+        expect(scroll.position.pixels, greaterThan(0));
+        scroll.position.jumpTo(scroll.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getBottomRight(message).dy,
+          lessThanOrEqualTo(viewport.bottom + .1),
+        );
+        for (final action in ['Create link', 'Cancel']) {
+          final button = find.text(action);
+          await tester.ensureVisible(button);
+          await tester.pumpAndSettle();
+          expect(button.hitTestable(), findsOneWidget);
+        }
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Create link'), findsNothing);
+      });
+    }
 
     testWidgets('sharing explains when the voice name will be omitted', (
       tester,

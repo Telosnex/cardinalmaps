@@ -95,7 +95,7 @@
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Cardinal uses your location to show where you are on the map and to keep guiding you turn by turn while you navigate, including with the screen off or while another app is open.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Cardinal Maps uses the microphone when you record a voice for spoken directions. Recordings stay on your phone.</string>
+	<string>Cardinal Maps uses the microphone to create a navigation voice on your phone. It uploads voice data only if you create a sharing link.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

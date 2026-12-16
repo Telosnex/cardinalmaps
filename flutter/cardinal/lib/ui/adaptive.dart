@@ -367,11 +367,13 @@ class AppDialogAction<T> {
 
 /// Shows an alert: Cupertino's on iOS, Material's elsewhere. Completes with the value
 /// of the action tapped, or null if it was dismissed.
+/// Set [scrollable] for long messages on Material. Cupertino already scrolls.
 Future<T?> showAppDialog<T>({
   required BuildContext context,
   required String title,
   String? message,
   Widget? content,
+  bool scrollable = false,
   required List<AppDialogAction<T>> actions,
 }) {
   assert(message == null || content == null);
@@ -383,6 +385,7 @@ Future<T?> showAppDialog<T>({
       return AlertDialog.adaptive(
         title: Text(title),
         content: content ?? (message == null ? null : Text(message)),
+        scrollable: scrollable,
         actions: [
           for (final action in actions)
             if (cupertino)

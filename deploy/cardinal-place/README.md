@@ -122,16 +122,25 @@ preview uses public data.
 
 The app generates a fresh AES-256-GCM key per share. A link looks like
 `https://cardinal.place/voice/<32 lowercase hex digits>#<base64url key>`.
-The app sends no name or source recording. Both clients ignore any old
-`&name=` suggestion. The link can be forwarded and anyone who receives
-it can save a copy. Links expire 7 days after upload. Keep full links,
-keys and request bodies out of logs, diagnostics, screenshots and support
-tickets.
+**Create link** uploads the encrypted voice before the share sheet opens.
+Canceling that sheet leaves the link active. The app omits the local voice
+name. Both clients ignore any old `&name=` suggestion.
+
+The voice encodes up to eight seconds of speech. Cardinal's previews play
+only sample directions. Anyone with the full link can save a copy, forward
+the link or use other software that may recover words from the recording.
+Treat the file as audio. Keep full links, keys and request bodies out of
+logs, diagnostics, screenshots and support tickets.
+
+Links expire 7 days after upload. Deleting a link in **My shared links**
+stops new downloads. Neither deletion nor expiry erases a pending report
+or a recipient's copy.
 
 The encrypted voice is at most 16 KiB, including the original version byte
 0x01, 12-byte nonce and 16-byte tag. The additional authenticated data is
 the UTF-8 string `cardinal.place/voice/v1`. Both clients validate the English
-speaker tensor before use. Previews speak built-in navigation samples.
+speaker tensor before use.
+
 Before sharing, the user confirms speaker permission and sees what happens
 if the voice is reported. A report deliberately discloses the symmetric key
 to Cardinal. The Worker verifies the AES-GCM tag before suspending the link.
@@ -258,7 +267,7 @@ node moderate.js unban "$creator_id" "Appeal accepted. Sharing restored."
 ```
 
 Review the queue and report@cardinalcarto.com regularly. Aim to respond
-within 24 hours. Check the reason, details and history before acting. Treat
+within 48 hours. Check the reason, details and history before acting. Treat
 report text as untrusted and never forward it to the creator. The CLI shows
 fingerprints and escaped details without printing keys. Listening downloads
 only the two public, digest-checked model files and renders a fixed navigation
@@ -297,8 +306,11 @@ offline mode and multi-link deletion. Update the release in `voices.js` and
 both SHA-256 digests in `public/voice-model.js` together. The build reads
 the app's 100 sample directions.
 
-Before submission, update public privacy and sharing terms for the
+Before submission, verify that the [privacy policy](https://cardinalcarto.com/privacy.html#voices)
+and [terms](https://cardinalcarto.com/terms.html) explain speech recovery,
 installation keys, retained reports, installed copies, enforcement, appeals
-and contact information. Give App Review disposable links and the paths to
-reporting, blocking and moderation notices. Use a separate link per test
-because a valid report immediately suspends it.
+and contact information. Open **How we handle reports** in both report
+forms and check that it reaches the [report section](https://cardinalcarto.com/privacy.html#voice-reports).
+Give App Review disposable links and the paths to reporting, blocking and
+moderation notices. Use a separate link per test because a valid report
+immediately suspends it.
