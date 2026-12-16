@@ -8,7 +8,7 @@ import 'package:cardinal/offline/historical_traffic.dart';
 import 'package:cardinal/offline/offline_area.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/premium/purchases.dart';
-import 'package:cardinal/store/store.dart' show SettingsStore;
+import 'package:cardinal/store/store.dart' show LngLat, SettingsStore;
 import 'package:crypto/crypto.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -105,6 +105,16 @@ void main() {
 
       final normal = await duration();
       await traffic.areaStarted();
+      expect(
+        await traffic.checkCoverage(
+          locate: () async => const LngLat(-122.3375, 47.6114),
+        ),
+        TrafficCoverage.covered,
+      );
+      expect(
+        await traffic.checkCoverage(locate: () async => const LngLat(0, 0)),
+        TrafficCoverage.outside,
+      );
       expect(traffic.profile.value, isNull);
       await mode.set(true);
       expect(await duration(), normal);

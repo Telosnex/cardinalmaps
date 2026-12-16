@@ -31,6 +31,16 @@ Future<TrafficPriors> _open(String path, String hash) async {
   return TrafficPriors.open(path: path, sha256: hash);
 }
 
+/// Whether the offline traffic offer would be useful here. Only a positive
+/// answer can lead to checkout.
+enum TrafficCoverage {
+  covered,
+  outside,
+  needsDownload,
+  unavailable,
+  noLocation,
+}
+
 /// Follows the store even before the first map download. Routes never wait for
 /// network access. Losing access clears open routers immediately and leaves the
 /// checked file for a later restore, including from the store's offline cache.
@@ -67,6 +77,7 @@ class HistoricalTraffic extends ChangeNotifier {
   Future<void>? _running;
   bool _disposed = false;
   bool _forArea = false;
+  bool _forOffer = false;
   late final Future<void> _ready;
   bool _optedIn = false;
   bool _approvedDownload = false;
@@ -84,7 +95,8 @@ class HistoricalTraffic extends ChangeNotifier {
       entitlements.allows(PremiumFeature.offlineHistoricalTraffic);
   bool get _freeLocal => !hasHostedRouter && mode.value == false;
   bool get _allowed => !_disposed && (_freeLocal || (_premium && _optedIn));
-  bool get _mayCache => _allowed || (!_disposed && _forArea && _optedIn);
+  bool get _mayCache =>
+      _allowed || (!_disposed && (_forOffer || (_forArea && _optedIn)));
 
   Future<void> _loadPreference() async {
     try {
@@ -118,6 +130,60 @@ class HistoricalTraffic extends ChangeNotifier {
     old?.dispose();
   }
 
+  /// Check the same verified image routing would use, without granting it to
+  /// the router. A cached image needs no internet, even for a free user.
+  /// Ask for a recent fix *after* any download, so it can't age in the queue.
+  Future<TrafficCoverage> checkCoverage({
+    required Future<LngLat?> Function() locate,
+    bool downloadOnce = false,
+  }) async {
+    try {
+      await _ready;
+      await mode.current();
+      if (_disposed || _needsConsent) return TrafficCoverage.unavailable;
+      final dir = Directory(await directory());
+      await dir.create(recursive: true);
+      // A slow background update mustn't hold up an already valid image.
+      var cached = await _readCached(dir);
+      if (cached == null && _running != null) {
+        await _running;
+        if (_disposed || _needsConsent) return TrafficCoverage.unavailable;
+        cached = await _readCached(dir);
+      }
+      if (cached == null) {
+        if (_disposed || _needsConsent) return TrafficCoverage.unavailable;
+        if (mode.value != false && !downloadOnce) {
+          return TrafficCoverage.needsDownload;
+        }
+        // Share the area/restore download, including its checks before each
+        // request. An explicit tap can fetch even after a previous opt-out.
+        if (_running == null) {
+          _forOffer = true;
+          _approvedDownload = downloadOnce;
+        }
+        await refresh();
+        if (_disposed) return TrafficCoverage.unavailable;
+        cached = await _readCached(dir);
+        if (cached == null) return TrafficCoverage.unavailable;
+      }
+      final priors = cached.$2;
+      try {
+        if (_disposed) return TrafficCoverage.unavailable;
+        final here = await locate();
+        if (here == null) return TrafficCoverage.noLocation;
+        if (_disposed) return TrafficCoverage.unavailable;
+        return priors.covers(lng: here.lon, lat: here.lat)
+            ? TrafficCoverage.covered
+            : TrafficCoverage.outside;
+      } finally {
+        priors.dispose();
+      }
+    } on Object catch (error) {
+      _log(error);
+      return TrafficCoverage.unavailable;
+    }
+  }
+
   /// Every new area gets the shared image, even before a subscription.
   /// Only [_allowed] can make it available to routers.
   Future<void> areaStarted() {
@@ -131,6 +197,7 @@ class HistoricalTraffic extends ChangeNotifier {
     if (_disposed || _needsConsent) return Future.value();
     return _running ??= _refresh().whenComplete(() {
       _running = null;
+      _forOffer = false;
       _approvedDownload = false;
       if (!_needsConsent) _forArea = false;
       if (!_disposed) notifyListeners();
@@ -186,7 +253,9 @@ class HistoricalTraffic extends ChangeNotifier {
     bool canFetch() {
       if (!_mayCache) return false;
       if (mode.value == false || _approvedDownload) return true;
-      if (cached == null) _needsConsent = true;
+      if (cached == null && (!_forOffer || _forArea || _allowed)) {
+        _needsConsent = true;
+      }
       return false;
     }
 
@@ -215,6 +284,18 @@ class HistoricalTraffic extends ChangeNotifier {
   }
 
   Future<String?> _restore(Directory dir) async {
+    final cached = await _readCached(dir);
+    if (cached == null) return null;
+    final (release, priors) = cached;
+    if (_allowed) {
+      _replace(release, priors);
+    } else {
+      priors.dispose();
+    }
+    return release;
+  }
+
+  Future<(String, TrafficPriors)?> _readCached(Directory dir) async {
     // A crash after rename can leave two good images. Prefer the one installed
     // last, including when the publisher rolled back to an earlier release.
     final candidates = <(DateTime, File, RegExpMatch)>[];
@@ -227,15 +308,9 @@ class HistoricalTraffic extends ChangeNotifier {
     }
     candidates.sort((a, b) => b.$1.compareTo(a.$1));
     for (final (_, file, match) in candidates) {
-      if (!_mayCache) break;
+      if (_disposed) break;
       try {
-        final priors = await open(file.path, match[2]!);
-        if (_allowed) {
-          _replace(match[1], priors);
-        } else {
-          priors.dispose();
-        }
-        return match[1];
+        return (match[1]!, await open(file.path, match[2]!));
       } on Object catch (error) {
         // A damaged cache mustn't prevent fetching even the same release again.
         _log(error);

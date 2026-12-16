@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1636809436;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1437981406;
 
 // Section: executor
 
@@ -2523,6 +2523,58 @@ fn wire__crate__api__route_context__RouteContext_edge_count_impl(
                 let api_that_guard = api_that_guard.unwrap();
                 let output_ok = Ok::<_, ()>(crate::api::route_context::RouteContext::edge_count(
                     &*api_that_guard,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__router__TrafficPriors_covers_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "TrafficPriors_covers",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>,
+            >>::sse_decode(&mut deserializer);
+            let api_lng = <f64>::sse_decode(&mut deserializer);
+            let api_lat = <f64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>(crate::api::router::TrafficPriors::covers(
+                    &*api_that_guard,
+                    api_lng,
+                    api_lat,
                 ))?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -5315,25 +5367,25 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        47 => wire__crate__api__router__TrafficPriors_open_impl(port, ptr, rust_vec_len, data_len),
-        49 => {
+        48 => wire__crate__api__router__TrafficPriors_open_impl(port, ptr, rust_vec_len, data_len),
+        50 => {
             wire__crate__api__transit__TransitCancel_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        54 => {
+        55 => {
             wire__crate__api__offline__check_transfer_tile_impl(port, ptr, rust_vec_len, data_len)
         }
-        55 => wire__crate__api__storage__free_bytes_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__session_log__session_log_finished_impl(
+        56 => wire__crate__api__storage__free_bytes_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__session_log__session_log_finished_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => {
+        63 => {
             wire__crate__api__session_log__session_log_prune_impl(port, ptr, rust_vec_len, data_len)
         }
-        68 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
-        69 => {
+        69 => wire__crate__api__offline__sha256_file_impl(port, ptr, rust_vec_len, data_len),
+        70 => {
             wire__crate__api__offline__unpack_transfer_range_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -5416,31 +5468,32 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__transit__TransitCancel_cancel_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__transit__TransitCancel_new_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__offline__archive_first_fetch_impl(ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__offline__archive_gap_bytes_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__offline__archive_max_range_bytes_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__session_log__session_log_command_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__session_log__session_log_end_impl(ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__session_log__session_log_fix_impl(ptr, rust_vec_len, data_len),
-        60 => {
+        47 => wire__crate__api__router__TrafficPriors_covers_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__transit__TransitCancel_cancel_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__transit__TransitCancel_new_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__offline__archive_first_fetch_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__offline__archive_gap_bytes_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__offline__archive_max_range_bytes_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__session_log__session_log_command_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__session_log__session_log_end_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__session_log__session_log_fix_impl(ptr, rust_vec_len, data_len),
+        61 => {
             wire__crate__api__session_log__session_log_generation_impl(ptr, rust_vec_len, data_len)
         }
-        61 => wire__crate__api__session_log__session_log_location_problem_impl(
+        62 => wire__crate__api__session_log__session_log_location_problem_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        63 => wire__crate__api__session_log__session_log_reroute_request_impl(
+        64 => wire__crate__api__session_log__session_log_reroute_request_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__session_log__session_log_spoken_impl(ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__session_log__session_log_start_impl(ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__session_log__session_log_state_impl(ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__session_log__session_log_text_impl(ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__session_log__session_log_spoken_impl(ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__session_log__session_log_start_impl(ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__session_log__session_log_state_impl(ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__session_log__session_log_text_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

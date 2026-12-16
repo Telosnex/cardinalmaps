@@ -139,8 +139,12 @@ abstract class LocationSource {
   /// Positions as they change.
   Stream<Fix> positions();
 
+  /// Limit both the native location request and the wait for a recent fix.
+  static const recentFixTimeout = Duration(seconds: 10);
+
   /// A position now, or null if there's none to be had.
-  Future<Fix?> current();
+  /// With [recentOnly], never fall back to an old position on failure.
+  Future<Fix?> current({bool recentOnly = false});
   Future<void> openAppSettings();
   Future<void> openLocationSettings();
 }
@@ -166,12 +170,16 @@ class GeolocatorSource implements LocationSource {
   /// fused provider, which asks you to turn on Google's Location Accuracy before it gives
   /// a position. The location manager uses what's on: GPS, and the platform's own fused
   /// provider where there is one.
-  static LocationSettings _settings({int distanceFilter = 0}) => _android
+  static LocationSettings _settings({
+    int distanceFilter = 0,
+    Duration? timeLimit,
+  }) => _android
       ? AndroidSettings(
           distanceFilter: distanceFilter,
           forceLocationManager: true,
+          timeLimit: timeLimit,
         )
-      : LocationSettings(distanceFilter: distanceFilter);
+      : LocationSettings(distanceFilter: distanceFilter, timeLimit: timeLimit);
 
   static bool get _android => defaultTargetPlatform == TargetPlatform.android;
 
@@ -185,17 +193,24 @@ class GeolocatorSource implements LocationSource {
 
   /// A recent position if there is one, since a new one can take many seconds.
   @override
-  Future<Fix?> current() async {
+  Future<Fix?> current({bool recentOnly = false}) async {
     final last = await _lastKnown();
     if (last != null && DateTime.now().difference(last.timestamp) < _recent) {
       return _fix(last);
     }
     try {
-      return _fix(
-        await Geolocator.getCurrentPosition(locationSettings: _settings()),
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: _settings(
+          timeLimit: recentOnly ? LocationSource.recentFixTimeout : null,
+        ),
       );
+      if (recentOnly &&
+          DateTime.now().difference(position.timestamp) >= _recent) {
+        return null;
+      }
+      return _fix(position);
     } on Object {
-      return last == null ? null : _fix(last);
+      return recentOnly || last == null ? null : _fix(last);
     }
   }
 

@@ -41,7 +41,7 @@ class FakeLocation implements LocationSource {
   }
 
   @override
-  Future<Fix?> current() async => now;
+  Future<Fix?> current({bool recentOnly = false}) async => now;
 
   /// How many times the app's settings, and the device's location settings, were
   /// opened.

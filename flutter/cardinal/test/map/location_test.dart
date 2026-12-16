@@ -12,6 +12,7 @@ import 'package:cardinal/navigation/navigation_scope.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:cardinal/ui/startup_offers.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoDialogAction;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +28,36 @@ const seattle = Fix(lng: -122.3321, lat: 47.6062, accuracy: 25);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'recent-only location never falls back to a stale platform fix',
+    () async {
+      const channel = MethodChannel('flutter.baseflow.com/geolocator');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final now = DateTime.now();
+      final stale = now.subtract(const Duration(hours: 1));
+      DateTime? next;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final last = call.method == 'getLastKnownPosition';
+        if (!last && next == null) throw PlatformException(code: 'unavailable');
+        return {
+          'timestamp': (last ? stale : next!).millisecondsSinceEpoch,
+          'longitude': seattle.lng,
+          'latitude': seattle.lat,
+          'accuracy': seattle.accuracy,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      const source = GeolocatorSource();
+      expect((await source.current())?.lng, seattle.lng);
+      expect(await source.current(recentOnly: true), isNull);
+      next = stale;
+      expect(await source.current(recentOnly: true), isNull);
+      next = now;
+      expect((await source.current(recentOnly: true))?.lng, seattle.lng);
+    },
+  );
 
   group('the dot', () {
     test('is nothing without a position', () {

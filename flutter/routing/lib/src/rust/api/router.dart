@@ -101,6 +101,11 @@ abstract class OfflineRouter implements RustOpaqueInterface {
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TrafficPriors>>
 abstract class TrafficPriors implements RustOpaqueInterface {
+  /// Whether any driving road class has typical speeds at this point.
+  /// Check the same grid and regional weights as routing. A speed ratio of
+  /// one can just mean a quiet hour in an area with data.
+  bool covers({required double lng, required double lat});
+
   /// Verify the published SHA-256 before parsing the image, even on a cache hit.
   /// The planet image is currently under 500 KiB packed and 6 MiB unpacked.
   static Future<TrafficPriors> open({
