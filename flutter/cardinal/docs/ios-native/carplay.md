@@ -35,6 +35,35 @@ NavigationController
   own, since Flutter on iOS shows one view an engine. It has no plugins, no store and no
   navigation: it draws what it's sent.
 
+## Diagnosing an interrupted trip
+
+From `crates`, run `cargo run -p nav_log --bin nav-log-dump -- /path/to/trip.cnavlog`.
+Look for Swift lines starting with `ios` alongside the fixes, commands and state
+changes. The native code queues these directly on the trip's writer. It flushes
+them on receipt, though a sudden kill can still lose queued events.
+
+| Signal | How to read it |
+| --- | --- |
+| `pid` and `launch_ms` | Compare with the next trip or the device console to see if the app relaunched. The launch time is Unix milliseconds. |
+| `footprint_bytes` and `available_bytes` | Process footprint (−1 if unavailable) and estimated headroom under the current app limit. A memory warning or falling headroom warrants checking the device's JetsamEvent report. Neither proves a kill. |
+| `app`, `scene`, `thermal` | Raw UIKit application and CarPlay scene states and the process thermal state. App and car can be in different states when the phone locks. |
+| `connected_ms`, `fix_ms`, `trip_ms` | Milliseconds since the car connected, native location callback and last trip message from the main engine. Unchanged trip messages are suppressed. |
+| `ready`, `map_events`, `gpu`, `guidance` | Whether the car channel answered, the map's first status and any failures this connection, GPU availability and whether a CarPlay navigation session exists. |
+| `drawn_ms`, `shown_ms` | Milliseconds since the car engine reported frames and the observed Flutter layer changed. An unobservable layer reports `unknown`. Watch for `car.display.stalled` and `car.display.recovered`. |
+
+Location and car frame callbacks sample at most once per five seconds per trip.
+Transitions and memory warnings take a separate snapshot. If both callbacks stop,
+samples stop too. The device console also records transitions under
+`com.cardinalcarto.cardinal`, category `Navigation`, including launches into free drive.
+
+To exercise this on iOS, start navigation with CarPlay already connected. Lock
+the phone, then disconnect and reconnect within 15 seconds. Check for
+`car.disconnect`, both `car.engine.destroy-*` events, and `car.connected` with
+the same launch time. Repeat with the phone hidden and the car gone for more
+than 15 seconds. Expect the grace timer to end guidance and record End. In the
+simulator, trigger a memory warning during a trip and check that the warning
+gets a snapshot even between periodic samples.
+
 ## To check, in this order
 
 1. `dart format lib test` and `scripts/check flutter`. The Dart was laid out by hand.

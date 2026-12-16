@@ -6,6 +6,21 @@ import UIKit
 struct RunnerTests {
 
   @Test @MainActor
+  func navLogSamplesOncePerIntervalAndImmediatelyOnANewTrip() {
+    var sampling = NavLog.Sampling()
+    func due(_ generation: Int64, _ time: CFTimeInterval) -> Bool {
+      sampling.due(generation, at: time)
+    }
+    #expect(!due(-1, 0))
+    #expect(due(1, 1))
+    #expect(!due(1, 1))
+    #expect(!due(1, 5.99))
+    #expect(due(1, 6))
+    #expect(due(2, 6.1))
+    #expect(!due(-1, 12))
+  }
+
+  @Test @MainActor
   func carPlayGuidanceFollowsGlassIndependentlyOfDayMap() {
     let map = UIViewController()
     let template = CPMapTemplate()

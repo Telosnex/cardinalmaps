@@ -25,6 +25,7 @@ import Flutter
 /// (the stream stays open, and fixes come again once they're on); `denied`, the app isn't
 /// allowed your location (the stream ends); `failed`, anything else (the stream ends).
 final class NavigationFixes: NSObject, FlutterStreamHandler, CLLocationManagerDelegate {
+  var onUpdate: (() -> Void)?
   private let manager = CLLocationManager()
   private var sink: FlutterEventSink?
   /// Whether a listener needs fixes with the screen off, as Dart last said.
@@ -104,6 +105,7 @@ final class NavigationFixes: NSObject, FlutterStreamHandler, CLLocationManagerDe
 
   func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
     guard let sink else { return }
+    onUpdate?()
     for location in locations { sink(Self.toMap(location)) }
   }
 

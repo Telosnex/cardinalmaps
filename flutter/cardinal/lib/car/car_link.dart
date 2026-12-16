@@ -220,6 +220,7 @@ class CarLink {
   void _called(String method, Object? arguments) {
     switch (method) {
       case 'connected':
+        if (_carGone != null) debugPrint('car: reconnected during grace');
         _carGone?.cancel();
         _carGone = null;
         _connect();
@@ -229,6 +230,7 @@ class CarLink {
         if (endTripCarLeaves && controller.state != NavigationState.idle) {
           _carGone?.cancel();
           _carGone = Timer(carGoneGrace, _carStayedGone);
+          debugPrint('car: disconnected, waiting ${carGoneGrace.inSeconds}s');
         }
       case 'go':
         unawaited(
@@ -255,9 +257,9 @@ class CarLink {
 
   void _carStayedGone() {
     _carGone = null;
-    if (_connected ||
-        controller.state == NavigationState.idle ||
-        _phoneShown()) {
+    if (_connected || controller.state == NavigationState.idle) return;
+    if (_phoneShown()) {
+      debugPrint('car: phone showing trip at end of grace');
       return;
     }
     debugPrint('car: the car went mid-trip, with the phone not showing it');

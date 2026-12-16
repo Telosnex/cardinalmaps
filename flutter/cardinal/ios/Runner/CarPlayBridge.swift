@@ -24,13 +24,15 @@ import Foundation
 /// the car was there first.
 ///
 /// Everything here is on the main thread, as Flutter's channels and CarPlay are.
+@MainActor
 final class CarPlayBridge {
   static let shared = CarPlayBridge()
 
   private var phone: FlutterMethodChannel?
   private var screen: FlutterMethodChannel?
-  private var screenReady = false
-  private var connected = false
+  private(set) var screenReady = false
+  private(set) var connected = false
+  private(set) var mapEvents: [String] = []
 
   private var map: [String: Any]?
   private var route: Any?
@@ -132,6 +134,16 @@ final class CarPlayBridge {
         self.onDrawn?()
         return result(nil)
       }
+      if call.method == "mapEvent" {
+        if let event = call.arguments as? String,
+          ["ready", "setup-failed", "renderer-failed", "style-failed"].contains(event),
+          !self.mapEvents.contains(event)
+        {
+          self.mapEvents.append(event)
+          NavLog.shared.event("car.map.\(event)", warning: event != "ready")
+        }
+        return result(nil)
+      }
       guard call.method == "ready" else { return result(FlutterMethodNotImplemented) }
       result(nil)
       self.screenReady = true
@@ -148,6 +160,7 @@ final class CarPlayBridge {
     screen?.setMethodCallHandler(nil)
     screen = nil
     screenReady = false
+    mapEvents.removeAll()
   }
 
   /// Tells the car's map to show the rest of the trip, or to follow it again.

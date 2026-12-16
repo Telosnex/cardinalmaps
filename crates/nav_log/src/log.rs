@@ -87,12 +87,11 @@ impl Drop for Reservation {
 /// queues. If the file can't be written, records are dropped, and [`finish`](Self::finish)
 /// is where the error comes out; a broken log never gets in the way of navigating.
 ///
-/// What is written is flushed after each fix and each error-level log line, since those
-/// are what a diagnosis needs if the app dies, and otherwise after a second without new
-/// records. Records are written in the order they were queued. Each is stamped with the
-/// time since `start` when its `append` was called, so records queued from different
-/// threads at nearly the same moment may appear a few microseconds out of order by
-/// `elapsed_us`.
+/// Fixes, errors and Swift diagnostics flush immediately on the writer thread.
+/// Other records wait at most a second. Records are written in queue order.
+/// Each is stamped with the time since `start` when its `append` was called,
+/// so records queued from different threads at nearly the same moment may
+/// appear a few microseconds out of order by `elapsed_us`.
 pub struct SessionLog {
     path: PathBuf,
     started: Instant,
@@ -407,12 +406,15 @@ fn kind(payload: &Payload) -> &'static str {
     }
 }
 
-/// Whether a record is flushed as soon as it is written: a fix, which a replay can't do
-/// without, or an error-level log line, which is likely the last thing before trouble.
+/// An iOS memory warning or CarPlay teardown may be the last event before
+/// process death. Don't wait for another fix to flush it.
 fn flushes_at_once(payload: &Payload) -> bool {
     match payload {
         Payload::Fix(_) => true,
-        Payload::Text(text) => text.level == text_log::Level::Error as i32,
+        Payload::Text(text) => {
+            text.level == text_log::Level::Error as i32
+                || text.source == text_log::Source::Swift as i32
+        }
         _ => false,
     }
 }
@@ -585,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn error_log_is_flushed_at_once() {
+    fn errors_and_ios_diagnostics_are_flushed_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let log = SessionLog::start_with(
             dir.path().to_path_buf(),
@@ -593,12 +595,19 @@ mod tests {
             testdata::header(10_000),
             Duration::from_secs(3600),
         );
-        log.append(Payload::Text(proto::TextLog {
-            level: text_log::Level::Error as i32,
-            source: text_log::Source::Dart as i32,
-            message: "trouble".into(),
-        }));
-        assert!(poll(Duration::from_secs(3), || readable(log.path()).len() == 2));
+        for (count, level, source) in [
+            (2, text_log::Level::Error, text_log::Source::Dart),
+            (3, text_log::Level::Info, text_log::Source::Swift),
+            (4, text_log::Level::Warning, text_log::Source::Swift),
+        ] {
+            log.append(Payload::Text(proto::TextLog {
+                level: level as i32,
+                source: source as i32,
+                message: "trouble".into(),
+            }));
+            assert!(poll(Duration::from_secs(3), || readable(log.path()).len()
+                == count));
+        }
         drop(log);
     }
 

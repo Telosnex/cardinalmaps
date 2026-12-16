@@ -42,6 +42,20 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private var session: CPNavigationSession?
   private var cpTrip: CPTrip?
   private var maneuver: CPManeuver?
+  private var connectedAt: CFTimeInterval = 0
+  private var lastTripUpdate: CFTimeInterval = 0
+
+  var diagnostics: String {
+    let display = window?.rootViewController as? CarFlutterViewController
+    let scene = window?.templateApplicationScene
+    let gpu = engine.map { $0.isGpuDisabled ? "off" : "on" } ?? "unknown"
+    return "\(bridge.connected ? "connected" : "detached")"
+      + " scene=\(scene?.activationState.rawValue ?? -1) gpu=\(gpu)"
+      + " ready=\(bridge.screenReady) guidance=\(session != nil)"
+      + " connected_ms=\(NavLog.ageMs(connectedAt)) trip_ms=\(NavLog.ageMs(lastTripUpdate))"
+      + " map_events=[\(bridge.mapEvents.joined(separator: ","))]"
+      + " \(display?.frameAges ?? "no-display")"
+  }
 
   /// What the maneuver, its distance, the pause and the buttons were last made from,
   /// so each is told to CarPlay only when it changes.
@@ -93,6 +107,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   ) {
     interface = interfaceController
     self.window = window
+    connectedAt = CACurrentMediaTime()
+    lastTripUpdate = 0
+    NavLog.shared.car = self
+    NavLog.shared.event("car.connect")
 
     // The app's engine sends the map and the trip: started here if the phone's scene
     // hasn't started it, as when CarPlay launches the app by itself. Its `CarLink` asks
@@ -103,7 +121,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     // The engine's frame clock and its view's are made as they start: on the car's
     // screen, they tick while the phone's is off.
     let controller = CarDisplayLinks.tied(to: window.screen) {
-      engine.run(withEntrypoint: "carMain")
+      if !engine.run(withEntrypoint: "carMain") {
+        NavLog.shared.event("car.engine.run-failed", warning: true)
+      }
       let controller = CarFlutterViewController(engine: engine, nibName: nil, bundle: nil)
       controller.loadViewIfNeeded()
       return controller
@@ -133,6 +153,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       self?.directionsFailed(directions?["status"] as? String)
     }
     bridge.setConnected(true)
+    NavLog.shared.event("car.connected")
   }
 
   /// The vehicle selects map brightness independently of CarPlay's appearance.
@@ -167,6 +188,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     didDisconnect interfaceController: CPInterfaceController,
     from window: CPWindow
   ) {
+    NavLog.shared.event("car.disconnect")
     bridge.onTrip = nil
     bridge.onDrawn = nil
     bridge.onPlaces = nil
@@ -186,8 +208,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     bridge.detachScreen()
     forgetSession()
     window.rootViewController = nil
+    NavLog.shared.event("car.engine.destroy-begin")
     engine?.destroyContext()
     engine = nil
+    NavLog.shared.event("car.engine.destroy-end")
+    if NavLog.shared.car === self { NavLog.shared.car = nil }
     template = nil
     interface = nil
     self.window = nil
@@ -211,6 +236,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   // MARK: The trip
 
   private func show(_ trip: [String: Any]?) {
+    lastTripUpdate = CACurrentMediaTime()
     guard let template else { return }
     guard let trip else {
       session?.finishTrip()
@@ -261,6 +287,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       origin: MKMapItem.forCurrentLocation(), destination: destination, routeChoices: [choice])
     self.cpTrip = cpTrip
     session = template.startNavigationSession(for: cpTrip)
+    NavLog.shared.event("car.guidance.begin")
   }
 
   private func forgetSession() {
@@ -366,7 +393,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     template.automaticallyHidesNavigationBar = !arrived
     template.leadingNavigationBarButtons = []
     template.trailingNavigationBarButtons = [
-      CPBarButton(title: end) { [weak self] _ in self?.bridge.endTrip() }
+      CPBarButton(title: end) { [weak self] _ in
+        NavLog.shared.event("car.end-button")
+        self?.bridge.endTrip()
+      }
     ]
 
     let mute = CPMapButton { [weak self] _ in self?.bridge.setMuted(!muted) }
@@ -792,6 +822,7 @@ final class CarFlutterViewController: FlutterViewController {
       return center.addObserver(forName: name, object: scene, queue: .main) {
         [weak self] _ in
         Self.log.info("The car's scene: \(method, privacy: .public)")
+        NavLog.shared.event("car.scene.\(method)")
         _ = self?.perform(selector)
       }
     }
@@ -813,12 +844,17 @@ final class CarFlutterViewController: FlutterViewController {
   private var watchdog: Timer?
   private var stalled = false
 
+  var frameAges: String {
+    "drawn_ms=\(NavLog.ageMs(lastDrawn)) shown_ms=\(NavLog.ageMs(lastShown))"
+  }
+
   /// The car's map drew frames (`car_screen.dart`): they should be on the car's screen
   /// within a frame or two. A watchdog checks they are, and logs when they aren't: as
   /// when Flutter's layer has no texture left to draw into, or the controller let go of
   /// its surface, which it also logs.
   func drawn() {
     lastDrawn = CACurrentMediaTime()
+    NavLog.shared.sample()
     // Only Flutter's own layer sets its contents to each frame; a plain CAMetalLayer,
     // which Flutter can be told to use (`FLTUseFlutterMetalLayer`), presents them
     // without, and would seem never to show one.
@@ -841,6 +877,7 @@ final class CarFlutterViewController: FlutterViewController {
     let unshown = now - lastShown
     if drawing && unshown > 3 && !stalled {
       stalled = true
+      NavLog.shared.event("car.display.stalled", warning: true)
       let layer = viewIfLoaded?.layer
       let size = (layer?.value(forKey: "drawableSize") as? CGSize) ?? .zero
       let scene = (view.window as? CPWindow)?.templateApplicationScene
@@ -857,6 +894,7 @@ final class CarFlutterViewController: FlutterViewController {
         """)
     } else if stalled && unshown < 2 {
       stalled = false
+      NavLog.shared.event("car.display.recovered")
       Self.log.info("The car's map is shown again")
     }
   }
