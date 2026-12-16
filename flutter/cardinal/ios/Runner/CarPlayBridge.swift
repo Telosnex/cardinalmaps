@@ -41,6 +41,10 @@ final class CarPlayBridge {
   /// Where the trip stands, as the phone last said; nil with no trip.
   private(set) var trip: [String: Any]?
 
+  /// After a system cancellation, ignore any fixes or reroutes already on their
+  /// way from the phone until its idle message arrives.
+  private var awaitingTripEnd = false
+
   /// Called with `trip` as it changes, while a car is connected.
   var onTrip: (([String: Any]?) -> Void)?
 
@@ -77,13 +81,12 @@ final class CarPlayBridge {
         self.sendMap()
         result(nil)
       case "route":
+        guard !self.awaitingTripEnd else { return result(nil) }
         self.route = call.arguments
         if self.screenReady { self.screen?.invokeMethod("route", arguments: self.route) }
         result(nil)
       case "trip":
-        self.trip = call.arguments as? [String: Any]
-        if self.screenReady { self.screen?.invokeMethod("trip", arguments: self.trip) }
-        self.onTrip?(self.trip)
+        self.receiveTrip(call.arguments as? [String: Any])
         result(nil)
       case "here":
         self.here = call.arguments
@@ -117,6 +120,7 @@ final class CarPlayBridge {
       map = nil
       route = nil
       trip = nil
+      awaitingTripEnd = false
       here = nil
       places = nil
     }
@@ -182,6 +186,26 @@ final class CarPlayBridge {
   /// The car's End button.
   func endTrip() {
     phone?.invokeMethod("end", arguments: nil)
+  }
+
+  /// Clear guidance from both the map and the template without waiting for
+  /// the phone's engine to stop speech and routing.
+  func cancelNavigation() {
+    guard trip != nil else { return }
+    receiveTrip(nil)
+    awaitingTripEnd = true
+    endTrip()
+  }
+
+  func receiveTrip(_ trip: [String: Any]?) {
+    if awaitingTripEnd {
+      if trip == nil { awaitingTripEnd = false }
+      return
+    }
+    self.trip = trip
+    if trip == nil { route = nil }
+    if screenReady { screen?.invokeMethod("trip", arguments: trip) }
+    onTrip?(trip)
   }
 
   /// A place chosen on the car's screen, by the ID `places` gave it: the phone gets

@@ -95,12 +95,14 @@ class Harness {
   final sessions = FakeSessions();
   final matcher = FakeRoadMatcher();
   final routes = FakeRoutes();
+  final speaker = FakeSpeaker();
   final recents = RecentSearchStore.inMemory(SettingsStore.inMemory());
   late final NavigationController controller = fakeNavigationController(
     location: location,
     sessions: sessions,
     matcher: matcher,
     routes: routes,
+    speaker: speaker,
   );
   late final CarLink link;
 
@@ -274,6 +276,41 @@ void main() {
       expect(h.controller.state, NavigationState.idle);
     });
   });
+
+  test(
+    'CarPlay cancellation with the phone locked stops a reroute immediately',
+    () {
+      run(
+        freeDrive: true,
+        freeDriveInBackground: true,
+        endTripCarLeaves: true,
+        (async, h) {
+          h.car(async, 'connected');
+          h.start(async);
+          h.fix(async, 240);
+          final session = h.sessions.last;
+          session.next = fakeUpdate(deviation: NavDeviation.offRoute);
+          h.location.send(fakeFix(42.5, 1.52));
+          async.elapse(offRouteHold);
+          expect(h.controller.state, NavigationState.rerouting);
+          final stops = h.speaker.stopped;
+
+          // CarPlay sends End directly, without a disconnection or its grace period.
+          h.channel.call!('end', null);
+          expect(h.controller.state, NavigationState.idle);
+          expect(h.speaker.stopped, stops + 1);
+          expect(h.channel.of('trip').last, isNull);
+
+          h.routes.rerouted.single.answer.complete(h.route);
+          async.flushMicrotasks();
+          expect(session.disposed, isTrue);
+          expect(session.replaced, isEmpty);
+          expect(h.channel.of('trip').last, isNull);
+          expect(h.speaker.log.last, '(stop)');
+        },
+      );
+    },
+  );
 
   test("the car's mute button mutes the trip, and the car hears so", () {
     run((async, h) {

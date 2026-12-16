@@ -32,7 +32,7 @@ import os
 /// saved places, in the lists Saved has them in. A place chosen shows CarPlay's spinner while the phone finds
 /// directions; the trip then shows as any does, or why there's none shows under the
 /// place.
-final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
+final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPMapTemplateDelegate {
   private let bridge = CarPlayBridge.shared
   private var interface: CPInterfaceController?
   private var window: CPWindow?
@@ -134,6 +134,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     self.engine = engine
 
     let template = CPMapTemplate()
+    template.mapDelegate = self
     template.automaticallyHidesNavigationBar = false
     template.hidesButtonsWithNavigationBar = false
     var style = UIUserInterfaceStyle.dark
@@ -189,6 +190,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     from window: CPWindow
   ) {
     NavLog.shared.event("car.disconnect")
+    template?.mapDelegate = nil
     bridge.onTrip = nil
     bridge.onDrawn = nil
     bridge.onPlaces = nil
@@ -234,6 +236,15 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   }
 
   // MARK: The trip
+
+  /// The vehicle took over guidance. End immediately, even with the phone locked.
+  func mapTemplateDidCancelNavigation(_ mapTemplate: CPMapTemplate) {
+    guard mapTemplate === template, let session else { return }
+    NavLog.shared.event("car.guidance.cancel")
+    forgetSession()
+    session.cancelTrip()
+    bridge.cancelNavigation()
+  }
 
   private func show(_ trip: [String: Any]?) {
     lastTripUpdate = CACurrentMediaTime()

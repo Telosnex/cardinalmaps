@@ -105,6 +105,11 @@ for a new trim entry for each live map both times.
    foreground for location isn't known: lock the phone with the car showing free drive
    and check the chevron keeps moving and the blue indicator shows, and that it goes
    as the car disconnects.
+   With guidance active and the phone locked, start navigation in the vehicle's
+   built-in system. On `mapTemplateDidCancelNavigation`, check that Cardinal's
+   maneuvers, route line and speech stop immediately. Check again during a reroute.
+   Returning to Cardinal should show free drive. Start a fresh trip to confirm
+   guidance resumes normally.
 7. Connect the car with the app not running, then open the app on the phone. The car's
    scene starts the app's engine itself (`AppDelegate.engine`), with no phone scene, and
    the phone's scene shows that engine when it opens (`SceneDelegate`).
