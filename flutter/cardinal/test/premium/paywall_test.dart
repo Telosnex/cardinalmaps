@@ -5,6 +5,7 @@ import 'package:cardinal/premium/entitlements.dart';
 import 'package:cardinal/premium/paywall.dart';
 import 'package:cardinal/premium/purchases.dart';
 import 'package:cardinal/ui/theme.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -516,8 +517,94 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Start free trial'), findsOneWidget);
+      expect(find.text('Start free trial').hitTestable(), findsOneWidget);
+      expect(find.text('Terms of service').hitTestable(), findsOneWidget);
     });
+
+    // Largest accessibility size in portrait and XXXL in landscape.
+    for (final (size, scale, insets) in [
+      (
+        const Size(390, 844),
+        53 / 17,
+        const FakeViewPadding(top: 47, bottom: 34),
+      ),
+      (
+        const Size(844, 390),
+        23 / 17,
+        const FakeViewPadding(left: 47, right: 47, bottom: 21),
+      ),
+    ]) {
+      for (final trial in [true, false]) {
+        testWidgets(
+          'iOS shows the full offer and scrolls to the terms at $size, trial $trial',
+          (tester) async {
+            tester.view
+              ..devicePixelRatio = 1
+              ..physicalSize = size
+              ..padding = insets
+              ..viewPadding = insets;
+            addTearDown(tester.view.reset);
+            tester.platformDispatcher.textScaleFactorTestValue = scale;
+            addTearDown(
+              tester.platformDispatcher.clearTextScaleFactorTestValue,
+            );
+            final store = FakePurchases(
+              store: PremiumStore.appStore,
+              offering: trial ? fakeOffer : const PremiumOffer(price: r'$4.99'),
+            );
+            await pumpSheet(
+              tester,
+              await fakeEntitlements(store),
+              platform: TargetPlatform.iOS,
+            );
+            expect(tester.takeException(), isNull);
+
+            Future<void> reveal(Finder text) async {
+              await tester.dragUntilVisible(
+                text.hitTestable(),
+                find.byType(PaywallSheet),
+                Offset(0, -size.height / 3),
+              );
+              await tester.pumpAndSettle();
+              expect(text.hitTestable(), findsOneWidget);
+              final paragraph = tester.renderObject<RenderParagraph>(text);
+              expect(paragraph.didExceedMaxLines, isFalse);
+              expect(
+                paragraph.textSize.height,
+                lessThanOrEqualTo(paragraph.size.height + 0.5),
+              );
+            }
+
+            expect(
+              tester.getTopLeft(find.text('Cardinal Premium')).dy,
+              greaterThanOrEqualTo(insets.top),
+            );
+            await reveal(
+              find.text(
+                trial ? r'Free for 1 week, then $4.99/month.' : r'$4.99/month.',
+              ),
+            );
+            final buy = find.text(trial ? 'Start free trial' : 'Subscribe');
+            await reveal(buy);
+            await tester.tap(buy);
+            await tester.pump();
+            store.purchaseFails(PurchaseFailureKind.pending);
+            await tester.pumpAndSettle();
+
+            await reveal(find.text('Restore purchases'));
+            await reveal(
+              find.text(
+                PaywallController.failureMessage(PurchaseFailureKind.pending)!,
+              ),
+            );
+            await reveal(find.textContaining('Renews monthly'));
+            await reveal(find.text('Privacy policy'));
+            await reveal(find.text('Terms of service'));
+          },
+          variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+        );
+      }
+    }
   });
 
   group('unlockPremium', () {

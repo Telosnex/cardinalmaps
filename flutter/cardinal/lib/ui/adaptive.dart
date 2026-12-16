@@ -628,9 +628,11 @@ class AppSheetBar extends StatelessWidget {
 Future<T?> showAppSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
+  bool useSafeArea = false,
 }) => showModalBottomSheet<T>(
   context: context,
   isScrollControlled: true,
+  useSafeArea: useSafeArea,
   // Above the app's sheet, whose pages must stay current.
   useRootNavigator: true,
   showDragHandle: true,
