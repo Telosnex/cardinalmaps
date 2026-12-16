@@ -173,7 +173,8 @@ pub(crate) fn street_build(expected_build_id: Option<u32>) -> Result<Option<Buil
 }
 
 impl OfflineRouter {
-    /// The router itself, for the measurement of driving ([`super::trace_report`]).
+    /// Access to the graph tiles for route context tests.
+    #[cfg(test)]
     pub(crate) fn inner(&self) -> &Router {
         &self.router
     }

@@ -6,5 +6,4 @@ pub mod route_context;
 pub mod router;
 pub mod session_log;
 pub mod storage;
-pub mod trace_report;
 pub mod transit;

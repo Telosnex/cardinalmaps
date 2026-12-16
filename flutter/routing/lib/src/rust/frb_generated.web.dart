@@ -14,7 +14,6 @@ import 'api/route_context.dart';
 import 'api/router.dart';
 import 'api/session_log.dart';
 import 'api/storage.dart';
-import 'api/trace_report.dart';
 import 'api/transit.dart';
 
 import 'dart:async';
@@ -63,10 +62,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_RouteContextPtr => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext;
-
-  CrossPlatformFinalizerArg
-  get rust_arc_decrement_strong_count_TraceMeasurementPtr => wire
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement;
 
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_TrafficPriorsPtr => wire
@@ -125,12 +120,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  TraceMeasurement
-  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-    dynamic raw,
-  );
-
-  @protected
   TrafficPriors
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTrafficPriors(
     dynamic raw,
@@ -157,12 +146,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   NavigationSession
   dco_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigationSession(
-    dynamic raw,
-  );
-
-  @protected
-  TraceMeasurement
-  dco_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     dynamic raw,
   );
 
@@ -211,12 +194,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   RouteContext
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
-    dynamic raw,
-  );
-
-  @protected
-  TraceMeasurement
-  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     dynamic raw,
   );
 
@@ -280,12 +257,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   RouteContext
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
-    dynamic raw,
-  );
-
-  @protected
-  TraceMeasurement
-  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     dynamic raw,
   );
 
@@ -730,9 +701,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TileCheckError dco_decode_tile_check_error(dynamic raw);
 
   @protected
-  TraceReportError dco_decode_trace_report_error(dynamic raw);
-
-  @protected
   TrafficPriorsError dco_decode_traffic_priors_error(dynamic raw);
 
   @protected
@@ -817,12 +785,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  TraceMeasurement
-  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   TrafficPriors
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTrafficPriors(
     SseDeserializer deserializer,
@@ -849,12 +811,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   NavigationSession
   sse_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigationSession(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  TraceMeasurement
-  sse_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     SseDeserializer deserializer,
   );
 
@@ -903,12 +859,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   RouteContext
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  TraceMeasurement
-  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     SseDeserializer deserializer,
   );
 
@@ -974,12 +924,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   RouteContext
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  TraceMeasurement
-  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     SseDeserializer deserializer,
   );
 
@@ -1504,9 +1448,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TileCheckError sse_decode_tile_check_error(SseDeserializer deserializer);
 
   @protected
-  TraceReportError sse_decode_trace_report_error(SseDeserializer deserializer);
-
-  @protected
   TrafficPriorsError sse_decode_traffic_priors_error(
     SseDeserializer deserializer,
   );
@@ -1602,13 +1543,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-    TraceMeasurement self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTrafficPriors(
     TrafficPriors self,
     SseSerializer serializer,
@@ -1639,13 +1573,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerNavigationSession(
     NavigationSession self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
-  sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-    TraceMeasurement self,
     SseSerializer serializer,
   );
 
@@ -1702,13 +1629,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
     RouteContext self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
-  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-    TraceMeasurement self,
     SseSerializer serializer,
   );
 
@@ -1785,13 +1705,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
     RouteContext self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
-  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-    TraceMeasurement self,
     SseSerializer serializer,
   );
 
@@ -2475,12 +2388,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_trace_report_error(
-    TraceReportError self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_traffic_priors_error(
     TrafficPriorsError self,
     SseSerializer serializer,
@@ -2663,22 +2570,6 @@ class RustLibWire implements BaseWire {
       );
 
   void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-    int ptr,
-  ) => wasmModule
-      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-        ptr,
-      );
-
-  void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-    int ptr,
-  ) => wasmModule
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-        ptr,
-      );
-
-  void
   rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTrafficPriors(
     int ptr,
   ) => wasmModule
@@ -2794,16 +2685,6 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
 
   external void
   rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRouteContext(
-    int ptr,
-  );
-
-  external void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
-    int ptr,
-  );
-
-  external void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTraceMeasurement(
     int ptr,
   );
 

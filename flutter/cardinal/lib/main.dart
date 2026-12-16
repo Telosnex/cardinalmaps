@@ -48,7 +48,6 @@ import 'navigation/session_recorder.dart';
 import 'navigation/shared_fixes.dart';
 import 'navigation/trip_notification.dart';
 import 'navigation/speech.dart';
-import 'navigation/trace_report.dart';
 import 'offline/downloads/bucket.dart';
 import 'offline/downloads/geometry.dart';
 import 'offline/geocoder_models.dart';
@@ -72,11 +71,11 @@ import 'speech/user_voices.dart';
 import 'speech/voice_moderation.dart';
 import 'speech/voice_recorder.dart';
 import 'speech/voice_share.dart';
+import 'store/legacy_traffic.dart';
 import 'store/store.dart';
 import 'transit/nearby_page.dart';
 import 'transit/nearby_source.dart';
 import 'ui/theme.dart';
-import 'user_agent.dart';
 
 /// The simulated trip navigation follows, with `CARDINAL_SIMULATE_NAVIGATION`, for
 /// development tools to steer (see [SimulatedTripLocation]); null otherwise.
@@ -107,6 +106,7 @@ void main() {
   );
   final store = Store.open();
   unawaited(store.prune());
+  unawaited(clearLegacyTrafficData(getApplicationSupportDirectory));
   final map = SparkleMapController();
   // The store this build buys from, if any, which answers from its cache at once.
   final purchases = purchasesForThisBuild(store.settings);
@@ -159,23 +159,6 @@ void main() {
   final transitRouter = transitUrl.isEmpty
       ? null
       : OnlineRouter(Uri.parse(transitUrl));
-  // Driving measured for traffic priors, with no switch: only offline mode stops it.
-  final traceUploads = TraceUploads(
-    base: traceReportUrl,
-    client: cardinalHttpClient(),
-    store: FilePendingTraceStore(() => supportFolder('trace-uploads')),
-    offline: offlineMode.current,
-  );
-  // Uploads that failed before are tried again as the app starts.
-  unawaited(traceUploads.retry());
-  final matcher = OfflineRoadMatcher(offline.area);
-  final measurements = OfflineDriveMeasurements(
-    area: offline.area,
-    matcher: matcher,
-    uploads: traceUploads,
-    offline: offlineMode,
-    cacheDirectory: () => supportFolder('trace-coverage'),
-  );
   // Turn-by-turn and go mode take the same fixes: a transfer needs both.
   final fixes = SharedFixes(
     simulateNavigation
@@ -237,9 +220,8 @@ void main() {
           _ => PlatformSpeaker(),
         },
     screen: const PlatformScreenWake(),
-    matcher: matcher,
+    matcher: OfflineRoadMatcher(offline.area),
     settings: store.settings,
-    measureDrive: measurements.start,
     recorder: recorder,
   );
   if (simulatedTrip case final simulated?) {

@@ -102,7 +102,6 @@ export 'src/rust/api/session_log.dart'
         sessionLogState,
         sessionLogText;
 export 'src/rust/api/storage.dart' show FreeSpaceError, freeBytes;
-export 'src/rust/api/trace_report.dart' show TraceMeasurement, TraceReportError;
 export 'src/rust/api/transit.dart'
     show
         OfflineTransit,

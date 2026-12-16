@@ -56,19 +56,14 @@ impl NavigationMode {
     }
 }
 
-/// What the answer is asked to include: only what [`parse_match`] reads, and what the
-/// measurement of a driving session reads of the same answer (`crate::trace::answer`: the
-/// path's edge IDs, how far along its edge each fix matched, and where the path breaks),
-/// so the router serializes no more than they need.
-const ATTRIBUTES: [&str; 8] = [
+/// Only the attributes [`parse_match`] needs to locate the last fix on the road.
+const ATTRIBUTES: [&str; 6] = [
     "edge.end_heading",
     "edge.id",
     "matched.point",
     "matched.type",
     "matched.edge_index",
     "matched.distance_along_edge",
-    "matched.begin_route_discontinuity",
-    "matched.end_route_discontinuity",
 ];
 
 /// The `trace_attributes` request body matching `fixes` (oldest first, the fix to place
@@ -151,7 +146,7 @@ pub(crate) fn parse_match(status: u16, body: &[u8]) -> Option<MatchedPosition> {
 }
 
 /// A `trace_attributes` answer's JSON, or none for an error (any status but 200) or a body
-/// that isn't JSON: read once, for [`last_match`] and the measurement of driving.
+/// that isn't JSON.
 pub(crate) fn parse_answer(status: u16, body: &[u8]) -> Option<Value> {
     if status != 200 {
         return None;
@@ -160,7 +155,7 @@ pub(crate) fn parse_answer(status: u16, body: &[u8]) -> Option<Value> {
 }
 
 /// The last fix's match in a `trace_attributes` answer, as [`parse_match`] reads it.
-pub(crate) fn last_match(answer: &Value) -> Option<MatchedPosition> {
+fn last_match(answer: &Value) -> Option<MatchedPosition> {
     let last = answer["matched_points"].as_array()?.last()?;
     let kind = match last["type"].as_str()? {
         "matched" => MatchKind::Matched,
