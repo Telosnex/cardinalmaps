@@ -14,6 +14,7 @@ import '../map/iso_639.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
 import '../ui/toast.dart';
+import 'download_row.dart';
 import 'downloads/database.dart';
 import 'downloads/engine.dart';
 import 'format.dart';
@@ -242,9 +243,6 @@ class _GeocoderModelsRowState extends State<GeocoderModelsRow> {
     final cupertino = isCupertinoOf(context);
     final colors = theme.colorScheme;
     final failed = region?.state == RegionState.failed;
-    final small = theme.textTheme.bodySmall?.copyWith(
-      color: failed ? colors.error : colors.onSurfaceVariant,
-    );
     final downloading =
         region != null && !failed && region.state != RegionState.deleting;
     final status = switch (region?.state) {
@@ -281,58 +279,32 @@ class _GeocoderModelsRowState extends State<GeocoderModelsRow> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: AppListSection(
-        children: [_row(context, region, trailing, status, small, downloading)],
-      ),
-    );
-  }
-
-  Widget _row(
-    BuildContext context,
-    RegionProgress? region,
-    Widget? trailing,
-    String status,
-    TextStyle? small,
-    bool downloading,
-  ) {
-    final cupertino = isCupertinoOf(context);
-    final colors = Theme.of(context).colorScheme;
-    final failed = region?.state == RegionState.failed;
-    return AppListTile(
-      leading: Icon(
-        failed
-            ? (cupertino
-                  ? CupertinoIcons.exclamationmark_circle
-                  : Icons.error_outline)
-            : (cupertino ? CupertinoIcons.arrow_down : Icons.download),
-        color: failed
-            ? colors.error
-            : (cupertino ? colors.primary : colors.onSurfaceVariant),
-      ),
-      title: const Text('Offline search'),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(status, style: small),
-          if (downloading)
-            Padding(
-              padding: const EdgeInsets.only(top: 6, bottom: 2),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value:
-                      region!.bytesTotal > 0 &&
-                          region.state != RegionState.installing
-                      ? region.bytesDone / region.bytesTotal
-                      : null,
-                  minHeight: 4,
-                  backgroundColor: colors.onSurface.withValues(alpha: 0.08),
-                ),
-              ),
+          DownloadRow(
+            leading: Icon(
+              failed
+                  ? (cupertino
+                        ? CupertinoIcons.exclamationmark_circle
+                        : Icons.error_outline)
+                  : (cupertino ? CupertinoIcons.arrow_down : Icons.download),
+              color: failed
+                  ? colors.error
+                  : (cupertino ? colors.primary : colors.onSurfaceVariant),
             ),
+            title: 'Offline search',
+            status: status,
+            failed: failed,
+            showProgress: downloading,
+            progress:
+                downloading &&
+                    region.bytesTotal > 0 &&
+                    region.state != RegionState.installing
+                ? region.bytesDone / region.bytesTotal
+                : null,
+            trailing: trailing,
+          ),
         ],
       ),
-      trailing: trailing,
     );
   }
 }
