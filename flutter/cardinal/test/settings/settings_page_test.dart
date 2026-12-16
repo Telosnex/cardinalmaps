@@ -193,6 +193,30 @@ void main() {
       });
     }
 
+    // German routes use the system voice, while zh-CN currently falls back
+    // to English guidance. The preference is for English in both cases.
+    for (final locale in [const Locale('de', 'DE'), const Locale('zh', 'CN')]) {
+      testWidgets('Settings qualifies the English voice on $locale', (
+        tester,
+      ) async {
+        tester.platformDispatcher.localeTestValue = locale;
+        addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+        final settings = SettingsStore.inMemory();
+        await settings.set(navigationVoice, userVoice('me'));
+        await pumpSettings(
+          tester,
+          await activeEntitlements(),
+          settings: settings,
+          downloads: Future.value(ready()),
+          voices: FakeUserVoices({'me': 'Mum'}),
+        );
+        expect(subtitle(tester), 'English guidance · Mum');
+        await settings.set(navigationVoice, systemVoice);
+        await tester.pumpAndSettle();
+        expect(subtitle(tester), 'System voice');
+      });
+    }
+
     testWidgets('a voice of mine without premium says the default, and the '
         'voice once premium is back', (tester) async {
       final service = FakePurchases();

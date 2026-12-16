@@ -29,7 +29,10 @@ enum PremiumFeature {
   /// Voices of the user's own for navigation, made from recordings: adding one, and
   /// navigation speaking in one already made. The built-in voices and the system voice
   /// are free.
-  userVoices('Unlock voices of your own for navigation.');
+  userVoices(
+    'Unlock personal and shared voices for English guidance only. '
+    'Other languages use the system voice.',
+  );
 
   const PremiumFeature(this.pitch);
 

@@ -1117,6 +1117,10 @@ void main() {
       await flow.pump(tester);
       await flow.record(tester);
       await tester.pumpAndSettle();
+      expect(
+        find.text('Saving selects this voice for English guidance.'),
+        findsOneWidget,
+      );
       await tester.enterText(find.byType(TextField), '  Mum  ');
       await tester.pump();
       await tester.tap(find.text('Save'));

@@ -1018,6 +1018,11 @@ class _CloneVoicePageState extends State<CloneVoicePage> {
       ),
       const SizedBox(height: 16),
       field,
+      const SizedBox(height: 8),
+      Text(
+        'Saving selects this voice for English guidance.',
+        style: _muted(context),
+      ),
       const SizedBox(height: 16),
       AppButton(
         label: 'Save',

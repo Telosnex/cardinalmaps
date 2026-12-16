@@ -316,6 +316,8 @@ test("voice previews ignore legacy names and expose reporting without a download
   const html = await (await request("/voice/" + "1".repeat(32) + hash)).text();
   assert.ok(!html.includes(key) && !html.includes(name));
   assert.ok(html.includes('<h1>Ride with <bdi id="voice-name">a friend</bdi></h1>'));
+  assert.match(html, /directions in English\. Other languages use the system voice\./);
+  assert.doesNotMatch(html, /every drive/);
   assert.match(html, /Send report and key/);
   assert.match(html, /report@cardinalcarto.com/);
   assert.match(html, /Block creator/);

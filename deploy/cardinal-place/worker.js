@@ -75,7 +75,7 @@ function page(status, { title, description, subtitle, map, details, voice, path 
     ${voice ? `
     <div class="drive">
       <h1>Ride with <bdi id="voice-name">a friend</bdi></h1>
-      <p>Hear their voice guide you, turn by turn.</p>
+      <p>Hear their voice give directions in English. Other languages use the system voice.</p>
     </div>
     <div class="preview">
       <blockquote></blockquote>
@@ -83,7 +83,7 @@ function page(status, { title, description, subtitle, map, details, voice, path 
       <p id="status" role="status">Free preview · 42 MB download for Pocket TTS 18M and the player.</p>
       <a id="install-voice" hidden>Install voice</a>
     </div>
-    <p class="premium">Use this voice on every drive with <strong>Cardinal Maps Premium</strong>.</p>
+    <p class="premium">Install this voice with <strong>Cardinal Maps Premium</strong>.</p>
     <details class="moderation">
       <summary>Report voice or block creator</summary>
       <p>Only share voices with permission. Impersonation, harassment and offensive content are prohibited.</p>
@@ -176,7 +176,7 @@ export default {
     if (/^\/voice\/[a-f0-9]{32}$/.test(url.pathname)) {
       return page(200, {
         title: "Ride with a friend",
-        description: "Hear turn-by-turn directions in a familiar voice. Try a free preview in your browser.",
+        description: "Hear English directions in a familiar voice. Try a free preview in your browser.",
         voice: true,
       });
     }

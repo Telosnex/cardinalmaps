@@ -517,6 +517,12 @@ void main() {
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
       final page = _Page(entitlements: await activeEntitlements());
       await page.pump(tester);
+      expect(
+        find.text(
+          'For English guidance only. Other languages use the system voice.',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Built-in voices'), findsNothing);
       expect(find.text('Download voices'), findsNothing);
       expect(page.downloads.plannedSpeech, isEmpty);
@@ -914,6 +920,21 @@ void main() {
   });
 
   group('my voices without premium', () {
+    void expectLanguageBeforePurchase(WidgetTester tester, String action) {
+      final pitch = find.descendant(
+        of: find.byType(PaywallSheet),
+        matching: find.textContaining(
+          'personal and shared voices for English guidance only. '
+          'Other languages use the system voice.',
+        ),
+      );
+      expect(pitch, findsOneWidget);
+      expect(
+        tester.getBottomLeft(pitch).dy,
+        lessThan(tester.getTopLeft(find.text(action)).dy),
+      );
+    }
+
     testWidgets('a badge on each, and a voice of mine chosen speaks as Alba, '
         'kept for when premium is back', (tester) async {
       final service = FakePurchases();
@@ -961,8 +982,10 @@ void main() {
         voices: {'me': 'Mum'},
       )..ready();
       await page.pump(tester);
+      expect(find.text('For English guidance only.'), findsOneWidget);
       await tester.tap(find.text('Mum'));
       await tester.pumpAndSettle();
+      expectLanguageBeforePurchase(tester, 'Start free trial');
       await tester.tap(find.text('Start free trial'));
       await tester.pump();
       service.purchaseSucceeds();
@@ -972,6 +995,64 @@ void main() {
       expect(_tickedOf(_all), ['Mum']);
       expect(page.said, [_sample('pocket me')]);
     });
+
+    testWidgets(
+      'a shared English preview and purchase leave French guidance with '
+      'the system voice',
+      (tester) async {
+        tester.platformDispatcher.localeTestValue = const Locale('fr', 'FR');
+        addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+        final service = FakePurchases(
+          store: PremiumStore.appStore,
+          offering: const PremiumOffer(price: r'$4.99'),
+        );
+        final page = _Page(entitlements: await fakeEntitlements(service))
+          ..ready();
+        await page.pump(
+          tester,
+          platform: TargetPlatform.iOS,
+          home: SharedVoicePage(link: _Link()),
+        );
+        expect(
+          find.textContaining(
+            'directions in English. Other languages use the system voice.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('every drive'), findsNothing);
+        await tester.tap(find.text('Play preview'));
+        await tester.pumpAndSettle();
+        expect(page.said.single, startsWith('pocket shared: '));
+        await tester.tap(find.text('Install voice'));
+        await tester.pumpAndSettle();
+        expectLanguageBeforePurchase(tester, 'Subscribe');
+        expect(service.purchases, isEmpty);
+        await tester.tap(find.text('Subscribe'));
+        await tester.pump();
+        service.purchaseSucceeds();
+        await tester.pumpAndSettle();
+        expect(find.text('Use for English guidance'), findsOneWidget);
+        await tester.enterText(find.byType(EditableText), 'Alex');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Install'));
+        await tester.pumpAndSettle();
+        final saved = (await page.voices.list()).single;
+        expect(await page.choice, userVoice(saved.id));
+        expect(
+          find.textContaining('is selected for English guidance'),
+          findsOneWidget,
+        );
+
+        await page.speaker.prepare('fr-FR');
+        await page.speaker.speak('Tournez à gauche.');
+        await tester.pumpAndSettle();
+        expect(page.said.last, 'platform: Tournez à gauche.');
+        await page.speaker.prepare('en-US');
+        await page.speaker.speak('Turn left.');
+        await tester.pumpAndSettle();
+        expect(page.said.last, 'pocket ${saved.id}: Turn left.');
+      },
+    );
 
     testWidgets('Clone a voice opens the paywall, and the flow once bought', (
       tester,
@@ -1223,7 +1304,7 @@ void main() {
         final saved = (await page.voices.list()).single;
         expect(saved.name, 'Alex');
         expect(
-          find.textContaining('is your new navigation voice'),
+          find.textContaining('is selected for English guidance'),
           findsOneWidget,
         );
         expect(await page.choice, userVoice(saved.id));
@@ -1243,7 +1324,7 @@ void main() {
         );
         await tester.tap(find.text('Install voice'));
         await tester.pumpAndSettle();
-        expect(find.text('Use for navigation'), findsOneWidget);
+        expect(find.text('Use for English guidance'), findsOneWidget);
         await tester.tap(find.byType(AppSwitch));
         await tester.pumpAndSettle();
         expect(tester.widget<AppSwitch>(find.byType(AppSwitch)).value, isFalse);

@@ -170,7 +170,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
           builder: (context, update) => MergeSemantics(
             child: Row(
               children: [
-                const Expanded(child: Text('Use for navigation')),
+                const Expanded(child: Text('Use for English guidance')),
                 AppSwitch(
                   value: useForNavigation,
                   onChanged: (value) => update(() => useForNavigation = value),
@@ -238,7 +238,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
         ),
         Text(
           _selected
-              ? '“\u2068$name\u2069” is your new navigation voice.'
+              ? '“\u2068$name\u2069” is selected for English guidance.'
               : '“\u2068$name\u2069” is in My voices.',
         ),
         AppButton(label: 'Done', onPressed: () => Navigator.of(context).pop()),
@@ -317,7 +317,7 @@ class _SharedVoicePageState extends State<SharedVoicePage> {
             const Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: 'Use this voice on every drive with '),
+                  TextSpan(text: 'Install this voice with '),
                   TextSpan(
                     text: 'Cardinal Maps Premium',
                     style: TextStyle(fontWeight: FontWeight.bold),
@@ -460,7 +460,8 @@ class _DriveHeader extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(
-              'Hear their voice guide you, turn by turn.',
+              'Hear their voice give directions in English. '
+              'Other languages use the system voice.',
               textAlign: TextAlign.center,
               style: text.bodyLarge?.copyWith(color: const Color(0xff5f3a30)),
             ),

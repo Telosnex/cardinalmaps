@@ -110,7 +110,7 @@ class _GeneralSection extends StatelessWidget {
   );
 }
 
-/// Navigation voice's row: the voice navigation speaks in now under its name, and a
+/// Navigation voice's row: the preference for English guidance under its name, and a
 /// chevron to its page. The line under the name is there, blank, until the voice has
 /// been read, so the row doesn't change height as it arrives.
 class _NavigationVoiceTile extends StatefulWidget {
@@ -150,7 +150,7 @@ class _NavigationVoiceTileState extends State<_NavigationVoiceTile> {
     final choices = _choices!;
     final allowed = PremiumScope.of(context).allows(PremiumFeature.userVoices);
     final voice = choices.loaded
-        ? choices.label(choices.spoken(canUseUserVoices: allowed))
+        ? choices.settingsLabel(canUseUserVoices: allowed)
         : '';
     return AppListTile(
       title: const Text('Navigation voice'),
