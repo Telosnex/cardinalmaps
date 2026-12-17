@@ -8,6 +8,7 @@ import 'package:cardinal/map/route_layer.dart';
 import 'package:cardinal/routes.dart';
 import 'package:cardinal/sheet/sheet.dart';
 import 'package:cardinal/store/store.dart';
+import 'package:cardinal/transit/nearby_page.dart';
 import 'package:cardinal/transit/nearby_transit.dart';
 import 'package:cardinal/transit/route_detail.dart';
 import 'package:cardinal/transit/route_detail_page.dart';
@@ -150,8 +151,10 @@ TripRun _run(String trip) => (tripId: trip, startDate: '20261109');
 
 Finder _tile(String trip) => find.byKey(ValueKey(_run(trip)));
 
-Finder _row(String id) =>
-    find.byKey(ValueKey<RouteKey>((feed: _feed, routeId: id)));
+Finder _row(String id) => find.descendant(
+  of: find.byKey(ValueKey<RouteKey>((feed: _feed, routeId: id))),
+  matching: find.byType(NearbyRow),
+);
 
 /// [finder] on the page a paged row or header shows: it also lays out its first, unseen,
 /// for its height.
@@ -221,8 +224,9 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  SheetController sheet(WidgetTester tester) =>
-      SheetScaffold.controllerOf(tester.element(find.text('Nearby transit')));
+  SheetController sheet(WidgetTester tester) => SheetScaffold.controllerOf(
+    tester.element(find.byType(NearbyTransitPage)),
+  );
 
   /// Raises the sheet to the top and scrolls the list until 44's row shows.
   Future<void> scrollTo44(WidgetTester tester) async {

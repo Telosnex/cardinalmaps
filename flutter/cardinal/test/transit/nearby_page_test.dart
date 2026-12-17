@@ -39,8 +39,10 @@ Map<String, Object?> _route(
   return json;
 }
 
-Finder _row(String id) =>
-    find.byKey(ValueKey<RouteKey>((feed: _feed, routeId: id)));
+Finder _row(String id) => find.descendant(
+  of: find.byKey(ValueKey<RouteKey>((feed: _feed, routeId: id))),
+  matching: find.byType(NearbyRow),
+);
 
 /// [finder] in [id]'s row, on the page it shows: a row with pages also lays out its
 /// first, unseen, for its height.
@@ -88,11 +90,12 @@ void main() {
     headsigns = HeadsignStore.inMemory();
   });
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {TargetPlatform? platform}) async {
     final places = FakePlaceStore();
     await pumpFakeApp(
       tester,
       location: '/transit',
+      platform: platform,
       store: Store.withoutDatabase(
         places: places,
         saved: FakeSavedStore(places),
@@ -356,6 +359,48 @@ void main() {
       );
     }
 
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      testWidgets(
+        'a dense list builds rows on demand and keeps the swiped page on $platform',
+        (tester) async {
+          await open(tester, platform: platform);
+          await answer(tester, [
+            u44(),
+            for (var i = 0; i < 200; i++) _route('M$i'),
+          ]);
+          final built = find.byType(NearbyRow, skipOffstage: false);
+          expect(built.evaluate().length, lessThan(30));
+          expect(_row('M199'), findsNothing);
+          await swipe(tester, '44');
+
+          final scroll = Scrollable.of(tester.element(_row('44'))).position;
+          await tester.drag(find.text('Nearby transit'), const Offset(0, -600));
+          await tester.pumpAndSettle();
+          scroll.jumpTo(scroll.maxScrollExtent);
+          await tester.pumpAndSettle();
+          expect(_row('M199'), findsOneWidget);
+          expect(_row('44'), findsNothing);
+          expect(built.evaluate().length, lessThan(30));
+
+          // The first row is offscreen when the live answer drops a route.
+          final last = tester.element(_row('M199'));
+          now = now.add(nearbyRefresh);
+          await tester.pump(nearbyRefresh);
+          await answer(tester, [
+            u44(toUw: [11]),
+            for (var i = 1; i < 200; i++) _route('M$i'),
+          ]);
+          expect(tester.element(_row('M199')), same(last));
+
+          scroll.jumpTo(0);
+          await tester.pumpAndSettle();
+          expect(shows(tester, '44', 'UW Medical Center'), isTrue);
+          expect(_next(tester, '44').data, '10');
+          expect(built.evaluate().length, lessThan(30));
+        },
+      );
+    }
+
     testWidgets('opens on the soonest page without a remembered one', (
       tester,
     ) async {
@@ -394,6 +439,20 @@ void main() {
       expect(nearbyRowPadding, 11);
       expect(lines.top - row.top, closeTo(11, 0.5));
       expect(row.bottom - lines.bottom, closeTo(11, 0.5));
+    });
+
+    testWidgets('a long route name leaves room for the destination', (
+      tester,
+    ) async {
+      await open(tester);
+      const name = 'Long Island Rail Road';
+      await answer(tester, [
+        nearbyRouteJson(name, minutes: [5, 15, 25]),
+      ]);
+      expect(
+        tester.getSize(_in(name, find.text('Downtown Seattle'))).width,
+        greaterThan(0),
+      );
     });
 
     testWidgets('a route with one page has no dots', (tester) async {
@@ -749,8 +808,9 @@ void main() {
     /// 40% of [appScreen]'s height: the lower anchor.
     const lower = 320.0;
 
-    SheetController sheet(WidgetTester tester) =>
-        SheetScaffold.controllerOf(tester.element(find.text('Nearby transit')));
+    SheetController sheet(WidgetTester tester) => SheetScaffold.controllerOf(
+      tester.element(find.byType(NearbyTransitPage)),
+    );
 
     List<double> anchors(WidgetTester tester) => [
       for (final a in sheet(tester).anchors) a.extent,
