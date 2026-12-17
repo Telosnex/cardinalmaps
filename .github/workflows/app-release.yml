@@ -131,6 +131,8 @@ jobs:
           name: cardinal-ios-ipa
           path: flutter/cardinal/build/ios/ipa/*.ipa
           if-no-files-found: error
+      - name: Check Rust frameworks in the signed IPA
+        run: python3 tool/check_ios_rust.py build/ios/ipa/*.ipa
       - name: Remove build configuration
         if: always()
         run: rm -f dart_defines.json
