@@ -153,7 +153,7 @@ enum _Note {
 }
 
 class _NearbyTransitPageState extends State<NearbyTransitPage> with RouteAware {
-  /// All of the page's content, whose end the sheet never goes past.
+  /// The end of the page's content, which the sheet never goes past.
   static const _content = #nearbyTransitContent;
 
   /// Where the sheet opens and the lowest it rests: 40% of the screen.
@@ -393,53 +393,75 @@ class _NearbyTransitPageState extends State<NearbyTransitPage> with RouteAware {
 
   @override
   Widget build(BuildContext context) {
-    final routes = _controller!.rows.routes;
-    final access = _controller!.rows.sortedBy ?? TransitAccess.walking;
+    final rows = _controller!.rows;
     return SheetContent(
       showsBottomBar: true,
       collapsible: true,
       anchors: const [_lower],
       freeRanges: const [_range],
       slivers: [
-        SliverToBoxAdapter(
-          child: SheetSection(
-            id: _content,
-            // The sheet follows as rows come and go, rather than jumping.
-            child: AnimatedSize(
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const _Header(),
-                  if (routes.isEmpty)
-                    _Placeholder(_note)
-                  else
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: AppListSection(
-                        children: [
-                          for (final route in routes)
-                            NearbyRow(
-                              key: ValueKey(route.key),
-                              route: route,
-                              shown: _controller!.rows.shown(route.key),
-                              onShown: (page) =>
-                                  _controller!.show(route.key, page),
-                              onTap: () => _open(route),
-                              access: access,
-                              now: _now,
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        const SliverToBoxAdapter(child: _Header()),
+        if (rows.routes.isEmpty)
+          SliverToBoxAdapter(child: _Placeholder(_note))
+        else
+          _routes(context, rows),
+        // Always lay out the anchor, even when the last row hasn't been built.
+        const SliverToBoxAdapter(child: SheetSection(id: _content)),
       ],
+    );
+  }
+
+  /// Keep the grouped appearance of [AppListSection], but only build page views
+  /// and tick countdowns for the routes in and just beyond the viewport.
+  Widget _routes(BuildContext context, NearbyRows rows) {
+    final routes = rows.routes;
+    final access = rows.sortedBy ?? TransitAccess.walking;
+    final cupertino = isCupertinoOf(context);
+    final color = cupertino
+        ? groupedRowColor(context)
+        : Theme.of(context).colorScheme.surfaceContainerHighest;
+    final radius = Radius.circular(cupertino ? 10 : 12);
+    final indices = {for (final (i, route) in routes.indexed) route.key: i};
+    return SliverPadding(
+      padding: cupertino
+          ? const EdgeInsets.fromLTRB(20, 20, 20, 18)
+          : const EdgeInsets.fromLTRB(12, 8, 12, 16),
+      sliver: SliverList.builder(
+        itemCount: routes.length,
+        // Keep a row's page view with its route if the order changes on refresh.
+        findChildIndexCallback: (key) =>
+            indices[(key as ValueKey<RouteKey>).value],
+        itemBuilder: (context, i) {
+          final route = routes[i];
+          final last = i == routes.length - 1;
+          return Material(
+            key: ValueKey(route.key),
+            color: color,
+            borderRadius: BorderRadius.vertical(
+              top: i == 0 ? radius : Radius.zero,
+              bottom: last ? radius : Radius.zero,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                NearbyRow(
+                  route: route,
+                  shown: rows.shown(route.key),
+                  onShown: (page) => _controller!.show(route.key, page),
+                  onTap: () => _open(route),
+                  access: access,
+                  now: _now,
+                ),
+                if (!last)
+                  Divider(
+                    height: cupertino ? 0.5 : 1,
+                    indent: cupertino ? 56 : 16,
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -779,19 +801,27 @@ class _NearbyPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    RouteBadge(route: route.route),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        page == null ? '' : headsignsText(page),
-                        style: theme.textTheme.titleSmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                LayoutBuilder(
+                  builder: (context, constraints) => Row(
+                    children: [
+                      // Some agencies supply a full line name instead of a number.
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: constraints.maxWidth * 0.6,
+                        ),
+                        child: RouteBadge(route: route.route),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          page == null ? '' : headsignsText(page),
+                          style: theme.textTheme.titleSmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Row(
