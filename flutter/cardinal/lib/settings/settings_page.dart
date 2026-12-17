@@ -364,7 +364,7 @@ class _AboutSectionState extends State<_AboutSection> {
               },
             ),
             AppListTile(
-              title: const Text('Report voice abuse'),
+              title: const Text('Report abuse'),
               subtitle: const Text('report@cardinalcarto.com'),
               onTap: () => _open('mailto:report@cardinalcarto.com'),
             ),

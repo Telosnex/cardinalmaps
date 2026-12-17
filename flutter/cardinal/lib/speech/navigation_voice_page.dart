@@ -694,7 +694,7 @@ class _NavigationVoicePageState extends State<NavigationVoicePage> {
       if (!mounted) return;
       await SharePlus.instance.share(
         ShareParams(
-          text: 'Try this voice for English guidance in Cardinal Maps.\n$link',
+          text: 'Try this voice for guidance in Cardinal Maps.\n$link',
           sharePositionOrigin: origin,
         ),
       );
