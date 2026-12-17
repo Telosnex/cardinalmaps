@@ -44,15 +44,21 @@ tiles already being fetched finish.
 
 ## Search location
 
-Online place search sends the query text and, when available, an approximate
-area for ranking. The app rounds the map bounds out to a 0.05° grid. For a
-smaller view it sends the one grid cell containing the center. A point alone,
-as in Directions or an incoming address lookup, also becomes one cell.
-The app omits the separate `focus` coordinate, including when someone taps
-Search online in offline mode. The area can still indicate a neighborhood.
+Place search ranks results near you when location access is already allowed
+and a recent position is available, even if the map shows somewhere else.
+Search never prompts for permission or waits for a fix. Until it has one, it
+uses the visible map area when available.
 
-Offline searches and distance calculations on the device keep the original
-coordinates. Route requests are separate and use the trip endpoints.
+Online search sends the text as you type and your language. For a point,
+the app sends only the center of its 0.05° grid cell as `focus`. This can
+reveal a neighborhood. Directions searches still use a trip endpoint, and
+incoming address lookups can use your location. For a map area the app sends
+`viewport` rounded outwards to the same grid, or just the cell containing
+the center for a small view. The same rules apply to **Search online** in
+offline mode.
+
+Offline searches and distance calculations keep the original coordinates on
+the device. Route requests are separate and use the trip endpoints.
 
 ## Live transit in offline mode
 

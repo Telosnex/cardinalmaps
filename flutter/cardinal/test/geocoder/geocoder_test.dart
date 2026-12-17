@@ -259,7 +259,7 @@ void main() {
         'lang': 'en',
         'prefix': 'true',
         'typos': 'true',
-        'viewport': '-122.35,47.6,-122.3,47.65',
+        'focus': '-122.325,47.625',
       });
     });
 
@@ -276,7 +276,7 @@ void main() {
       expect(url.queryParameters, {
         'q': 'coffee',
         'limit': '5',
-        'viewport': ?expected,
+        if (view != null) 'viewport': ?expected else 'focus': ?expected,
       });
     }
 
@@ -307,8 +307,8 @@ void main() {
           '-0.05,0.0,0.0,0.05',
           view: (west: -0.002, south: -0.001, east: 0.001, north: 0.002),
         );
-        await area('-0.05,0.0,0.0,0.05', focus: const LngLat(-0.0005, 0.0005));
-        await area('-0.05,0.0,0.0,0.05', focus: const LngLat(-0.0499, 0.0499));
+        await area('-0.025,0.025', focus: const LngLat(-0.0005, 0.0005));
+        await area('-0.025,0.025', focus: const LngLat(-0.0499, 0.0499));
       },
     );
 
@@ -324,8 +324,8 @@ void main() {
     });
 
     test('extreme coordinates get a whole cell within the world', () async {
-      await area('179.95,89.95,180.0,90.0', focus: const LngLat(180, 90));
-      await area('-180.0,-90.0,-179.95,-89.95', focus: const LngLat(-180, -90));
+      await area('179.975,89.975', focus: const LngLat(180, 90));
+      await area('-179.975,-89.975', focus: const LngLat(-180, -90));
       await area(
         '-123.0,89.95,-122.0,90.0',
         view: (west: -123, south: 90, east: -122, north: 90),

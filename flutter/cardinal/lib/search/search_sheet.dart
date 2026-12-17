@@ -12,7 +12,7 @@ import 'package:cupertino_ui/cupertino_ui.dart'
         CupertinoIcons,
         CupertinoSearchTextField;
 import 'package:flutter_slidable/flutter_slidable.dart';
-import 'package:geolocator/geolocator.dart' show Geolocator, LocationPermission;
+import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -28,6 +28,7 @@ import '../saved/saved_names.dart';
 import '../sheet/sheet.dart';
 import '../store/store.dart';
 import '../ui/adaptive.dart';
+import '../ui/app_visibility.dart';
 import '../units.dart';
 import 'place_search.dart';
 
@@ -88,9 +89,9 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
   /// Whether the sheet is searching; see [SearchSheet].
   bool _searching = false;
 
-  /// Where you are, for how far each result is, on iOS: asked for when searching
-  /// starts, if you've allowed it already. Null until then, or if you haven't.
-  Fix? _here;
+  /// Ignore fixes that arrive after leaving search or backgrounding the app.
+  int _locationRequest = 0;
+  late final AppLifecycleListener _visibility;
 
   /// What the sheet was when a page covered it, to be again when that page closes.
   ({bool searching, SheetAnchor? anchor, bool keyboard})? _covered;
@@ -101,6 +102,14 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
   @override
   void initState() {
     super.initState();
+    _visibility = watchAppVisibility(() {
+      if (!_searching || _covered != null) return;
+      if (appVisible) {
+        unawaited(_findHere());
+      } else {
+        setState(_forgetLocation);
+      }
+    });
     _focus.addListener(_focusChanged);
     searchRequests.addListener(_searchRequested);
   }
@@ -144,6 +153,7 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
     _watchSaved?.cancel();
     _watchUnits?.cancel();
     _watchRecent?.cancel();
+    _visibility.dispose();
     _focus.dispose();
     _text.dispose();
     _search?.dispose();
@@ -153,27 +163,52 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
   /// Focus however it comes, a keyboard's Tab key say, means searching; only a tap on
   /// the bar pulls the sheet up as well.
   void _focusChanged() {
-    if (_focus.hasFocus && !_searching) setState(() => _searching = true);
+    if (_focus.hasFocus && !_searching) _startSearching();
   }
 
-  /// Finds [_here], once, without asking for permission.
+  void _startSearching() {
+    _sampleMap();
+    if (_searching) return;
+    setState(() => _searching = true);
+    unawaited(_findHere());
+  }
+
+  void _forgetLocation() {
+    _locationRequest++;
+    _search!.userLocation = null;
+  }
+
+  /// Start alongside typing. A slow or unavailable fix leaves the map as the
+  /// fallback. Never prompt, or reuse a fix from an earlier search session.
   Future<void> _findHere() async {
-    if (_here != null) return;
+    if (!appVisible) return;
+    final request = ++_locationRequest;
     final source = DirectionsScope.of(context).location;
-    final permission = await source.checkPermission();
-    if (permission != LocationPermission.always &&
-        permission != LocationPermission.whileInUse) {
+    final Fix? fix;
+    try {
+      if (!locationAllowed(await source.checkPermission()) ||
+          !await source.serviceEnabled() ||
+          !mounted ||
+          request != _locationRequest) {
+        return;
+      }
+      fix = await source.current(recentOnly: true);
+    } on Object {
       return;
     }
-    final fix = await source.current();
-    if (mounted && fix != null) setState(() => _here = fix);
+    if (!mounted ||
+        request != _locationRequest ||
+        fix == null ||
+        !(fix.lng.abs() <= 180 && fix.lat.abs() <= 90)) {
+      return;
+    }
+    final here = LngLat(fix.lng, fix.lat);
+    setState(() => _search!.userLocation = here);
   }
 
   /// The bar's tapped: searching, full, the keyboard up.
   void _searchFull() {
-    if (!_searching) setState(() => _searching = true);
-    if (isCupertinoOf(context)) unawaited(_findHere());
-    _sampleMap();
+    _startSearching();
     _sheet!.animateTo(const SheetAnchor.full());
   }
 
@@ -187,6 +222,7 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
   /// as iOS's own search fields do.
   void _stopSearching() {
     if (!_searching) return;
+    _forgetLocation();
     setState(() => _searching = false);
     // Letting go of focus, rather than only losing it, keeps the page from giving it
     // back to the bar later.
@@ -198,6 +234,7 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
 
   @override
   void didPushNext() {
+    if (_searching) _forgetLocation();
     final sheet = _sheet!;
     _covered = (
       searching: _searching,
@@ -229,6 +266,7 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
       return;
     }
     setState(() => _searching = covered.searching);
+    if (_searching) unawaited(_findHere());
     if (covered.anchor case final anchor?) _sheet!.animateTo(anchor);
     if (covered.keyboard) _focusWhenAllowed();
   }
@@ -258,7 +296,7 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
     gesture.addListener(ended);
   }
 
-  /// Results near what the map shows rank higher: what the sheet leaves uncovered now,
+  /// Fallback when location is unavailable: what the sheet leaves uncovered now,
   /// before the sheet covers it. If it covers everything already, what was last seen.
   void _sampleMap() {
     final view = SheetScaffold.viewOf(context);
@@ -427,7 +465,6 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
                     )
                   : _Results(
                       search: search,
-                      here: _here,
                       units: _units.onDevice,
                       onTap: _open,
                     ),
@@ -630,15 +667,11 @@ class _Recents extends StatelessWidget {
 class _Results extends StatelessWidget {
   const _Results({
     required this.search,
-    required this.here,
     required this.units,
     required this.onTap,
   });
 
   final PlaceSearch search;
-
-  /// Where you are, for how far each result is; null if that isn't known.
-  final Fix? here;
 
   /// Metric or imperial, for how far each result is.
   final UnitSystem units;
@@ -695,7 +728,7 @@ class _Results extends StatelessWidget {
                 children: [
                   _ResultRow(
                     place: results[i],
-                    here: here,
+                    here: search.userLocation,
                     units: units,
                     onTap: onTap,
                   ),
@@ -866,7 +899,7 @@ class _ResultRow extends StatelessWidget {
   });
 
   final Place place;
-  final Fix? here;
+  final LngLat? here;
 
   /// Metric or imperial, for how far each result is.
   final UnitSystem units;
@@ -896,7 +929,7 @@ class _ResultRow extends StatelessWidget {
         : formatDistance(
             Geolocator.distanceBetween(
               here.lat,
-              here.lng,
+              here.lon,
               place.center.lat,
               place.center.lon,
             ),
