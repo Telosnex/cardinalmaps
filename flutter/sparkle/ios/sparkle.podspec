@@ -22,7 +22,8 @@ A new Flutter FFI plugin project.
   s.source_files = 'Classes/**/*'
   s.resources = 'PrivacyInfo.xcprivacy'
   s.dependency 'Flutter'
-  s.platform = :ios, '11.0'
+  s.libraries = 'sqlite3'
+  s.platform = :ios, '16.0'
 
   # Flutter.framework does not contain a i386 slice.
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386' }

@@ -50,8 +50,9 @@ impl DiskCache {
                 let path = dir.join("tiles.sqlite");
                 let conn = Connection::open(&path)
                     .with_context(|| format!("opening {}", path.display()))?;
-                // Several apps may share the cache.
-                conn.busy_timeout(Duration::from_secs(5))?;
+                // Several apps may share the cache. Use the pragma because rusqlite's
+                // busy_timeout calls sqlite3_set_clientdata, absent on iOS 16.
+                conn.pragma_update(None, "busy_timeout", 5_000)?;
                 conn.pragma_update(None, "journal_mode", "WAL")?;
                 conn.pragma_update(None, "synchronous", "NORMAL")?;
                 conn

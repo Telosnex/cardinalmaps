@@ -38,7 +38,7 @@ SPEC CHECKSUMS:
   flutter_tts: 35ac3c7d42412733e795ea96ad2d7e05d0a75113
   geocoder: 5fda5998699c6b013604dae468aa519fcc26ae87
   routing: 599f963bfe081a84525b6ca92dea9107eff6d06d
-  sparkle: 7ff95c16d1403fedc7359247d6721e00c66519ef
+  sparkle: 12edbbfbaab903bf81ee96a839a05df657fbaf46
   speech: e9b3750cc2162188e8d8654143eae1e441a5e44a
 
 PODFILE CHECKSUM: bd29822c3d5baf6b44b726f00ea3293a19339ef2
