@@ -34,6 +34,32 @@ void main() {
   });
   tearDown(() => db.close());
 
+  test(
+    'saved pins survive pruning and keep annotations local to the saved copy',
+    () async {
+      var now = DateTime(2026);
+      places = PlaceStore(db, now: () => now);
+      final pin = droppedPin(const LngLat(8.54, 47.37))!;
+      await places.put(pin);
+      await saved.savePlace(pin.id);
+      await saved.edit(
+        (await tree()).allPlaces.single,
+        name: 'Camp',
+        note: 'East gate',
+      );
+      await places.put(droppedPin(pin.center)!);
+      await places.put(droppedPin(const LngLat(1, 2))!);
+      now = now.add(const Duration(days: 31));
+      expect(await places.prune(), 1);
+
+      final copy = (await SavedStore(db).watch().first).shownPlaces.single;
+      expect(copy.place, pin);
+      expect(copy.customName, 'Camp');
+      expect(copy.note, 'East gate');
+      expect(await PlaceStore(db).get(pin.id), pin);
+    },
+  );
+
   test('new lists go last and new places first, in their own list', () async {
     final food = await saved.createList('Food');
     final bars = await saved.createList('Bars');

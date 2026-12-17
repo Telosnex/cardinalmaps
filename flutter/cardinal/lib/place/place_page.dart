@@ -575,7 +575,6 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       label: 'Directions',
       onPressed: () => context.push<void>(directionsLocation(widget.id)),
     );
-    if (place.isDroppedPin) return [directions];
     final save = PlaceAction(
       icon: isSaved ? symbols.saved : symbols.save,
       label: isSaved ? 'Manage' : 'Save',
