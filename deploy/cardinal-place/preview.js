@@ -129,7 +129,7 @@ export async function render(card, assets) {
 }
 
 export async function socialImage(request, env, ctx, path) {
-  const cache = path.startsWith("/address/") ? null : globalThis.caches?.default;
+  const cache = /^\/(?:poi|wof)\//.test(path) ? globalThis.caches?.default : null;
   const key = `${origin}/preview${path}.png`;
   const head = request.method === "HEAD";
   const cached = await cache?.match(key);

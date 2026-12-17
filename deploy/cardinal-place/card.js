@@ -1,4 +1,5 @@
 import { sharedAddress } from "./public/address.js";
+import { sharedPin } from "./public/pin.js";
 
 export function escape(text) {
   return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
@@ -100,6 +101,16 @@ export function placeCard(result) {
 // Both the HTML and its preview accept exactly the same links. Never
 // forward the incoming URL, headers or query.
 export async function lookup(path) {
+  if (path.startsWith("/pin/")) {
+    const pin = sharedPin(path);
+    if (!pin) return null;
+    const { lat, lon } = pin;
+    return {
+      title: "Dropped pin",
+      description: `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
+      map: { center: [lon, lat], color: "#5F6368" },
+    };
+  }
   if (path.startsWith("/address/")) {
     const pin = sharedAddress(path);
     if (!pin) return null;

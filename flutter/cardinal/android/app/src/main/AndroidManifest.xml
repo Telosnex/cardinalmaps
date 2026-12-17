@@ -69,6 +69,7 @@
                 <data android:host="open.cardinal.place"/>
                 <data android:pathPrefix="/wof/"/>
                 <data android:pathPrefix="/address/"/>
+                <data android:pathPrefix="/pin/"/>
                 <data android:pathPrefix="/voice/"/>
             </intent-filter>
         </activity>
