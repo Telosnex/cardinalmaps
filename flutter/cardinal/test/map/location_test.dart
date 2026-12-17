@@ -193,7 +193,8 @@ void main() {
   group('the first launch', () {
     const title = 'Enable location?';
     const text =
-        'Allow Cardinal Maps to access your location to show you where you are on the map and provide a better experience.';
+        'Cardinal Maps uses your location to show you on the map and guide you turn by turn. '
+        'Online search uses your approximate location to find places nearby.';
 
     Future<StartupOffers> launch(
       WidgetTester tester, {
@@ -268,7 +269,8 @@ void main() {
         expect(
           find.text(
             'We use your location to show where you are on the map, '
-            'find nearby transit stops, and guide you turn by turn.',
+            'find nearby transit stops, and guide you turn by turn. '
+            'Online search uses your approximate location to find places nearby.',
           ),
           findsOneWidget,
         );

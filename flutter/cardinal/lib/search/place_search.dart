@@ -75,11 +75,14 @@ class PlaceSearch extends ChangeNotifier {
   final String? lang;
   final Duration debounce;
 
-  /// Results near here rank higher.
+  /// The map center or the endpoint being searched from in Directions.
   LngLat? focus;
 
   /// What the map shows, which says how much nearness counts.
   Viewport? viewport;
+
+  /// A recent fix takes precedence over both the map center and its bounds.
+  LngLat? userLocation;
 
   /// The text the results are for, or will be once they arrive.
   String get text => _text;
@@ -149,8 +152,8 @@ class PlaceSearch extends ChangeNotifier {
     final fromOnline = _online || forceOnline;
     Future<List<Place>> find(Geocoder geocoder) => geocoder.search(
       text,
-      focus: focus,
-      viewport: viewport,
+      focus: userLocation ?? focus,
+      viewport: userLocation == null ? viewport : null,
       lang: lang,
       prefix: true,
       typos: true,

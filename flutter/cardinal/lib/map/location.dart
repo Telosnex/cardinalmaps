@@ -433,7 +433,8 @@ class _MyLocationButtonState extends State<MyLocationButton> {
           child: CupertinoAlertDialog(
             content: const Text(
               'We use your location to show where you are on the map, '
-              'find nearby transit stops, and guide you turn by turn.',
+              'find nearby transit stops, and guide you turn by turn. '
+              'Online search uses your approximate location to find places nearby.',
             ),
             actions: [
               CupertinoDialogAction(
@@ -449,8 +450,8 @@ class _MyLocationButtonState extends State<MyLocationButton> {
       context: context,
       title: 'Enable location?',
       message:
-          'Allow Cardinal Maps to access your location to show you where you are on the map '
-          'and provide a better experience.',
+          'Cardinal Maps uses your location to show you on the map and guide you turn by turn. '
+          'Online search uses your approximate location to find places nearby.',
       actions: const [
         AppDialogAction(label: 'No', value: false),
         AppDialogAction(label: 'Yes', value: true, isDefault: true),

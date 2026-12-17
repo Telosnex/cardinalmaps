@@ -6,6 +6,7 @@ import 'package:cardinal/map/location.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/routes.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart' show LocationPermission;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,6 +34,17 @@ class _Map extends FakeMap {
   }
 }
 
+class _SlowLocation extends FakeLocation {
+  final pending = Completer<Fix?>();
+  bool? recent;
+
+  @override
+  Future<Fix?> current({bool recentOnly = false}) {
+    recent = recentOnly;
+    return pending.future;
+  }
+}
+
 void main() {
   const here = Fix(lng: -122.332146, lat: 47.606289, accuracy: 3);
   const area = '-122.35,47.6,-122.3,47.65';
@@ -51,13 +63,123 @@ void main() {
   });
   tearDown(() => online.close());
 
-  void expectSearch(String text, String viewport) {
+  void expectSearch(String text, {String? focus, String? viewport}) {
     final uri = requests.single;
     expect(uri.path, '/v1/search');
     expect(uri.queryParameters['q'], text);
     expect(uri.queryParameters['viewport'], viewport);
-    expect(uri.queryParameters, isNot(contains('focus')));
+    expect(uri.queryParameters['focus'], focus);
+    expect(uri.queryParameters, isNot(contains('location')));
   }
+
+  Future<void> search(
+    WidgetTester tester,
+    FakeLocation source, {
+    TargetPlatform? platform,
+  }) async {
+    final map = _Map()..flyTo(lng: here.lng, lat: here.lat, zoom: 17);
+    await pumpFakeApp(
+      tester,
+      map: map,
+      locationSource: source,
+      online: online,
+      platform: platform,
+      offlineMode: OfflineMode.fixed(false),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(EditableText));
+    await tester.enterText(find.byType(EditableText), 'coffee');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(source.asked, 0);
+  }
+
+  const away = Fix(lng: 151.2093, lat: -33.8688, accuracy: 4);
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('a recent location wins over the panned map on $platform', (
+      tester,
+    ) async {
+      await search(tester, FakeLocation(now: away), platform: platform);
+      expectSearch('coffee', focus: '151.225,-33.875');
+    });
+  }
+
+  for (final (reason, source) in [
+    (
+      'permission denied',
+      FakeLocation(now: away, permission: LocationPermission.denied),
+    ),
+    ('service off', FakeLocation(now: away, enabled: false)),
+    ('no recent fix', FakeLocation()),
+    (
+      'invalid fix',
+      FakeLocation(now: const Fix(lng: 181, lat: 0, accuracy: 0)),
+    ),
+  ]) {
+    testWidgets(
+      'falls back to the visible area without prompting when $reason',
+      (tester) async {
+        await search(tester, source);
+        expectSearch('coffee', viewport: area);
+      },
+    );
+  }
+
+  testWidgets('search never waits for GPS and uses the fix when available', (
+    tester,
+  ) async {
+    final source = _SlowLocation();
+    await search(tester, source);
+    expect(source.recent, isTrue);
+    expectSearch('coffee', viewport: area);
+    requests.clear();
+    source.pending.complete(away);
+    await tester.pump();
+    await tester.enterText(find.byType(EditableText), 'coffee shop');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expectSearch('coffee shop', focus: '151.225,-33.875');
+  });
+
+  testWidgets('revoking location while away restores map ranking', (
+    tester,
+  ) async {
+    final source = FakeLocation(now: away);
+    await search(tester, source);
+    expectSearch('coffee', focus: '151.225,-33.875');
+    requests.clear();
+    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+    lifecycle(AppLifecycleState.inactive);
+    lifecycle(AppLifecycleState.hidden);
+    source.permission = LocationPermission.deniedForever;
+    lifecycle(AppLifecycleState.inactive);
+    lifecycle(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), 'pizza');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expectSearch('pizza', viewport: area);
+    expect(source.asked, 0);
+  });
+
+  testWidgets('a cancelled search cannot supply a fix to a new search', (
+    tester,
+  ) async {
+    final source = _SlowLocation();
+    await search(tester, source);
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pumpAndSettle();
+    requests.clear();
+    source.permission = LocationPermission.denied;
+    await tester.tap(find.byType(SearchBar));
+    await tester.pump();
+    source.pending.complete(away);
+    await tester.enterText(find.byType(EditableText), 'pizza');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expectSearch('pizza', viewport: area);
+    expect(source.asked, 0);
+  });
 
   for (final offline in [false, true]) {
     testWidgets('search after My Location, offline mode $offline', (
@@ -87,7 +209,10 @@ void main() {
         await tester.tap(find.text('Search online'));
         await tester.pumpAndSettle();
       }
-      expectSearch('coffee', offline ? '179.95,47.6,180.0,47.65' : area);
+      expectSearch(
+        'coffee',
+        focus: offline ? '179.975,47.625' : '-122.325,47.625',
+      );
     });
   }
 
@@ -114,7 +239,7 @@ void main() {
     await tester.enterText(find.byType(EditableText), 'museum');
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
-    expectSearch('museum', '0.5,2.0,0.55,2.05');
+    expectSearch('museum', focus: '0.525,2.025');
   });
 
   testWidgets('an incoming address only sends the current cell', (
@@ -133,7 +258,7 @@ void main() {
     );
     await maps.open(const PlaceRequest(RequestedPlace.query('Main St')));
     await tester.pump();
-    expectSearch('Main St', area);
+    expectSearch('Main St', focus: '-122.325,47.625');
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
   });
