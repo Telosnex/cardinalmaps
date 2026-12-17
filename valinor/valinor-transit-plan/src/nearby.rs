@@ -46,6 +46,9 @@ pub const DEFAULT_HORIZON_SECONDS: u32 = 2 * 3600;
 /// How many departures each page lists by default.
 pub const DEFAULT_NEARBY_DEPARTURES: u8 = 3;
 
+/// How many routes a nearby list shows by default, soonest first.
+pub const DEFAULT_NEARBY_ROUTES: u32 = 50;
+
 /// A nearby-departures question.
 #[derive(Debug, Clone, Copy)]
 pub struct NearbyRequest {
@@ -69,7 +72,7 @@ pub struct NearbyRequest {
 }
 
 impl NearbyRequest {
-    /// A request on foot with the default walk, horizon, and departure count, and every route.
+    /// A request on foot with the default walk, horizon, departure count, and route limit.
     pub fn new(location: LatLon, time: i64, now: i64) -> Self {
         Self {
             location,
@@ -79,7 +82,7 @@ impl NearbyRequest {
             max_walk_seconds: DEFAULT_NEARBY_WALK_SECONDS,
             horizon_seconds: DEFAULT_HORIZON_SECONDS,
             max_departures: DEFAULT_NEARBY_DEPARTURES,
-            max_routes: None,
+            max_routes: Some(DEFAULT_NEARBY_ROUTES),
         }
     }
 }

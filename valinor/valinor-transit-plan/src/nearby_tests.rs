@@ -812,6 +812,55 @@ fn routes_are_listed_by_their_soonest_catchable_departure_across_feeds() {
 }
 
 #[test]
+fn nearby_json_defaults_to_the_first_fifty_routes_and_only_their_alerts() {
+    // All 51 leave at once. Feed ID breaks the tie even when the files are reversed.
+    let files = (0..51)
+        .rev()
+        .map(|i| loaded(&format!("ferry-{i:02}"), ferry_source()))
+        .collect();
+    let set = TimetableSet::new(files).expect("a set");
+    let state = TransitState::from_set(set, StateConfig::default()).expect("state");
+    for feed in ["ferry-49", "ferry-50"] {
+        ingest_into(
+            &state,
+            feed,
+            FeedKind::Alerts,
+            vec![crate::testing::alert_entity(
+                feed,
+                proto::alert::Effect::Detour,
+                vec![crate::testing::route_selector("FY")],
+            )],
+        );
+    }
+    let mut body = serde_json::json!({
+        "location": { "lat": HOME.lat, "lon": HOME.lon },
+        "time": june_15(8, 0),
+    });
+    let ask = |body: &serde_json::Value| {
+        let request = crate::json::parse_nearby(body.to_string().as_bytes(), FEED_TIME + 15)
+            .expect("a nearby request");
+        run(&state, &request)
+    };
+    let default = ask(&body);
+    assert_eq!(default.routes.len(), 50);
+    assert_eq!(default.routes[49].feed, "ferry-49");
+    assert_eq!(default.alerts.len(), 1);
+    assert_eq!(default.alerts[0].id, "ferry-49");
+    assert_eq!(default.routes[49].pages[0].departures[0].alerts, [0]);
+
+    body["max_routes"] = 51.into();
+    let all = ask(&body);
+    assert_eq!(all.routes.len(), 51);
+    assert_eq!(all.alerts.len(), 2);
+    assert_eq!(default.routes, all.routes[..50]);
+
+    body["max_routes"] = 1.into();
+    let first = ask(&body);
+    assert_eq!(first.routes, all.routes[..1]);
+    assert!(first.alerts.is_empty());
+}
+
+#[test]
 fn each_page_uses_the_stop_with_its_earliest_catchable_departure() {
     let state = state();
     let response = run(&state, &request(june_15(8, 0)));

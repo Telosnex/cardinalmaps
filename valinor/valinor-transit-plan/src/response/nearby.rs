@@ -544,6 +544,17 @@ fn headsign_order(a: Option<&str>, b: Option<&str>) -> core::cmp::Ordering {
 /// on the pages, not on the order departures were found in, so does the answer. Departures
 /// without a headsign never join a page by going the same way.
 fn route_pages<'s>(snapshot: &Snapshot, route: &'s RouteDepartures) -> Vec<Page<'s>> {
+    // A route with a single headsign has nothing to merge. Skip the per-trip
+    // hash sets when all we need to rank it is its chosen boarding.
+    if route.headsigns.len() == 1 {
+        return match chosen_boarding(route.seen.iter()) {
+            Some(chosen) => vec![Page {
+                members: vec![0],
+                chosen,
+            }],
+            None => Vec::new(),
+        };
+    }
     let trips = HeadsignTrips::of(route);
     let mut pages: Vec<Vec<usize>> = (0..route.headsigns.len())
         .filter(|&headsign| !trips.running[headsign].is_empty())
@@ -1000,49 +1011,58 @@ impl RideDescriber<'_> {
         interrupt: &dyn Fn() -> bool,
     ) -> Option<(Vec<NearbyRoute>, Vec<AlertResponse>)> {
         let by_route = self.reachable_departures(request, reachable, interrupt)?;
-        let mut pool = Vec::new();
-        let mut routes: Vec<(i64, NearbyRoute)> = Vec::new();
-        for ((part, route), departures) in by_route {
+        // Rank by the departure at each page's chosen stop. The same trip can leave
+        // earlier at a farther stop, so the raw departures alone cannot rank a route.
+        let mut ranked = Vec::with_capacity(by_route.len());
+        for (&(part, route), departures) in &by_route {
+            if interrupt() {
+                return None;
+            }
             let Some(part) = self.set().parts().nth(part) else {
                 continue;
             };
             let Some(info) = part.compiled().route(route) else {
                 continue;
             };
-            let mut pages: Vec<NearbyPage> = route_pages(&self.snapshot.snapshot, &departures)
+            let pages = route_pages(&self.snapshot.snapshot, departures);
+            let Some(soonest) = pages
                 .iter()
-                .map(|page| self.nearby_page(&departures, page, request.max_departures, &mut pool))
-                .collect();
-            if pages.is_empty() {
-                continue;
-            }
-            pages.sort_by(page_order);
-            let soonest = pages
-                .iter()
-                .map(|page| page.soonest_departure)
+                .map(|page| page.chosen.candidate.board.departure)
                 .min()
-                .unwrap_or(i64::MAX);
-            routes.push((
-                soonest,
-                NearbyRoute {
-                    feed: info.feed.to_owned(),
-                    route: route_response(info),
-                    agency: info
-                        .agency
-                        .and_then(|agency| part.compiled().agency(agency))
-                        .map(agency_response),
-                    pages,
-                },
-            ));
+            else {
+                continue;
+            };
+            let key = (soonest, info.feed, info.gtfs_id);
+            ranked.push((key, part, info, departures, pages));
         }
-        routes.sort_by(|(a_soonest, a), (b_soonest, b)| {
-            (a_soonest, &a.feed, &a.route.route_id).cmp(&(b_soonest, &b.feed, &b.route.route_id))
-        });
-        let mut routes: Vec<NearbyRoute> = routes.into_iter().map(|(_, route)| route).collect();
+        ranked.sort_unstable_by_key(|entry| entry.0);
         if let Some(max) = request.max_routes {
-            routes.truncate(usize::try_from(max).unwrap_or(usize::MAX));
+            ranked.truncate(usize::try_from(max).unwrap_or(usize::MAX));
         }
-        // Only alerts on departures still listed; renumbered in order of first use.
+
+        // Describe stops, departures, vehicles, and alerts only for the rows we return.
+        let mut pool = Vec::new();
+        let mut routes = Vec::with_capacity(ranked.len());
+        for (_, part, info, departures, pages) in ranked {
+            if interrupt() {
+                return None;
+            }
+            let mut pages: Vec<NearbyPage> = pages
+                .iter()
+                .map(|page| self.nearby_page(departures, page, request.max_departures, &mut pool))
+                .collect();
+            pages.sort_by(page_order);
+            routes.push(NearbyRoute {
+                feed: info.feed.to_owned(),
+                route: route_response(info),
+                agency: info
+                    .agency
+                    .and_then(|agency| part.compiled().agency(agency))
+                    .map(agency_response),
+                pages,
+            });
+        }
+        // Page ordering can change the order of first use.
         let pool = compact_alerts(&mut routes, pool);
         Some((routes, pool))
     }

@@ -245,7 +245,7 @@ pub struct NearbyRequestBody {
     /// them don't count), at most ten; three when absent.
     #[serde(default)]
     pub max_departures: Option<u8>,
-    /// How many routes to list, soonest first; all when absent.
+    /// How many routes to list, soonest first; 50 when absent.
     #[serde(default)]
     pub max_routes: Option<u32>,
 }
@@ -408,7 +408,7 @@ pub(crate) fn parse_stop_departures(
     })
 }
 
-fn parse_nearby(body: &[u8], now: i64) -> Result<NearbyRequest, JsonResponse> {
+pub(crate) fn parse_nearby(body: &[u8], now: i64) -> Result<NearbyRequest, JsonResponse> {
     let parsed: NearbyRequestBody = parse_json(body)?;
     let mut request = NearbyRequest::new(
         LatLon {
@@ -422,7 +422,7 @@ fn parse_nearby(body: &[u8], now: i64) -> Result<NearbyRequest, JsonResponse> {
     request.max_walk_seconds = parsed.max_walk_seconds.unwrap_or(request.max_walk_seconds);
     request.horizon_seconds = parsed.horizon_seconds.unwrap_or(request.horizon_seconds);
     request.max_departures = parsed.max_departures.unwrap_or(request.max_departures);
-    request.max_routes = parsed.max_routes;
+    request.max_routes = parsed.max_routes.or(request.max_routes);
     Ok(request)
 }
 
