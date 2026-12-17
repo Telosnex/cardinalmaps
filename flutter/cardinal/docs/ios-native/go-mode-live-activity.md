@@ -120,7 +120,7 @@ with no banner). Tapping it calls `open` on `cardinal/go/activity`, and
 
 | What | iOS |
 |---|---|
-| The app (unchanged) | 15.0 |
+| The app | 16.0 |
 | The widget extension's deployment target | 16.2 |
 | `Activity.request(attributes:content:pushType:)`, `update(_:alertConfiguration:)`, `end(_:dismissalPolicy:)`, `ActivityContent` | 16.2 |
 | `ActivityAttributes`, `ActivityConfiguration`, `DynamicIsland`, `AlertConfiguration`, `ActivityAuthorizationInfo`, `activityStateUpdates`, `ActivityUIDismissalPolicy` | 16.1 |
@@ -128,7 +128,7 @@ with no banner). Tapping it calls `open` on `cardinal/go/activity`, and
 | Notification actions | 10.0 |
 
 Runner links ActivityKit and AppIntents weakly (`-weak_framework` in `OTHER_LDFLAGS`),
-so it still launches on iOS 15, where go mode simply has no activity.
+so go mode runs without a Live Activity on iOS 16.0 and 16.1.
 
 ## What was added to the Xcode project
 
@@ -265,8 +265,8 @@ Revert `project.pbxproj` and add the target in Xcode instead:
    as a banner.
 5. On iOS 16.2 to 16.x (simulator): the activity shows the question with no buttons, and
    the notification asks it.
-6. On iOS 15 (simulator): the app launches (weak linking), and go mode runs without an
-   activity.
+6. On an iOS 16.0 or 16.1 simulator, verify that the app launches and go mode runs
+   without a Live Activity.
 7. A download with a notification still behaves (notifications are now passed through
    `GoLiveActivity` to Flutter's plugins).
 8. `geo:` and `geo-navigation:` links and Maps' directions still open as before

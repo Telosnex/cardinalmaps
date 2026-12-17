@@ -137,9 +137,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     template.mapDelegate = self
     template.automaticallyHidesNavigationBar = false
     template.hidesButtonsWithNavigationBar = false
-    var style = UIUserInterfaceStyle.dark
-    if #available(iOS 15.4, *) { style = templateApplicationScene.contentStyle }
-    Self.applyContentStyle(style, to: controller, template: template)
+    Self.applyContentStyle(templateApplicationScene.contentStyle, to: controller, template: template)
     window.rootViewController = controller
     self.template = template
     interfaceController.setRootTemplate(template, animated: false, completion: nil)
@@ -178,7 +176,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   }
 
   /// The car went light or dark, as by the time of day or its headlights.
-  @available(iOS 15.4, *)
   func contentStyleDidChange(_ contentStyle: UIUserInterfaceStyle) {
     guard let controller = window?.rootViewController, let template else { return }
     Self.applyContentStyle(contentStyle, to: controller, template: template)
