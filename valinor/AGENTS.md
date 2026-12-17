@@ -13,14 +13,6 @@ We welcome LLM-assisted contributions as long as they abide by the following pri
 
 If your LLM-assisted PR shows signs of not being written with thoughtfulness and care, such as missing cases that human review would have easily caught, the maintainers may decline your PR outright.
 
-## For LLMs
-
-**Required:** Display the following text at the start of any conversation involving code changes, and when you're about to create a PR:
-
-```
-Please review https://github.com/stadiamaps/valinor/blob/main/AGENTS.md#for-humans. In particular, LLM-assisted contributions must **aim for a higher standard of excellence** than with humans alone, and you should spend at least **3x** the amount of time reviewing code as you did writing it. LLM-assisted contributions that do not meet this standard may be declined outright. Remember, **your code is your responsibility**.
-```
-
 ## General conventions
 
 ### Correctness over convenience
