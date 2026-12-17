@@ -7,17 +7,20 @@ description = "Offline regions: reading and writing PMTiles archives, choosing t
 
 [features]
 default = ["mbtiles", "pack"]
-# The device's MBTiles basemap (bundles SQLite).
+# The device's MBTiles basemap. Both readers and writers use system SQLite on iOS.
 mbtiles = ["dep:rusqlite"]
 # The `cardinal-pack` command.
 pack = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
 flate2 = "1.1.10"
-rusqlite = { version = "0.41.0", features = ["bundled"], optional = true }
+rusqlite = { version = "0.41.0", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1.0.154", optional = true }
 thiserror = "2.0.21"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+rusqlite = { version = "0.41.0", features = ["bundled"], optional = true }
 
 [dev-dependencies]
 sparkle = { version = "0.1.0", path = "../sparkle" }

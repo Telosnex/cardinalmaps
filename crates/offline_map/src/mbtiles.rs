@@ -19,7 +19,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
-use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
@@ -27,9 +26,10 @@ use crate::Error;
 use crate::plan::{ChunkTile, PlannedTile};
 use crate::pmtiles::{Compression, Header};
 
-/// How long a write waits for another writer (the database is written from one place, but a
-/// region's chunks may unpack while another region is deleted).
-const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+// A region's chunks may unpack while another region is deleted. Set the wait
+// via PRAGMA because rusqlite's busy_timeout uses sqlite3_set_clientdata,
+// which is unavailable on iOS 16.
+const BUSY_TIMEOUT_MS: i32 = 30_000;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS metadata (name TEXT PRIMARY KEY, value TEXT);
@@ -97,7 +97,7 @@ impl Basemap {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
-        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
         // Only takes effect before the first table is made: space from deleted regions'
         // tiles is then given back by `incremental_vacuum`.
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
@@ -383,7 +383,7 @@ impl BasemapReader {
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
         Ok(Self { conn })
     }
 
