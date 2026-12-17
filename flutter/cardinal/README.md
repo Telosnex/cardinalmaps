@@ -62,6 +62,18 @@ set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` and
 Runner target's signing team and distribution signing in Xcode; you can also pass
 `export_options:/absolute/path/to/ExportOptions.plist` to the iOS lane.
 
+The iOS lane disables the download plugin’s photo library access. For a direct
+Flutter build or Xcode archive, export both variables before running Flutter
+or launching Xcode from the same shell.
+
+```sh
+export BYPASS_PERMISSION_IOSADDTOPHOTOLIBRARY=1
+export BYPASS_PERMISSION_IOSCHANGEPHOTOLIBRARY=1
+```
+
+If SwiftPM has already resolved the plugin without these settings, reset
+package caches in Xcode (File → Packages → Reset Package Caches) before rebuilding.
+
 The version and build number come from `pubspec.yaml` (for example, `0.2.0+2`).
 All lanes accept `build_name:0.2.0` and `build_number:3` overrides without editing
 that file. Increment the build number before producing a new store submission.

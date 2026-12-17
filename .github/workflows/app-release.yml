@@ -133,6 +133,18 @@ jobs:
           if-no-files-found: error
       - name: Check Rust frameworks in the signed IPA
         run: python3 tool/check_ios_rust.py build/ios/ipa/*.ipa
+      - name: Check for direct photo library access in the signed IPA
+        run: |
+          runner=$(mktemp "$RUNNER_TEMP/Runner.XXXXXX")
+          trap 'rm -f "$runner"' EXIT
+          unzip -p build/ios/ipa/*.ipa Payload/Runner.app/Runner > "$runner"
+          imports=$(nm -uj "$runner")
+          test -n "$imports"
+          # The system picker can remain. These classes read or modify the library.
+          if grep -E '^_OBJC_CLASS_\$_PH(PhotoLibrary|Asset|AssetChangeRequest)$' <<< "$imports"; then
+            echo "::error::Unexpected photo library access. Reset SwiftPM package caches and rebuild."
+            exit 1
+          fi
       - name: Remove build configuration
         if: always()
         run: rm -f dart_defines.json

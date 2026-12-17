@@ -75,6 +75,11 @@ platform :ios do
 
   desc 'Build a signed App Store IPA (macOS only)'
   lane :release do |options|
+    # background_downloader reads these in Package.swift during package resolution.
+    # Offline downloads use the app's own files and never need the photo library.
+    ENV['BYPASS_PERMISSION_IOSADDTOPHOTOLIBRARY'] = '1'
+    ENV['BYPASS_PERMISSION_IOSCHANGEPHOTOLIBRARY'] = '1'
+
     args = release_args(options)
     if is_ci
       setup_ci
