@@ -1086,6 +1086,34 @@ void main() {
       return router;
     }
 
+    testWidgets(
+      'save, rename and reopen a dropped pin at its original coordinates',
+      (tester) async {
+        final pin = droppedPin(const LngLat(-122.3493, 47.6205))!;
+        final router = await open(tester, placeLocation(pin.id));
+        await tapAndSettle(tester, find.widgetWithText(FilledButton, 'Save'));
+        final copy = (await tree()).shownPlaces.single;
+        expect(copy.place, pin);
+        expect(savedName(copy), 'Dropped pin');
+        expect(savedSubtitle(copy), '47.620500, -122.349300');
+
+        await tapAndSettle(tester, find.widgetWithText(FilledButton, 'Manage'));
+        await tester.enterText(find.byType(TextField).first, 'Meeting spot');
+        await tapAndSettle(tester, text('Save'));
+        router.go('/saved');
+        await tester.pumpAndSettle();
+        expect(text('47.620500, -122.349300'), findsOneWidget);
+        await tapAndSettle(tester, text('Meeting spot'));
+        expect(router.state.uri.toString(), placeLocation(pin.id));
+        expect(text('Manage'), findsOneWidget);
+        expect(
+          (await tree()).copiesOf(pin.id).single.customName,
+          'Meeting spot',
+        );
+        expect(store.places.cached(pin.id), pin);
+      },
+    );
+
     testWidgets('Save saves to the top level, and offers to move it', (
       tester,
     ) async {
