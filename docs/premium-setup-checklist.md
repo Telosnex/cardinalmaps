@@ -193,12 +193,19 @@ that links actions from the same installation. Browser reports omit it.
 | --- | --- | --- |
 | Reported voice, readable with the key | Audio Data | Voice or sound recordings |
 | Report reason and optional explanation | Other User Content | Other user-generated content |
-| Public signing keys and ID for this installation | Identifiers (confirm Device ID for this app-specific ID) | Device or other IDs |
+| Public signing keys and ID for this installation | Device ID | Device or other IDs |
 
-- [ ] **Apple** — Use App Functionality for sharing, moderation and blocking.
-      Treat signed activity as linked to the installation. No ad tracking is
-      involved in this feature. The report form displays neither a name
-      nor an account, so it fails Apple’s test for optional disclosure.
+[Runner’s privacy manifest](../flutter/cardinal/ios/Runner/PrivacyInfo.xcprivacy)
+uses Device ID for the code that identifies an installation of Cardinal.
+The app generates its own signing keys without reading a hardware or
+advertising ID. The service links each voice to the sender’s installation
+and each in-app report to the reporter’s installation.
+
+- [ ] **Apple** — Check the signed archive’s privacy report and App Store Connect
+      answers. For voice sharing and moderation, all three types are linked to
+      the user, used for App Functionality and never used for tracking.
+      The report form displays neither a name nor an account, so it fails
+      Apple’s test for optional disclosure.
 - [ ] **Play** — Mark these uses as collected and non-ephemeral. Reports
       give Cardinal the key, so the encryption exception cannot cover all
       voices. Users can skip sharing and reporting. Check other uses of each
