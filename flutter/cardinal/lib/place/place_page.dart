@@ -409,6 +409,10 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
     final store = StoreScope.of(context);
     final places = store.places;
     // No geocoder has a place known only by where it is, but its ID says where.
+    if (droppedPinFromId(widget.id) case final pin?) {
+      await places.put(pin);
+      return;
+    }
     if (pointOfPlaceId(widget.id) case final point?) {
       await places.put(pointPlace(point));
       return;
@@ -571,6 +575,7 @@ class _PlacePageState extends State<PlacePage> with RouteAware {
       label: 'Directions',
       onPressed: () => context.push<void>(directionsLocation(widget.id)),
     );
+    if (place.isDroppedPin) return [directions];
     final save = PlaceAction(
       icon: isSaved ? symbols.saved : symbols.save,
       label: isSaved ? 'Manage' : 'Save',

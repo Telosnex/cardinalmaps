@@ -168,7 +168,7 @@ class OsmElement {
   String toString() => 'OsmElement(${type.name}/$id v$version)';
 }
 
-/// A place with its own screen: a POI, an address or an administrative area.
+/// A place with its own screen, including a dropped pin.
 ///
 /// What's known about a place depends on where it came from: a map pin knows its center,
 /// address, admins and some tags, and a search result also knows its shape. Null fields
@@ -196,6 +196,8 @@ class Place {
   /// where it is ([pointPlaceId]). A saved place keeps what was stored of it, so one
   /// with a `local:` ID still shows after the device's index is rebuilt without it.
   final String id;
+
+  bool get isDroppedPin => kind == 'pin';
 
   /// A sender's address and pin, stored locally by a digest of both.
   bool get isSharedAddress => id.startsWith('local:address:');
@@ -292,6 +294,37 @@ class Place {
   String toString() => 'Place($id, $name, v$version)';
 }
 
+// Keep pins separate from pointPlace. A Maps handoff can carry a name and
+// address at the same coordinates, and PlaceStore merges records by ID.
+const _pinPrefix = 'local:pin:';
+
+/// One pin per coordinate pair, at the same precision as [pointPlaceId].
+/// Round the stored center too so reopening always lands on the same point.
+Place? droppedPin(LngLat point) {
+  if (!(point.lat.abs() <= 90 && point.lon.abs() <= 180)) return null;
+  String fixed(double n) {
+    final text = n.toStringAsFixed(6);
+    return text == '-0.000000' ? '0.000000' : text;
+  }
+
+  final lat = fixed(point.lat);
+  final lon = fixed(point.lon);
+  return Place(
+    id: '$_pinPrefix$lat,$lon',
+    kind: 'pin',
+    center: LngLat(double.parse(lon), double.parse(lat)),
+  );
+}
+
+/// Recover a pin after an unsaved place has aged out of the store.
+Place? droppedPinFromId(String id) {
+  if (!id.startsWith(_pinPrefix)) return null;
+  final point = _parsePoint(id.substring(_pinPrefix.length));
+  if (point == null) return null;
+  final pin = droppedPin(point);
+  return pin?.id == id ? pin : null;
+}
+
 /// The kind of a place known only by where it is, with whatever else another app told
 /// of it: see [pointPlace].
 const pointPlaceKind = 'point';
@@ -305,11 +338,15 @@ String pointPlaceId(LngLat point) =>
 LngLat? pointOfPlaceId(String id) {
   const prefix = 'point:';
   if (!id.startsWith(prefix)) return null;
-  final parts = id.substring(prefix.length).split(',');
+  return _parsePoint(id.substring(prefix.length));
+}
+
+LngLat? _parsePoint(String coordinates) {
+  final parts = coordinates.split(',');
   if (parts.length != 2) return null;
   final lat = double.tryParse(parts[0]);
   final lon = double.tryParse(parts[1]);
-  if (lat == null || lon == null || lat.abs() > 90 || lon.abs() > 180) {
+  if (lat == null || lon == null || !(lat.abs() <= 90 && lon.abs() <= 180)) {
     return null;
   }
   return LngLat(lon, lat);

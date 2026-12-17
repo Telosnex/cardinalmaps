@@ -128,6 +128,7 @@ Future<GoRouter> pumpFakeApp(
   VehicleMarkerPainter? vehicleMarkers,
   LocationSource? locationSource,
   FakeMap? map,
+  Widget mapBody = const SizedBox.expand(),
   MapOverlays? overlays,
   MapDrawing? drawing,
   Future<OfflineDownloads?>? downloads,
@@ -177,7 +178,7 @@ Future<GoRouter> pumpFakeApp(
             child: Scaffold(
               resizeToAvoidBottomInset: false,
               body: SheetScaffold(
-                body: const SizedBox.expand(),
+                body: mapBody,
                 floating: NavigationLayer(
                   child: Stack(
                     fit: StackFit.expand,

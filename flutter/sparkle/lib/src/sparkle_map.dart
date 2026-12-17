@@ -24,6 +24,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_gpu/gpu.dart' as gpu;
 
 import 'executor.dart';
+import 'map_press.dart';
 import 'memory_pressure.dart';
 import 'rust/api/map.dart' as rust;
 import 'rust/frb_generated.dart';
@@ -75,10 +76,6 @@ const double _maxRotateThreshold = 45;
 /// lifted together from a pinch rarely leave at once, and the last one shouldn't drag the
 /// map, or stop the zoom carrying on, in the moment before it lifts too.
 const Duration _leftoverGrace = Duration(milliseconds: 80);
-
-/// How far a finger can stray, in logical pixels, and still be a tap. The map doesn't pan
-/// until it goes further.
-const double _tapSlop = kTouchSlop;
 
 /// The finger held down on the second tap of a double tap.
 class _QuickZoom {
@@ -661,6 +658,7 @@ class SparkleMap extends StatefulWidget {
     this.onScreenshot,
     this.onError,
     this.onFeaturesClicked,
+    this.onLongPress,
   });
 
   final List<String> args;
@@ -683,6 +681,9 @@ class SparkleMap extends StatefulWidget {
 
   /// Called when the map can't be set up or drawn.
   final void Function(Object error)? onError;
+
+  /// A single finger held still, in logical pixels within the map.
+  final ValueChanged<Offset>? onLongPress;
 
   /// A click or tap landed on labels with feature IDs: their features, nearest first.
   final void Function(List<rust.ClickedFeature> features)? onFeaturesClicked;
@@ -735,8 +736,7 @@ class _SparkleMapState extends State<SparkleMap> {
   /// pans (after [_leftoverGrace]) or lifts.
   (int, Duration)? _leftover;
 
-  /// Where a lone finger went down, until it leaves [_tapSlop] and starts panning.
-  Offset? _tapDown;
+  MapPress? _press;
 
   /// Whether the last press stopped the camera moving. If it's a tap, that's all it does,
   /// though it can still start a double tap.
@@ -812,6 +812,7 @@ class _SparkleMapState extends State<SparkleMap> {
     _wake?.cancel();
     _stylePoll?.cancel();
     _tapClick?.cancel();
+    _press?.cancel();
     _focus.dispose();
     _map?.dispose();
     super.dispose();
@@ -1128,9 +1129,24 @@ class _SparkleMapState extends State<SparkleMap> {
     } else if (e.kind == PointerDeviceKind.touch &&
         _touches.isEmpty &&
         _pointer == null &&
-        _inBackGestureZone(e.position)) {
-      _heldTouch = e;
-      return;
+        _gestures.oneFinger) {
+      _press = MapPress(
+        e.localPosition,
+        widget.onLongPress == null
+            ? null
+            : (position) {
+                if (_heldTouch case final held?) {
+                  // The system didn't take this stationary touch for a back gesture.
+                  _heldTouch = null;
+                  _pointerDown(held);
+                }
+                if (_pointer == e.pointer) widget.onLongPress?.call(position);
+              },
+      );
+      if (_inBackGestureZone(e.position)) {
+        _heldTouch = e;
+        return;
+      }
     }
     _pointerDown(e);
   }
@@ -1155,13 +1171,14 @@ class _SparkleMapState extends State<SparkleMap> {
           // The second tap: zoom when it lifts, or as it drags. The first doesn't click.
           _tapClick?.cancel();
           _tapClick = null;
+          _press?.cancel();
+          _press = null;
           _quickZoom = _QuickZoom(e.pointer, e.localPosition);
           return;
         }
         if (last != null) {
           _clickTapNow(last.$2);
         }
-        _tapDown = e.localPosition;
       } else {
         if (_touches.length == 2) {
           // Two fingers: stop dragging with the first.
@@ -1172,7 +1189,8 @@ class _SparkleMapState extends State<SparkleMap> {
             _pointer = null;
           }
           _quickZoom = null;
-          _tapDown = null;
+          _press?.cancel();
+          _press = null;
           _leftover = null;
           _twoFingers = _TwoFingers.undecided;
           _travel.clear();
@@ -1212,9 +1230,9 @@ class _SparkleMapState extends State<SparkleMap> {
     }
     if (_heldTouch case final held? when held.pointer == e.pointer) {
       final moved = e.position - held.position;
-      if (moved.distance < _tapSlop || moved.dx.abs() > moved.dy.abs()) {
-        return;
-      }
+      if (moved.distance < kTouchSlop) return;
+      _press?.cancel();
+      if (moved.dx.abs() > moved.dy.abs()) return;
       _heldTouch = null;
       _pointerDown(held);
     }
@@ -1267,12 +1285,13 @@ class _SparkleMapState extends State<SparkleMap> {
       _touches[e.pointer] = e.localPosition;
     }
     if (e.pointer == _pointer) {
-      if (_tapDown case final down?) {
-        if ((e.localPosition - down).distance < _tapSlop) {
+      if (_press case final press?) {
+        if (press.contains(e.localPosition)) {
           return;
         }
         // Out of the deadzone: pan from here, so the map doesn't jump to catch up.
-        _tapDown = null;
+        press.cancel();
+        _press = null;
         map.pointerDown(
           x: e.localPosition.dx,
           y: e.localPosition.dy,
@@ -1371,8 +1390,10 @@ class _SparkleMapState extends State<SparkleMap> {
       _heldTouch = null;
       final tap =
           e is PointerUpEvent &&
-          (e.position - held.position).distance < _tapSlop;
+          (e.position - held.position).distance < kTouchSlop;
       if (!tap) {
+        _press?.cancel();
+        _press = null;
         return;
       }
       _pointerDown(held);
@@ -1400,11 +1421,10 @@ class _SparkleMapState extends State<SparkleMap> {
       }
       return;
     }
-    var tap = false;
-    if (_tapDown case final down? when e is PointerUpEvent) {
-      tap = (e.localPosition - down).distance < _tapSlop;
-    }
-    _tapDown = null;
+    if (e.pointer != _pointer) return;
+    final tap = e is PointerUpEvent && (_press?.lift(e.localPosition) ?? false);
+    _press?.cancel();
+    _press = null;
     if (tap) {
       // Click once it's clear this isn't the first of a double tap.
       final position = e.localPosition;
@@ -1417,9 +1437,6 @@ class _SparkleMapState extends State<SparkleMap> {
           _reportClicked();
         });
       }
-    }
-    if (e.pointer != _pointer) {
-      return;
     }
     _pointer = null;
     _redrawIf(

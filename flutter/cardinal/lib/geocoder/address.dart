@@ -51,6 +51,7 @@ List<String> addressLines(Place place) {
 /// one, its kind ("Public toilets", see `kindTitle`), or else its street address, or
 /// else "Unnamed place"; for an address, its street address.
 String placeTitle(Place place) {
+  if (place.isDroppedPin) return 'Dropped pin';
   final name = place.name;
   if (name != null && name.isNotEmpty) return name;
   if (_kindTitle(place) case final kind?) return kind;
@@ -74,9 +75,11 @@ String? _kindTitle(Place place) =>
 /// titled by its first line); else for an administrative area the areas containing
 /// it, and for anything else its city and region, also by its country's conventions.
 String? placeSubtitle(Place place) {
-  if (place.isSharedAddress) {
+  if (place.isDroppedPin || place.isSharedAddress) {
     final point = place.center;
-    return 'Shared address · ${point.lat.toStringAsFixed(6)}, ${point.lon.toStringAsFixed(6)}';
+    final coordinates =
+        '${point.lat.toStringAsFixed(6)}, ${point.lon.toStringAsFixed(6)}';
+    return place.isDroppedPin ? coordinates : 'Shared address · $coordinates';
   }
   final lines = addressLines(place);
   // Titled by its name or kind, all its address goes here.
