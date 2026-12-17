@@ -1,5 +1,6 @@
 import { escape, lookup } from "./card.js";
 import { sharedAddress } from "./public/address.js";
+import { sharedPin } from "./public/pin.js";
 import { modelFile, voices } from "./voices.js";
 import { socialImage, socialTags } from "./preview.js";
 import { latestRelease, mapStyle } from "./style.js";
@@ -38,7 +39,7 @@ const apple = {
   applinks: {
     details: [{
       appIDs: ["7P2GL6KX8U.com.cardinalcarto.cardinal"],
-      components: [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/address/*" }, { "/": "/voice/*" }],
+      components: [{ "/": "/poi/*" }, { "/": "/wof/*" }, { "/": "/address/*" }, { "/": "/pin/*" }, { "/": "/voice/*" }],
     }],
   },
 };
@@ -146,7 +147,7 @@ export default {
     if (url.hostname === "open.cardinal.place") {
       if (url.pathname === "/.well-known/apple-app-site-association") return Response.json(apple);
       if (/^\/(?:voice\/[0-9a-f]{32}|(?:poi|wof)\/[1-9]\d{0,19})$/.test(url.pathname) ||
-          sharedAddress(url.pathname)) {
+          sharedAddress(url.pathname) || sharedPin(url.pathname)) {
         return Response.redirect("https://cardinal.place" + url.pathname + "?open=1", 302);
       }
       return new Response(null, { status: 404 });
@@ -183,7 +184,7 @@ export default {
       });
     }
 
-    const image = /^\/preview(\/(?:poi|wof|address)\/[^/]+)\.png$/.exec(url.pathname);
+    const image = /^\/preview(\/(?:poi|wof|address|pin)\/[^/]+)\.png$/.exec(url.pathname);
     if (image) return socialImage(request, env, ctx, image[1]);
 
     try {

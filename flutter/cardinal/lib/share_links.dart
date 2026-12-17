@@ -21,6 +21,10 @@ bool _valid(String digits) =>
 /// Share POIs and areas by ID and addresses by their displayed text and pin.
 /// Never include saved names, notes or the original search query.
 Uri? sharePlaceLink(Place place) {
+  if (place.isDroppedPin) {
+    final coordinates = pinCoordinates(place.center);
+    return coordinates == null ? null : Uri.https(_host, '/pin/$coordinates');
+  }
   if (place.kind == 'address') {
     final address = place.isSharedAddress
         ? place.name
@@ -131,6 +135,11 @@ class ShareLinkObserver with WidgetsBindingObserver {
           MaterialPageRoute<void>(builder: (_) => SharedVoicePage(link: link)),
         );
       });
+      return true;
+    }
+    if (uri.path.split('/') case ['', 'pin', final coordinates]) {
+      final pin = droppedPinFromCoordinates(coordinates);
+      if (pin != null) _whenReady((_) => openPlaceFromMap(router, pin.id));
       return true;
     }
     if (uri.path.split('/') case ['', 'address', final payload]) {

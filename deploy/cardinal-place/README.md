@@ -8,6 +8,15 @@ native apps use the normal place store, including the offline setting.
 The Cloudflare Worker renders the address, basic details and Open Graph
 metadata from Airmail's `/v1/place`. Only the interactive map needs JavaScript.
 
+## Dropped pins
+
+`https://cardinal.place/pin/47.620500,-122.349300` carries latitude and
+longitude in degrees, each with six decimal places. Latitude ranges from
+−90 to 90 and longitude from −180 to 180. The app and website open the
+point without a geocoder lookup. A saved name or note stays on the device.
+The link reveals the exact coordinates to anyone who receives it, including
+services that fetch a preview.
+
 ## Address sharing
 
 `https://cardinal.place/address/<payload>` carries the formatted address
@@ -33,9 +42,10 @@ app's selected-place pin sprites. No Flutter build is required.
 ## Social previews
 
 The initial HTML includes Open Graph and X large-image card tags. A crawler
-can fetch `/preview/poi/41525622.png`, `/preview/wof/101730401.png` or
+can fetch `/preview/poi/41525622.png`, `/preview/wof/101730401.png`,
+`/preview/pin/47.620500,-122.349300.png` or
 `/preview/address/<payload>.png` without loading MapLibre or running scripts.
-The page and image share the same place lookup and address validation.
+The page and image share the same place lookup and coordinate validation.
 Query parameters and fragments stay out of preview URLs. Voice links keep
 the generic icon and text.
 
@@ -49,7 +59,8 @@ retain the full label, including scripts outside the bundled Noto Sans font.
 
 The Worker caches completed POI and area images for one day. A tile outage
 leaves the caption and selection on a plain background without caching it.
-Shared address images bypass the Worker cache and use `private, no-store`.
+Shared address and dropped pin images bypass the Worker cache and use
+`private, no-store`.
 The recipient's service may still fetch and retain a preview, including
 the unit number and coordinates. Avoid pasting private links into debuggers.
 

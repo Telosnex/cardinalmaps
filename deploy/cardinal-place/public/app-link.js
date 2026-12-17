@@ -1,4 +1,5 @@
 import { sharedAddress } from "./address.js";
+import { sharedPin } from "./pin.js";
 
 // Only construct handoffs for the same paths that the phone accepts. Never
 // interpolate raw fragments or query parameters into Android's Intent grammar.
@@ -30,7 +31,8 @@ export function appLink(url, android, build = url.searchParams.get("app")) {
     const voice = voiceFragment(url.hash);
     if (!voice) return null;
     hash = "#" + voice.key;
-  } else if (!/^\/(poi|wof)\/[1-9]\d{0,19}$/.test(path) && !sharedAddress(path)) {
+  } else if (!/^\/(poi|wof)\/[1-9]\d{0,19}$/.test(path) &&
+      !sharedAddress(path) && !sharedPin(path)) {
     return null;
   }
 

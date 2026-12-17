@@ -32,6 +32,7 @@ const city = {
     geometry: { type: "MultiPolygon", coordinates: [[[[-123, 46], [-121, 46], [-122, 48], [-123, 46]]]] },
   },
 };
+const pin = "/pin/47.620500,-122.349300";
 const address = "/address/" + Buffer.from(JSON.stringify({
   address: 'A <B> & "C", Zürich', lat: 47, lon: -122,
 })).toString("base64url");
@@ -55,6 +56,7 @@ test("metadata is in the initial HTML and uses only the validated canonical path
   for (const [path, title, description] of [
     ["/poi/42", "A &amp; &quot;B&quot;", "100 Main St, Seattle"],
     ["/wof/1", "Seattle", "King County, Washington"],
+    [pin, "Dropped pin", "47.620500, -122.349300"],
     [address, "A &lt;B&gt; &amp; &quot;C&quot;, Zürich", "Shared address · 47.000000, -122.000000"],
   ]) {
     const html = await (await request(path + "?open=1#private")).text();
@@ -143,14 +145,17 @@ test("public cache hits ignore query parameters and skip the lookup and tiles", 
   assert.equal(cache.put.mock.callCount(), 1);
 });
 
-test("address image sends no address to Airmail or the shared cache", async t => {
+test("address and pin images bypass Airmail and the shared cache", async t => {
   const network = fixtures(t);
   const cache = mockCache(t);
-  const response = await request("/preview" + address + ".png");
+  for (const path of [address, pin]) {
+    const response = await request("/preview" + path + ".png");
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+    const pixel = await pixels(response);
+    assert.deepEqual(pixel(350, 245), [95, 99, 104]);
+  }
   assert.equal(cache.match.mock.callCount(), 0);
   assert.equal(cache.put.mock.callCount(), 0);
-  assert.equal(response.headers.get("Cache-Control"), "private, no-store");
-  await pixels(response);
   assert.ok(network.mock.calls.every(call => !String(call.arguments[0]).includes("geocoder")));
 });
 

@@ -53,11 +53,12 @@ class MainActivity : FlutterActivity() {
 
     // NavigationChannel.pushRouteInformation logs the complete location at verbose
     // level. Take the link before FlutterActivity sees it and use the same wire
-    // format directly, so voice keys and addresses stay out of that logger.
+    // format directly, so voice keys, addresses and pins stay out of that logger.
     private fun takePrivateLink(intent: Intent): String? {
         val uri = intent.data ?: return null
         val path = uri.path ?: return null
-        if (!uri.isShareLink() || !(path.startsWith("/voice/") || path.startsWith("/address/"))) return null
+        if (!uri.isShareLink()) return null
+        if (!path.startsWith("/voice/") && !path.startsWith("/address/") && !path.startsWith("/pin/")) return null
         intent.data = null
         return uri.toString()
     }

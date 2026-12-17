@@ -298,32 +298,36 @@ class Place {
 // address at the same coordinates, and PlaceStore merges records by ID.
 const _pinPrefix = 'local:pin:';
 
-/// One pin per coordinate pair, at the same precision as [pointPlaceId].
-/// Round the stored center too so reopening always lands on the same point.
-Place? droppedPin(LngLat point) {
+/// The only payload of a pin link, also used in its local ID.
+String? pinCoordinates(LngLat point) {
   if (!(point.lat.abs() <= 90 && point.lon.abs() <= 180)) return null;
   String fixed(double n) {
     final text = n.toStringAsFixed(6);
     return text == '-0.000000' ? '0.000000' : text;
   }
 
-  final lat = fixed(point.lat);
-  final lon = fixed(point.lon);
-  return Place(
-    id: '$_pinPrefix$lat,$lon',
-    kind: 'pin',
-    center: LngLat(double.parse(lon), double.parse(lat)),
-  );
+  return '${fixed(point.lat)},${fixed(point.lon)}';
+}
+
+/// Round the stored center too so reopening always lands on the same point.
+Place? droppedPin(LngLat point) {
+  final coordinates = pinCoordinates(point);
+  if (coordinates == null) return null;
+  return droppedPinFromCoordinates(coordinates);
+}
+
+/// Accept only the exact representation the app emits. See cardinal.place's pin.js.
+Place? droppedPinFromCoordinates(String coordinates) {
+  if (coordinates.length > 22) return null;
+  final point = _parsePoint(coordinates);
+  if (point == null || pinCoordinates(point) != coordinates) return null;
+  return Place(id: '$_pinPrefix$coordinates', kind: 'pin', center: point);
 }
 
 /// Recover a pin after an unsaved place has aged out of the store.
-Place? droppedPinFromId(String id) {
-  if (!id.startsWith(_pinPrefix)) return null;
-  final point = _parsePoint(id.substring(_pinPrefix.length));
-  if (point == null) return null;
-  final pin = droppedPin(point);
-  return pin?.id == id ? pin : null;
-}
+Place? droppedPinFromId(String id) => id.startsWith(_pinPrefix)
+    ? droppedPinFromCoordinates(id.substring(_pinPrefix.length))
+    : null;
 
 /// The kind of a place known only by where it is, with whatever else another app told
 /// of it: see [pointPlace].

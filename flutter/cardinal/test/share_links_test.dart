@@ -61,6 +61,83 @@ Future<void> _open(WidgetTester tester, String link) async {
 }
 
 void main() {
+  const pinUrl = 'https://cardinal.place/pin/47.620500,-122.349300';
+  final pin = droppedPin(const LngLat(-122.3493, 47.6205))!;
+
+  testWidgets('a saved pin sends only coordinates to the share sheet', (
+    tester,
+  ) async {
+    final store = fakeStore();
+    await store.places.put(pin);
+    await store.saved.savePlace(pin.id);
+    final copy = (await store.saved.watch().first).allPlaces.single;
+    await store.saved.edit(copy, name: 'Private name', note: 'Private note');
+    const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    MethodCall? share;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      share = call;
+      return 'shared';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await pumpFakeApp(tester, store: store, location: placeLocation(pin.id));
+    await tester.tap(find.byTooltip('Share place'));
+    await tester.pumpAndSettle();
+    expect(share?.arguments['uri'], pinUrl);
+    expect(share?.arguments.toString(), isNot(contains('Private')));
+  });
+
+  testWidgets('pin links open offline and ignore query and fragment labels', (
+    tester,
+  ) async {
+    final store = fakeStore();
+    final named = pointPlace(pin.center, name: 'Imported');
+    await store.places.put(named);
+    final router = await pumpFakeApp(
+      tester,
+      store: store,
+      online: _NoLookup(),
+      offline: _NoLookup(),
+    );
+    for (final host in ['cardinal.place', 'open.cardinal.place']) {
+      await _open(
+        tester,
+        "${pinUrl.replaceFirst('cardinal.place', host)}?name=Private#name=Secret",
+      );
+      expect(router.state.uri.toString(), placeLocation(pin.id));
+      expect(find.text('Dropped pin'), findsOneWidget);
+      expect(find.text('47.620500, -122.349300'), findsOneWidget);
+      expect(store.places.cached(pin.id), pin);
+      expect(store.places.cached(named.id), named);
+      expect(sharePlaceLink(store.places.cached(pin.id)!).toString(), pinUrl);
+      router.pop();
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('only canonical, in-range coordinate pairs open pins', (
+    tester,
+  ) async {
+    final router = await pumpFakeApp(tester);
+    for (final value in [
+      'NaN,0.000000',
+      '0.000000,Infinity',
+      '90.000001,0.000000',
+      '0.000000,-180.000001',
+      '01.000000,2.000000',
+      '-0.000000,0.000000',
+      '1e2,2',
+      '1.000000,2.000000,Name',
+      '1.000000,2.000000/Name',
+      '1.000000,2.000000%20',
+    ]) {
+      await _open(tester, 'https://cardinal.place/pin/$value');
+      expect(router.state.uri.path, '/', reason: value);
+    }
+    await _open(tester, 'https://cardinal.place/pin/-90.000000,-180.000000');
+    expect(find.text('-90.000000, -180.000000'), findsOneWidget);
+  });
+
   testWidgets(
     'addresses share the formatted address and pin and open offline',
     (tester) async {
