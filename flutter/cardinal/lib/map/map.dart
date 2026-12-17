@@ -316,6 +316,14 @@ class _CardinalMapState extends State<CardinalMap> {
     );
   }
 
+  void _dropPin(Offset position) {
+    final point = widget.controller.screenToLngLat(position);
+    if (point == null) return;
+    final pin = droppedPin(LngLat(point.lng, point.lat));
+    if (pin == null) return;
+    openPlaceFromMap(GoRouter.of(context), pin.id);
+  }
+
   /// A route's callout selects the route. Otherwise opens the card of what [features]
   /// has first: a saved place, or else a POI, as a search result does, storing what the
   /// map knows about it and going to its ID.
@@ -401,6 +409,7 @@ class _CardinalMapState extends State<CardinalMap> {
             ),
             onError: (e) => _mapFailed(attempt, e),
             onFeaturesClicked: _openPoi,
+            onLongPress: _dropPin,
           );
           return widget.render?.call(map) ?? map;
         },
