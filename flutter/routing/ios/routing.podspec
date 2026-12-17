@@ -42,6 +42,9 @@ A new Flutter FFI plugin project.
     'DEFINES_MODULE' => 'YES',
     # Flutter.framework does not contain a i386 slice.
     'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386',
-    'OTHER_LDFLAGS' => '-force_load ${PODS_CONFIGURATION_BUILD_DIR}/routing_flutter/librouting_flutter.a',
+    # Hide Rust symbols so the linker can strip unused code from the
+    # force-loaded archive. Dart looks up the exported C entry points.
+    'OTHER_LDFLAGS' => '-force_load ${PODS_CONFIGURATION_BUILD_DIR}/routing_flutter/librouting_flutter.a -Wl,-unexported_symbol,__R* -Wl,-unexported_symbol,__ZN*',
+    'DEAD_CODE_STRIPPING' => 'YES',
   }
 end
