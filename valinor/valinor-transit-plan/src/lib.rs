@@ -74,8 +74,9 @@ pub use json::{
 };
 pub use lookup::CompiledLookup;
 pub use nearby::{
-    DEFAULT_HORIZON_SECONDS, DEFAULT_NEARBY_DEPARTURES, DEFAULT_NEARBY_WALK_SECONDS, NearbyRequest,
-    RouteDetailRequest, TripChoice, nearby, nearby_pinned, route_detail, route_detail_pinned,
+    DEFAULT_HORIZON_SECONDS, DEFAULT_NEARBY_DEPARTURES, DEFAULT_NEARBY_ROUTES,
+    DEFAULT_NEARBY_WALK_SECONDS, NearbyRequest, RouteDetailRequest, TripChoice, nearby,
+    nearby_pinned, route_detail, route_detail_pinned,
 };
 pub use plan::{
     AccessEgressRequest, AccessEgressSearch, AccessEgressTables, AccessRequest, DepartureRange,

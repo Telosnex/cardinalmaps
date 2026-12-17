@@ -698,7 +698,7 @@ the server and the bridge only supply the clock and pass bytes through.
 
 A nearby request has a `location`; `time` (`now` by default); `mode`, `walking` (the default) or
 `wheelchair`; `max_walk_seconds` (1800); `horizon_seconds` (7200, at most a day);
-`max_departures` per page (3, at most 10); and optionally `max_routes`.
+`max_departures` per page (3, at most 10); and `max_routes` (50 by default, at least 1).
 
 - Stops are those the plan's access search reaches: a walk on real streets bounded by Sif's cost,
   with the wheelchair costing and snaps for a wheelchair, not straight-line distance.
@@ -786,7 +786,9 @@ A nearby request has a `location`; `time` (`now` by default); `mode`, `walking` 
   compiled stay-seated trips, so it is there only where the compiler merged the two trips, and is
   left out when the next trip's stretch lets no one on or off (canceled, replaced, or removed by a
   `NO_SERVICE` alert), when the next trip is the same route's, and on a canceled departure.
-- Routes are ordered by their pages' soonest `soonest_departure`. A route's pages are in an order
+- Routes are ordered by their pages' soonest `soonest_departure`, then by feed and route ID.
+  Only the first `max_routes` routes are described and returned, with all their pages.
+  A route's pages are in an order
   that doesn't depend on time, so swiping between them is stable from one refresh to the next:
   by `direction_id`, pages without one last, then by the first of their headsigns in string
   (UTF-8 byte) order, a page without headsigns last.
