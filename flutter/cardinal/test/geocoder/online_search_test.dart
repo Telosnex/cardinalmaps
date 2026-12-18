@@ -5,6 +5,7 @@ import 'package:cardinal/geocoder/geocoder.dart';
 import 'package:cardinal/map/location.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/routes.dart';
+import 'package:cardinal_address/lookup.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart' show LocationPermission;
 import 'package:http/http.dart' as http;
@@ -62,6 +63,19 @@ void main() {
     );
   });
   tearDown(() => online.close());
+
+  test(
+    'shared address validation sends only its precise bounded search',
+    () async {
+      const lookup = AddressLookup('85 Pike Place', 47.6097, -122.3421);
+      await online.searchSharedAddress(lookup);
+      final uri = requests.single;
+      expect(uri.path, '/v1/search');
+      expect(uri.queryParameters, lookup.parameters);
+      expect(uri.queryParameters['bbox'], isNotNull);
+      expect(uri.queryParameters['kind'], 'address,poi');
+    },
+  );
 
   void expectSearch(String text, {String? focus, String? viewport}) {
     final uri = requests.single;

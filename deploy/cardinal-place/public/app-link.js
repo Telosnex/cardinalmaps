@@ -46,12 +46,23 @@ export function appLink(url, android, build = url.searchParams.get("app")) {
     `S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
 }
 
+// A failed address check makes the pin canonical. Hand off only those
+// coordinates, even to older apps, while retaining the user's build choice.
+export function handoffUrl(href, canonical) {
+  const url = new URL(href);
+  if (url.pathname.startsWith("/address/") && canonical) {
+    const path = new URL(canonical).pathname;
+    if (sharedPin(path)) url.pathname = path;
+  }
+  return url;
+}
+
 if (typeof document !== "undefined") {
   // A second link to the same ID may differ only in its key or label.
   if (location.pathname.startsWith("/voice/")) {
     window.addEventListener("hashchange", () => location.reload());
   }
-  const url = new URL(location.href);
+  const url = handoffUrl(location.href, document.querySelector('link[rel="canonical"]')?.href);
   const android = /Android/i.test(navigator.userAgent);
   const ios = onIOS(navigator);
   const href = appLink(url, android);

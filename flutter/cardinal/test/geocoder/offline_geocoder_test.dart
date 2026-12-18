@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:cardinal/geocoder/offline_geocoder.dart';
 import 'package:cardinal/geocoder/search_index.dart';
 import 'package:cardinal/store/store.dart' show LngLat;
+import 'package:cardinal_address/lookup.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geocoder/geocoder.dart' show OfflineQuery;
 
@@ -163,6 +164,18 @@ void main() {
   });
 
   tearDown(() => tmp.delete(recursive: true));
+
+  test('shared addresses use a hard box around the pin', () async {
+    const lookup = AddressLookup('85 Pike Place', 47.6097, -122.3421);
+    await geocoder.searchSharedAddress(lookup);
+    final query = native.opened.single.queries.single;
+    expect(query.text, lookup.text);
+    expect(query.bbox, lookup.bbox);
+    expect(query.viewport, isNull);
+    expect(query.focus, isNull);
+    expect(query.typos, isFalse);
+    expect(query.prefix, isFalse);
+  });
 
   test(
     'pointers are filled in from their tiles; the rest is as stored',

@@ -20,7 +20,7 @@ const request = (path, method = "GET") =>
   worker.fetch(new Request(origin + path, { method }), env, { waitUntil() {} });
 
 const poi = {
-  id: "poi:42", name: 'A & "B"', center: [-122, 47],
+  id: "poi:42", country_code: "US", kind: "poi", name: 'A & "B"', center: [-122, 47],
   address: { housenumber: "100", street: "Main St" },
   admins: [{ name: "Seattle", placetype: "locality" }],
 };
@@ -43,6 +43,9 @@ const water = encodeTile([{ name: "water", features: [{
 
 function fixtures(t, { offline = false } = {}) {
   return t.mock.method(globalThis, "fetch", async url => {
+    if (String(url).startsWith("https://api.cardinalmaps.co/geocoder/v1/search?")) {
+      return Response.json({ results: [poi] });
+    }
     if (String(url) === "https://api.cardinalmaps.co/geocoder/v1/place?id=poi%3A42") return Response.json({ result: poi });
     if (String(url) === "https://api.cardinalmaps.co/geocoder/v1/place?id=wof%3A1") return Response.json({ result: city });
     if (url === "https://public.cardinalmaps.co/releases/latest.json") return Response.json({ map: "2026-11-17" });
@@ -57,7 +60,9 @@ test("metadata is in the initial HTML and uses only the validated canonical path
     ["/poi/42", "A &amp; &quot;B&quot;", "100 Main St, Seattle"],
     ["/wof/1", "Seattle", "King County, Washington"],
     [pin, "Dropped pin", "47.620500, -122.349300"],
-    [address, "A &lt;B&gt; &amp; &quot;C&quot;, Zürich", "Shared address · 47.000000, -122.000000"],
+    ["/address/" + Buffer.from(JSON.stringify({
+      address: "100 Main St, Seattle", lat: 47, lon: -122,
+    })).toString("base64url"), "100 Main St, Seattle", "Shared address · 47.000000, -122.000000"],
   ]) {
     const html = await (await request(path + "?open=1#private")).text();
     const head = html.split("</head>")[0];
@@ -73,7 +78,7 @@ test("metadata is in the initial HTML and uses only the validated canonical path
   const voice = await (await request("/voice/" + "a".repeat(32) + "#private&name=Alex")).text();
   assert.match(voice, /twitter:image" content="https:\/\/cardinal.place\/vendor\/icon.png/);
   assert.doesNotMatch(voice, /private|Alex|aaaaaaaa|summary_large_image/);
-  assert.equal(network.mock.callCount(), 2);
+  assert.equal(network.mock.callCount(), 3);
 });
 
 async function pixels(response) {
@@ -145,18 +150,21 @@ test("public cache hits ignore query parameters and skip the lookup and tiles", 
   assert.equal(cache.put.mock.callCount(), 1);
 });
 
-test("address and pin images bypass Airmail and the shared cache", async t => {
+test("a direct unverified address preview renders the same uncached PNG as a pin", async t => {
   const network = fixtures(t);
   const cache = mockCache(t);
-  for (const path of [address, pin]) {
+  const images = [];
+  for (const path of [address, "/pin/47.000000,-122.000000"]) {
     const response = await request("/preview" + path + ".png");
     assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+    images.push(await response.clone().arrayBuffer());
     const pixel = await pixels(response);
     assert.deepEqual(pixel(350, 245), [95, 99, 104]);
   }
   assert.equal(cache.match.mock.callCount(), 0);
   assert.equal(cache.put.mock.callCount(), 0);
-  assert.ok(network.mock.calls.every(call => !String(call.arguments[0]).includes("geocoder")));
+  assert.deepEqual(images[0], images[1]);
+  assert.equal(network.mock.calls.filter(call => String(call.arguments[0]).includes("geocoder")).length, 1);
 });
 
 test("tile failure still gives an uncached, labeled pin", async t => {

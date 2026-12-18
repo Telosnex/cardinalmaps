@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cardinal_address/lookup.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:geocoder/geocoder.dart' as rust;
@@ -189,10 +190,22 @@ class OfflineGeocoder implements Geocoder, OfflineListener {
   }
 
   @override
+  Future<List<Place>> searchSharedAddress(
+    AddressLookup lookup, {
+    Future<void>? abort,
+  }) => search(
+    lookup.text,
+    bbox: lookup.bbox,
+    limit: AddressLookup.limit,
+    abort: abort,
+  );
+
+  @override
   Future<List<Place>> search(
     String query, {
     LngLat? focus,
     Viewport? viewport,
+    List<double>? bbox,
     String? lang,
     bool prefix = false,
     bool typos = false,
@@ -209,6 +222,7 @@ class OfflineGeocoder implements Geocoder, OfflineListener {
     final json = await searcher.search(
       rust.OfflineQuery(
         text: query,
+        bbox: bbox == null ? null : Float64List.fromList(bbox),
         lang: lang,
         prefix: prefix,
         typos: typos,
@@ -236,7 +250,8 @@ class OfflineGeocoder implements Geocoder, OfflineListener {
     final searched = watch.elapsedMicroseconds;
     final places = await _hydrate(results, basemap, lang);
     debugPrint(
-      'cardinal-timing: offline search "$query" ${results.length} results: '
+      'cardinal-timing: offline search ${bbox == null ? '"$query" ' : ''}'
+      '${results.length} results: '
       'open ${opened ~/ 1000} ms, search ${(searched - opened) / 1000} ms, '
       'hydrate ${(watch.elapsedMicroseconds - searched) / 1000} ms',
     );

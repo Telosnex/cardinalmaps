@@ -24,12 +24,23 @@ and its pin. The payload is unpadded base64url of UTF-8 JSON, for example
 `{"address":"1530 Post Alley, Seattle, WA 98101","lat":47.6095,"lon":-122.3414}`.
 The app and Worker accept up to 1536 encoded characters, a nonblank address
 of up to 320 UTF-16 code units without control characters or line breaks,
-and coordinates in degrees. Both open the supplied pin without a lookup.
-The app stores each address and pin under a local digest, so units in the
-same building can be saved separately.
+and coordinates in degrees.
+
+The app, page and direct PNG preview treat the label as a forward search
+query. They search a box extending 100 m from the pin in each direction.
+An address or POI must have a center within 100 m and a street address
+that formats exactly like the supplied text, including any unit. The card
+uses the matched address and keeps the shared pin. The app stores the pair
+under a local digest so units in the same building can be saved separately.
+
+A miss, timeout, or formatting difference produces a dropped pin. This
+includes older links when a template or place name has changed. The web
+page then uses the pin URL for social previews and app handoff. The app
+checks links independently, using only downloaded data in offline mode.
 
 Anyone with the link can read or change the address and coordinates.
 The path reaches the Worker and can appear in logs and link previews.
+Online validation sends Airmail the address text and precise search box.
 The app includes the unit when present and omits saved names and notes.
 
 ## Map preview
@@ -66,7 +77,11 @@ the unit number and coordinates. Avoid pasting private links into debuggers.
 
 ## Local checks
 
-Use Node 22.12+, Wrangler 4, and the Rust toolchain for the workspace.
+Use Node 22.12+, Dart 3.13+, Wrangler 4, and the Rust toolchain for the workspace.
+Both `npm test` and `npm run build` compile `flutter/cardinal_address` to
+JavaScript for the Worker. This shares the app's OpenCage templates, country
+selection, and validation logic. Run `npm run build:address` before running
+a Worker test file directly.
 The browser preview uses the same `speech` crate as the app. Run these
 commands from this directory.
 

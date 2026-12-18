@@ -3,14 +3,15 @@ import { test } from "node:test";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import { placeCard } from "./card.js";
 import { camera, previewStyle } from "./public/map.js";
-import { appLink, onIOS, voiceFragment } from "./public/app-link.js";
+import { appLink, handoffUrl, onIOS, voiceFragment } from "./public/app-link.js";
 import worker from "./worker.js";
 
 const request = path => worker.fetch(new Request("https://cardinal.place" + path));
 const result = {
   id: "poi:28349", kind: "poi", name: "A & B", center: [-122, 47],
   feature: { bbox: [-122.1, 46.99, -121.9, 47.01] },
-  admins: [{ placetype: "locality", name: "Seattle" }],
+  country_code: "US",
+  admins: [{ placetype: "locality", name: "Seattle" }, { placetype: "region", name: "Washington" }],
   address: { housenumber: "1", street: "First Ave", unit: "5", postcode: "98101" },
   osm: {
     type: "node", id: 1,
@@ -103,8 +104,14 @@ test("noncanonical or invalid pins cannot open, preview or hand off", async t =>
 const addressPath = "/address/eyJhZGRyZXNzIjoiQmFobmhvZnN0cmFzc2UgNCwgVW5pdCAzLCA4MDAxIFrDvHJpY2giLCJsYXQiOjQ3LjM3LCJsb24iOjguNTR9";
 const addressLink = value => "/address/" + Buffer.from(JSON.stringify(value)).toString("base64url");
 
-test("an address opens at the shared pin without a lookup, including on handoff", async t => {
-  const lookup = t.mock.method(globalThis, "fetch", () => assert.fail());
+const swiss = {
+  kind: "address", country_code: "CH", center: [8.54, 47.37],
+  address: { street: "Bahnhofstrasse", housenumber: "4", postcode: "8001", unit: "3" },
+  admins: [{ placetype: "locality", name: "Zürich" }, { placetype: "country", name: "Switzerland" }],
+};
+
+test("addresses use an exact match in a 100 m box with no location or viewport bias", async t => {
+  const lookup = t.mock.method(globalThis, "fetch", () => Response.json({ results: [result, swiss] }));
   const response = await request(addressPath);
   assert.equal(response.status, 200);
   const html = await response.text();
@@ -122,15 +129,96 @@ test("an address opens at the shared pin without a lookup, including on handoff"
   const redirect = await worker.fetch(new Request(target));
   assert.equal(redirect.status, 302);
   assert.equal(redirect.headers.get("location"), origin + addressPath + "?open=1");
-  assert.equal(lookup.mock.callCount(), 0);
+  assert.equal(lookup.mock.callCount(), 1);
+  const endpoint = lookup.mock.calls[0].arguments[0];
+  assert.equal(endpoint.origin + endpoint.pathname, "https://api.cardinalmaps.co/geocoder/v1/search");
+  const { bbox, ...query } = Object.fromEntries(endpoint.searchParams);
+  assert.deepEqual(query, {
+    q: "Bahnhofstrasse 4, Unit 3, 8001 Zürich", prefix: "false", typos: "false",
+    kind: "address,poi", geometry: "point", limit: "20",
+  });
+  const coordinates = bbox.split(",").map(Number);
+  assert.deepEqual(coordinates.map(n => n.toFixed(6)), ["8.538672", "47.369101", "8.541328", "47.370899"]);
 });
 
-test("address text stays escaped and invalid pins never open or reach Airmail", async t => {
+test("a POI uses its own country for the card and can verify an address without sharing its name", async t => {
+  const poi = { ...swiss, kind: "poi", name: "Private label", center: [8.5413, 47.37],
+    osm: { tags: { "addr:full": "Bad override" } } };
+  t.mock.method(globalThis, "fetch", () => Response.json({ results: [poi] }));
+  assert.equal(placeCard(poi).description, "Bahnhofstrasse 4, Unit 3, 8001 Zürich");
+  const html = await (await request(addressPath)).text();
+  assert.match(html, /Shared address/);
+  assert.doesNotMatch(html, /Private label|Bad override/);
+  assert.match(html, /&quot;center&quot;:\[8.54,47.37\]/);
+});
+
+test("a Japanese address uses the place's template and preserves the script", async t => {
+  const address = "4-2-8 神宮前, 渋谷区, 150-0001";
+  const poi = {
+    kind: "poi", country_code: "JP", center: [139.7, 35.67],
+    address: { street: "神宮前", housenumber: "4-2-8", postcode: "150-0001" },
+    admins: [{ placetype: "locality", name: "渋谷区" }],
+  };
+  t.mock.method(globalThis, "fetch", () => Response.json({ results: [poi] }));
+  assert.equal(placeCard(poi).description, address);
+  const html = await (await request(addressLink({ address, lat: 35.67, lon: 139.7 }))).text();
+  assert.ok(html.includes(`<h1 dir="auto">${address}</h1>`));
+});
+
+test("exact means the full address including punctuation, case and unit", async t => {
+  t.mock.method(globalThis, "fetch", () => Response.json({ results: [swiss] }));
+  for (const address of [
+    "Private label", "Bahnhofstrasse 4, Unit 3, 8001 Zürich, Private label",
+    "Bahnhofstrasse 4, Unit 5, 8001 Zürich", "Bahnhofstrasse 4, 8001 Zürich",
+    "bahnhofstrasse 4, Unit 3, 8001 Zürich", "Bahnhofstrasse 4 Unit 3, 8001 Zürich",
+    '"><script>alert(1)</script>',
+  ]) {
+    const path = addressLink({ address, lat: 47.37, lon: 8.54 });
+    const html = await (await request(path)).text();
+    assert.match(html, /og:title" content="Dropped pin"/);
+    assert.ok(html.includes("/preview/pin/47.370000,8.540000.png"));
+    assert.ok(!html.includes(path));
+    const canonical = html.match(/<link rel="canonical" href="([^"]+)"/)[1];
+    const url = handoffUrl(origin + path + "?app=direct", canonical);
+    assert.equal(appLink(url, false), "https://open.cardinal.place/pin/47.370000,8.540000");
+    assert.ok(appLink(url, true).startsWith("intent://cardinal.place/pin/47.370000,8.540000#Intent;"));
+    assert.doesNotMatch(html, /Private label|Bahnhofstrasse|alert\(1\)|Shared address/);
+  }
+});
+
+test("outside the radius, wrong kinds, missing components and lookup failures give a pin", async t => {
+  const lookup = t.mock.method(globalThis, "fetch");
+  for (const reply of [
+    () => Response.json({ results: [{ ...swiss, center: [8.541, 47.3708] }] }),
+    () => Response.json({ results: [{ ...swiss, center: [8.54, 47.371] }] }),
+    () => Response.json({ results: [{ ...swiss, kind: "street" }] }),
+    () => Response.json({ results: [{ ...swiss, address: null }] }),
+    () => Response.json({ results: [] }),
+    () => new Response(null, { status: 503 }),
+    () => { throw new Error("offline"); },
+    () => Response.json({ results: null }),
+  ]) {
+    lookup.mock.mockImplementation(reply);
+    const html = await (await request(addressPath)).text();
+    assert.match(html, /Dropped pin/);
+    assert.doesNotMatch(html, /Bahnhofstrasse/);
+  }
+});
+
+test("a box crossing the date line wraps and the distance check does too", async t => {
+  const lookup = t.mock.method(globalThis, "fetch", () =>
+    Response.json({ results: [{ ...swiss, center: [179.9998, 0] }] }));
+  const html = await (await request(addressLink({
+    address: "Bahnhofstrasse 4, Unit 3, 8001 Zürich", lat: 0, lon: -179.9998,
+  }))).text();
+  assert.match(html, /Shared address/);
+  const [west, , east] = lookup.mock.calls[0].arguments[0].searchParams.get("bbox").split(",").map(Number);
+  assert.ok(west > east && west <= 180 && east >= -180);
+});
+
+test("invalid pins never open or reach Airmail", async t => {
   const lookup = t.mock.method(globalThis, "fetch", () => assert.fail());
-  const pin = { address: '"><script>alert(1)</script>', lat: 0, lon: -180 };
-  const html = await (await request(addressLink(pin))).text();
-  assert.match(html, /&quot;&gt;&lt;script&gt;/);
-  assert.doesNotMatch(html, /<script>/);
+  const pin = { address: "4 Main St", lat: 0, lon: -180 };
   for (const path of [
     "/address/!bad", "/address/_w", "/address/" + "A".repeat(1537), addressPath + "/extra",
     addressLink(null), addressLink({ address: "4 Main St" }),

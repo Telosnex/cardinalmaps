@@ -1,5 +1,7 @@
 name = "cardinal-place"
 main = "index.js"
+# dart2js uses constructor names for runtime type checks.
+keep_names = true
 compatibility_date = "2026-11-01"
 workers_dev = false
 routes = [

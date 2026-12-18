@@ -14,7 +14,8 @@ hooks:
         ios: system
 
 dependencies:
-  address_formatter: ^0.4.0
+  cardinal_address:
+    path: ../cardinal_address
   # Pinned: 9.6.6 needs Flutter 3.47, which the app is on (`~/src/flutter`, stable).
   background_downloader: 9.6.6
   characters: ^1.4.0

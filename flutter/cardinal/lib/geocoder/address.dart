@@ -1,50 +1,26 @@
-import 'package:address_formatter/address_formatter.dart';
+import 'package:cardinal_address/cardinal_address.dart';
 
 import '../place/kinds.dart';
 import '../store/store.dart';
 
-/// The OpenCage address component each Who's On First placetype fills.
-const _components = {
-  'neighbourhood': 'neighbourhood',
-  'microhood': 'neighbourhood',
-  'macrohood': 'suburb',
-  'borough': 'city_district',
-  'locality': 'city',
-  'localadmin': 'municipality',
-  'county': 'county',
-  'macrocounty': 'state_district',
-  'region': 'state',
-  'country': 'country',
-};
+PostalAddress postalAddress(Place place) => PostalAddress(
+  countryCode: place.countryCode,
+  admins: (place.admins ?? const <AdminRef>[]).map(
+    (a) => (a.placetype, a.name),
+  ),
+  housenumber: place.address?.housenumber,
+  street: place.address?.street,
+  postcode: place.address?.postcode,
+  unit: place.address?.unit,
+);
 
-/// [place]'s address formatted by its country's conventions (OpenCage's templates),
-/// one line per element, without the country. Empty if it has no street address.
+/// The street address in local order, without the country.
 List<String> addressLines(Place place) {
-  final address = place.address;
-  if (address == null ||
-      (address.street == null && address.housenumber == null)) {
-    return const [];
-  }
-  final formatted = formatAddress(
-    {
-      ..._adminComponents(place),
-      'house_number': address.housenumber,
-      'road': address.street,
-      'postcode': address.postcode,
-    },
-    fallbackCountryCode: place.countryCode,
-    appendCountry: false,
-  );
-  final lines = formatted.split('\n').where((l) => l.isNotEmpty).toList();
-  // Make the unit visible before someone shares this address.
-  final unit = address.unit?.trim();
-  if (place.kind == 'address' &&
-      lines.isNotEmpty &&
-      unit != null &&
-      unit.isNotEmpty) {
-    lines.first = '${lines.first}, Unit $unit';
-  }
-  return lines;
+  if (place.address == null) return const [];
+  final address = postalAddress(place);
+  return address.hasStreet
+      ? address.lines(includeUnit: place.kind == 'address')
+      : const [];
 }
 
 /// The first line of a place's search result or card: its name; for a POI without
@@ -95,16 +71,6 @@ String? placeSubtitle(Place place) {
   if (place.kind == 'admin') {
     return admins.map((a) => a.name).join(', ');
   }
-  final formatted = formatAddressSingleLine(
-    _adminComponents(place),
-    fallbackCountryCode: place.countryCode,
-    appendCountry: false,
-  );
+  final formatted = postalAddress(place).lines().join(', ');
   return formatted.isEmpty ? null : formatted;
 }
-
-Map<String, String> _adminComponents(Place place) => {
-  'country_code': ?place.countryCode,
-  for (final admin in (place.admins ?? const <AdminRef>[]).reversed)
-    ?_components[admin.placetype]: admin.name,
-};
