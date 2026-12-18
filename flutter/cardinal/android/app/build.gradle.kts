@@ -63,13 +63,8 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // The sparkle native library is only built for 64-bit ABIs. The Flutter
-        // Gradle plugin has already set its own ABIs (armeabi-v7a included) by the
-        // time this runs, so they are replaced, not added to.
-        ndk {
-            abiFilters.clear()
-            abiFilters += listOf("arm64-v8a", "x86_64")
-        }
+        // Clear Flutter's defaults before selecting ABIs per store.
+        ndk { abiFilters.clear() }
     }
 
     // Where purchases go (`lib/premium/revenuecat.dart` reads the flavor as `appFlavor`).
@@ -79,13 +74,19 @@ android {
     flavorDimensions += "store"
     productFlavors {
         // Google Play, as com.cardinalcarto.cardinal: Play Billing through RevenueCat.
-        create("play") { dimension = "store" }
+        create("play") {
+            dimension = "store"
+            // Play delivers only the libraries for the device's ABI.
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        }
         // APKs installed directly (GitHub releases, Obtainium), as
         // com.cardinalcarto.cardinal.direct: Stripe through RevenueCat Web Billing, by
         // redemption link (docs/premium.md). Its manifest takes the links' scheme
         // from the same define Dart reads; without one, a scheme nothing links to.
         create("sideload") {
             dimension = "store"
+            // Every direct download gets the entire APK.
+            ndk { abiFilters += "arm64-v8a" }
             applicationIdSuffix = ".direct"
             manifestPlaceholders["redemptionScheme"] =
                 dartDefines["CARDINAL_REVENUECAT_SIDELOAD_SCHEME"]

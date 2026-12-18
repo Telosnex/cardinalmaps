@@ -160,9 +160,18 @@ class RustBuilder {
         'run',
         _effectiveToolchain,
         'cargo',
-        (target.android == null && environment.glibcVersion != null)
-            ? 'zigbuild'
-            : 'build',
+        // Cargo skips LTO when building an rlib alongside the cdylib.
+        // Android only packages the shared library, in both APKs and AABs.
+        if (target.android != null &&
+            environment.configuration == BuildConfiguration.release) ...[
+          'rustc',
+          '--crate-type=cdylib',
+          '--config',
+          'profile.release.lto="thin"',
+        ] else if (target.android == null && environment.glibcVersion != null)
+          'zigbuild'
+        else
+          'build',
         ...extraArgs,
         '--manifest-path',
         manifestPath,
