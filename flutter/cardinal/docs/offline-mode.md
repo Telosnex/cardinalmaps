@@ -42,6 +42,30 @@ Toggling takes effect for the next request: each one asks the mode when it start
 request already under way finishes. The map stops (or resumes) fetching tiles at once;
 tiles already being fetched finish.
 
+## Updating offline maps
+
+With offline mode off, the app checks the releases in `latest.json` at startup,
+on resume, and when offline mode is turned off. The first map lookup still
+pins the initial release. Without saved areas, newer releases take effect
+automatically. The app discards on-demand routing data and the phone and car
+tile caches. Speech, search models and historical traffic update separately.
+
+With saved areas, a red dot on Offline and an **Update all** button indicate
+a newer release. **Later** keeps the current downloads and the dot. The
+app remembers the notice across launches, including offline launches.
+**Update now** can use mobile data. Users can wait for Wi-Fi or power.
+
+All areas use the same map, routing and transit pins. The app checks the
+routing and transit build IDs, plans the existing polygons with their
+selected feeds still serving them, and checks storage before switching.
+A failed preparation leaves the existing areas usable. The new pins and
+the replacement download jobs commit together. Unchanged files can be
+reused. Interrupted downloads resume at startup.
+
+While areas are unavailable, their rows show progress or offer **Retry**.
+Maps and directions work during **Indexing for search**. A check mark
+and **Ready** indicate that the area is ready to use.
+
 ## Search location
 
 Place search ranks results near you when location access is already allowed

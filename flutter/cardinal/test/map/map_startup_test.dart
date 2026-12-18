@@ -51,9 +51,12 @@ void main() {
   late SparkleMap map;
   late List<MapTiles> prepared;
   late int lookups;
+  late OfflineAreas areas;
+  MapTiles? replacement;
 
   setUp(() {
     bucket = _Bucket();
+    replacement = null;
     controller = _Map();
     prepared = [];
     lookups = 0;
@@ -76,7 +79,7 @@ void main() {
       await downloads.mapRelease();
       bucket.connected = false;
     }
-    final areas = OfflineAreas(Future.value(downloads));
+    areas = OfflineAreas(Future.value(downloads));
     final store = fakeStore();
     addTearDown(store.close);
     await tester.pumpWidget(
@@ -90,8 +93,10 @@ void main() {
               controller: controller,
               overlays: MapOverlays(),
               drawing: MapDrawing(),
+              tileChanges: areas.tileChanges,
               tiles: () {
                 lookups++;
+                if (replacement != null) return Future.value(replacement);
                 return areas.tiles(offline: mode.current);
               },
               child: MaterialApp(
@@ -215,6 +220,25 @@ void main() {
       expect(bucket.requests, 1);
     },
   );
+
+  testWidgets('changing pins reopens a running map on the new release', (
+    tester,
+  ) async {
+    bucket.connected = true;
+    await start(tester);
+    final first = map;
+    replacement = (
+      tileJson: '/2026-12-09/planet.json',
+      basemap: '/offline/map/2026-12-09/basemap.mbtiles',
+    );
+    areas.tileChanges.value++;
+    await tester.pumpAndSettle();
+    expect(map.key, isNot(first.key));
+    expect(prepared.last, replacement);
+    first.onError!('stale failure');
+    await tester.pump();
+    expect(find.text('Map'), findsOneWidget);
+  });
 
   testWidgets('only native startup failures reopen the prepared map', (
     tester,

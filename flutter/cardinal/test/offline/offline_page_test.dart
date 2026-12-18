@@ -7,6 +7,8 @@ import 'package:cardinal/offline/downloads/database.dart';
 import 'package:cardinal/offline/downloads/geometry.dart';
 import 'package:cardinal/offline/drawing/area_layer.dart';
 import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/offline/release_updates.dart';
+import 'package:cardinal/store/store.dart' show SettingsStore;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoSwitch;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +20,75 @@ import '../fakes/fake_map.dart';
 /// This year's March 4: dated without a year.
 final _march = DateTime(DateTime.now().year, 3, 4, 9, 30);
 
+class _Updates extends ReleaseUpdates {
+  _Updates(OfflineMode mode)
+    : super(
+        downloads: Future.value(),
+        mode: mode,
+        settings: SettingsStore.inMemory(),
+        changed: (_) async {},
+        freeBytes: () async => 0,
+      );
+  int requests = 0;
+  @override
+  bool get available => requests == 0;
+  @override
+  Future<void> update() async {
+    requests++;
+    notifyListeners();
+  }
+}
+
 void main() {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('defer or approve the offline update on $platform', (
+      tester,
+    ) async {
+      final mode = OfflineMode.fixed(false);
+      final updates = _Updates(mode);
+      final downloads = FakeOfflineDownloads()
+        ..emit([fakeRegion(1, name: 'Home')]);
+      await pumpFakeApp(
+        tester,
+        location: '/offline',
+        platform: platform,
+        offlineMode: mode,
+        downloads: Future.value(downloads),
+        updates: updates,
+      );
+      final dot = find.byKey(const ValueKey('offlineUpdateDot'));
+      expect(dot, findsOneWidget);
+      await tester.tap(find.text('Update all'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('unavailable offline'), findsOneWidget);
+      await tester.tap(find.text('Later'));
+      await tester.pumpAndSettle();
+      expect(updates.requests, 0);
+      expect(dot, findsOneWidget);
+      await tester.tap(find.text('Update all'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Update now'));
+      await tester.pumpAndSettle();
+      expect(updates.requests, 1);
+      expect(dot, findsNothing);
+      expect(find.text('Update all'), findsNothing);
+      downloads.emit([
+        fakeRegion(
+          1,
+          name: 'Home',
+          state: RegionState.downloading,
+          bytesDone: 15,
+        ),
+      ]);
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Downloading ·'), findsOneWidget);
+      downloads.emit([fakeRegion(1, name: 'Home')]);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Ready ·'), findsOneWidget);
+    });
+  }
+
   testWidgets('a build without downloads says so, calmly', (tester) async {
     await pumpFakeApp(tester, location: '/offline');
     expect(
@@ -71,7 +141,7 @@ void main() {
       downloads: Future.value(downloads),
     );
     expect(find.text('Home'), findsOneWidget);
-    expect(find.text('136 MB · Mar 4'), findsOneWidget);
+    expect(find.text('Ready · 136 MB · Mar 4'), findsOneWidget);
     expect(find.text('Trip'), findsOneWidget);
     expect(find.text('Downloading · 68 MB of 136 MB'), findsOneWidget);
     final bar = tester.widget<LinearProgressIndicator>(
@@ -95,7 +165,7 @@ void main() {
       fakeRegion(2, name: 'Trip', createdAt: _march),
     ]);
     await tester.pumpAndSettle();
-    expect(find.text('136 MB · Mar 4'), findsNWidgets(2));
+    expect(find.text('Ready · 136 MB · Mar 4'), findsNWidgets(2));
     expect(find.byType(LinearProgressIndicator), findsNothing);
   });
 
@@ -115,13 +185,13 @@ void main() {
         downloads: Future.value(downloads),
         search: Future.value(search),
       );
-      expect(find.text('136 MB · Mar 4'), findsOneWidget);
+      expect(find.text('Ready · 136 MB · Mar 4'), findsOneWidget);
 
       // Pumped by hand: its indeterminate bar never settles.
       search.pending.value = {1};
       await tester.pump();
       expect(find.text('Indexing for search…'), findsOneWidget);
-      expect(find.text('136 MB · Mar 4'), findsNothing);
+      expect(find.text('Ready · 136 MB · Mar 4'), findsNothing);
       final bar = tester.widget<LinearProgressIndicator>(
         find.byType(LinearProgressIndicator),
       );
@@ -130,7 +200,7 @@ void main() {
       search.pending.value = const {};
       await tester.pumpAndSettle();
       expect(find.text('Indexing for search…'), findsNothing);
-      expect(find.text('136 MB · Mar 4'), findsOneWidget);
+      expect(find.text('Ready · 136 MB · Mar 4'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
     },
   );
@@ -174,7 +244,7 @@ void main() {
       location: '/offline',
       downloads: Future.value(downloads),
     );
-    expect(find.text('Mar 4'), findsOneWidget);
+    expect(find.text('Ready · Mar 4'), findsOneWidget);
     expect(find.textContaining('0 KB'), findsNothing);
   });
 

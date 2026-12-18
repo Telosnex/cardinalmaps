@@ -204,8 +204,8 @@ class SparkleMapController {
   /// Which gestures move the map. A change applies to gestures that start after it.
   MapGestures gestures = MapGestures.all;
 
-  /// GeoJSON set before the map was, by source.
-  final Map<String, String> _pending = {};
+  /// Latest overlays, replayed when a release change reopens the renderer.
+  final Map<String, String> _geoJson = {};
 
   rust.SparkleMap? get _map => _state?._map;
 
@@ -374,11 +374,9 @@ class SparkleMapController {
     required double bearing,
     Duration duration = Duration.zero,
   }) {
+    _puck = (lng, lat, bearing);
     final map = _map;
-    if (map == null) {
-      _puck = (lng, lat, bearing);
-      return;
-    }
+    if (map == null) return;
     map.setPuck(
       lng: lng,
       lat: lat,
@@ -436,6 +434,7 @@ class SparkleMapController {
       duration: _seconds(duration),
     );
     _subject = null;
+    _follow = (zoom, pitch, bearing, padding);
     _following.value = true;
     _state!._requestFrame();
   }
@@ -452,8 +451,8 @@ class SparkleMapController {
   ValueListenable<bool> get following => _following;
   final _following = ValueNotifier(false);
 
-  /// Where [setPuck] put the puck before the map was made, and what [setPuckVisible]
-  /// and [setPuckStyle] last said.
+  /// Restore navigation when changing the map's tile source.
+  (double, double, double?, EdgeInsets)? _follow;
   (double, double, double)? _puck;
   bool _puckVisible = false;
   PuckStyle? _puckStyle;
@@ -539,10 +538,11 @@ class SparkleMapController {
     final text = jsonEncode(geojson);
     final map = _map;
     if (map == null) {
-      _pending[source] = text;
+      _geoJson[source] = text;
       return;
     }
     map.setGeojson(source: source, geojson: text);
+    _geoJson[source] = text;
     _state!._requestFrame();
   }
 
@@ -610,7 +610,16 @@ class SparkleMapController {
     if (_images.isNotEmpty) map.addImages(images: _images.values.toList());
     if (_puck case (final lng, final lat, final bearing)?) {
       map.setPuck(lng: lng, lat: lat, bearing: bearing, duration: 0);
-      _puck = null;
+      if (_following.value && _follow != null) {
+        final (zoom, pitch, heading, padding) = _follow!;
+        map.follow(
+          zoom: zoom,
+          pitch: pitch,
+          bearing: heading,
+          padding: _mapPadding(padding),
+          duration: 0,
+        );
+      }
     }
     map.showPuck(shown: _puckVisible);
     if (_puckStyle case final style?) {
@@ -620,14 +629,13 @@ class SparkleMapController {
         _state?.widget.onError?.call(e);
       }
     }
-    for (final MapEntry(key: source, value: text) in _pending.entries) {
+    for (final MapEntry(key: source, value: text) in _geoJson.entries) {
       try {
         map.setGeojson(source: source, geojson: text);
       } on Object catch (e) {
         _state?.widget.onError?.call(e);
       }
     }
-    _pending.clear();
   }
 
   static rust.MapPadding _mapPadding(EdgeInsets p) => rust.MapPadding(

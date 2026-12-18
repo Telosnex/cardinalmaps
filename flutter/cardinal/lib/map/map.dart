@@ -25,6 +25,7 @@ import 'overlays.dart';
 import 'poi.dart';
 import 'route_layer.dart';
 import 'saved_layer.dart';
+import 'tile_cache.dart';
 import 'viewport.dart';
 
 /// Where the map's tiles come from: a TileJSON URL, and the downloaded tiles' MBTiles
@@ -39,6 +40,7 @@ class MapScope extends InheritedWidget {
     required this.overlays,
     required this.drawing,
     this.tiles,
+    this.tileChanges,
     required super.child,
   });
 
@@ -51,6 +53,7 @@ class MapScope extends InheritedWidget {
   /// Where the map's tiles come from; without it, [tilesUrl]'s TileJSON and no
   /// downloaded tiles.
   final Future<MapTiles> Function()? tiles;
+  final Listenable? tileChanges;
 
   static Future<MapTiles> Function()? tilesOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<MapScope>()!.tiles;
@@ -69,7 +72,8 @@ class MapScope extends InheritedWidget {
       controller != oldWidget.controller ||
       overlays != oldWidget.overlays ||
       drawing != oldWidget.drawing ||
-      tiles != oldWidget.tiles;
+      tiles != oldWidget.tiles ||
+      tileChanges != oldWidget.tileChanges;
 }
 
 /// The map: the tile server's tiles in the style the layer picker chose (see `layers.dart`),
@@ -179,8 +183,29 @@ class _CardinalMapState extends State<CardinalMap> {
     settings.set(savedViewport, view);
   }
 
+  Listenable? _tileChanges;
+  MapViewport? _reopenAt;
+
+  void _reloadTiles() {
+    _reopenAt = MapViewport.of(widget.controller);
+    _retry?.cancel();
+    _retry = null;
+    _retrySeconds = 2;
+    for (final watch in _watching) {
+      unawaited(watch.cancel());
+    }
+    _watching.clear();
+    setState(() {
+      _attempt++;
+      _error = null;
+      _args = null;
+      _layers = null;
+    });
+  }
+
   /// Starts the map in the stored layers, then follows the layer picker's choices.
   Future<List<String>?> _start(SettingsStore settings) async {
+    final attempt = _attempt;
     _settings = settings;
     _savedLayer ??= SavedMapLayer(
       store: StoreScope.of(context).saved,
@@ -195,28 +220,28 @@ class _CardinalMapState extends State<CardinalMap> {
     _offlineMode ??= OfflineModeScope.maybeRead(context)
       ?..addListener(_offlineModeChanged);
     _offline = await _offlineMode?.current() ?? false;
-    if (!mounted) return null;
+    if (!mounted || attempt != _attempt) return null;
     final MapTiles source;
     try {
       source = await tiles?.call() ?? (tileJson: tilesUrl, basemap: null);
     } on Object catch (e) {
-      _retryLater(e);
+      if (attempt == _attempt) _retryLater(e);
       return null;
     }
-    if (!mounted) return null;
+    if (!mounted || attempt != _attempt) return null;
     // A premium style starts only if it's still allowed (see `launchLayers`).
     final stored = await launchLayers(
       await MapLayers.read(settings),
       entitlements,
       settings,
     );
-    final view = openingView(await settings.get(savedViewport));
-    if (!mounted) return null;
+    final view = _reopenAt ?? openingView(await settings.get(savedViewport));
+    if (!mounted || attempt != _attempt) return null;
     // Tiles beyond the downloaded ones are fetched only while offline mode is off, and
     // Satellite shows as Streets meanwhile.
     final layers = _currentAppearance(stored);
     final args = await widget.prepare(layers, view, source);
-    if (!mounted) return args;
+    if (!mounted || attempt != _attempt) return args;
     widget.controller.offline = _offline;
     _layers = layers;
     // The theme or navigation may have changed while the map files were prepared.
@@ -272,6 +297,13 @@ class _CardinalMapState extends State<CardinalMap> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final changes = context
+        .dependOnInheritedWidgetOfExactType<MapScope>()
+        ?.tileChanges;
+    if (_tileChanges != changes) {
+      _tileChanges?.removeListener(_reloadTiles);
+      _tileChanges = changes?..addListener(_reloadTiles);
+    }
     _dark = Theme.of(context).brightness == Brightness.dark;
     final navigation = context
         .dependOnInheritedWidgetOfExactType<NavigationScope>()
@@ -294,6 +326,7 @@ class _CardinalMapState extends State<CardinalMap> {
   void dispose() {
     _saveView();
     _retry?.cancel();
+    _tileChanges?.removeListener(_reloadTiles);
     _savedLayer?.dispose();
     _viewSaver?.cancel();
     _lifecycle.dispose();
@@ -374,14 +407,16 @@ class _CardinalMapState extends State<CardinalMap> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final opening = _args ??= _start(StoreScope.of(context).settings);
     return ColoredBox(
       color: scheme.surfaceDim,
       child: FutureBuilder(
-        future: _args ??= _start(StoreScope.of(context).settings),
+        key: ObjectKey(opening),
+        future: opening,
         builder: (context, snapshot) {
           final error = _error ?? snapshot.error;
           final args = snapshot.data;
-          final retrying = _retry != null || (args == null && _attempt > 0);
+          final retrying = _retry != null;
           if (error != null || retrying) {
             final message = _offline
                 ? 'The map is unavailable. Try turning off offline mode.'
@@ -489,7 +524,7 @@ Future<List<String>> _mapArgs(
     '--fonts',
     fonts,
     '--cache',
-    '${cache.path}/tiles',
+    await tileCache('${cache.path}/tiles', tiles.basemap),
     '--cache-size',
     '500',
     '--view',

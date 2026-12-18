@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../offline/offline_scope.dart';
 import '../routes.dart';
 import '../sheet/sheet.dart';
 import '../ui/adaptive.dart';
@@ -41,8 +42,16 @@ class AppNavigationBar extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      isCupertinoOf(context) ? const _GlassTabBar() : const _MaterialBar();
+  Widget build(BuildContext context) {
+    final updates = context
+        .dependOnInheritedWidgetOfExactType<OfflineScope>()
+        ?.updates;
+    Widget bar() => isCupertinoOf(context)
+        ? _GlassTabBar(updates?.available ?? false)
+        : _MaterialBar(updates?.available ?? false);
+    if (updates == null) return bar();
+    return ListenableBuilder(listenable: updates, builder: (_, _) => bar());
+  }
 }
 
 /// A top-level page of the bar: its visible [label] and Material [tooltip].
@@ -103,8 +112,32 @@ class _SelectedTab extends StatelessWidget {
   }
 }
 
+const _updateLabel = 'Offline maps, update available';
+
+Widget _tabIcon(
+  _Tab tab,
+  bool update, {
+  required double size,
+  required Color color,
+}) {
+  final icon = Icon(tab.icon, size: size, color: color);
+  if (!update || tab.icon != AppIcons.offline) return icon;
+  return Center(
+    child: Semantics(
+      label: _updateLabel,
+      child: Badge(
+        key: const ValueKey('offlineUpdateDot'),
+        backgroundColor: const Color(0xFFFF3B30),
+        smallSize: 8,
+        child: icon,
+      ),
+    ),
+  );
+}
+
 class _MaterialBar extends StatelessWidget {
-  const _MaterialBar();
+  const _MaterialBar(this.update);
+  final bool update;
 
   @override
   Widget build(BuildContext context) {
@@ -141,8 +174,9 @@ class _MaterialBar extends StatelessWidget {
                                       ? colors.secondaryContainer
                                       : Colors.transparent,
                                 ),
-                                child: Icon(
-                                  tab.icon,
+                                child: _tabIcon(
+                                  tab,
+                                  update,
                                   size: 24,
                                   color: i == selected
                                       ? colors.onSecondaryContainer
@@ -181,7 +215,8 @@ class _MaterialBar extends StatelessWidget {
 /// The iOS bar: a glass capsule of the pages, floating over the bottom of the sheet,
 /// with the current one on a lens.
 class _GlassTabBar extends StatelessWidget {
-  const _GlassTabBar();
+  const _GlassTabBar(this.update);
+  final bool update;
 
   static const double _height = 60;
 
@@ -206,7 +241,11 @@ class _GlassTabBar extends StatelessWidget {
                       children: [
                         for (final (i, tab) in _tabs.indexed)
                           Expanded(
-                            child: _TabItem(tab: tab, selected: i == current),
+                            child: _TabItem(
+                              tab: tab,
+                              selected: i == current,
+                              update: update && tab.icon == AppIcons.offline,
+                            ),
                           ),
                       ],
                     ),
@@ -222,7 +261,12 @@ class _GlassTabBar extends StatelessWidget {
 }
 
 class _TabItem extends StatelessWidget {
-  const _TabItem({required this.tab, required this.selected});
+  const _TabItem({
+    required this.tab,
+    required this.selected,
+    required this.update,
+  });
+  final bool update;
 
   final _Tab tab;
   final bool selected;
@@ -241,7 +285,7 @@ class _TabItem extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: tab.label,
+      label: update ? _updateLabel : tab.label,
       excludeSemantics: true,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
@@ -260,7 +304,7 @@ class _TabItem extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(tab.icon, size: 22, color: color),
+                _tabIcon(tab, update, size: 22, color: color),
                 const SizedBox(height: 2),
                 MediaQuery.withClampedTextScaling(
                   maxScaleFactor: _maxTextScale,

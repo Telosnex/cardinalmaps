@@ -50,6 +50,7 @@ abstract final class CarKeys {
   /// Of the map's own message: where its tiles come from, where it opens, and, added
   /// by the app's car code, the folders its files go in.
   static const tileJson = 'tileJson';
+  static const tileGeneration = 'tileGeneration';
   static const basemap = 'basemap';
   static const view = 'view';
 

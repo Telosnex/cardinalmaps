@@ -104,6 +104,7 @@ class CarLink {
     required this.tiles,
     required this.view,
     this.offlineMode,
+    this.tileChanges,
     this.freeDrive = false,
     this.freeDriveInBackground = false,
     this.endTripCarLeaves = false,
@@ -158,6 +159,7 @@ class CarLink {
 
   /// Where the map's tiles come from.
   final Future<MapTiles> Function() tiles;
+  final Listenable? tileChanges;
 
   /// Where the car's map opens: where you are as last known, or where the phone's
   /// map is looking, or was when the app last closed.
@@ -191,6 +193,7 @@ class CarLink {
     _channel.onCall = _called;
     controller.addListener(_changed);
     offlineMode?.addListener(_offlineModeChanged);
+    tileChanges?.addListener(_tilesChanged);
     if (freeDrive) controller.freeDrive.addListener(_sendHere);
     _watchUnits = settings.watch(unitSystem).listen((units) {
       if (units == _units) return;
@@ -212,6 +215,7 @@ class CarLink {
     _carGone?.cancel();
     controller.removeListener(_changed);
     offlineMode?.removeListener(_offlineModeChanged);
+    tileChanges?.removeListener(_tilesChanged);
     unawaited(_watchUnits?.cancel());
     _disconnect();
     if (freeDrive) controller.freeDrive.removeListener(_sendHere);
@@ -307,7 +311,15 @@ class CarLink {
     if (_connected && offlineMode?.value != _sentOffline) unawaited(_sendMap());
   }
 
+  int _tileGeneration = 0;
+  void _tilesChanged() {
+    _tileGeneration++;
+    if (_connected) unawaited(_sendMap());
+  }
+
+  int _mapRequest = 0;
   Future<void> _sendMap() async {
+    final request = ++_mapRequest;
     try {
       final (tiles, view, agent, offline) = await (
         this.tiles(),
@@ -315,10 +327,11 @@ class CarLink {
         userAgent(),
         offlineMode?.current() ?? Future.value(false),
       ).wait;
-      if (!_connected) return;
+      if (!_connected || request != _mapRequest) return;
       _sentOffline = offline;
       await _channel.invoke<void>('map', {
         CarKeys.tileJson: tiles.tileJson,
+        if (_tileGeneration != 0) CarKeys.tileGeneration: _tileGeneration,
         CarKeys.basemap: tiles.basemap,
         CarKeys.userAgent: agent,
         CarKeys.offline: offline,

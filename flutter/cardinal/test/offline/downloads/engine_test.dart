@@ -1,8 +1,13 @@
 // The download engine's states and transitions, over a small fake release served
 // locally, with fakes for the background downloader and the Rust side.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cardinal/offline/offline_area.dart';
+import 'package:cardinal/offline/offline_mode.dart';
+import 'package:cardinal/offline/release_updates.dart';
+import 'package:cardinal/store/store.dart' show SettingsStore;
 import 'package:cardinal/offline/downloads/bucket.dart';
 import 'package:cardinal/offline/downloads/database.dart';
 import 'package:cardinal/offline/downloads/engine.dart';
@@ -845,6 +850,275 @@ void main() {
         db.files,
       )..where((f) => f.id.equals(file.id))).getSingle()).state,
       FileState.installed,
+    );
+  });
+
+  group('release updates', () {
+    const next = '2026-12-02';
+    final changes = <String?>[];
+    setUp(changes.clear);
+    Future<PinStatus> refresh({bool update = false, bool online = true}) =>
+        engine.refreshPins(
+          online: () => online,
+          updateAreas: update,
+          changed: (old) async => changes.add(old),
+        );
+
+    Future<void> publishMap() async {
+      await release.put(
+        'map/$next/planet.pmtiles',
+        await File('${release.root}/releases/map/$mapDate/planet.pmtiles')
+            .readAsBytes(),
+      );
+      await release.putJson('latest.json', {
+        'map': next,
+        'routing': routingDate,
+        'transit': transitDate,
+      }, gzipped: false);
+    }
+
+    test(
+      'no request in offline mode and automatic update without areas',
+      () async {
+        await engine.mapRelease();
+        await publishMap();
+        final before = Map.of(server.requests);
+        await refresh(online: false);
+        expect(server.requests, before);
+        expect(await engine.mapRelease(), mapDate);
+        expect(await refresh(), PinStatus.updated);
+        expect(await engine.mapRelease(), next);
+        expect(changes, [mapDate]);
+        expect(await refresh(), PinStatus.current);
+        expect(changes, [mapDate]);
+      },
+    );
+
+    test(
+      'same-day revisions advance numerically and stale plans cannot repin',
+      () async {
+        final stale = await engine.plan(downtown);
+        await engine.mapRelease();
+        Future<PinStatus> move(String date) async {
+          await release.putJson('latest.json', {'map': date}, gzipped: false);
+          return refresh();
+        }
+
+        expect(await move('$mapDate.9'), PinStatus.updated);
+        expect(await move('$mapDate.10'), PinStatus.updated);
+        await expectLater(move('$mapDate.2'), throwsStateError);
+        await expectLater(move('2026-14-07'), throwsFormatException);
+        await expectLater(engine.start(stale), throwsA(isA<StalePlan>()));
+        expect(await engine.mapRelease(), '$mapDate.10');
+        expect(await engine.regions(), isEmpty);
+      },
+    );
+
+    test(
+      'turning on offline mode during preparation rolls back all changes',
+      () async {
+        final id = await download(downtown);
+        await publishMap();
+        var online = true;
+        native.onClaim = (_) async {
+          online = false;
+        };
+        await expectLater(
+          engine.refreshPins(
+            online: () => online,
+            updateAreas: true,
+            changed: (old) async => changes.add(old),
+          ),
+          throwsStateError,
+        );
+        expect(changes, isEmpty);
+        expect(await engine.mapRelease(), mapDate);
+        expect((await region(id)).state, RegionState.ready);
+        expect(File(engine.basemapPath(mapDate)).existsSync(), isTrue);
+      },
+    );
+
+    test(
+      'last area deleted purges on-demand files and leaves independent models',
+      () async {
+        final id = await download(downtown);
+        await engine.startGeocoderModels(
+          (await engine.planGeocoderModels('eng'))!,
+        );
+        await settle();
+        await (db.update(db.regions)..where((r) => r.id.equals(id))).write(
+          const RegionsCompanion(kind: Value(RegionKind.onDemand)),
+        );
+        final old = (await files()).firstWhere(
+          (f) => f.kind == ReleaseKind.routing,
+        );
+        expect(File('$root/${old.installPath}').existsSync(), isTrue);
+        await publishMap();
+        expect(await refresh(), PinStatus.updated);
+        expect(File('$root/${old.installPath}').existsSync(), isFalse);
+        expect(File(engine.basemapPath(mapDate)).existsSync(), isFalse);
+        expect(await engine.readyReleases(), isNull);
+        expect((await engine.regions()).single.kind, RegionKind.geocoderModels);
+        expect(
+          (await engine.pinned())[ReleaseKind.geocoder]!.date,
+          geocoderDate,
+        );
+        expect((await engine.geocoderModelFiles()).tagger, isNotNull);
+      },
+    );
+
+    test('defers all areas, then replaces them together, retaining names and transit choices', () async {
+      final home = await engine.start(
+        await engine.plan(downtown),
+        name: 'Home',
+        feeds: {metro},
+      );
+      await settle();
+      final work = await download(capitolHill);
+      final created = (await region(home)).createdAt;
+      await publishMap();
+      expect(await refresh(), PinStatus.available);
+      expect(changes, isEmpty);
+      expect(await engine.mapRelease(), mapDate);
+      expect((await region(home)).state, RegionState.ready);
+      transfers.hold = true;
+      expect(await refresh(update: true), PinStatus.updated);
+      expect(await engine.mapRelease(), next);
+      expect(await engine.readyReleases(), isNull);
+      expect((await region(home)).state, RegionState.downloading);
+      expect((await region(work)).state, RegionState.downloading);
+      expect((await region(home)).createdAt, created);
+      expect((await region(home)).name, 'Home');
+      expect((await region(work)).polygon!.toJson(), capitolHill.toJson());
+      final feed = (await db.select(db.regionFeeds).get()).single;
+      expect((feed.regionId, feed.feedId), (home, metro));
+      expect(
+        await engine.archiveEtags(),
+        isNot(contains(mapArchivePath(mapDate))),
+      );
+      expect(File(engine.basemapPath(mapDate)).existsSync(), isFalse);
+      await engine.close();
+      transfers.jobs.clear();
+      transfers.hold = false;
+      engine = newEngine();
+      await engine.open();
+      await settle();
+      expect((await region(home)).state, RegionState.ready);
+      expect((await region(work)).state, RegionState.ready);
+      expect((await engine.readyReleases())!.map, next);
+      expect((await engine.indexSources()).regions.map((r) => r.id), [
+        home,
+        work,
+      ]);
+    });
+
+    test(
+      'routing and transit switch together and retire the cached router',
+      () async {
+        final id = await download(downtown, feeds: {metro});
+        final areas = OfflineAreas(Future.value(engine));
+        final first = await areas.area();
+        expect(first!.routingRelease, routingDate);
+        final newer = FakeRelease(release.root);
+        await newer.write(newRouting: next, newTransit: next);
+        native.archives = newer.archives;
+        expect(await refresh(), PinStatus.available);
+        await engine.refreshPins(
+          online: () => true,
+          updateAreas: true,
+          changed: areas.releasesChanged,
+        );
+        await settle();
+        expect((await region(id)).state, RegionState.ready);
+        expect((await areas.area())!.routingRelease, next);
+        expect((await engine.readyReleases())!.transit, next);
+        expect(File(engine.basemapPath(mapDate)).existsSync(), isTrue);
+        expect(Directory('$root/routing/$routingDate').existsSync(), isFalse);
+        expect(Directory('$root/transit/$transitDate').existsSync(), isFalse);
+        expect((await files()).where((f) => f.archive != null), isNotEmpty);
+        for (final f in await files()) {
+          expect(f.release, next);
+          expect(File('$root/${f.installPath}').existsSync(), isTrue);
+        }
+      },
+    );
+
+    test('checks on leaving offline mode, remembers deferral, and handles low space', () async {
+      final id = await download(downtown);
+      await publishMap();
+      final mode = OfflineMode.fixed(true);
+      final settings = SettingsStore.inMemory();
+      ReleaseUpdates controller() => ReleaseUpdates(
+        downloads: Future.value(engine),
+        mode: mode,
+        settings: settings,
+        changed: (old) async => changes.add(old),
+        freeBytes: () async => 0,
+      );
+      final updates = controller();
+      final before = Map.of(server.requests);
+      await updates.start();
+      await updates.check();
+      expect(server.requests, before);
+      final available = Completer<void>();
+      updates.addListener(() {
+        if (updates.available && !available.isCompleted) available.complete();
+      });
+      await mode.set(false);
+      await available.future;
+      await updates.update();
+      expect(updates.error, contains('space'));
+      expect((await region(id)).state, RegionState.ready);
+      expect(await engine.mapRelease(), mapDate);
+      await mode.set(true);
+      updates.dispose();
+      final restarted = controller();
+      final shown = Completer<void>();
+      restarted.addListener(() {
+        if (restarted.available && !shown.isCompleted) shown.complete();
+      });
+      await restarted.start();
+      await shown.future;
+      expect(restarted.online, isFalse);
+      final moved = Completer<void>();
+      final auto = ReleaseUpdates(
+        downloads: Future.value(engine),
+        mode: mode,
+        settings: settings,
+        changed: (old) async => moved.complete(),
+        freeBytes: () async => 0,
+      );
+      restarted.dispose();
+      await auto.start();
+      await engine.delete(id);
+      await mode.set(false);
+      await moved.future;
+      expect(await engine.mapRelease(), next);
+      expect(auto.available, isFalse);
+      auto.dispose();
+      mode.dispose();
+    });
+
+    test(
+      'bad releases and errors preparing the last area leave both intact',
+      () async {
+        final home = await download(downtown, feeds: {metro});
+        final work = await download(capitolHill);
+        final before = await engine.archiveEtags();
+        await release.publishOtherTransit(next);
+        await expectLater(refresh(update: true), throwsStateError);
+        await publishMap();
+        native.onClaim = (id) async {
+          if (id == work) throw StateError('disk error');
+        };
+        await expectLater(refresh(update: true), throwsStateError);
+        expect(await engine.mapRelease(), mapDate);
+        expect((await region(home)).state, RegionState.ready);
+        expect((await region(work)).state, RegionState.ready);
+        expect(await engine.archiveEtags(), before);
+        expect(File(engine.basemapPath(mapDate)).existsSync(), isTrue);
+        expect(changes, isEmpty);
+      },
     );
   });
 
