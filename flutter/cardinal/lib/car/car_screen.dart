@@ -20,6 +20,7 @@ import 'package:sparkle/sparkle.dart';
 import '../l10n/app_localizations.dart';
 import '../map/layers.dart';
 import '../map/map_fonts.dart';
+import '../map/tile_cache.dart';
 import '../navigation/navigation_camera.dart';
 import '../navigation/speed_limit.dart';
 import 'car_keys.dart';
@@ -55,6 +56,7 @@ class _CarScreenState extends State<CarScreen> {
 
   /// Sparkle's arguments, once the phone has said where the tiles come from.
   Future<List<String>?>? _args;
+  (Object?, Object?)? _source;
 
   /// Where the map's files are kept, once known.
   String? _dir;
@@ -163,7 +165,12 @@ class _CarScreenState extends State<CarScreen> {
         if (arguments[CarKeys.offline] case final bool offline) {
           _map.offline = offline;
         }
-        if (_args == null && mounted) {
+        final source = (
+          arguments[CarKeys.tileJson],
+          arguments[CarKeys.tileGeneration],
+        );
+        if (mounted && _source != source) {
+          _source = source;
           setState(() => _args = _prepareMap(arguments));
         }
       case 'covered':
@@ -276,7 +283,7 @@ class _CarScreenState extends State<CarScreen> {
       '--fonts',
       fonts,
       '--cache',
-      '$cache/car-tiles',
+      await tileCache('$cache/car-tiles', config[CarKeys.basemap] as String?),
       '--cache-size',
       '100',
       if (config[CarKeys.view] case final String view) ...['--view', view],
@@ -307,6 +314,7 @@ class _CarScreenState extends State<CarScreen> {
             child: args == null
                 ? const SizedBox.expand()
                 : FutureBuilder(
+                    key: ValueKey(_source),
                     future: args,
                     builder: (context, snapshot) {
                       final data = snapshot.data;

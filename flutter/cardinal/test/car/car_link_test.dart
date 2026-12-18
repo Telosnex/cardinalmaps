@@ -12,7 +12,8 @@ import 'package:cardinal/navigation/navigation_controller.dart';
 import 'package:cardinal/offline/offline_mode.dart';
 import 'package:cardinal/store/store.dart';
 import 'package:fake_async/fake_async.dart';
-import 'package:flutter/material.dart' show AppLifecycleState, Locale;
+import 'package:flutter/material.dart'
+    show AppLifecycleState, Locale, ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:routing/routing.dart';
 
@@ -83,6 +84,7 @@ class Harness {
       view: () async =>
           const MapViewport(lng: 1.5, lat: 42.5, zoom: 17, bearing: 30),
       offlineMode: offlineMode,
+      tileChanges: tileChanges,
       channel: channel,
       words: () => words,
     )..start();
@@ -91,6 +93,7 @@ class Harness {
   final channel = FakeCarChannel();
   bool phoneShown = false;
   final offlineMode = OfflineMode.fixed(false);
+  final tileChanges = ValueNotifier<int>(0);
   final location = FakeNavigationLocation();
   final sessions = FakeSessions();
   final matcher = FakeRoadMatcher();
@@ -200,6 +203,19 @@ void main() {
       final trip = h.channel.of('trip').single! as Map;
       expect(trip['route'], route['id']);
       expect(trip['instruction'], 'Turn right');
+    });
+  });
+
+  test('a connected car gets fresh map settings after a release change', () {
+    run((async, h) {
+      h.car(async, 'connected');
+      h.tileChanges.value++;
+      async.flushMicrotasks();
+      expect(h.channel.of('map'), hasLength(2));
+      h.car(async, 'disconnected');
+      h.tileChanges.value++;
+      async.flushMicrotasks();
+      expect(h.channel.of('map'), hasLength(2));
     });
   });
 

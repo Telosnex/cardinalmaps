@@ -16,6 +16,7 @@ import 'package:routing/routing.dart';
 
 import '../config.dart';
 import '../geocoder/search_index.dart';
+import '../map/tile_cache.dart';
 import 'downloads/bucket.dart';
 import 'downloads/database.dart';
 import 'downloads/engine.dart';
@@ -377,6 +378,26 @@ class OfflineAreas {
   }
 
   OfflineArea? _area;
+  final tileChanges = ValueNotifier<int>(0);
+
+  /// Called after the pins change and the old native readers retire. Future
+  /// calls must open the new paths, even when a previous open was in flight.
+  Future<void> releasesChanged(String? oldMap) async {
+    final engine = await downloads;
+    final previous = await _opening ?? _area;
+    _area = null;
+    if (previous != null) {
+      engine?.removeListener(previous);
+      await previous.offlineChanged(feedsChanged: true, filesRemoved: true);
+    }
+    if (oldMap == null) return;
+    try {
+      await purgeTileCaches(await getApplicationCacheDirectory(), oldMap);
+    } on Object catch (e) {
+      debugPrint('offline: opening tile cache: $e');
+    }
+    tileChanges.value++;
+  }
 
   /// The area being opened, while it is: callers that ask meanwhile get the same one.
   Future<OfflineArea?>? _opening;
@@ -416,7 +437,7 @@ class OfflineAreas {
     }
     return (
       tileJson: '$tilesUrl/$release/planet.json',
-      basemap: await downloads.basemap(),
+      basemap: downloads.basemapPath(release),
     );
   }
 }
@@ -428,7 +449,7 @@ Future<OfflineArea?> configuredOfflineArea(
   OfflineDownloads? downloads, {
   ValueListenable<TrafficPriors?>? traffic,
 }) async {
-  final root = await offlineFolder();
+  final root = downloads?.root ?? await offlineFolder();
   if (routingRelease.isNotEmpty && transitRelease.isNotEmpty) {
     return OfflineArea(
       traffic: traffic,

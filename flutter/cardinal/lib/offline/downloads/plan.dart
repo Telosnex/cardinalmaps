@@ -567,6 +567,7 @@ class Planner {
   Future<PlanReleases> releases(
     Map<ReleaseKind, ReleaseRow> pinned, {
     Map<String, String> etags = const {},
+    Map<String, Object?>? latest,
   }) async {
     if (pinned[ReleaseKind.routing] case final routing?) {
       return PlanReleases(
@@ -582,7 +583,7 @@ class Planner {
         manifestId: pinned[ReleaseKind.transit]?.manifestId,
       );
     }
-    final latest = await bucket.json('latest.json') as Map<String, Object?>;
+    latest ??= await bucket.json('latest.json') as Map<String, Object?>;
     final routing = latest['routing'] as String?;
     if (routing == null) {
       throw StateError('latest.json names no routing release');
@@ -609,13 +610,13 @@ class Planner {
       manifestId = transitRelease['manifest_id']! as String;
     }
     // A map release pinned on its own (before any download) stays; the rest is latest.
-    final pinnedMap = pinned[ReleaseKind.map]?.date;
+    final map = pinned[ReleaseKind.map]?.date ?? latest['map'] as String?;
     return PlanReleases(
-      map: pinnedMap ?? latest['map'] as String?,
+      map: map,
       routing: routing,
       transit: transit,
       valhallaBuildId: build,
-      mapEtag: pinnedMap == null ? null : etags[mapArchivePath(pinnedMap)],
+      mapEtag: map == null ? null : etags[mapArchivePath(map)],
       pinned: false,
       manifestId: manifestId,
     );

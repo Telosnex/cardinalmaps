@@ -177,7 +177,10 @@ class FakeRelease {
     }
   }
 
-  Future<void> write() async {
+  Future<void> write({String? newRouting, String? newTransit}) =>
+      _write(newRouting ?? routingDate, newTransit ?? transitDate);
+
+  Future<void> _write(String routingDate, String transitDate) async {
     await putJson('latest.json', {
       'map': mapDate,
       'routing': routingDate,

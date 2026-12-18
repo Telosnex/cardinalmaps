@@ -20,6 +20,7 @@ import 'format.dart';
 import 'geocoder_models.dart';
 import 'offline_mode_tile.dart';
 import 'offline_scope.dart';
+import 'release_updates.dart';
 import 'traffic_controls.dart';
 
 /// Where drawing an area to download starts, over the Offline tab.
@@ -195,6 +196,7 @@ class _OfflinePageState extends State<OfflinePage> {
   @override
   Widget build(BuildContext context) {
     final areas = _areas;
+    final updates = OfflineScope.of(context).updates;
     return SheetContent(
       showsBottomBar: true,
       collapsible: true,
@@ -218,6 +220,8 @@ class _OfflinePageState extends State<OfflinePage> {
                         ? null
                         : _download,
                   ),
+                  if (areas != null && areas.isNotEmpty && updates != null)
+                    _UpdateAreas(updates: updates, areas: areas),
                   if (_none)
                     const _Unavailable()
                   else if (areas != null && areas.isEmpty)
@@ -267,6 +271,74 @@ class _OfflinePageState extends State<OfflinePage> {
       ],
     );
   }
+}
+
+class _UpdateAreas extends StatelessWidget {
+  const _UpdateAreas({required this.updates, required this.areas});
+
+  final ReleaseUpdates updates;
+  final List<RegionProgress> areas;
+
+  Future<void> _confirm(BuildContext context) async {
+    final accepted = await showAppDialog<bool>(
+      context: context,
+      title: 'Update all offline maps?',
+      message:
+          'Your areas will be unavailable offline while they download again. '
+          'This may use a lot of data. You can wait until you’re on Wi-Fi and plugged in.',
+      actions: const [
+        AppDialogAction(label: 'Later', value: false),
+        AppDialogAction(label: 'Update now', value: true, isDefault: true),
+      ],
+    );
+    if (accepted == true) await updates.update();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: updates,
+    builder: (context, _) {
+      if (!updates.available) return const SizedBox.shrink();
+      final busy = areas.any(
+        (area) =>
+            area.state != RegionState.ready && area.state != RegionState.failed,
+      );
+      final canUpdate = updates.online && !busy && !updates.preparing;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: AppListSection(
+          children: [
+            DownloadRow(
+              leading: Icon(
+                _icon(context, Icons.update, CupertinoIcons.arrow_clockwise),
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              title: updates.preparing
+                  ? 'Preparing update…'
+                  : 'Update available',
+              status: updates.preparing
+                  ? 'Checking downloads and storage…'
+                  : !updates.online
+                  ? 'Turn off offline mode to update your areas.'
+                  : busy
+                  ? 'Wait for current downloads to finish.'
+                  : updates.error ??
+                        'Update all areas together when you’re ready.',
+              failed: canUpdate && updates.error != null,
+              showProgress: updates.preparing,
+              trailing: canUpdate
+                  ? AppButton(
+                      label: 'Update all',
+                      kind: AppButtonKind.tinted,
+                      onPressed: () => unawaited(_confirm(context)),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _Header extends StatelessWidget {
@@ -506,7 +578,9 @@ class _AreaRow extends StatelessWidget {
       RegionState.ready when indexFailed => ('Indexing failed', null, false),
       // An area inside others brought nothing of its own: no size to show.
       RegionState.ready => (
-        area.bytesTotal > 0 ? '${formatBytes(area.bytesTotal)} · $date' : date,
+        area.bytesTotal > 0
+            ? 'Ready · ${formatBytes(area.bytesTotal)} · $date'
+            : 'Ready · $date',
         1,
         false,
       ),
@@ -553,12 +627,20 @@ class _AreaRow extends StatelessWidget {
                   Icons.error_outline,
                   CupertinoIcons.exclamationmark_circle,
                 )
+              : ready && index == _Index.done
+              ? _icon(
+                  context,
+                  Icons.check_circle,
+                  CupertinoIcons.check_mark_circled_solid,
+                )
               : shown
               ? _icon(context, Icons.map, CupertinoIcons.map_fill)
               : _icon(context, Icons.map_outlined, CupertinoIcons.map),
           color: failed
               ? colors.error
-              : (cupertino || shown ? colors.primary : colors.onSurfaceVariant),
+              : (cupertino || shown || ready
+                    ? colors.primary
+                    : colors.onSurfaceVariant),
         ),
         title: name,
         status: status,

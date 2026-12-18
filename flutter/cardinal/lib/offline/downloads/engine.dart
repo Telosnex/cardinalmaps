@@ -12,6 +12,8 @@ import 'native.dart';
 import 'plan.dart';
 import 'transfers.dart';
 
+part 'pin_updates.dart';
+
 /// A region and how far along it is, for the screen that lists them.
 @immutable
 class RegionProgress {
@@ -594,6 +596,15 @@ class OfflineDownloads {
     final planner = Planner(bucket, native);
     final etags = await archiveEtags();
     final releases = await planner.releases(await pinned(), etags: etags);
+    return _plan(polygon, planner, releases, etags);
+  }
+
+  Future<OfflinePlan> _plan(
+    GeoPolygon polygon,
+    Planner planner,
+    PlanReleases releases,
+    Map<String, String> etags,
+  ) async {
     final routing = await planner.routing(releases.routing, polygon);
     final (feeds, transferArchives) = releases.transit == null
         ? (const <CandidateFeed>[], const <String, TransferArchive>{})
@@ -1046,6 +1057,34 @@ class OfflineDownloads {
           ))
           .getSingleOrNull();
 
+  Future<void> _pin(PlanReleases r, {required bool includeMap}) async {
+    final now = _clock();
+    await db.batch((b) {
+      b.insertAll(db.releases, [
+        ReleasesCompanion.insert(
+          kind: ReleaseKind.routing,
+          date: r.routing,
+          valhallaBuildId: Value(r.valhallaBuildId),
+          pinnedAt: now,
+        ),
+        if (r.transit case final t?)
+          ReleasesCompanion.insert(
+            kind: ReleaseKind.transit,
+            date: t,
+            valhallaBuildId: Value(r.valhallaBuildId),
+            manifestId: Value(r.manifestId),
+            pinnedAt: now,
+          ),
+        if (r.map case final m? when includeMap)
+          ReleasesCompanion.insert(
+            kind: ReleaseKind.map,
+            date: m,
+            pinnedAt: now,
+          ),
+      ]);
+    });
+  }
+
   // Starting.
 
   /// Downloads [plan] with the feeds [feeds] (by ID) as a new region, and returns its
@@ -1055,7 +1094,14 @@ class OfflineDownloads {
     OfflinePlan plan, {
     Set<String> feeds = const {},
     String? name,
-  }) => _serially(() async {
+  }) => _serially(() => _start(plan, feeds: feeds, name: name));
+
+  Future<int> _start(
+    OfflinePlan plan, {
+    required Set<String> feeds,
+    required String? name,
+    RegionRow? replacing,
+  }) async {
     final now = _clock();
     final r = plan.releases;
     final chosen = plan.feeds.where((f) => feeds.contains(f.id)).toList();
@@ -1091,6 +1137,7 @@ class OfflineDownloads {
           in await (db.select(db.files)..where(
                 (f) =>
                     f.archive.isNotNull() &
+                    f.release.equalsNullable(r.transit) &
                     f.state.isInValues([
                       FileState.verified,
                       FileState.installed,
@@ -1141,30 +1188,7 @@ class OfflineDownloads {
         throw const StalePlan('the pinned releases changed; plan again');
       }
       if (pinned[ReleaseKind.routing] == null) {
-        await db.batch((b) {
-          b.insertAll(db.releases, [
-            ReleasesCompanion.insert(
-              kind: ReleaseKind.routing,
-              date: r.routing,
-              valhallaBuildId: Value(r.valhallaBuildId),
-              pinnedAt: now,
-            ),
-            if (r.transit case final t?)
-              ReleasesCompanion.insert(
-                kind: ReleaseKind.transit,
-                date: t,
-                valhallaBuildId: Value(r.valhallaBuildId),
-                manifestId: Value(r.manifestId),
-                pinnedAt: now,
-              ),
-            if (r.map case final m? when pinnedMap == null)
-              ReleasesCompanion.insert(
-                kind: ReleaseKind.map,
-                date: m,
-                pinnedAt: now,
-              ),
-          ]);
-        });
+        await _pin(r, includeMap: pinnedMap == null);
       } else if (pinned[ReleaseKind.routing]?.date != r.routing ||
           pinned[ReleaseKind.transit]?.date != r.transit ||
           pinnedMap != r.map) {
@@ -1186,6 +1210,9 @@ class OfflineDownloads {
           .into(db.regions)
           .insert(
             RegionsCompanion.insert(
+              id: replacing == null
+                  ? const Value.absent()
+                  : Value(replacing.id),
               kind: RegionKind.explicit,
               name: Value(name),
               polygon: Value(jsonEncode(plan.polygon.toJson())),
@@ -1195,7 +1222,7 @@ class OfflineDownloads {
               state: RegionState.planned,
               mapTiles: Value(plan.map?.tileKeys),
               mapBytes: Value(plan.map?.rangeBytes ?? 0),
-              createdAt: now,
+              createdAt: replacing?.createdAt ?? now,
               updatedAt: now,
             ),
           );
@@ -1304,6 +1331,7 @@ class OfflineDownloads {
           map.tileKeys,
         );
       } on Object catch (e) {
+        if (replacing != null) rethrow; // Roll back the whole update.
         // The region is written: it fails, and Retry prepares the map again.
         await _setRegion(regionId, RegionState.failed, error: '$e');
         return regionId;
@@ -1320,9 +1348,9 @@ class OfflineDownloads {
       }
     }
     await _setRegion(regionId, RegionState.downloading);
-    await _pump();
+    if (replacing == null) await _pump();
     return regionId;
-  });
+  }
 
   /// Makes the basemap of map release [release] if needed, from the archive's [header],
   /// and gives [region] its tiles in [tileKeys] that it holds: tiles other regions

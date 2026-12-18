@@ -56,6 +56,7 @@ import 'offline/offline_area.dart';
 import 'offline/offline_mode.dart';
 import 'offline/offline_scope.dart';
 import 'offline/realtime.dart';
+import 'offline/release_updates.dart';
 import 'place/wikimedia.dart';
 import 'premium/entitlements.dart';
 import 'premium/purchases.dart';
@@ -135,6 +136,20 @@ void main() {
     AppLifecycleListener(onResume: () => unawaited(traffic.refresh()));
   }
   final offline = OfflineAreas.open(traffic: traffic?.profile);
+  Future<int> spaceForDownloads() async {
+    await initRouting();
+    return freeBytes(path: await offlineFolder());
+  }
+
+  final updates = ReleaseUpdates(
+    downloads: offline.downloads,
+    mode: offlineMode,
+    settings: store.settings,
+    changed: offline.releasesChanged,
+    freeBytes: spaceForDownloads,
+  );
+  unawaited(updates.start());
+  AppLifecycleListener(onResume: () => unawaited(updates.check()));
   Future<MapTiles> mapTiles() => offline.tiles(offline: offlineMode.current);
   // Online while offline mode is off, from the hosted router; on the device while it's
   // on.
@@ -237,6 +252,7 @@ void main() {
       controller: navigation,
       settings: store.settings,
       tiles: mapTiles,
+      tileChanges: offline.tileChanges,
       offlineMode: offlineMode,
       // Where you are, as last known: free drive moves it from there once it has a
       // fix. Without one, where the phone's map is, or was.
@@ -378,14 +394,13 @@ void main() {
                 overlays: MapOverlays(),
                 drawing: MapDrawing(),
                 tiles: mapTiles,
+                tileChanges: offline.tileChanges,
                 child: OfflineScope(
                   downloads: offline.downloads,
                   traffic: traffic,
                   search: offline.search,
-                  freeBytes: () async {
-                    await initRouting();
-                    return freeBytes(path: await offlineFolder());
-                  },
+                  freeBytes: spaceForDownloads,
+                  updates: updates,
                   child: NavigationScope(
                     controller: navigation,
                     screen: NavigationScreen(),
