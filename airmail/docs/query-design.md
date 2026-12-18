@@ -10,14 +10,13 @@ The tagger and the older rule-based `readings` also still interpret every query 
 
 ## Part 1: What we know about a query
 
-**Context from the app.** The API changes to accept both of these, each optional:
+**Context from the app.** The API accepts three optional hints for ranking.
 
-- `viewport=west,south,east,north`: the map area left uncovered by the sheet. West greater than east means it crosses the antimeridian, as with today's `bbox`. It replaces `focus`. Unlike `bbox`, it never filters; it only informs ranking.
-- `location=lon,lat`: where the user is. It's used only when the query asks for it, so it isn't logged and doesn't otherwise affect results.
+- `viewport=west,south,east,north` describes the map area left uncovered by the sheet. West greater than east means it crosses the antimeridian. The viewport affects ranking without filtering results.
+- `focus=lon,lat` favors matches near a point. Place search uses a recent user position when available, alongside the viewport. Online searches quantize both to a 0.05° grid.
+- `location=lon,lat` gives an explicit position for queries like `near me` and serves as a fallback when both other hints are absent. The app does not send this parameter.
 
-Today the app sends only a focus point, sampled when the search field gets focus, and `prefix` is always on, so a finished search looks like one still being typed. It should also send `prefix=false` on submit.
-
-**Tagger.** A CRF giving whole-query readings with probabilities, using gazetteer features (band, match quality, how known the area is, distance from the focus). Tags: Venue, Near, HouseNumber, Road, Unit, Postcode, Neighbourhood, Locality, County, Region, Country, Other. Its focus feature would use the viewport's center.
+**Tagger.** A CRF giving whole-query readings with probabilities, using gazetteer features (band, match quality, how known the area is, distance from the focus). Tags: Venue, Near, HouseNumber, Road, Unit, Postcode, Neighbourhood, Locality, County, Region, Country, Other. Its focus feature uses the viewport's center when available, falling back to the focus point.
 
 **We can't tell a name from a kind.** Venue covers both `starbucks` and `coffee shop`, and no model we can build will separate them: the permutations of every POI type in every language are too many, and we have no real user queries to train on. The design doesn't try. Every sought phrase is treated as possibly both.
 
@@ -95,7 +94,7 @@ A word is never dropped from the name arm. `eiffel tower` can't turn into `tower
 2. Typos on the name arm, only if pass 1 found too little.
 3. Every word in any text field, as a safety net for a misread query, scored at a discount. Not if the tagger's best reading is at least 0.9 likely: then nothing found means there's nothing to find.
 
-**Limiting common matches.** Without a named area, the category arm searches outward from the anchor in S2 rings: the viewport, then 8× wider, then 64×, stopping once there are enough. A named area's box is its limit, with no widening (decision 3). Either way, a category's size doesn't set the cost. The name arm is global when its rarest word is selective, which is what lets `eiffel tower` work, and uses the same rings when it isn't. A one- or two-letter prefix matches only areas and important places, or places within the viewport.
+**Limiting common matches.** Without a named area, the category arm searches outward in S2 rings at 1×, 8× and 64× the anchor scale. With both a viewport and focus, each step searches the union of their rings before checking for enough matches. A named area's box is its limit, with no widening (decision 3). Either way, a category's size doesn't set the cost. The name arm is global when its rarest word is selective, which is what lets `eiffel tower` work, and uses the same rings when it isn't. A one- or two-letter prefix matches only areas and important places, or places within the viewport.
 
 ### Step 3: Rank
 
@@ -138,11 +137,13 @@ Here `C` is below 1, `p` is the tag's probability, and `top` is the highest prob
 |---|---|---|
 | Ends in a standalone Near phrase (`near me`), with a `location` | The user's location, as a point | Minimum |
 | Has a neighbourhood or locality candidate | That candidate's center | Half its bounding box's diagonal, at least the minimum |
+| Has both `viewport` and `focus` | Whichever gives the result higher nearness | Each anchor uses its own scale as below |
+| Has only `focus` as a map hint | The focus point | Minimum |
 | Has a `viewport`, including when it names a larger area | The viewport | Half its diagonal, at least the minimum |
 | Has only a `location` | The user's location, as a point | Minimum |
-| Has neither | None: nearness is 1 | None |
+| Has no spatial hints | Nearness is 1 | None |
 
-A larger area limits retrieval through `admin_ids`, so `coffee washington` means cafes in Washington, nearest the map first. `near me` with no `location` falls through to the viewport. A viewport without a `near me` always beats the user's location, which is what F2 needs: the map is panned to Tokyo, so `ramen` means Tokyo.
+A larger area limits retrieval through `admin_ids`, so `coffee washington` means cafes in Washington, favoring those near the map or the focus point. With both hints, each result uses the smaller of the two distances divided by their respective scales. Overlapping hints give no extra boost. `near me` without an explicit `location` falls through to the available map hints.
 
 **Importance has a longer reach.** With `scale` 5 km and `k` 5, an ordinary POI's reach is about 13 km and the Eiffel Tower's about 900 km. Zooming in orders results sharply by distance; zooming out raises `scale`, so importance decides (D8, F3, F4).
 

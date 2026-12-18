@@ -251,6 +251,51 @@ impl Anchor {
     }
 }
 
+/// Use the stronger bias for each match, even when the two areas overlap.
+#[derive(Clone, Copy)]
+struct Bias {
+    primary: Anchor,
+    secondary: Option<Anchor>,
+}
+
+impl Bias {
+    fn single(primary: Anchor) -> Self {
+        Self {
+            primary,
+            secondary: None,
+        }
+    }
+
+    fn for_map(viewport: Option<[f64; 4]>, focus: Option<[f64; 2]>) -> Option<Self> {
+        let focus = focus.map(|point| Anchor::new(point, MIN_SCALE_KM));
+        match viewport {
+            Some(bounds) => Some(Self {
+                primary: Anchor::of_box(bounds),
+                secondary: focus,
+            }),
+            None => focus.map(Self::single),
+        }
+    }
+
+    fn nearness(&self, point: s2::point::Point, importance: f64) -> f64 {
+        let distance = |anchor: Anchor| anchor.km_to(point) / anchor.scale_km;
+        let mut scaled = distance(self.primary);
+        if let Some(other) = self.secondary {
+            scaled = scaled.min(distance(other));
+        }
+        nearness(scaled, importance)
+    }
+
+    /// Search both rings before deciding whether enough matches were found.
+    fn surroundings(&self, factor: f64) -> Option<Vec<Rect<f64>>> {
+        let mut rects = geometry::bbox_rects(self.primary.surroundings(factor)?);
+        if let Some(other) = self.secondary {
+            rects.extend(geometry::bbox_rects(other.surroundings(factor)?));
+        }
+        Some(rects)
+    }
+}
+
 fn wrap(lon: f64) -> f64 {
     (lon + 180.0).rem_euclid(360.0) - 180.0
 }
@@ -277,8 +322,8 @@ fn mass(importance: f64) -> f64 {
     1.0 + MASS_WEIGHT * importance
 }
 
-fn nearness(km: f64, scale_km: f64, importance: f64) -> f64 {
-    1.0 / (1.0 + km / (scale_km * 10f64.powf(REACH_POWER * importance)))
+fn nearness(scaled_distance: f64, importance: f64) -> f64 {
+    1.0 / (1.0 + scaled_distance / 10f64.powf(REACH_POWER * importance))
 }
 
 /// An area a query may mean.
@@ -295,7 +340,7 @@ struct Candidate {
 struct Scope {
     share: f64,
     filter: Option<Box<dyn Query>>,
-    anchor: Option<Anchor>,
+    bias: Option<Bias>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -347,7 +392,7 @@ type Matches = Vec<(f32, DocAddress)>;
 fn ranked(
     searcher: &Searcher,
     query: &dyn Query,
-    anchor: Option<Anchor>,
+    bias: Option<Bias>,
     base: f64,
     limit: usize,
     within: Option<&Arc<Vec<Rect<f64>>>>,
@@ -361,13 +406,9 @@ fn ranked(
                     .as_ref()
                     .and_then(|column| column.first(doc))
                     .unwrap_or(0.0);
-                let near = match (
-                    &anchor,
-                    center.as_ref().and_then(|column| column.first(doc)),
-                ) {
-                    (Some(anchor), Some(center)) => nearness(
-                        anchor.km_to(s2::point::Point::from(s2::cellid::CellID(center))),
-                        anchor.scale_km,
+                let near = match (&bias, center.as_ref().and_then(|column| column.first(doc))) {
+                    (Some(bias), Some(center)) => bias.nearness(
+                        s2::point::Point::from(s2::cellid::CellID(center)),
                         importance,
                     ),
                     _ => 1.0,
@@ -391,8 +432,8 @@ struct Run<'a> {
     /// Whether the tagger is sure enough of its best reading to take its word.
     trusted: bool,
     typing: bool,
-    view: Option<Anchor>,
-    located: Option<Anchor>,
+    view: Option<Bias>,
+    located: Option<Bias>,
     filters: Vec<Box<dyn Query>>,
     /// The request's box, which results must be in.
     bbox: Option<Arc<Vec<Rect<f64>>>>,
@@ -403,14 +444,11 @@ struct Run<'a> {
 
 impl<'a> Run<'a> {
     fn new(index: &'a AirmailIndex, request: &'a SearchRequest<'a>) -> Result<Self> {
-        let view = request
-            .viewport
-            .map(Anchor::of_box)
-            .or_else(|| request.focus.map(|focus| Anchor::new(focus, MIN_SCALE_KM)));
+        let view = Bias::for_map(request.viewport, request.focus);
         let (words, readings) = index.tagged(
             request.text,
             request.prefix,
-            view.map(|v| v.lon_lat),
+            view.map(|v| v.primary.lon_lat),
             MAX_READINGS,
             READING_COVERAGE,
         );
@@ -439,7 +477,7 @@ impl<'a> Run<'a> {
             view,
             located: request
                 .location
-                .map(|location| Anchor::new(location, MIN_SCALE_KM)),
+                .map(|location| Bias::single(Anchor::new(location, MIN_SCALE_KM))),
             filters: Vec::new(),
             bbox: request
                 .bbox
@@ -505,7 +543,7 @@ impl<'a> Run<'a> {
         if !group.areas.is_empty() && !group.only_areas() && candidates.is_empty() {
             return Ok(());
         }
-        let default_anchor = if group.near {
+        let default_bias = if group.near {
             self.located.or(self.view)
         } else {
             self.view.or(self.located)
@@ -514,12 +552,12 @@ impl<'a> Run<'a> {
             vec![Scope {
                 share: 1.0,
                 filter: None,
-                anchor: default_anchor,
+                bias: default_bias,
             }]
         } else {
             candidates
                 .iter()
-                .flat_map(|candidate| self.scopes_of(candidate, group, default_anchor))
+                .flat_map(|candidate| self.scopes_of(candidate, group, default_bias))
                 .collect()
         };
 
@@ -595,7 +633,7 @@ impl<'a> Run<'a> {
                     ranked(
                         &self.searcher,
                         &query,
-                        scope.anchor,
+                        scope.bias,
                         base,
                         wanted,
                         self.bbox.as_ref(),
@@ -608,7 +646,7 @@ impl<'a> Run<'a> {
                     ranked(
                         &self.searcher,
                         &query,
-                        scope.anchor,
+                        scope.bias,
                         base,
                         wanted,
                         self.bbox.as_ref(),
@@ -633,8 +671,7 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// The best of `query`, in widening rings around the anchor if nothing but
-    /// the anchor limits it.
+    /// Search in widening rings around each anchor unless an area limits the query.
     fn nearest_rings(
         &self,
         query: &BooleanQuery,
@@ -642,12 +679,12 @@ impl<'a> Run<'a> {
         base: f64,
         wanted: usize,
     ) -> Result<Matches> {
-        if let (None, Some(anchor)) = (&scope.filter, scope.anchor) {
+        if let (None, Some(bias)) = (&scope.filter, scope.bias) {
             for factor in RING_FACTORS {
-                let Some(surroundings) = anchor.surroundings(factor) else {
+                let Some(surroundings) = bias.surroundings(factor) else {
                     break;
                 };
-                let cells = geometry::query_cells(&geometry::bbox_rects(surroundings));
+                let cells = geometry::query_cells(&surroundings);
                 let within = require(
                     vec![(Occur::Must, query.box_clone())],
                     [self.index.covering_query(&cells)],
@@ -655,7 +692,7 @@ impl<'a> Run<'a> {
                 let found = ranked(
                     &self.searcher,
                     &within,
-                    scope.anchor,
+                    scope.bias,
                     base,
                     wanted,
                     self.bbox.as_ref(),
@@ -668,7 +705,7 @@ impl<'a> Run<'a> {
         ranked(
             &self.searcher,
             query,
-            scope.anchor,
+            scope.bias,
             base,
             wanted,
             self.bbox.as_ref(),
@@ -795,18 +832,18 @@ impl<'a> Run<'a> {
         &self,
         candidate: &Candidate,
         group: &Group,
-        default_anchor: Option<Anchor>,
+        default_bias: Option<Bias>,
     ) -> Vec<Scope> {
-        let anchor = if candidate.small && !group.near {
-            Some(Anchor::of_box(candidate.bounds))
+        let bias = if candidate.small && !group.near {
+            Some(Bias::single(Anchor::of_box(candidate.bounds)))
         } else {
-            default_anchor
+            default_bias
         };
         let in_it = Term::from_field_u64(self.index.field(FIELD_ADMIN_IDS), candidate.id);
         let mut scopes = vec![Scope {
             share: candidate.share,
             filter: Some(Box::new(TermQuery::new(in_it, IndexRecordOption::Basic))),
-            anchor,
+            bias,
         }];
         if candidate.small
             && let Some(bounds) = widened(candidate.bounds, AREA_MARGIN_KM)
@@ -817,7 +854,7 @@ impl<'a> Run<'a> {
             scopes.push(Scope {
                 share: candidate.share * OUTSIDE,
                 filter: Some(around),
-                anchor,
+                bias,
             });
         }
         scopes
@@ -1157,8 +1194,18 @@ mod test {
 
     #[test]
     fn famous_places_reach_further() {
-        assert!(nearness(8000.0, 5.0, 0.45) > 0.09);
-        assert!(nearness(8000.0, 5.0, 0.08) < 0.002);
+        assert!(nearness(8000.0 / 5.0, 0.45) > 0.09);
+        assert!(nearness(8000.0 / 5.0, 0.08) < 0.002);
+    }
+
+    #[test]
+    fn category_rings_cover_the_wrapped_view_and_the_focus_separately() {
+        let bias = Bias::for_map(Some([179.95, -0.05, -179.95, 0.05]), Some([0.0, 0.0])).unwrap();
+        let rings = bias.surroundings(1.0).unwrap();
+        let covered = |lon| geometry::intersects_any(&geo::Point::new(lon, 0.0).into(), &rings);
+        assert!(covered(179.99) && covered(-179.99));
+        assert!(covered(0.0));
+        assert!(!covered(90.0));
     }
 
     #[test]

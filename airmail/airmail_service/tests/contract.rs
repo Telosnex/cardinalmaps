@@ -720,6 +720,20 @@ async fn focus_ranks_nearby_places_first() {
     );
 }
 
+#[tokio::test]
+async fn focus_and_viewport_each_favor_their_nearby_match() {
+    let map = "viewport=-122.25,47.6,-122.2,47.65";
+    let user = format!("focus={DOWNTOWN}");
+    let near_user = search(&format!("q=starbucks&{user}")).await;
+    let near_map = search(&format!("q=starbucks&{map}")).await;
+    let both = search(&format!("q=starbucks&{user}&{map}")).await;
+    assert_eq!(ids(&near_user)[0], "osm:node/5");
+    assert_eq!(ids(&near_map)[0], "osm:node/6");
+    assert_eq!(ids(&both), ["osm:node/5", "osm:node/6"]);
+    assert_eq!(both[0]["score"], near_user[0]["score"]);
+    assert_eq!(both[1]["score"], near_map[0]["score"]);
+}
+
 // A known gap: a shop right here with the word in its name still outranks the city far
 // away. It's why `paris` can start with Ben Paris from Seattle.
 #[tokio::test]

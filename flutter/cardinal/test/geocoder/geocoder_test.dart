@@ -263,7 +263,12 @@ void main() {
       });
     });
 
-    Future<void> area(String? expected, {Viewport? view, LngLat? focus}) async {
+    Future<void> area(
+      String? expectedViewport, {
+      Viewport? view,
+      LngLat? focus,
+      String? expectedFocus,
+    }) async {
       late Uri url;
       final geocoder = OnlineGeocoder(
         Uri.parse('https://example.org'),
@@ -276,29 +281,28 @@ void main() {
       expect(url.queryParameters, {
         'q': 'coffee',
         'limit': '5',
-        if (view != null) 'viewport': ?expected else 'focus': ?expected,
+        'viewport': ?expectedViewport,
+        'focus': ?expectedFocus,
       });
     }
 
-    test(
-      'the viewport wins over focus and rounds outwards in every direction',
-      () async {
-        await area(
-          '-122.4,47.55,-122.25,47.7',
-          view: (
-            west: -122.35432,
-            south: 47.59432,
-            east: -122.26543,
-            north: 47.6789,
-          ),
-          focus: const LngLat(1.234, 5.678),
-        );
-        await area(
-          '151.15,-33.95,151.25,-33.85',
-          view: (west: 151.15, south: -33.95, east: 151.25, north: -33.85),
-        );
-      },
-    );
+    test('rounds the viewport outwards independently of focus', () async {
+      await area(
+        '-122.4,47.55,-122.25,47.7',
+        view: (
+          west: -122.35432,
+          south: 47.59432,
+          east: -122.26543,
+          north: 47.6789,
+        ),
+        focus: const LngLat(1.234, 5.678),
+        expectedFocus: '1.225,5.675',
+      );
+      await area(
+        '151.15,-33.95,151.25,-33.85',
+        view: (west: 151.15, south: -33.95, east: 151.25, north: -33.85),
+      );
+    });
 
     test(
       'a tiny view straddling grid lines uses the cell of its center',
@@ -307,8 +311,16 @@ void main() {
           '-0.05,0.0,0.0,0.05',
           view: (west: -0.002, south: -0.001, east: 0.001, north: 0.002),
         );
-        await area('-0.025,0.025', focus: const LngLat(-0.0005, 0.0005));
-        await area('-0.025,0.025', focus: const LngLat(-0.0499, 0.0499));
+        await area(
+          null,
+          expectedFocus: '-0.025,0.025',
+          focus: const LngLat(-0.0005, 0.0005),
+        );
+        await area(
+          null,
+          expectedFocus: '-0.025,0.025',
+          focus: const LngLat(-0.0499, 0.0499),
+        );
       },
     );
 
@@ -324,8 +336,16 @@ void main() {
     });
 
     test('extreme coordinates get a whole cell within the world', () async {
-      await area('179.975,89.975', focus: const LngLat(180, 90));
-      await area('-179.975,-89.975', focus: const LngLat(-180, -90));
+      await area(
+        null,
+        expectedFocus: '179.975,89.975',
+        focus: const LngLat(180, 90),
+      );
+      await area(
+        null,
+        expectedFocus: '-179.975,-89.975',
+        focus: const LngLat(-180, -90),
+      );
       await area(
         '-123.0,89.95,-122.0,90.0',
         view: (west: -123, south: 90, east: -122, north: 90),
@@ -333,7 +353,7 @@ void main() {
     });
 
     test(
-      'missing, invalid and world views send no location parameters',
+      'omits invalid or world views without dropping a valid focus',
       () async {
         await area(null);
         await area(null, focus: const LngLat(double.nan, 1));
@@ -344,6 +364,7 @@ void main() {
           null,
           view: (west: -179.99, south: -82, east: 179.99, north: 82),
           focus: const LngLat(0.123, 1.234),
+          expectedFocus: '0.125,1.225',
         );
       },
     );

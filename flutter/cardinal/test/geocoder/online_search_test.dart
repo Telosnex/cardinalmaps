@@ -96,11 +96,11 @@ void main() {
 
   const away = Fix(lng: 151.2093, lat: -33.8688, accuracy: 4);
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
-    testWidgets('a recent location wins over the panned map on $platform', (
+    testWidgets('sends a coarse location and the panned map on $platform', (
       tester,
     ) async {
       await search(tester, FakeLocation(now: away), platform: platform);
-      expectSearch('coffee', focus: '151.225,-33.875');
+      expectSearch('coffee', focus: '151.225,-33.875', viewport: area);
     });
   }
 
@@ -138,15 +138,15 @@ void main() {
     await tester.enterText(find.byType(EditableText), 'coffee shop');
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
-    expectSearch('coffee shop', focus: '151.225,-33.875');
+    expectSearch('coffee shop', focus: '151.225,-33.875', viewport: area);
   });
 
-  testWidgets('revoking location while away restores map ranking', (
+  testWidgets('revoking location while away leaves only the viewport', (
     tester,
   ) async {
     final source = FakeLocation(now: away);
     await search(tester, source);
-    expectSearch('coffee', focus: '151.225,-33.875');
+    expectSearch('coffee', focus: '151.225,-33.875', viewport: area);
     requests.clear();
     final lifecycle = tester.binding.handleAppLifecycleStateChanged;
     lifecycle(AppLifecycleState.inactive);
@@ -212,6 +212,7 @@ void main() {
       expectSearch(
         'coffee',
         focus: offline ? '179.975,47.625' : '-122.325,47.625',
+        viewport: offline ? '179.95,47.6,180.0,47.65' : area,
       );
     });
   }

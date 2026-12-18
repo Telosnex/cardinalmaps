@@ -81,7 +81,7 @@ class PlaceSearch extends ChangeNotifier {
   /// What the map shows, which says how much nearness counts.
   Viewport? viewport;
 
-  /// A recent fix takes precedence over both the map center and its bounds.
+  /// A recent fix biases search alongside the visible map.
   LngLat? userLocation;
 
   /// The text the results are for, or will be once they arrive.
@@ -152,8 +152,8 @@ class PlaceSearch extends ChangeNotifier {
     final fromOnline = _online || forceOnline;
     Future<List<Place>> find(Geocoder geocoder) => geocoder.search(
       text,
-      focus: userLocation ?? focus,
-      viewport: userLocation == null ? viewport : null,
+      focus: userLocation ?? (viewport == null ? focus : null),
+      viewport: viewport,
       lang: lang,
       prefix: true,
       typos: true,
