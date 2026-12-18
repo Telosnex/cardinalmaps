@@ -54,7 +54,7 @@ platform :android do
   desc 'Build a signed Android APK for direct installation (sideload flavor)'
   lane :apk do |options|
     android_signing!
-    flutter_build('apk', release_args(options) + ['--flavor', 'sideload'])
+    flutter_build('apk', release_args(options) + ['--flavor', 'sideload', '--target-platform=android-arm64'])
   end
 end
 

@@ -56,6 +56,10 @@ bundle exec fastlane android apk       # directly installable APK (sideload flav
 bundle exec fastlane ios release       # App Store IPA, on macOS
 ```
 
+The Play bundle includes ARM64 and x86-64. Play delivers the matching libraries
+to each device. The sideload APK is ARM64-only (`arm64-v8a`). Both Android
+release builds use Rust ThinLTO to remove unused code across crates.
+
 Android uses the existing `android/key.properties` and release keystore. Alternatively,
 set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` and
 `ANDROID_STORE_PASSWORD` in your environment. For local iOS builds, configure the

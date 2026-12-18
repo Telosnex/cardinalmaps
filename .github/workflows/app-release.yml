@@ -68,6 +68,16 @@ jobs:
           if [[ -n "$BUILD_NUMBER" ]]; then args+=("build_number:$BUILD_NUMBER"); fi
           bundle exec fastlane android release "${args[@]}"
           bundle exec fastlane android apk "${args[@]}"
+      - name: Check native architectures in the signed Android releases
+        run: |
+          check_abis() {
+            local abis
+            abis=$(unzip -Z1 "$1" | sed -nE 's@^([^/]+/)?lib/([^/]+)/[^/]+\.so$@\2@p' | sort -u | paste -sd, -)
+            echo "$1 contains $abis (expected $2)"
+            test "$abis" = "$2"
+          }
+          check_abis build/app/outputs/bundle/playRelease/*.aab arm64-v8a,x86_64
+          check_abis build/app/outputs/flutter-apk/app-sideload-release.apk arm64-v8a
       - uses: actions/upload-artifact@v4
         with:
           name: cardinal-android-aab
