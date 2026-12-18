@@ -84,6 +84,13 @@ offline mode.
 Offline searches and distance calculations keep the original coordinates on
 the device. Route requests are separate and use the trip endpoints.
 
+Shared `cardinal.place/address/` links use a separate forward search. Online,
+the app sends the link's address and a precise box extending 100 m around
+the shared pin to Airmail. It sends no device location or map viewport.
+In offline mode only the downloaded search index is used. If no address
+or POI within 100 m has exactly the supplied formatted address, or the
+lookup fails, the link opens as a dropped pin.
+
 ## Live transit in offline mode
 
 The "Live transit in offline mode" switch sits below Historical traffic on the

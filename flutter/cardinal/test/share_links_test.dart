@@ -146,12 +146,12 @@ void main() {
       await store.places.put(_address);
       final pin = pointPlace(_address.center, name: 'My pin');
       await store.places.put(pin);
-      final geocoder = _NoLookup();
+      final geocoder = FakeGeocoder([_address]);
       final router = await pumpFakeApp(
         tester,
         store: store,
         location: placeLocation(_address.id),
-        online: geocoder,
+        online: _NoLookup(),
         offline: geocoder,
       );
       expect(find.byTooltip('Share place'), findsOneWidget);
@@ -166,6 +166,21 @@ void main() {
       expect(sharePlaceLink(received).toString(), _addressUrl);
       expect(router.state.uri.toString(), placeLocation(id));
       expect(id, isNot(contains(Uri.parse(_addressUrl).pathSegments.last)));
+      geocoder.results = [
+        _address,
+        const Place(
+          id: 'poi:5',
+          name: 'Not the label',
+          kind: 'poi',
+          countryCode: 'CH',
+          address: Address(
+            street: 'Bahnhofstrasse',
+            housenumber: '4',
+            unit: '5',
+          ),
+          center: LngLat(8.5401, 47.37),
+        ),
+      ];
       final other = _addressLink({
         'address': 'Bahnhofstrasse 4, Unit 5',
         'lat': 47.37,
@@ -178,9 +193,63 @@ void main() {
       expect(find.text('Bahnhofstrasse 4, Unit 5'), findsOneWidget);
       expect(store.places.cached(id), received);
       expect(store.places.cached(pin.id), pin);
-      expect(geocoder.asked, isEmpty);
+      expect(geocoder.asked, [received.name, 'Bahnhofstrasse 4, Unit 5']);
     },
   );
+
+  testWidgets('only exact nearby matches become shared addresses online', (
+    tester,
+  ) async {
+    final store = fakeStore();
+    final online = FakeGeocoder([_address]);
+    final offline = FakeGeocoder();
+    final router = await pumpFakeApp(
+      tester,
+      store: store,
+      online: online,
+      offline: offline,
+      offlineMode: OfflineMode.fixed(false),
+    );
+    const canonical = 'Bahnhofstrasse 4, Unit 3, 8001 Zürich';
+    for (final (text, lat) in [
+      ('Private label', 47.37),
+      ('Private label, $canonical', 47.37),
+      ('Bahnhofstrasse 4, Unit 5, 8001 Zürich', 47.37),
+      ('Bahnhofstrasse 4, Unit 3, 8001 Zürich ', 47.37),
+      (canonical, 47.371),
+    ]) {
+      await _open(
+        tester,
+        _addressLink({'address': text, 'lat': lat, 'lon': 8.54}),
+      );
+      final pin = droppedPin(LngLat(8.54, lat))!;
+      expect(router.state.uri.toString(), placeLocation(pin.id));
+      expect(find.text('Dropped pin'), findsOneWidget);
+      expect(find.textContaining('Private'), findsNothing);
+      expect(
+        sharePlaceLink(store.places.cached(pin.id)!)!.path,
+        startsWith('/pin/'),
+      );
+      router.pop();
+      await tester.pumpAndSettle();
+    }
+    await _open(tester, _addressUrl);
+    expect(find.text(canonical), findsOneWidget);
+    expect(online.asked, hasLength(6));
+    expect(offline.asked, isEmpty);
+  });
+
+  testWidgets('an offline miss falls back to a pin without an online lookup', (
+    tester,
+  ) async {
+    final online = FakeGeocoder([_address]);
+    final offline = FakeGeocoder();
+    await pumpFakeApp(tester, online: online, offline: offline);
+    await _open(tester, _addressUrl);
+    expect(find.text('Dropped pin'), findsOneWidget);
+    expect(offline.asked, hasLength(1));
+    expect(online.asked, isEmpty);
+  });
 
   testWidgets('invalid addresses do not open cards', (tester) async {
     final router = await pumpFakeApp(tester);

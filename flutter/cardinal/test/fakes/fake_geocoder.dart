@@ -1,5 +1,6 @@
 import 'package:cardinal/geocoder/geocoder.dart';
 import 'package:cardinal/store/store.dart';
+import 'package:cardinal_address/lookup.dart';
 
 /// A geocoder that answers every search with [results], and records what it was asked.
 class FakeGeocoder implements Geocoder {
@@ -10,6 +11,12 @@ class FakeGeocoder implements Geocoder {
 
   /// The queries searched, in order.
   final asked = <String>[];
+
+  @override
+  Future<List<Place>> searchSharedAddress(
+    AddressLookup lookup, {
+    Future<void>? abort,
+  }) => search(lookup.text, abort: abort);
 
   @override
   Future<List<Place>> search(

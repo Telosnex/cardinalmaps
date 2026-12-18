@@ -1,3 +1,4 @@
+import "../../flutter/cardinal_address/.dart_tool/formatter.js";
 import { sharedAddress } from "./public/address.js";
 import { sharedPin } from "./public/pin.js";
 
@@ -8,19 +9,38 @@ export function escape(text) {
 
 const join = (parts, separator = " ") => parts.filter(Boolean).join(separator);
 
-function addressLine({ address, admins = [] }, tags) {
-  const area = type => admins.find(a => a.placetype === type);
-  const city = area("locality") ?? area("localadmin") ?? area("county");
-  const region = area("region");
-  const street = join([address?.housenumber, address?.street]);
-  const state = tags["addr:state"] || region?.abbreviation || region?.name;
-  return join([
-    tags["addr:full"] || street,
-    address?.unit && `Unit ${address.unit}`,
-    tags["addr:city"] || city?.name,
-    join([state, address?.postcode]),
-    area("country")?.name,
-  ], ", ");
+// The same Dart formatter and address check as the app, compiled by build:address.
+const { format, parameters, resolve } = globalThis.cardinalAddress;
+
+function droppedPin({ lat, lon }) {
+  const coordinate = n => n.toFixed(6).replace(/^-0\.000000$/, "0.000000");
+  const y = coordinate(lat), x = coordinate(lon);
+  return {
+    title: "Dropped pin",
+    description: `${y}, ${x}`,
+    path: `/pin/${y},${x}`,
+    map: { center: [lon, lat], color: "#5F6368" },
+  };
+}
+
+async function addressCard(pin) {
+  const endpoint = new URL("https://api.cardinalmaps.co/geocoder/v1/search");
+  endpoint.search = new URLSearchParams(parameters(pin));
+  try {
+    const response = await fetch(endpoint, { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return droppedPin(pin);
+    const { results } = await response.json();
+    const title = resolve(pin, results);
+    if (!title) return droppedPin(pin);
+    const { lat, lon } = pin;
+    return {
+      title,
+      description: `Shared address · ${lat.toFixed(6)}, ${lon.toFixed(6)}`,
+      map: { center: [lon, lat], color: "#5F6368" },
+    };
+  } catch {
+    return droppedPin(pin);
+  }
 }
 
 // Tag priority and light-theme pin colors from the app's place/kinds.dart.
@@ -92,7 +112,7 @@ export function placeCard(result) {
   return {
     title: name || kind || "Shared place",
     subtitle: join([name && kind, label(tags.cuisine)], " · "),
-    description: addressLine(result, tags) || `${lat}, ${lon}`,
+    description: format(result) || `${lat}, ${lon}`,
     map: { center, bbox: feature?.bbox, color: pinColors[key] ?? "#5F6368" },
     details: `${details(tags)}<a class="fix" href="${fix}">Fix something on OpenStreetMap ↗</a>`,
   };
@@ -103,23 +123,11 @@ export function placeCard(result) {
 export async function lookup(path) {
   if (path.startsWith("/pin/")) {
     const pin = sharedPin(path);
-    if (!pin) return null;
-    const { lat, lon } = pin;
-    return {
-      title: "Dropped pin",
-      description: `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
-      map: { center: [lon, lat], color: "#5F6368" },
-    };
+    return pin && droppedPin(pin);
   }
   if (path.startsWith("/address/")) {
     const pin = sharedAddress(path);
-    if (!pin) return null;
-    const { address, lat, lon } = pin;
-    return {
-      title: address,
-      description: `Shared address · ${lat.toFixed(6)}, ${lon.toFixed(6)}`,
-      map: { center: [lon, lat], color: "#5F6368" },
-    };
+    return pin && addressCard(pin);
   }
 
   const match = /^\/(poi|wof)\/([1-9]\d{0,19})$/.exec(path);

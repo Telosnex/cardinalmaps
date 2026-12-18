@@ -199,7 +199,7 @@ class Place {
 
   bool get isDroppedPin => kind == 'pin';
 
-  /// A sender's address and pin, stored locally by a digest of both.
+  /// A shared address and pin, stored locally by a digest of both.
   bool get isSharedAddress => id.startsWith('local:address:');
 
   /// `poi`, `address` or `admin`, as the geocoder says, or [pointPlaceKind]. Open:

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cardinal_address/lookup.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 
@@ -35,6 +36,13 @@ abstract interface class Geocoder {
     bool prefix = false,
     bool typos = false,
     int? limit,
+    Future<void>? abort,
+  });
+
+  /// Only for shared links. The bounds describe the sender's pin and are
+  /// deliberately finer than a normal search's quantized viewport.
+  Future<List<Place>> searchSharedAddress(
+    AddressLookup lookup, {
     Future<void>? abort,
   });
 
@@ -116,8 +124,8 @@ class OnlineGeocoder implements Geocoder {
     bool typos = false,
     int? limit,
     Future<void>? abort,
-  }) async {
-    final json = await _get('/v1/search', {
+  }) {
+    return _search({
       'q': query,
       'lang': ?lang,
       if (prefix) 'prefix': 'true',
@@ -128,6 +136,19 @@ class OnlineGeocoder implements Geocoder {
         'focus': ?_onlineFocus(focus),
       if (limit != null) 'limit': '$limit',
     }, abort);
+  }
+
+  @override
+  Future<List<Place>> searchSharedAddress(
+    AddressLookup lookup, {
+    Future<void>? abort,
+  }) => _search(lookup.parameters, abort);
+
+  Future<List<Place>> _search(
+    Map<String, String> parameters,
+    Future<void>? abort,
+  ) async {
+    final json = await _get('/v1/search', parameters, abort);
     return [
       for (final r in json['results'] as List<Object?>)
         placeFromResult(r as _Json),

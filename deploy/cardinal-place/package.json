@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.js",
+    "build:address": "cd ../../flutter/cardinal_address && dart pub get --enforce-lockfile && dart compile js -O2 --csp --no-source-maps -o .dart_tool/formatter.js tool/worker.dart",
+    "build": "npm run build:address && node build.js",
+    "pretest": "npm run build:address",
     "test": "node identity.test.js && node moderation.test.js && node worker.test.js && node preview.test.js"
   },
   "dependencies": {

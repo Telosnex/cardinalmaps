@@ -189,7 +189,7 @@ export default {
 
     try {
       const card = await lookup(url.pathname);
-      return card ? page(200, { ...card, path: url.pathname }) : missing();
+      return card ? page(200, { path: url.pathname, ...card }) : missing();
     } catch {
       return page(502, { title: "Couldn’t load this place", description: "Please try again in a moment." });
     }

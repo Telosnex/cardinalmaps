@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:cardinal_address/lookup.dart';
 import 'package:cryptography/dart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import 'geocoder/address.dart';
+import 'geocoder/geocoder.dart';
+import 'offline/offline_mode.dart';
 import 'routes.dart';
 import 'speech/shared_voice_page.dart';
 import 'speech/voice_share.dart';
@@ -65,7 +69,7 @@ List<int> _addressBytes(String address, LngLat point) => utf8.encode(
   jsonEncode({'address': address, 'lat': point.lat, 'lon': point.lon}),
 );
 
-Place? _sharedAddress(String payload) {
+AddressLookup? _sharedAddress(String payload) {
   if (payload.length > _maxPayload || !RegExp(r'^[\w-]+$').hasMatch(payload)) {
     return null;
   }
@@ -78,20 +82,51 @@ Place? _sharedAddress(String payload) {
     }) {
       final point = LngLat(lon.toDouble(), lat.toDouble());
       if (!_validAddress(text, point)) return null;
-      // A sender's label must never replace a saved pin or another unit
-      // at the same coordinates. Keep the text out of the route too.
-      final digest = const DartSha256().hashSync(_addressBytes(text, point));
-      return Place(
-        id: 'local:address:${_encode(digest.bytes)}',
-        kind: 'address',
-        name: text,
-        center: point,
-      );
+      return AddressLookup(text, point.lat, point.lon);
     }
   } on FormatException {
     return null;
   }
   return null;
+}
+
+Future<Place> _validatedAddress(AddressLookup lookup, Geocoder geocoder) async {
+  final point = LngLat(lookup.lon, lookup.lat);
+  final abort = Completer<void>();
+  try {
+    final results = await geocoder
+        .searchSharedAddress(lookup, abort: abort.future)
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {
+            abort.complete();
+            return const <Place>[];
+          },
+        );
+    final label = lookup.resolve(
+      results.map(
+        (p) => (
+          kind: p.kind,
+          lon: p.center.lon,
+          lat: p.center.lat,
+          address: postalAddress(p),
+        ),
+      ),
+    );
+    if (label != null) {
+      // Keep verified units separate from one another and from saved pins.
+      final digest = const DartSha256().hashSync(_addressBytes(label, point));
+      return Place(
+        id: 'local:address:${_encode(digest.bytes)}',
+        kind: 'address',
+        name: label,
+        center: point,
+      );
+    }
+  } on Object {
+    // A failed lookup must never turn the supplied label into a place name.
+  }
+  return droppedPin(point)!;
 }
 
 /// Take public links before the router can treat their paths as internal routes.
@@ -100,6 +135,7 @@ class ShareLinkObserver with WidgetsBindingObserver {
   ShareLinkObserver(this.router);
 
   final GoRouter router;
+  int _link = 0;
 
   // Restoration can leave the first frame without a navigator. Wait for the
   // frame that mounts it, without requesting more frames while waiting.
@@ -128,6 +164,7 @@ class ShareLinkObserver with WidgetsBindingObserver {
     // The website hands off to either mobile platform on a second host.
     if (uri.authority == 'open.cardinal.place') uri = uri.replace(host: _host);
     if (uri.authority != _host) return true;
+    final linkNumber = ++_link;
     if (uri.path.startsWith('/voice/')) {
       final link = VoiceLink.parse(uri);
       _whenReady((navigator) {
@@ -143,11 +180,24 @@ class ShareLinkObserver with WidgetsBindingObserver {
       return true;
     }
     if (uri.path.split('/') case ['', 'address', final payload]) {
-      final place = _sharedAddress(payload);
-      if (place != null) {
+      final lookup = _sharedAddress(payload);
+      if (lookup != null) {
         _whenReady((navigator) async {
-          await StoreScope.of(navigator.context).places.put(place);
-          if (navigator.mounted) openPlaceFromMap(router, place.id);
+          final context = navigator.context;
+          final geocoders = GeocoderScope.of(context);
+          final store = StoreScope.of(context);
+          final offline =
+              await OfflineModeScope.maybeRead(context)?.current() ?? true;
+          if (!navigator.mounted || _link != linkNumber) return;
+          final place = await _validatedAddress(
+            lookup,
+            geocoders.chosen(online: !offline),
+          );
+          if (!navigator.mounted || _link != linkNumber) return;
+          if (place.isSharedAddress) await store.places.put(place);
+          if (navigator.mounted && _link == linkNumber) {
+            openPlaceFromMap(router, place.id);
+          }
         });
       }
       return true;
