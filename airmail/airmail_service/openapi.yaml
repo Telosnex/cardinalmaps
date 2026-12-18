@@ -97,9 +97,10 @@ paths:
         - name: focus
           in: query
           description: |
-            A point to rank results nearer, as `lon,lat` in WGS 84 degrees, for
-            when there's no map. It acts as a small viewport centered there.
-            `viewport` takes precedence.
+            A point to favor nearby results, as `lon,lat` in WGS 84 degrees.
+            It acts as a small viewport centered there. With both `focus` and
+            `viewport`, each result gets the stronger of the two proximity
+            boosts. A named neighbourhood or locality still takes precedence.
           style: form
           explode: false
           schema:

@@ -296,7 +296,7 @@ class _SearchSheetState extends State<SearchSheet> with RouteAware {
     gesture.addListener(ended);
   }
 
-  /// Fallback when location is unavailable: what the sheet leaves uncovered now,
+  /// Bias search toward what the sheet leaves uncovered now,
   /// before the sheet covers it. If it covers everything already, what was last seen.
   void _sampleMap() {
     final view = SheetScaffold.viewOf(context);

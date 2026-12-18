@@ -250,7 +250,8 @@ pub struct SearchRequest<'a> {
     /// `[west, south, east, north]`: what the map shows. Results near it rank higher, the
     /// more so the closer it is.
     pub viewport: Option<[f64; 4]>,
-    /// `[lon, lat]` to rank results near higher, without a viewport.
+    /// `[lon, lat]` to favor nearby results. With a viewport, each result
+    /// gets the stronger of the two proximity boosts.
     pub focus: Option<[f64; 2]>,
     /// `[lon, lat]`: where the user is, for queries like `coffee near me`.
     pub location: Option<[f64; 2]>,

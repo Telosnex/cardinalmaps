@@ -26,8 +26,8 @@ abstract interface class Geocoder {
   /// Places matching [query], most relevant first.
   ///
   /// [prefix] matches the last word as a prefix, for search as you type; [typos]
-  /// tolerates typos. Results near [focus] rank higher. Completing [abort] cancels the
-  /// search, which then throws [http.RequestAbortedException].
+  /// tolerates typos. Results near [focus] or the [viewport] rank higher.
+  /// Completing [abort] cancels the search with [http.RequestAbortedException].
   Future<List<Place>> search(
     String query, {
     LngLat? focus,
@@ -130,10 +130,8 @@ class OnlineGeocoder implements Geocoder {
       'lang': ?lang,
       if (prefix) 'prefix': 'true',
       if (typos) 'typos': 'true',
-      if (viewport != null)
-        'viewport': ?_onlineViewport(viewport)
-      else if (focus != null)
-        'focus': ?_onlineFocus(focus),
+      if (viewport != null) 'viewport': ?_onlineViewport(viewport),
+      if (focus != null) 'focus': ?_onlineFocus(focus),
       if (limit != null) 'limit': '$limit',
     }, abort);
   }

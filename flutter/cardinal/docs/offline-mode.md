@@ -68,18 +68,18 @@ and **Ready** indicate that the area is ready to use.
 
 ## Search location
 
-Place search ranks results near you when location access is already allowed
-and a recent position is available, even if the map shows somewhere else.
-Search never prompts for permission or waits for a fix. Until it has one, it
-uses the visible map area when available.
+Place search favors results near the visible map and near you when location
+access is already allowed and a recent position is available. Each result
+gets the stronger of the two proximity boosts. Search never prompts for
+permission or waits for a fix. Until it has one, it uses the map alone.
 
-Online search sends the text as you type and your language. For a point,
-the app sends only the center of its 0.05° grid cell as `focus`. This can
-reveal a neighborhood. Directions searches still use a trip endpoint, and
-incoming address lookups can use your location. For a map area the app sends
-`viewport` rounded outwards to the same grid, or just the cell containing
-the center for a small view. The same rules apply to **Search online** in
-offline mode.
+Online search sends the text as you type and your language. When both are
+available, the app sends your approximate location as `focus` and the map
+area as `viewport` together. The focus is the center of a 0.05° grid cell,
+which can reveal a neighborhood. The viewport rounds outwards to the same
+grid, or just the cell containing the center for a small view. The same
+rules apply to **Search online** in offline mode. Directions searches still
+use a trip endpoint, and incoming address lookups can use your location.
 
 Offline searches and distance calculations keep the original coordinates on
 the device. Route requests are separate and use the trip endpoints.
