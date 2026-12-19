@@ -253,6 +253,33 @@ class StageTests(unittest.TestCase):
             ],
         )
 
+    def test_retry_preserves_first_success_and_only_retries_failed_downloads(self):
+        names = ["bods", "slow", "bad", "Amtrak"]
+        self.write_region(names)
+        attempts = []
+        fetch = fetch_feeds.fetch_one
+
+        def flaky(feed, *args):
+            attempts.append(feed.name)
+            if (feed.name == "slow" and attempts.count("slow") == 1) or (
+                feed.name == "bods" and attempts.count("bods") > 1
+            ):
+                return feed, None, "read timed out"
+            return fetch(feed, *args)
+
+        with mock.patch.object(fetch_feeds, "fetch_one", side_effect=flaky):
+            status = fetch_feeds.run(
+                self.args("--retry-jobs", "1"), FakeResolver(dict.fromkeys(names, STATIC))
+            )
+        self.assertEqual(status, 0)
+        self.assertCountEqual(attempts, ["bods", "slow", "bad", "slow", "bad"])
+        manifest = json.loads((self.output / "feeds.json").read_text(encoding="utf-8"))
+        self.assertEqual([f["id"] for f in manifest["feeds"]], ["r-bods", "r-slow"])
+        self.assertEqual([f["id"] for f in manifest["skipped"]], ["r-Amtrak", "r-bad"])
+        for feed in manifest["feeds"]:
+            data = (self.output / feed["file"]).read_bytes()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), feed["sha256"])
+
     def test_manifest_entry_describes_the_file(self):
         _, manifest = self.run_stage(["good"])
         feed = manifest["feeds"][0]

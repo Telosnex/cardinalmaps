@@ -2,11 +2,11 @@
 # Builds the fetch container and runs it for the named regions.
 # See README.md. Usage:
 #
-#   run.sh --output DIR --region us-wa [--region ...] [--cache DIR] [--jobs N]
+#   run.sh --output DIR --region us-wa [--region ...] [--cache DIR] [--jobs N] [--retry-jobs N]
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 --output DIR --region REGION [--region REGION ...] [--cache DIR] [--jobs N]" >&2
+  echo "usage: $0 --output DIR --region REGION [--region REGION ...] [--cache DIR] [--jobs N] [--retry-jobs N]" >&2
   exit 2
 }
 
@@ -34,9 +34,9 @@ while (($# > 0)); do
       regions+=(--region "$2")
       shift 2
       ;;
-    --jobs)
+    --jobs|--retry-jobs)
       (($# >= 2)) || usage
-      extra+=(--jobs "$2")
+      extra+=("$1" "$2")
       shift 2
       ;;
     *)

@@ -483,6 +483,19 @@ def run(args: argparse.Namespace, resolver: Resolver | None = None) -> int:
         ]
         results = [future.result() for future in futures]
 
+    # A second whole run can lose successful downloads if a later HEAD times out.
+    # Keep each success from this run, and retry only failures before publishing.
+    if args.retry_jobs:
+        failed = [i for i, (_, path, _) in enumerate(results) if path is None]
+        print(f"retrying {len(failed)} failed feeds with {args.retry_jobs} jobs", flush=True)
+        with ThreadPoolExecutor(max_workers=args.retry_jobs) as pool:
+            retries = {
+                i: pool.submit(fetch_one, plan.static[i], i, args.transitous, work, logs, args.timeout)
+                for i in failed
+            }
+            for i, retry in retries.items():
+                results[i] = retry.result()
+
     # Everything is built in a new generation first, so nothing published changes until the end.
     # Copied rather than hard-linked: a link would tie a published archive to the cache's file.
     generation = new_generation(output)
@@ -561,6 +574,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--jobs", type=int, default=2, help="feeds fetched at once (default: 2)")
     parser.add_argument(
+        "--retry-jobs", type=int, default=0,
+        help="retry failed feeds once with this many workers (default: no retry)",
+    )
+    parser.add_argument(
         "--timeout", type=float, default=1800, help="seconds allowed per feed (default: 1800)"
     )
     parser.add_argument(
@@ -583,6 +600,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
+    if args.retry_jobs < 0:
+        parser.error("--retry-jobs cannot be negative")
     return args
 
 
