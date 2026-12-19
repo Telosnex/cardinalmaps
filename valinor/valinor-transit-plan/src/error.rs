@@ -39,7 +39,7 @@ pub enum StateError {
     WindowTooLong(usize),
     /// A request's departure is on a service date, as `YYYY-MM-DD`, that the window being
     /// served doesn't have.
-    #[error("plan on service date {0}: transit plans from yesterday up to tomorrow")]
+    #[error("service date {0} is outside the served transit window")]
     OutOfWindow(String),
     /// The window being served no longer covers the present: building the next one has
     /// failed so far.

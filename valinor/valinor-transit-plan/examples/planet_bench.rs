@@ -4,7 +4,7 @@
 //! ```text
 //! cargo run --release -p valinor-transit-plan --example planet_bench -- \
 //!     --build DIR --tiles TILES.tar [--feeds-file FILE] [--trips FILE] [--date YYYY-MM-DD] \
-//!     [--times 08:00,12:00,17:00] [--repeat N] [--threads N] [--cache DIR] [--read-only]
+//!     [--times 08:00,12:00,17:00] [--repeat N] [--threads N] [--cache DIR] [--window-days-ahead N] [--read-only]
 //!     [--trusted]
 //! ```
 //!
@@ -238,6 +238,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let config = StreetConfig {
         window_cache: flag("cache").map(PathBuf::from),
+        window_days_ahead: flag("window-days-ahead").map_or(Ok(0), |n| n.parse())?,
         ..StreetConfig::default()
     };
     let planner = StreetPlanner::from_build(build, &[tiles.as_str()], config)?;

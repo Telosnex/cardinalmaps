@@ -228,20 +228,39 @@ fn service_date_at(compiled: &CompiledTimetable<'_>, unix: i64) -> Option<Servic
 /// Empty when no file covers `unix`. Files are in different time zones,
 /// so different files may be on different service dates at one moment, and all of them are kept.
 pub(crate) fn dates_around(set: &TimetableSet, unix: i64) -> Vec<ServiceDate> {
+    served_dates(set, unix, 0)
+}
+
+/// Extra dates extend the served window in each feed's local calendar, not in 24-hour steps.
+fn days_for_center(
+    compiled: &CompiledTimetable<'_>,
+    center: ServiceDate,
+    days_ahead: u8,
+) -> Vec<ServiceDate> {
+    let last = ServiceDate::new(center.into_inner().saturating_add(u32::from(days_ahead)));
+    dates_between(compiled, center, last)
+}
+
+/// The dates to serve, including the day after the last requested departure day.
+pub(crate) fn served_dates(set: &TimetableSet, unix: i64, days_ahead: u8) -> Vec<ServiceDate> {
     let mut dates = BTreeSet::new();
     for part in set.parts() {
         if let Some(center) = service_date_at(part.compiled(), unix) {
-            dates.extend(dates_between(part.compiled(), center, center));
+            dates.extend(days_for_center(part.compiled(), center, days_ahead));
         }
     }
     dates.into_iter().collect()
 }
 
 /// The first moment after `from` at which a window of `dates` stops having what riders need
-/// (see [`dates_around`]), or `None` if it has it for as long as any file has service.
-///
-/// That's when some file's service day turns over and the day after its new one isn't there.
-pub(crate) fn coverage_end(set: &TimetableSet, dates: &[ServiceDate], from: i64) -> Option<i64> {
+/// (see [`served_dates`]), or `None` if it has it for as long as any file has service.
+/// Check the full horizon, or the window would shrink by a day at each midnight.
+pub(crate) fn coverage_end(
+    set: &TimetableSet,
+    dates: &[ServiceDate],
+    from: i64,
+    days_ahead: u8,
+) -> Option<i64> {
     let (&first, &last) = (dates.first()?, dates.last()?);
     let mut end: Option<i64> = None;
     for part in set.parts() {
@@ -256,7 +275,7 @@ pub(crate) fn coverage_end(set: &TimetableSet, dates: &[ServiceDate], from: i64)
             if start <= from || end.is_some_and(|end| start >= end) {
                 continue;
             }
-            if !dates_between(compiled, day, day)
+            if !days_for_center(compiled, day, days_ahead)
                 .iter()
                 .all(|needed| dates.contains(needed))
             {

@@ -934,7 +934,12 @@ fills them again for the next query, clearing only the stops the last one reache
 
 ### Service window
 
-The window (yesterday, today and tomorrow in each feed's clock) is written to a file in the
+By default the server keeps yesterday, today, and tomorrow in each feed's clock.
+`--transit-window-days-ahead N` adds 0 to 11 service days after tomorrow.
+For example, 7 covers departures a week ahead and keeps the following day for overnight trips.
+Allow disk space for two extended windows and temporary files during rollover.
+
+The window is written to a file in the
 cache directory as it's built, and mapped. Building it never holds the window on the heap. A
 window file is named by the manifest ID, the loaded feeds and its first service date, and is
 published by renaming, like a prepared table.
@@ -946,9 +951,8 @@ onto the heap. Building writes the times straight into the file and spills the a
 columns to scratch files, appended at the end; mapping checks the key and every offset the scan
 slices with, so a damaged file is rebuilt rather than read out of bounds.
 
-A departure whose service date isn't in the window (in the departure's feed's clock: before
-yesterday or after tomorrow) is refused with a readable error (kind `out_of_window`, HTTP 400):
-transit plans from yesterday up to tomorrow. No window is built for other dates. The departure's
+A departure whose service date isn't in the window in the departure feed's clock is refused
+with a readable error (kind `out_of_window`, HTTP 400). No window is built for other dates. The departure's
 feeds are those of the stop a request names (departures, a stop's departures, a route), or for
 a request from a place (a plan, nearby), every file with stops within half a degree of it: a
 feed counted that isn't the rider's only makes a refusal at the window's edge more likely,
@@ -960,7 +964,7 @@ current one, which already covers tomorrow, until the new one is swapped in. A w
 is deleted once no snapshot holds it.
 
 The window follows the planner's clock (`WallClock`), not queries' `now`. It stops covering the
-present when some feed's service day turns over and the day after its new one isn't in it; the
+present when some feed's service day turns over and the full configured horizon no longer fits; the
 next window, for that moment, is built two hours before and swapped in at it. A failed build is
 logged and tried again after 30 s, doubling up to 30 minutes. `GET /transit/ready` is 503
 (`not_ready`) while the window in use doesn't cover the present, and queries are refused the

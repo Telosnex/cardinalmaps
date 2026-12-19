@@ -572,7 +572,7 @@ fn every_path_refuses_a_departure_outside_the_window() {
         .expect_err("refused");
     assert_eq!(
         error.to_string(),
-        "plan on service date 2026-06-18: transit plans from yesterday up to tomorrow"
+        "service date 2026-06-18 is outside the served transit window"
     );
     let answer = state_error(&error);
     assert_eq!(answer.status, 400);
@@ -723,4 +723,45 @@ fn the_window_thread_swaps_in_the_next_window_on_its_own() {
         std::thread::sleep(core::time::Duration::from_millis(10));
     }
     assert!(state.is_ready());
+}
+
+#[test]
+fn extended_window_keeps_the_full_horizon_across_local_midnight() {
+    let directory = tempfile::tempdir().expect("directory");
+    let clock = ManualClock::at(START);
+    let mut state = heap_state();
+    let cache = WindowCache::open(directory.path(), 0x1234, state.timetables()).unwrap();
+    state.serve_windows_ahead(cache, clock.clone(), 7).unwrap();
+    assert_eq!(state.served_window().unwrap().dates.len(), 10);
+    let request =
+        |day| TransitRequest::new(origin(), eastern_end(), START + day * DAY, clock.now());
+    let crosses_feeds = |day| {
+        run(&state, &request(day))
+            .unwrap()
+            .journeys
+            .iter()
+            .any(|journey| journey.trips == 2)
+    };
+    assert!(crosses_feeds(5_i64));
+    assert!(crosses_feeds(7));
+    assert!(matches!(
+        run(&state, &request(9)),
+        Err(StateError::OutOfWindow(_))
+    ));
+    clock.set(EASTERN_MIDNIGHT - NEXT_WINDOW_LEAD_SECONDS);
+    assert_eq!(state.maintain_windows(), Some(EASTERN_MIDNIGHT));
+    assert_eq!(window_files(directory.path()).len(), 2);
+    clock.set(EASTERN_MIDNIGHT);
+    state.maintain_windows();
+    // It is still yesterday in California. The two calendars now span an extra date.
+    assert_eq!(state.served_window().unwrap().dates.len(), 11);
+    assert!(crosses_feeds(9));
+    assert_eq!(window_files(directory.path()).len(), 1);
+    drop(state);
+    let default_state = served_state(directory.path(), &clock);
+    assert_eq!(default_state.served_window().unwrap().dates.len(), 4);
+    assert!(matches!(
+        run(&default_state, &request(5)),
+        Err(StateError::OutOfWindow(_))
+    ));
 }

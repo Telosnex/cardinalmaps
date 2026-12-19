@@ -165,6 +165,10 @@ pub struct StreetConfig {
     /// Without one (a phone), a window is built on the heap when a query first needs it,
     /// for whatever date it departs on.
     pub window_cache: Option<PathBuf>,
+    /// Additional service days after tomorrow for a file-backed window (default zero).
+    /// Allow for yesterday, today, tomorrow, and up to two dates across time zones:
+    /// 11 extra days fit in a 16-day window worldwide. Ignored without a cache.
+    pub window_days_ahead: u8,
 }
 
 impl Default for StreetConfig {
@@ -178,6 +182,7 @@ impl Default for StreetConfig {
             max_cycling_transfer_seconds: DEFAULT_TRANSFER_SECONDS,
             max_wheelchair_transfer_seconds: DEFAULT_TRANSFER_SECONDS,
             window_cache: None,
+            window_days_ahead: 0,
         }
     }
 }
@@ -1553,7 +1558,7 @@ impl StreetPlanner {
         let mut state = TransitState::with_snapper(set, config.state, Box::new(snapper))?;
         if let Some(directory) = config.window_cache {
             let cache = WindowCache::open(&directory, manifest_id, state.timetables())?;
-            state.serve_windows(cache, Arc::new(SystemClock))?;
+            state.serve_windows_ahead(cache, Arc::new(SystemClock), config.window_days_ahead)?;
         }
         let state = Arc::new(state);
         state

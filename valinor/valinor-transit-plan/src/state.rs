@@ -30,7 +30,7 @@
 //!
 //! By default a window is built on the heap when a query first needs it, for whatever dates the
 //! query departs on. A server instead calls [`TransitState::serve_windows`]: the window for the
-//! present (yesterday, today, and tomorrow in each file) is written to a file in a cache
+//! present (by default yesterday, today, and tomorrow in each file) is written to a file in a cache
 //! directory and mapped, before any query, and the window then follows a [`WallClock`] rather
 //! than queries' `now`:
 //!
@@ -80,8 +80,8 @@ use crate::lookup::CompiledLookup;
 use crate::plan::TravelMode;
 use crate::response::{VehicleUpdate, vehicle_update};
 use crate::window::{
-    WindowData, any_service_at, calendar_date, coverage_end, dates_around, dates_of_service_day,
-    outside_dates, required_dates,
+    MAX_WINDOW_DAYS, WindowData, any_service_at, calendar_date, coverage_end, dates_around,
+    dates_of_service_day, outside_dates, required_dates, served_dates,
 };
 use crate::window_cache::{WallClock, WindowCache};
 
@@ -540,6 +540,7 @@ pub struct TransitState {
 /// Windows served from files, following a clock; see the module documentation.
 #[derive(Debug)]
 struct Served {
+    days_ahead: u8,
     cache: WindowCache,
     clock: Arc<dyn WallClock>,
     current: RwLock<ServedWindow>,
@@ -744,8 +745,17 @@ impl TransitState {
         cache: WindowCache,
         clock: Arc<dyn WallClock>,
     ) -> Result<(), StateError> {
+        self.serve_windows_ahead(cache, clock, 0)
+    }
+
+    pub(crate) fn serve_windows_ahead(
+        &mut self,
+        cache: WindowCache,
+        clock: Arc<dyn WallClock>,
+        days_ahead: u8,
+    ) -> Result<(), StateError> {
         let now = clock.now();
-        let current = build_served(&self.data.set, &cache, now)?;
+        let current = build_served(&self.data.set, &cache, now, days_ahead)?;
         if let Some(file) = &current.window.file {
             cache.remove_others(&[file]);
         }
@@ -761,6 +771,7 @@ impl TransitState {
         writer.windows.clear();
         writer.on_demand.clear();
         self.served = Some(Served {
+            days_ahead,
             cache,
             clock,
             current: RwLock::new(current),
@@ -804,7 +815,7 @@ impl TransitState {
         if due {
             // The window for the moment this one ends, or for now if that has passed.
             let target = end.max(now);
-            match build_served(&self.data.set, &served.cache, target) {
+            match build_served(&self.data.set, &served.cache, target, served.days_ahead) {
                 Ok(next) => {
                     maintenance.failures = 0;
                     maintenance.retry_at = None;
@@ -1410,19 +1421,23 @@ impl TransitState {
     }
 }
 
-/// The served window for the moment `at`: yesterday, today, and tomorrow in each file.
+/// The served window for the moment `at`, with the same horizon at startup and rollover.
 fn build_served(
     set: &TimetableSet,
     cache: &WindowCache,
     at: i64,
+    days_ahead: u8,
 ) -> Result<ServedWindow, StateError> {
-    let dates = dates_around(set, at);
+    let dates = served_dates(set, at, days_ahead);
+    if dates.len() > MAX_WINDOW_DAYS {
+        return Err(StateError::WindowTooLong(dates.len()));
+    }
     if dates.is_empty() {
         return Err(StateError::DateNotCovered(at));
     }
     let window = Arc::new(WindowData::materialize_in(set, dates, cache)?);
     Ok(ServedWindow {
-        covers_until: coverage_end(set, &window.dates, at),
+        covers_until: coverage_end(set, &window.dates, at, days_ahead),
         window,
     })
 }

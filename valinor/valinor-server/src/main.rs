@@ -10,7 +10,7 @@
 //! It writes no files, but for transit's cache directory.
 //! With `--transit-build`, it also plans public transit at `/transit/...`; see [`transit`].
 //! Transit then needs `--transit-cache`, a writable directory on local disk where it keeps its
-//! service window (yesterday, today, and tomorrow's trips), which it builds before opening its
+//! service window (by default yesterday, today, and tomorrow's trips), which it builds before opening its
 //! port and rebuilds in the background before each service day ends.
 //! With `--speed-profile`, auto costing takes the speeds tiles lack from a regional speed
 //! profile, and `valinor_control_delays` takes a region's own control delays where the profile
@@ -176,6 +176,11 @@ struct Cli {
     #[arg(env, long)]
     transit_cache: Option<PathBuf>,
 
+    /// Extra service days after tomorrow, in each feed's time zone (0 to 11).
+    /// More days take more disk space for both the current and next windows.
+    #[arg(env, long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(..=11))]
+    transit_window_days_ahead: u8,
+
     /// The feeds to load from the build, comma-separated by ID
     /// (default: every feed that compiled; an empty value means the same).
     #[arg(env, long, default_value = "")]
@@ -318,6 +323,7 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
             ..ServiceLimits::default()
         },
         window_cache: Some(cache.clone()),
+        window_days_ahead: cli.transit_window_days_ahead,
         state: StateConfig {
             max_feed_lag: Some(max_feed_lag(cli.transit_refresh_seconds)),
             feed_limits: valinor_gtfs_rt::DecodeLimits {

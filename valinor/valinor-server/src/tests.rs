@@ -416,7 +416,7 @@ async fn transit_serves_its_window_from_its_cache_and_refuses_departures_outside
         body["error"]
             .as_str()
             .unwrap()
-            .contains("transit plans from yesterday up to tomorrow")
+            .contains("outside the served transit window")
     );
 }
 
@@ -2016,4 +2016,19 @@ fn takes_the_traffic_extract_from_the_command_line_or_the_config() {
     let given = cli(&["--config", "c.json", "--traffic-max-age-secs", "30"]);
     assert_eq!(given.traffic_max_age_secs, Some(30));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn transit_horizon_defaults_to_zero_and_is_bounded() {
+    assert_eq!(cli(&["--config", "x"]).transit_window_days_ahead, 0);
+    for n in ["0", "7", "11", "12", "-1", "256"] {
+        let parsed = Cli::try_parse_from([
+            "valinor-server",
+            "--config",
+            "x",
+            "--transit-window-days-ahead",
+            n,
+        ]);
+        assert_eq!(parsed.is_ok(), matches!(n, "0" | "7" | "11"), "{n}");
+    }
 }
