@@ -31,7 +31,7 @@ pub(crate) const INFINITY: i32 = 1 << 30;
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub(crate) struct Lane {
-    /// Start of the time grid, including the leading sentinel row.
+    /// Start of the time grid in arrival/departure pairs, including the leading sentinel row.
     pub(crate) times_start: u32,
     /// Start of the stop sequence; shared by all lanes of the route.
     pub(crate) stops_start: u32,
@@ -148,7 +148,7 @@ impl Arena {
     pub(crate) fn lane_times(&self, lane: &Lane) -> &[i32] {
         let rows = lane.trip_count as usize + 2;
         let len = rows * lane.stop_count as usize * 2;
-        &self.times[lane.times_start as usize..][..len]
+        &self.times[lane.times_start as usize * 2..][..len]
     }
 
     /// The stop sequence of a lane.
@@ -324,7 +324,7 @@ impl<K: ArenaStore> ArenaBuilder<K> {
         if Sink::len(&self.lanes) >= 1 << 31 {
             return Err(BuildError::TableTooLarge);
         }
-        let times_start = offset_of(Sink::len(&self.times))?;
+        let times_start = pair_offset(Sink::len(&self.times))?;
         let rules_start = offset_of(Sink::len(&self.rules))?;
         let trips_start = offset_of(Sink::len(&self.trips))?;
 
@@ -377,4 +377,22 @@ impl<K: ArenaStore> ArenaBuilder<K> {
 /// Converts a length to a `u32` table offset.
 pub(crate) fn offset_of(len: usize) -> Result<u32, BuildError> {
     u32::try_from(len).map_err(|_| BuildError::TableTooLarge)
+}
+
+/// A worldwide week can exceed 2^32 individual times. Every event, including
+/// each sentinel, writes two times; indexing pairs doubles the addressable range.
+fn pair_offset(times: usize) -> Result<u32, BuildError> {
+    assert_eq!(times % 2, 0, "a time grid must start on a pair");
+    offset_of(times / 2)
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+#[test]
+fn time_grid_offsets_pass_four_billion_without_allocating_the_grid() {
+    assert_eq!(pair_offset(1_usize << 32).unwrap(), 1_u32 << 31);
+    assert_eq!(pair_offset((1_usize << 33) - 2).unwrap(), u32::MAX);
+    assert!(matches!(
+        pair_offset(1_usize << 33),
+        Err(BuildError::TableTooLarge)
+    ));
 }

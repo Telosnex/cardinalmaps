@@ -34,8 +34,8 @@ use crate::timetable::column::{Column, Plain, as_bytes};
 use crate::timetable::pairs::{FORBIDDEN_WALK, PairRule, TransferPair, TransferPairs};
 use crate::timetable::window::{BaseWindow, RouteAttributes, RouteOccurrence, StopRouteIndex};
 
-/// The first bytes of a window file.
-pub const WINDOW_FILE_MAGIC: [u8; 8] = *b"VTWIN001";
+/// Version 2 stores lane offsets in pairs; never open a version 1 window as pairs.
+pub const WINDOW_FILE_MAGIC: [u8; 8] = *b"VTWIN002";
 
 /// What a window file was built from, so that a stale or foreign one is noticed.
 pub type WindowKey = [u8; 32];
@@ -486,7 +486,9 @@ impl BaseWindow {
                 || !within(lane.stops_start, stops, arena.stops.len())
                 || !within(lane.rules_start, stops, arena.rules.len())
                 || !within(lane.trips_start, lane.trip_count.into(), arena.trips.len())
-                || !within(lane.times_start, times, arena.times.len())
+                || times
+                    .checked_add(u64::from(lane.times_start) * 2)
+                    .is_none_or(|end| end > arena.times.len() as u64)
             {
                 return Err("a lane is out of bounds");
             }
@@ -765,6 +767,12 @@ mod tests {
             // SAFETY: as above.
             unsafe { BaseWindow::map_window_file(&copy, &key) }
         };
+        let mut legacy = bytes.clone();
+        legacy[..8].copy_from_slice(b"VTWIN001");
+        assert!(matches!(
+            damaged(&legacy),
+            Err(WindowFileError::Invalid("the magic bytes are wrong"))
+        ));
         // Cut short.
         let error = damaged(&bytes[..bytes.len() - 4]).expect_err("refused");
         assert!(matches!(error, WindowFileError::Invalid(_)), "{error}");
