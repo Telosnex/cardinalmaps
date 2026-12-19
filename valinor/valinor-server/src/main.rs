@@ -173,7 +173,8 @@ struct Cli {
     /// `--transit-build`). A window of the planet's feeds is about 12.5 GB, and two exist while
     /// one replaces the other. Files of other builds or feed sets are deleted at start;
     /// one server uses a directory at a time.
-    #[arg(env, long)]
+    // Older deployments use the same command line for both sides of a rolling upgrade.
+    #[arg(env, long, alias = "transit-window-directory")]
     transit_cache: Option<PathBuf>,
 
     /// Extra service days after tomorrow, in each feed's time zone (0 to 11).
@@ -185,6 +186,10 @@ struct Cli {
     /// (default: every feed that compiled; an empty value means the same).
     #[arg(env, long, default_value = "")]
     transit_feeds: FeedList,
+
+    /// The same list as `valinor-transit-build prepare --feeds-file`, one ID per line.
+    #[arg(env, long, conflicts_with = "transit_feeds")]
+    transit_feeds_file: Option<PathBuf>,
 
     /// The shared secret for feeding GTFS-RT to `PUT /transit/feeds/...`.
     /// Without one, real-time data can't be ingested and transit serves the schedule.
@@ -284,6 +289,22 @@ fn traffic_extract(cli: &Cli, config: &RouterConfig) -> Option<PathBuf> {
     }
 }
 
+/// Match the prepare step, but don't let an empty file silently select the entire planet.
+fn feeds_from_file(file: &Path) -> anyhow::Result<Vec<String>> {
+    let text = std::fs::read_to_string(file)
+        .with_context(|| format!("read the feed list {}", file.display()))?;
+    let feeds: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if feeds.is_empty() {
+        bail!("the feed list {} names no feeds", file.display());
+    }
+    Ok(feeds)
+}
+
 /// Opens transit, if a build was given, over the same tile sets as the router.
 fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::Transit>> {
     let Some(path) = cli.transit_build.as_deref() else {
@@ -295,7 +316,14 @@ fn open_transit(cli: &Cli, tiles: &[PathBuf]) -> anyhow::Result<Option<transit::
              transit's service window files"
         );
     };
-    let feeds = (!cli.transit_feeds.is_empty()).then_some(cli.transit_feeds.as_slice());
+    let listed = cli
+        .transit_feeds_file
+        .as_deref()
+        .map(feeds_from_file)
+        .transpose()?;
+    let feeds = listed
+        .as_deref()
+        .or_else(|| (!cli.transit_feeds.is_empty()).then_some(cli.transit_feeds.as_slice()));
     // A server trusts its image, whose SHA-256 was checked when it was downloaded, and writes
     // nothing into it: what it maps at open was made by `valinor-transit-build prepare`.
     let options = LoadOptions {

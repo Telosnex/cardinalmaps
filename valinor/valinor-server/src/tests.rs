@@ -2032,3 +2032,35 @@ fn transit_horizon_defaults_to_zero_and_is_bounded() {
         assert_eq!(parsed.is_ok(), matches!(n, "0" | "7" | "11"), "{n}");
     }
 }
+
+#[test]
+fn transit_accepts_the_rolling_upgrade_command_line() {
+    let args = [
+        "valinor-server",
+        "--config",
+        "x",
+        "--transit-build",
+        "build",
+        "--transit-window-directory",
+        "cache",
+        "--transit-feeds-file",
+        "list",
+        "--transit-window-days-ahead",
+        "7",
+    ];
+    let parsed = Cli::try_parse_from(args).unwrap();
+    assert_eq!(parsed.transit_cache.as_deref(), Some(Path::new("cache")));
+    assert_eq!(
+        parsed.transit_feeds_file.as_deref(),
+        Some(Path::new("list"))
+    );
+    assert_eq!(parsed.transit_window_days_ahead, 7);
+    assert!(Cli::try_parse_from(args.into_iter().chain(["--transit-feeds", "bus"])).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("feeds");
+    assert!(feeds_from_file(&file).is_err());
+    std::fs::write(&file, " \n\t").unwrap();
+    assert!(feeds_from_file(&file).is_err());
+    std::fs::write(&file, " bus\r\n\nrail \n").unwrap();
+    assert_eq!(feeds_from_file(&file).unwrap(), ["bus", "rail"]);
+}
